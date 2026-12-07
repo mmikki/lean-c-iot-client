@@ -1,7 +1,8 @@
 # High-level architecture
 
-Status: **second draft, for discussion,** after the owner's review on
-2026-12-07. The design builds on the owner's initial sketch: an
+Status: **accepted as the working baseline** on 2026-12-07, after the
+owner's review and PoC-1 and PoC-2. Proposals not yet decided stay
+proposals (section 8). The design builds on the owner's initial sketch: an
 OS-independent core with thin platform interfaces, and coreMQTT and Mbed TLS
 as the libraries. The review made a strict event loop the goal (section 4.2), kept
 the IDevID as the only identity, and asked for a dedicated proof of concept
@@ -239,6 +240,12 @@ PoC-2 found two rules that keep coreMQTT from waiting
   coreMQTT's buffer, and Mbed TLS's decrypted record, which `poll()`
   cannot see.
 
+PoC-1 found that a TLS 1.2 handshake took 45 ms instead of 5 ms on Linux,
+because Mbed TLS writes the client's last handshake messages separately and
+Nagle's algorithm holds them back. The socket PAL sets `TCP_NODELAY`, or the
+transport gathers the handshake's writes (lwIP and FreeRTOS-Plus-TCP need
+the same check).
+
 **Configuration** (Mbed TLS build settings, kept in `src/tls/`):
 - TLS 1.2 client, and TLS 1.3 when enabled (TLS-2, TLS-3).
 - ECDHE with AES-GCM or ChaCha20-Poly1305 only (TLS-6). No RSA key
@@ -295,15 +302,17 @@ TF-PSA-Crypto, and removed the old ways to plug in a key, such as
 | **B. PSA opaque driver** (proposed) | A small PSA driver whose `sign_hash` calls the identity interface. The TLS layer gets a PSA key ID, wrapped as a `pk` context. | The supported way in both 3.6 and 4.0. Works for any token. | Driver registration needs Mbed TLS's driver-wrapper code generation. More build work. |
 | C. TF-M or a vendor PSA driver | Use the platform's own PSA key store instead of PKCS#11. | No bridge to write on those boards. | Not PKCS#11. The owner keeps it as the fallback if PKCS#11 goes badly in PoC-1, or has a limitation on FreeRTOS we can't work around. |
 
-PoC-1 (requirements, section 6) tries option B on Mbed TLS 3.6 LTS and
-4.0, on Linux with SoftHSM2 and on FreeRTOS with corePKCS11. The choice of
-3.6 or 4.0 for the first release follows from it (D-4).
+PoC-1 showed that option B works on Mbed TLS 3.6.8 and 4.3.0, on Linux
+with SoftHSM2 and on FreeRTOS in QEMU, with the same driver
+([poc/pkcs11-signing](../poc/pkcs11-signing/README.md)). It needs a small
+patch to Mbed TLS's dispatch templates, carried until upstream generates
+`sign_hash` for out-of-tree drivers (upstream-issues.md, UP-5).
 
 On FreeRTOS, corePKCS11 is itself built on Mbed TLS. A signature then goes
 from Mbed TLS's TLS layer, through the PSA driver and PKCS#11, back into
 Mbed TLS's cryptography. If corePKCS11 calls the PSA API from inside our PSA
-driver, it re-enters the PSA core, which may not be allowed (R-9). PoC-1
-checks this. A real secure element's PKCS#11 library does not have the
+driver, it re-enters the PSA core. PoC-1 showed that this works, with one
+rule for the driver (R-9). A real secure element's PKCS#11 library does not have the
 problem.
 
 ### 6.3 The IDevID
@@ -367,8 +376,8 @@ proposals.
 | D-1 | **Decided:** authenticate with a client certificate through PKCS#11. | Keys stay in hardware, behind one standard interface on every platform. | |
 | D-2 | **Decided:** the device certificate is an IEEE 802.1AR IDevID. | A standard, manufacturer-installed identity that needs no separate provisioning step. | |
 | D-3 | Use coreMQTT for MQTT, and backoffAlgorithm for reconnect delays: coreMQTT 5.0.x for MQTT 5, the default, and 2.3.x for the MQTT 3.1.1 build (MQTT-1, MQTT-2). | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. coreMQTT 5.x speaks only MQTT 5, so 3.1.1 needs 2.3.x (PoC-2). | coreMQTT 2.x is no longer maintained: then decide whether the 3.1.1 build stays. |
-| D-4 | Use Mbed TLS 3.6 LTS first, and plan for 4.0. | 3.6 is supported and widespread in vendor SDKs. 4.0 is PSA-only, which option B in section 6.2 already follows. | Option B works more easily on 4.0, or 3.6's support period ends. |
-| D-5 | Sign through a PSA opaque driver (section 6.2, option B), proven in a dedicated PoC (PoC-1). | The supported way to use an external key in Mbed TLS 3.6 and 4.0. | PoC-1 goes badly, or PKCS#11 has a limitation on FreeRTOS: then the platform's PSA key store (option C). |
+| D-4 | **Proposed after PoC-1:** use Mbed TLS 4.1 LTS (with TF-PSA-Crypto 1.1) first, and keep a 3.6 build for vendor SDKs that still ship 3.6. | 3.6 LTS is supported only until early 2027, and 4.1 LTS until March 2029. PoC-1's driver works on both 3.6 and 4. Vendor SDKs are moving to 4.x. | PoC-1's patch does not carry over to 4.1 LTS (it was tested on 4.3.0). Or a target board's SDK supports only 3.6. With 4, corePKCS11 is not an option (Q-2). |
+| D-5 | Sign through a PSA opaque driver (section 6.2, option B). **Proven by PoC-1** on Mbed TLS 3.6 and 4, on Linux and FreeRTOS. | The supported way to use an external key in Mbed TLS 3.6 and 4.0. | PoC-1 goes badly, or PKCS#11 has a limitation on FreeRTOS: then the platform's PSA key store (option C). |
 | D-6 | **Decided:** a strict event loop: one task, driven by deadlines, where only the wait blocks and every step is bounded. Other tasks use a command queue (section 4.2). | Safe and predictable: no locks in the core, the same model on Linux and FreeRTOS, and easy to unit test with a fake clock. | Measurements show a rule cannot be met in practice, such as a step that cannot be split being too long (R-8). Or an application needs to publish faster than one task can serve. |
 | D-7 | All limits are build-time settings, and all memory is fixed. | Predictable memory, which is the project's main quality goal. | A Linux application needs limits it can only know at run time. |
 | D-8 | Cloud-specific behaviour lives in profiles and optional modules, not in the core. | Keeps the core small and the client usable with any MQTT server (CLOUD-1, CLOUD-4). | |
@@ -389,28 +398,39 @@ proposals.
 | R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. |
 | R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, corePKCS11 and one secure element. Keep the PKCS#11 calls we use few. |
 | R-6 | Using the IDevID directly for every connection lets anyone who sees the TLS handshake identify the device. With TLS 1.2, the client certificate is sent unencrypted. | Accepted for now (D-11). TLS 1.3 encrypts the client certificate (TLS-3). Revisit if a product has privacy requirements. |
+| R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
 | R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. |
 | R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. Also, corePKCS11 supports only Mbed TLS 2.x and 3.x (PoC-1). | **Answered by PoC-1, on Linux and on FreeRTOS in QEMU:** re-entry from the driver's `sign_hash` works on 3.6 and 4, with and without Mbed TLS's mutexes, and on FreeRTOS mutexes with both corePKCS11 (3.6) and a stub token (4). corePKCS11's `C_Initialize` re-initialises PSA's global mutexes, leaking three per call: initialise it once per boot, before any other PSA use. Rule: `get_builtin_key` and `get_key_buffer_size` must never call PSA or the token, because the core holds its key slot mutex there; in a threaded build that deadlocks. With Mbed TLS 4, corePKCS11 is not an option. |
-| R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
 | R-10 | coreMQTT 5.x is new (5.0.0 in February 2026). PoC-2 found three bugs in 5.0.2: a missing Request Problem Information is taken as 0, not 1, so an acknowledgement with properties drops the connection; `MQTT_GetNextPropertyType()` never reads the type; and a DISCONNECT's properties cannot be read. | The client works round all three (poc/mqtt-event-loop, findings). Check them upstream and report them if new (upstream-issues.md, UP-1 to UP-3); keep the MQTT 5 tests that found them. |
 | R-11 | MQTT 5 makes MEM-2's 24 KiB for the core, coreMQTT and PAL tight: coreMQTT 5.0.2 alone is 13.4 KB on a Cortex-M4, against 5.0 KB for 2.3.1. | Measure the core and PAL in the spike. If they need more than about 10 KB, revisit MEM-2 with the owner. |
 
-## 10. Suggested next steps
+## 10. Next steps
 
-1. Review this second draft, and the working assumptions that remain open:
-   Q-2 and Q-6 to Q-10 in the requirements.
-2. **PoC-1:** PKCS#11 signing in Mbed TLS (requirements, section 6). First
-   on Linux with SoftHSM2 and tiny-test-harness, on Mbed TLS 3.6 and 4.0,
-   then on FreeRTOS in QEMU with corePKCS11. Decide D-4 and D-5 from it, or
-   fall back to option C.
-3. **PoC-2:** coreMQTT in the strict event loop (requirements, section 6),
-   against Mosquitto through tiny-test-harness. Settle R-2 and the
-   coreMQTT version. It can run in parallel with PoC-1.
-4. **Spike:** the whole path in the event-loop design, against Mosquitto
-   through the harness and against AWS IoT Core with JITR. Settle R-3, and
-   measure the steps that cannot be split (R-8).
-5. Write down what they found, revise the decisions above, and fill in the
-   memory budget with measured numbers.
-6. Build the core, the Linux PAL and the reference application, then the
-   FreeRTOS PAL in QEMU. Order the hardware reference devices when the QEMU
-   build passes the harness suites.
+PoC-1 and PoC-2 are done, and their results are in sections 5, 6 and 8 and
+in [upstream-issues.md](upstream-issues.md). In order:
+
+1. **Decide D-4,** the Mbed TLS version, and with it Q-2's software token
+   for QEMU. Before deciding, check that PoC-1's driver and patch work on
+   Mbed TLS 4.1 LTS.
+2. **Check the upstream issues** (UP-1 to UP-5) against each project's
+   tracker, and report the new ones. Small, and it can run alongside the
+   rest.
+3. **Release the harness's IDevID support** (harness TLS-9). Then add
+   setting up a token as a factory would, and use both in the client's
+   tests.
+4. **The spike** (requirements, section 6): TLS through Mbed TLS in PoC-2's
+   transport, with the handshake as steps and `TCP_NODELAY`, and c-ares for
+   name resolution (D-13). It answers:
+   - whether the whole path stays free of blocking calls, and how long the
+     steps that cannot be split take (EVT-4, R-8);
+   - the RAM and code of each piece, with a trimmed Mbed TLS configuration
+     (MEM-1, MEM-2, R-11, PoC-1 finding 7);
+   - against an AWS IoT Core test account with JITR: smaller TLS records
+     (R-3), and which certificates the IDevID chain needs (ID-6). This
+     needs a test account from the owner.
+5. **Revise the decisions and the memory budget** from the spike's numbers.
+6. **Build the client:** the core, the Linux PAL and the reference
+   application, then the FreeRTOS PAL in QEMU.
+7. **Choose and order the hardware reference devices** (section 7) when the
+   QEMU build passes the harness suites. Then add serial logs and hardware
+   control to the harness (requirements, section 8).

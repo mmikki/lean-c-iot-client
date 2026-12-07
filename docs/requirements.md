@@ -1,7 +1,9 @@
 # Requirements
 
-Status: **second draft, for discussion.** The project owner reviewed the
-first draft on 2026-12-07 and decided:
+Status: **accepted as the working baseline** on 2026-12-07, after PoC-1
+and PoC-2. The open questions in section 9 keep their working assumptions
+until they are answered. The project owner reviewed the first draft on
+2026-12-07 and decided:
 - Client certificate authentication through a PKCS#11-style API (ID-1).
 - An IEEE 802.1AR IDevID as the device certificate, used directly for every
   connection (ID-2, Q-3).
@@ -383,14 +385,21 @@ harness is. What the harness already offers:
 - **DUT processes and log contracts** (harness LOG-1, LOG-3): run the Linux
   build, or QEMU, and check its log events (LOG-2).
 
-Gaps we expect to hit, to be reported to the harness project:
+We develop the harness too, so gaps found here are fixed there:
 
-- IDevID-profile test certificates: HardwareModuleName and serial number
-  fields (ID-7).
-- Serial logs and hardware control for the real boards (harness LOG-1,
-  DEV-4 to DEV-6).
-- Measuring the DUT's memory use is outside the harness. It comes from the
-  build and the target (MEM-1 to MEM-5).
+- **IDevID test certificates** (ID-7): done in the harness, not yet
+  released (harness TLS-9, branch `idevid-certificates`). Its
+  `CertificateAuthority` issues IDevIDs from a manufacturer's root and
+  intermediate CA, with the serial number, HardwareModuleName, no expiry
+  and the key types 802.1AR allows, and the records show the identity.
+  Still missing: setting up a token as a factory would, with the key
+  generated in it and the certificates written next to it. PoC-1 does that
+  with `pkcs11-tool`.
+- **Serial logs and hardware control for the real boards** (harness LOG-1,
+  DEV-4 to DEV-6): postponed until the hardware reference devices are
+  chosen and obtained (section 7).
+- **Measuring the DUT's memory use** stays outside the harness. It comes
+  from the build and the target (MEM-1 to MEM-5).
 
 ## 9. Open questions
 
@@ -399,7 +408,7 @@ The working assumptions apply until we have answers.
 | ID | Question | Why it matters | Working assumption |
 |---|---|---|---|
 | Q-1 | Who issues the IDevIDs, and how are they registered with the cloud service? | AWS IoT Core needs either the manufacturer's CA registered in the account (just-in-time provisioning) or each certificate registered on its own. This decides CLOUD-5 and the test setup. | **Answered:** AWS IoT Core is one target, with JITR (CLOUD-5). For the client, JITR means connecting with a certificate that JITR can verify. In tests, a test CA of our own imitates the manufacturer's. |
-| Q-2 | Which key stores must the first version support on FreeRTOS? | A real secure element brings its own PKCS#11 library. corePKCS11 keeps the key in flash, which is weaker. | corePKCS11 in QEMU, and one secure element on hardware. If PKCS#11 has a limitation on FreeRTOS we can't work around, the platform's PSA key store, such as TF-M (PoC-1). |
+| Q-2 | Which key stores must the first version support on FreeRTOS? | A real secure element brings its own PKCS#11 library. corePKCS11 keeps the key in flash, which is weaker. | corePKCS11 in QEMU, and one secure element on hardware. If PKCS#11 has a limitation on FreeRTOS we can't work around, the platform's PSA key store, such as TF-M. PoC-1 found that corePKCS11 works only with Mbed TLS 2.x and 3.x, and differs from a standard token: with Mbed TLS 4 (D-4), QEMU needs another software token, such as PoC-1's small PSA-backed stub (1.4 KB). |
 | Q-3 | Does the device use its IDevID for every connection, or only to obtain an LDevID? | 802.1AR expects an LDevID for everyday use, and an IDevID that never changes lets anyone who sees it track the device. AWS fleet provisioning, EST (RFC 7030) and BRSKI (RFC 8995) follow the LDevID pattern. | **Answered:** the IDevID directly. An LDevID is considered only when a concrete use case or requirement justifies a second identity (ID-8). |
 | Q-4 | On Linux, is the deliverable a library that applications link, or a daemon that other programs send data to? | A daemon needs local IPC, configuration files and service integration. | **Answered:** a modular solution. A library is the default whenever it can be justified. Anything more, such as a daemon, needs its own justification. |
 | Q-5 | Which hardware reference devices? | Determines the PALs, key stores and measurements. | **Answered:** section 7. Start with the devices tiny-test-harness can run: a PC with SoftHSM2, and QEMU. |
