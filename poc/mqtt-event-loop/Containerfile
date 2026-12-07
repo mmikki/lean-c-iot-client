@@ -1,0 +1,22 @@
+# PoC-2 build and test environment: a C toolchain for Linux, the Cortex-M
+# compiler for code size, Mosquitto for the broker, and tiny-test-harness.
+# Run everything through scripts/podman.sh, which mounts this directory at /work.
+FROM docker.io/library/python:3.13-slim-trixie
+
+# mosquitto-test: a copy of the broker at another path, so that the AppArmor
+# profile Ubuntu hosts attach to /usr/sbin/mosquitto does not apply
+# (tiny-test-harness, docs/using-in-your-project.md, section 2).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       build-essential cmake ninja-build git mosquitto \
+       gcc-arm-none-eabi libnewlib-arm-none-eabi \
+    && rm -rf /var/lib/apt/lists/* \
+    && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
+
+RUN pip install --no-cache-dir \
+    "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@v0.3.0" \
+    pytest paho-mqtt cryptography trustme
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /work
+CMD ["python", "-m", "pytest", "tests"]
