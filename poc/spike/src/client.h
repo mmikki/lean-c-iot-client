@@ -15,6 +15,7 @@
 #ifndef SPIKE_CLIENT_H
 #define SPIKE_CLIENT_H
 
+#include <poll.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -23,6 +24,7 @@
 #include "core_mqtt.h"
 #include "identity.h"
 #include "mqtt_conn.h"
+#include "resolver.h"
 #include "transport.h"
 
 #define CLIENT_SLOTS 2            /* unacknowledged QoS 1 messages (MQTT-5) */
@@ -30,7 +32,7 @@
 #define CLIENT_BUFFER_MAX 4096
 
 typedef struct {
-    const char *host;           /* IPv4 address */
+    const char *host;           /* a name, or an IPv4 address */
     uint16_t port;
     const char *server_name;    /* checked against the server's certificate */
     const char *client_id;
@@ -42,10 +44,12 @@ typedef struct {
     size_t buffer_size;         /* coreMQTT's receive buffer */
     size_t recv_chunk;          /* TEST ONLY: bytes per socket read; 0: no limit */
     identity_config_t identity;
+    resolver_config_t dns;
 } client_config_t;
 
 typedef enum {
     CLIENT_IDLE,
+    CLIENT_RESOLVING,
     CLIENT_TCP_CONNECTING,
     CLIENT_TLS_HANDSHAKE,
     CLIENT_MQTT_CONNECTING,
@@ -80,6 +84,7 @@ typedef struct {
     bool server_disconnected; /* a DISCONNECT from the server */
 
     identity_t identity;
+    resolver_t resolver;
     NetworkContext_t net;
     MQTTContext_t mqtt;
     MQTTConnectInfo_t connect_info;
@@ -97,12 +102,14 @@ typedef struct {
 
 int client_init(client_t *c, const client_config_t *cfg, uint32_t now_ms);
 
-/* What the loop should wait for: the socket (or -1) and its poll events. */
-int client_poll_fd(const client_t *c, short *events);
+/* What the loop should wait for: fills fds (at most max, which is at least
+ * 1 + RESOLVER_MAX_FDS) and returns how many. fds[0] is the connection's
+ * socket, with fd -1 when there is none; the rest are the resolver's. */
+size_t client_poll_fds(const client_t *c, struct pollfd *fds, size_t max);
 
-/* Do what is due at now_ms. revents: what poll() reported for the socket.
- * Returns the time of the next deadline in *next_ms. */
-void client_step(client_t *c, uint32_t now_ms, short revents, uint32_t *next_ms);
+/* Do what is due at now_ms. fds: the set from client_poll_fds(), with what
+ * poll() reported. Returns the time of the next deadline in *next_ms. */
+void client_step(client_t *c, uint32_t now_ms, const struct pollfd *fds, size_t nfds, uint32_t *next_ms);
 
 /* Send DISCONNECT and close_notify if connected, and close. */
 void client_stop(client_t *c, uint32_t now_ms);

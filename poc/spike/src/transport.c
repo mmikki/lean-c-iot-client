@@ -87,14 +87,11 @@ int transport_init(NetworkContext_t *n, const mbedtls_ssl_config *conf, const ch
     return 0;
 }
 
-int transport_connect(NetworkContext_t *n, const char *host, uint16_t port)
+int transport_connect(NetworkContext_t *n, const struct in_addr *address, uint16_t port)
 {
-    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(port) };
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr = *address };
     int one = 1;
 
-    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
-        return -1;
-    }
     if (mbedtls_ssl_session_reset(&n->ssl) != 0) {
         return -1;
     }

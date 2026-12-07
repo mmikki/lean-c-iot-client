@@ -100,7 +100,8 @@ def device_blob(pki, tmp_path: Path, broker, *, build: str, tls: str, mode: str,
 
 
 @pytest.mark.parametrize("tls", ["1.2", "1.3"])
-@pytest.mark.parametrize("build,mode", [("4", "eager"), ("4", "lazy"), ("4.1", "eager"), ("4.1", "lazy"), ("3.6", "corepkcs11")])
+@pytest.mark.parametrize("build,mode", [("4", "eager"), ("4", "lazy"), ("4.1", "eager"), ("4.1", "lazy"),
+                                        ("4.1-trim", "eager"), ("3.6", "corepkcs11")])
 def test_firmware_connects_with_its_idevid(journal, pki, broker, tmp_path, build, mode, tls):
     config = device_blob(pki, tmp_path, broker, build=build, tls=tls, mode=mode, serial="SN0200")
     with DutProcess(journal, qemu(firmware(build), config), name="device") as dut:

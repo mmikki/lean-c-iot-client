@@ -22,6 +22,7 @@
 #ifndef SPIKE_TRANSPORT_H
 #define SPIKE_TRANSPORT_H
 
+#include <netinet/in.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -66,7 +67,7 @@ int transport_init(NetworkContext_t *n, const mbedtls_ssl_config *conf, const ch
                    size_t recv_chunk);
 
 /* Start a TCP connection without waiting. Returns 0, or -1. */
-int transport_connect(NetworkContext_t *n, const char *host, uint16_t port);
+int transport_connect(NetworkContext_t *n, const struct in_addr *address, uint16_t port);
 
 /* After the socket is writable: 0 when connected, or -1. */
 int transport_connected(NetworkContext_t *n);

@@ -5,6 +5,7 @@
  */
 #include "client.h"
 
+#include <arpa/inet.h>
 #include <poll.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -12,10 +13,12 @@
 
 #include "core_mqtt_config_defaults.h"   /* the keep-alive times */
 #include "core_mqtt_state.h"
+#include "heap.h"
 #include "log.h"
 
 #include <psa/crypto.h>
 
+#define RESOLVE_TIMEOUT_MS 10000U   /* a backstop: c-ares's own tries end sooner */
 #define TCP_CONNECT_TIMEOUT_MS 5000U
 #define CONNACK_TIMEOUT_MS 5000U
 #define TLS_HANDSHAKE_TIMEOUT_MS 10000U
@@ -52,7 +55,7 @@ static bool due(uint32_t now, uint32_t at)
 const char *client_state_name(client_state_t s)
 {
     static const char *const names[] = {
-        "idle", "tcp_connecting", "tls_handshake", "mqtt_connecting", "connected", "backoff",
+        "idle", "resolving", "tcp_connecting", "tls_handshake", "mqtt_connecting", "connected", "backoff",
     };
     return names[s];
 }
@@ -85,6 +88,7 @@ static void lost(client_t *c, uint32_t now, const char *reason, MQTTStatus_t sta
         log_event("tls.error", "\"ret\":\"-0x%04x\",\"errno\":%d", (unsigned) -c->net.tls_error,
                   c->net.sys_errno);
     }
+    resolver_cancel(&c->resolver);
     mqtt_conn_reset(&c->mqtt, &c->net);
     transport_close(&c->net);
     c->server_disconnected = false;
@@ -385,19 +389,63 @@ static void on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserial
 
 /* --- The steps ------------------------------------------------------------ */
 
-static void start_connect(client_t *c, uint32_t now)
+/* Every attempt looks the name up again: a cloud service's addresses change. */
+static void start_resolve(client_t *c, uint32_t now)
 {
     c->stats.connects++;
+    heap_mark();   /* the connection's heap peak, from what the client holds idle */
+    enter(c, CLIENT_RESOLVING, now, RESOLVE_TIMEOUT_MS);
+    resolver_start(&c->resolver, c->cfg.host);
+    c->more_work = true;   /* an address, or a lookup done at once */
+}
+
+static void start_connect(client_t *c, uint32_t now)
+{
     log_event("tcp.connecting", "\"attempt\":%lu", c->stats.connects);
-    if (transport_connect(&c->net, c->cfg.host, c->cfg.port) != 0) {
+    if (transport_connect(&c->net, &c->resolver.address, c->cfg.port) != 0) {
         lost(c, now, "tcp_socket_failed", MQTTSendFailed);
         return;
     }
     enter(c, CLIENT_TCP_CONNECTING, now, TCP_CONNECT_TIMEOUT_MS);
 }
 
+static void step_resolving(client_t *c, uint32_t now, const struct pollfd *fds, size_t nfds)
+{
+    char address[INET_ADDRSTRLEN];
+
+    if (c->resolver.state == RESOLVER_BUSY) {
+        resolver_process(&c->resolver, fds, nfds);
+    }
+    switch (c->resolver.state) {
+    case RESOLVER_BUSY:
+        if (due(now, c->deadline_ms)) {
+            log_event("dns.failed", "\"name\":\"%s\",\"error\":\"backstop\",\"ms\":%u",
+                      c->cfg.host, (unsigned) (now - c->entered_ms));
+            lost(c, now, "dns_timeout", MQTTSendFailed);
+        }
+        return;
+    case RESOLVER_FAILED:
+        log_event("dns.failed", "\"name\":\"%s\",\"error\":\"%s\",\"ms\":%u", c->cfg.host,
+                  resolver_error(c->resolver.status), (unsigned) (now - c->entered_ms));
+        lost(c, now, "dns_failed", MQTTSendFailed);
+        return;
+    case RESOLVER_DONE:
+        log_event("dns.resolved", "\"name\":\"%s\",\"address\":\"%s\",\"ms\":%u", c->cfg.host,
+                  inet_ntop(AF_INET, &c->resolver.address, address, sizeof(address)),
+                  (unsigned) (now - c->entered_ms));
+        c->resolver.state = RESOLVER_IDLE;
+        start_connect(c, now);
+        return;
+    case RESOLVER_IDLE:
+        return;
+    }
+}
+
 static void step_tcp_connecting(client_t *c, uint32_t now, short revents)
 {
+    if (c->net.fd < 0) {
+        return;
+    }
     if ((revents & (POLLOUT | POLLERR | POLLHUP)) == 0) {
         if (due(now, c->deadline_ms)) {
             lost(c, now, "tcp_connect_timeout", MQTTSendFailed);
@@ -443,12 +491,14 @@ static void step_tls_handshake(client_t *c, uint32_t now)
         break;
     }
     log_event("tls.handshake", "\"version\":\"%s\",\"ciphersuite\":\"%s\",\"ms\":%u,\"steps\":%u,"
-              "\"signatures\":%u,\"sign_us_last\":%llu,\"wire_tx\":%llu,\"wire_rx\":%llu,\"wire_reads\":%u,\"max_hs_step_us\":%u,\"max_hs_state\":%d",
+              "\"signatures\":%u,\"sign_us_last\":%llu,\"wire_tx\":%llu,\"wire_rx\":%llu,\"wire_reads\":%u,\"max_hs_step_us\":%u,\"max_hs_state\":%d,"
+              "\"heap_now\":%lu,\"heap_peak\":%lu",
               mbedtls_ssl_get_version(&c->net.ssl), mbedtls_ssl_get_ciphersuite(&c->net.ssl),
               (unsigned) (now - c->entered_ms), c->net.handshake_steps,
               c->identity.p11.sign_count, (unsigned long long) c->identity.p11.sign_us_last,
               (unsigned long long) c->net.wire_tx, (unsigned long long) c->net.wire_rx,
-              (unsigned) c->net.wire_reads, (unsigned) c->net.hs_max_us, c->net.hs_max_state);
+              (unsigned) c->net.wire_reads, (unsigned) c->net.hs_max_us, c->net.hs_max_state,
+              (unsigned long) heap_stats().now, (unsigned long) heap_stats().peak_mark);
     status = mqtt_conn_start(&c->conn, &c->net, &c->connect_info, CONNECT_PROPS(c));
     if (status != MQTTSuccess) {
         lost(c, now, "connect_send_failed", status);
@@ -539,15 +589,19 @@ static void step_connected(client_t *c, uint32_t now)
     (void) send_pending(c, now);
 }
 
-void client_step(client_t *c, uint32_t now, short revents, uint32_t *next_ms)
+void client_step(client_t *c, uint32_t now, const struct pollfd *fds, size_t nfds, uint32_t *next_ms)
 {
-    uint32_t next;
+    short revents = nfds > 0U && fds[0].fd >= 0 && fds[0].fd == c->net.fd ? fds[0].revents : 0;
+    uint32_t next, at;
 
     step_now_ms = now;
     c->more_work = false;
     switch (c->state) {
     case CLIENT_IDLE:
-        start_connect(c, now);
+        start_resolve(c, now);
+        break;
+    case CLIENT_RESOLVING:
+        step_resolving(c, now, nfds > 0U ? fds + 1 : fds, nfds > 0U ? nfds - 1U : 0U);
         break;
     case CLIENT_TCP_CONNECTING:
         step_tcp_connecting(c, now, revents);
@@ -563,7 +617,7 @@ void client_step(client_t *c, uint32_t now, short revents, uint32_t *next_ms)
         break;
     case CLIENT_BACKOFF:
         if (due(now, c->deadline_ms)) {
-            start_connect(c, now);
+            start_resolve(c, now);
         }
         break;
     }
@@ -592,6 +646,10 @@ void client_step(client_t *c, uint32_t now, short revents, uint32_t *next_ms)
         }
     } else if (c->state != CLIENT_IDLE) {
         next = c->deadline_ms;
+        if (c->state == CLIENT_RESOLVING && resolver_next_ms(&c->resolver, now, &at) &&
+            (int32_t) (at - next) < 0) {
+            next = at;   /* c-ares's next timeout */
+        }
     } else {
         next = now;
     }
@@ -601,21 +659,26 @@ void client_step(client_t *c, uint32_t now, short revents, uint32_t *next_ms)
     *next_ms = next;
 }
 
-int client_poll_fd(const client_t *c, short *events)
+size_t client_poll_fds(const client_t *c, struct pollfd *fds, size_t max)
 {
-    *events = 0;
-    if (c->net.fd < 0) {
-        return -1;
+    if (max == 0U) {
+        return 0;
     }
-    if (c->state == CLIENT_TCP_CONNECTING) {
-        *events = POLLOUT;
-    } else {
-        *events = POLLIN;
-        if (transport_tx_pending(&c->net)) {
-            *events |= POLLOUT;
+    fds[0] = (struct pollfd) { .fd = c->net.fd };
+    if (c->net.fd >= 0) {
+        if (c->state == CLIENT_TCP_CONNECTING) {
+            fds[0].events = POLLOUT;
+        } else {
+            fds[0].events = POLLIN;
+            if (transport_tx_pending(&c->net)) {
+                fds[0].events |= POLLOUT;
+            }
         }
     }
-    return c->net.fd;
+    if (c->state != CLIENT_RESOLVING) {
+        return 1;
+    }
+    return 1U + resolver_poll_fds(&c->resolver, fds + 1, max - 1U);
 }
 
 int client_init(client_t *c, const client_config_t *cfg, uint32_t now)
@@ -631,7 +694,9 @@ int client_init(client_t *c, const client_config_t *cfg, uint32_t now)
     if (cfg->buffer_size == 0U || cfg->buffer_size > sizeof(c->buffer)) {
         return -1;
     }
-    if (identity_open(&c->identity, &cfg->identity) != 0 ||
+    c->net.fd = -1;
+    if (resolver_init(&c->resolver, &cfg->dns) != 0 ||
+        identity_open(&c->identity, &cfg->identity) != 0 ||
         transport_init(&c->net, &c->identity.conf, cfg->server_name, cfg->recv_chunk) != 0) {
         return -1;
     }
@@ -689,7 +754,9 @@ void client_stop(client_t *c, uint32_t now)
 #endif
         (void) transport_flush(&c->net);
     }
+    resolver_cancel(&c->resolver);
     transport_shutdown(&c->net);
     mbedtls_ssl_free(&c->net.ssl);
     identity_close(&c->identity);
+    resolver_free(&c->resolver);
 }

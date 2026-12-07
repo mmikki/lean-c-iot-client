@@ -8,9 +8,15 @@
 #include <stddef.h>
 
 /* log_event("mqtt.connack", "\"session_present\":%s", "true") prints
- * {"event":"mqtt.connack","session_present":true}. fields may be NULL. */
+ * {"event":"mqtt.connack","session_present":true}. fields may be NULL.
+ * POC_SIZE_ONLY (the code-size build, size/): no logging, and no format
+ * strings in the firmware. */
+#if defined(POC_SIZE_ONLY)
+#define log_event(...) ((void) 0)
+#else
 void log_event(const char *event, const char *fields, ...)
     __attribute__((format(printf, 2, 3)));
+#endif
 
 /* text as a JSON string, quotes included, cut to at most max bytes. */
 const char *log_json_string(char *out, size_t out_size, const char *text, size_t len);

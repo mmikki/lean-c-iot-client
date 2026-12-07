@@ -72,7 +72,9 @@ def test_connects_over_tls_with_the_idevid(journal, device, proxy, cloud, token,
 
     dut.stop()
     proxy.wait_for_packet("DISCONNECT", sender="client")
-    worst = event(dut, "client.stopped")["max_step_us"]
+    stopped = event(dut, "client.stopped")
+    worst = stopped["max_step_us"]
+    assert stopped["heap_leaked"] == 0                 # Mbed TLS returned all its heap
     stats = dut.log_events("loop.stats")[-1]
     assert worst < SLOW_STEP_US
     token.token.expect_protected_key(KEY_LABEL)     # generated in the token, never leaves it (ID-3)
@@ -81,7 +83,9 @@ def test_connects_over_tls_with_the_idevid(journal, device, proxy, cloud, token,
                        wire_rx=handshake["wire_rx"], wire_reads=handshake["wire_reads"],
                        max_hs_step_us=handshake["max_hs_step_us"], max_hs_state=handshake["max_hs_state"],
                        max_step_us=worst,
-                       max_step_state=stats["max_step_state_all"], ciphersuite=handshake["ciphersuite"])
+                       max_step_state=stats["max_step_state_all"], ciphersuite=handshake["ciphersuite"],
+                       heap_idle=event(dut, "client.started")["heap_now"], heap_peak=stopped["heap_peak"],
+                       heap_allocs=stopped["heap_allocs"], sizeof_client=event(dut, "client.started")["sizeof_client"])
 
 
 @pytest.mark.parametrize("tls", ["1.2", "1.3"])

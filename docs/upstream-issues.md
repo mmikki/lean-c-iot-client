@@ -155,3 +155,38 @@ with UP-4.
   wrapper's `sign_hash` and key buffer size entry points for an opaque
   driver outside the tree, so PoC-1 carries a small patch
   (`poc/pkcs11-signing/patches/`). PoC-1, finding 1.
+
+## c-ares 1.34.9
+
+Tag `v1.34.9` (commit `bc91829cce983a35ec01f5dbc05465858a3df469`,
+https://github.com/c-ares/c-ares), as Debian trixie packages it. Found by
+the spike (poc/spike, finding 5; architecture D-13).
+
+### UP-7: every lookup allocates 128 KiB for one read buffer
+
+- **Status:** to check. Not yet compared with c-ares's issues or main
+  branch. It may be a deliberate trade-off rather than a bug; it is a
+  question to ask, with a smaller read size as the suggestion.
+- **What happens:** `read_conn_packets()` (`src/lib/ares_process.c:562`)
+  asks the connection's input buffer for room for a whole 65,535-byte
+  datagram before each read, plus a 2-byte length prefix for UDP.
+  `ares_buf_ensure_space()` (`src/lib/str/ares_buf.c:138`) adds 1 for a
+  terminator and grows the buffer by doubling, so the request becomes one
+  131,072-byte allocation. It is freed when the lookup's connection closes.
+- **Measured:** with a counting allocator given to `ares_library_init_mem()`,
+  c-ares holds 2.9 KB after `ares_init_options()` and 3.9 KB between
+  lookups, but peaks at 137.5 KB during each lookup. The largest single
+  allocation is 131,072 bytes. A UDP answer is at most 512 bytes without
+  EDNS, and c-ares's own EDNS buffer size default is 1,232 bytes.
+- **Why it matters:** D-13 assumes c-ares can run on small Linux devices with
+  a bounded allocator from the PAL (MEM-3). A pool that small can't give
+  128 KiB, and on any device it is the client's largest allocation, made
+  before every connection.
+- **To investigate:**
+  - whether the read size could follow the EDNS buffer size for UDP, and
+    grow only for TCP;
+  - whether a socket-function override (`ares_set_socket_functions_ex()`)
+    or an option bounds it today;
+  - whether newer c-ares releases changed it.
+- **Test:** `poc/spike`: the `dns_heap_peak` and `dns_heap_largest` fields
+  of `loop.stats` after `test_looks_the_name_up_and_connects`.

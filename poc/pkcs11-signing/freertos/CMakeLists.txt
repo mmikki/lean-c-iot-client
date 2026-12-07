@@ -14,10 +14,15 @@ set(KERNEL ${THIRD}/freertos-kernel)
 set(TCP ${THIRD}/freertos-plus-tcp/source)
 set(POC_MBEDTLS "4" CACHE STRING "Mbed TLS version: 4, 4.1 (LTS) or 3.6")
 set(MBEDTLS_DIR ${THIRD}/mbedtls-${POC_MBEDTLS})
-# 4 and 4.1 share one configuration.
+# 4 and 4.1 share one configuration. POC_MBEDTLS_CONFIG picks another
+# directory of the same files, such as mbedtls-4-trim (the spike's, MEM-1).
+set(POC_MBEDTLS_CONFIG "" CACHE PATH "Mbed TLS 4 configuration directory; empty: mbedtls-4")
 if(POC_MBEDTLS MATCHES "^4")
     set(POC_MBEDTLS_MAJOR 4)
     set(MBEDTLS_CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/mbedtls-4)
+    if(POC_MBEDTLS_CONFIG)
+        set(MBEDTLS_CONFIG ${POC_MBEDTLS_CONFIG})
+    endif()
 else()
     set(POC_MBEDTLS_MAJOR 3)
     set(MBEDTLS_CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/mbedtls-3.6)

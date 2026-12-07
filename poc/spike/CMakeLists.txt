@@ -19,8 +19,11 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/driver)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
-set(MBEDTLS_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/config/mbedtls-user.h CACHE FILEPATH "" FORCE)
-set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/config/tf-psa-crypto-user.h
+# The Mbed TLS configuration: default (Mbed TLS's, with what the spike needs)
+# or trim (MEM-1, MEM-2). config/<name>/ holds its two user files.
+set(SPIKE_CONFIG "default" CACHE STRING "Mbed TLS configuration: default or trim")
+set(MBEDTLS_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/config/${SPIKE_CONFIG}/mbedtls-user.h CACHE FILEPATH "" FORCE)
+set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/config/${SPIKE_CONFIG}/tf-psa-crypto-user.h
     CACHE FILEPATH "" FORCE)
 add_subdirectory(${THIRD}/mbedtls mbedtls EXCLUDE_FROM_ALL)
 
@@ -43,11 +46,14 @@ target_include_directories(iotc_p11 PUBLIC src driver ${P11KIT_INCLUDE_DIRS})
 target_link_libraries(iotc_p11 PUBLIC tfpsacrypto ${CMAKE_DL_LIBS})
 target_compile_options(iotc_p11 PRIVATE -Wall -Wextra -Werror)
 
+# c-ares for name resolution (D-13): Debian's, as a Linux device's would be.
+pkg_check_modules(CARES REQUIRED IMPORTED_TARGET libcares)
+
 # Our code: CODE-1's warnings. The driver's objects are linked whole: the
 # library calls back into them.
 add_executable(spike-client src/main.c src/client.c src/mqtt_conn.c src/transport.c
-    src/identity.c src/log.c)
+    src/identity.c src/resolver.c src/heap.c src/log.c)
 target_compile_options(spike-client PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(spike-client PRIVATE coremqtt backoff
     -Wl,--whole-archive iotc_p11 -Wl,--no-whole-archive
-    mbedtls mbedx509 tfpsacrypto)
+    mbedtls mbedx509 tfpsacrypto PkgConfig::CARES)

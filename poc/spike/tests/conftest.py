@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import ssl
 import subprocess
 import time
@@ -45,8 +46,13 @@ from tiny_test_harness.mqtt import Mosquitto, MqttClient
 from tiny_test_harness.mqtt_proxy import MqttProxy
 from tiny_test_harness.pkcs11 import SoftToken
 
+from dns_server import DnsServer
+
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "build" / "linux" / "spike-client"
+# SPIKE_BUILD picks the build: linux (Mbed TLS's default configuration) or
+# linux-trim (config/trim).
+BUILD = os.environ.get("SPIKE_BUILD", "linux")
+BINARY = ROOT / "build" / BUILD / "spike-client"
 MEASUREMENTS = ROOT / "build" / "measurements.jsonl"
 CLIENT_ID = "spike"
 SERIAL = "SN0001"
@@ -62,7 +68,7 @@ CURVES = {"P-256": "EC:prime256v1", "P-384": "EC:secp384r1"}
 def record_measurement(**values: object) -> None:
     MEASUREMENTS.parent.mkdir(exist_ok=True)
     with MEASUREMENTS.open("a") as out:
-        out.write(json.dumps(values) + "\n")
+        out.write(json.dumps({"build": BUILD, **values}) + "\n")
 
 
 # --- The manufacturer's and the cloud's PKI (PoC-1) --------------------------
@@ -278,6 +284,16 @@ def cloud_ca_file(pki, tmp_path) -> Path:
     path = tmp_path / "cloud-ca.pem"
     path.write_bytes(_pem(pki.cloud_root.cert))
     return path
+
+
+BROKER_NAME = "broker.test"
+
+
+@pytest.fixture
+def dns(journal):
+    """The device's DNS server: BROKER_NAME is the proxy's address."""
+    with DnsServer(journal, {BROKER_NAME: "127.0.0.1"}) as server:
+        yield server
 
 
 # --- The device ----------------------------------------------------------------

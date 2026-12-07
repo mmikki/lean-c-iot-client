@@ -162,7 +162,7 @@ is measured on every reference device:
 | Work | Why it cannot be split | Expected size | How to reduce it |
 |---|---|---|---|
 | The token's signature (`C_Sign`) | PKCS#11 calls are synchronous. | ms on Linux; tens to hundreds of ms on a secure element | Measure in PoC-1. A secure element is usually faster than signing in software on a Cortex-M. |
-| ECDHE and verifying the server's certificate chain | Mbed TLS does each operation in one call. | Hundreds of ms on a Cortex-M4 | Prefer ECC server certificates (Amazon Root CA 3). Mbed TLS's restartable ECC (`MBEDTLS_ECP_RESTARTABLE`) splits the work, but only for TLS 1.2 without PSA: check in the spike. |
+| ECDHE and verifying the server's certificate chain | Mbed TLS does each operation in one call. | Hundreds of ms on a Cortex-M4 | Prefer ECC server certificates (Amazon Root CA 3). The spike measured the chain check as the longest step. Mbed TLS 4.1's restartable ECC (`MBEDTLS_ECP_RESTARTABLE`) can split it and the ServerKeyExchange signature, outside PSA, but only for TLS 1.2 with ECDHE-ECDSA; ECDH and TLS 1.3 are not split. To try in the spike. |
 | Name resolution on Linux | `getaddrinfo()` blocks. | Up to the resolver's timeout | Not a long step: the Linux PAL uses c-ares, driven by the loop (section 7, D-13). |
 
 ### 4.3 Calls from other tasks
@@ -385,7 +385,7 @@ proposals.
 | D-10 | Log events with IDs and typed fields, formatted by the PAL. | Small on microcontrollers, and checkable by the harness through a log contract (LOG-2). | |
 | D-11 | **Decided:** use the IDevID directly for every connection. Add an LDevID only when a concrete need justifies it. | No enrollment infrastructure is needed, and nothing requires a second identity today. | A use case or requirement for a separate operational identity, such as privacy or an operator's own CA. |
 | D-12 | **Decided:** a modular solution, delivered as a library by default. | Products link only what they use. Anything bigger must justify itself. | A product needs a shared client for several local programs. |
-| D-13 | Main candidate: c-ares for name resolution in the Linux PAL, driven by the loop. On FreeRTOS, the TCP/IP stack's lookup with a callback. | Keeps DNS in the loop without a thread, and fits devices whose DNS setup is strictly controlled, where the client can be given its servers directly. MIT licence. | The device's DNS setup is not under our control, such as `nsswitch.conf` with mDNS or LDAP, which c-ares does not follow: then `getaddrinfo()` in a helper thread. Or c-ares's size or memory use is too much for small Linux devices, even with the bounded allocator the PAL gives it (MEM-3). |
+| D-13 | Main candidate: c-ares for name resolution in the Linux PAL, driven by the loop. On FreeRTOS, the TCP/IP stack's lookup with a callback. | Keeps DNS in the loop without a thread, and fits devices whose DNS setup is strictly controlled, where the client can be given its servers directly. MIT licence. | The device's DNS setup is not under our control, such as `nsswitch.conf` with mDNS or LDAP, which c-ares does not follow: then `getaddrinfo()` in a helper thread. Or c-ares's size or memory use is too much for small Linux devices, even with the bounded allocator the PAL gives it (MEM-3). The spike: c-ares 1.34.9 in the loop works, and holds 3 to 4 KB, but allocates 128 KiB for the length of each lookup (spike, finding 5; upstream-issues.md, UP-7), which a small bounded pool can't give. |
 | D-14 | **Decided, proven by PoC-2:** send CONNECT and read CONNACK as steps of the state machine. The loop sends CONNECT with coreMQTT's serializer and reads CONNACK, whose length MQTT 5 gives in its header; then `MQTT_Connect()` runs with the transport replaying them, and does its own session handling. Public API only, with coreMQTT 5.0.2 and 2.3.1; 460 bytes on a Cortex-M4 (360 for 3.1.1). | `MQTT_Connect()` waits for CONNACK, which breaks EVT-2. No coreMQTT version, 5.0.2 included, connects without waiting. | A coreMQTT version that connects without waiting, or one whose `MQTT_Connect()` no longer sends one CONNECT and reads one CONNACK (the step detects that). |
 
 ## 9. Main risks
@@ -394,21 +394,22 @@ proposals.
 |---|---|---|
 | R-1 | Signing with a PKCS#11 key in Mbed TLS takes more work than expected, or differs between 3.6 and 4.0. | **Mostly retired by PoC-1:** option B works on 3.6.8 and 4.3.0 with the same driver. What remains is an 18-line patch to Mbed TLS's dispatch templates, carried until upstream generates `sign_hash` for out-of-tree drivers. |
 | R-2 | coreMQTT's `MQTT_Connect()` waits for CONNACK in a loop, which would block the core. | **Retired by PoC-2**, with coreMQTT 5.0.2 and 2.3.1: `MQTT_Connect()` still does all its session handling, on a CONNACK the loop has already read, so nothing is duplicated. Resent QoS 1 messages with DUP after a reconnect, and subscribing again after a lost session, work (MQTT-6). With MQTT 5 the client states its maximum packet size, so the broker never sends a larger message (MQTT-8). With 3.1.1, such a message drops the connection if its rest has not arrived yet; the core must skip it itself. |
-| R-3 | The cloud service ignores requests for smaller TLS records, so the 16 KiB receive buffer stays. | Test against AWS IoT Core in the spike. MEM-1 already allows 16 KiB. |
-| R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. |
+| R-3 | The cloud service ignores requests for smaller TLS records, so the 16 KiB receive buffer stays. | Test against AWS IoT Core in the spike. MEM-1 allows 16 KiB, but with it the client's RAM is about 9 KB over MEM-1 (R-12). |
+| R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. The spike: TLS 1.3 costs 11.8 KB of code on a Cortex-M4; with it the client is 95.1 KB, within MEM-2's 96 KiB. |
 | R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, the QEMU software token and one secure element. Keep the PKCS#11 calls we use few. |
 | R-6 | Using the IDevID directly for every connection lets anyone who sees the TLS handshake identify the device. With TLS 1.2, the client certificate is sent unencrypted. | Accepted for now (D-11). TLS 1.3 encrypts the client certificate (TLS-3). Revisit if a product has privacy requirements. |
 | R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
 | R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. The spike found the longest step is verifying the server's certificate chain (2.2 to 3.3 ms on x86-64), not the signature (0.2 ms in SoftHSM2). |
 | R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. Also, corePKCS11 supports only Mbed TLS 2.x and 3.x (PoC-1). | **Answered by PoC-1, on Linux and on FreeRTOS in QEMU:** re-entry from the driver's `sign_hash` works on 3.6 and 4, with and without Mbed TLS's mutexes, and on FreeRTOS mutexes with both corePKCS11 (3.6) and a stub token (4). corePKCS11's `C_Initialize` re-initialises PSA's global mutexes, leaking three per call: initialise it once per boot, before any other PSA use. Rule: `get_builtin_key` and `get_key_buffer_size` must never call PSA or the token, because the core holds its key slot mutex there; in a threaded build that deadlocks. With Mbed TLS 4, corePKCS11 is not an option. |
 | R-10 | coreMQTT 5.x is new (5.0.0 in March 2026). PoC-2 found two bugs in 5.0.2, both still on its main branch: a missing Request Problem Information is taken as 0, not 1, so an acknowledgement with properties drops the connection; and the properties of acknowledgements and DISCONNECT cannot be read. | The client works round both (poc/mqtt-event-loop, findings 1 and 2). Report them (upstream-issues.md, UP-1 and UP-3), and keep the MQTT 5 tests that found them. |
-| R-11 | MQTT 5 makes MEM-2's 24 KiB for the core, coreMQTT and PAL tight: coreMQTT 5.0.2 alone is 13.4 KB on a Cortex-M4, against 5.0 KB for 2.3.1. | Measure the core and PAL in the spike. If they need more than about 10 KB, revisit MEM-2 with the owner. |
+| R-11 | MQTT 5 makes MEM-2's 24 KiB for the core, coreMQTT and PAL tight: coreMQTT 5.0.2 alone is 13.4 KB on a Cortex-M4, against 5.0 KB for 2.3.1. | Measure the core and PAL in the spike. If they need more than about 10 KB, revisit MEM-2 with the owner. **Retired** by the spike: the core and its PAL glue are 5.9 KB, and with coreMQTT and backoffAlgorithm 19.8 KB, on a Cortex-M4. |
+| R-12 | MEM-1's 48 KiB of RAM is missed with 16 KiB TLS records: on a Cortex-M the client needs about 57.8 KB, of which Mbed TLS's heap is 36 KB (spike, finding 7). | Smaller records (R-3), the certificate buffers sized to the certificates, coreMQTT's buffer sized to the application, and a 2 KiB TLS send buffer: about 49.6 KB without smaller records, 37.6 KB with them. Then measure the client itself on QEMU. If MEM-1 still can't be met, the owner revisits it. |
 
 ## 10. Next steps
 
 PoC-1 and PoC-2 are done, and their results are in sections 5, 6 and 8 and
-in [upstream-issues.md](upstream-issues.md). The spike's first milestone is
-done (`poc/spike/README.md`). In order:
+in [upstream-issues.md](upstream-issues.md). The spike's first two
+milestones are done (`poc/spike/README.md`). In order:
 
 1. **Report the upstream issues** UP-1, UP-3, UP-4 and UP-6, which were
    checked on 2026-12-07 and are new (upstream-issues.md). The drafts wait
@@ -416,17 +417,21 @@ done (`poc/spike/README.md`). In order:
 2. **Release the harness's IDevID support** (harness TLS-9, pull request
    12). Then add setting up a token as a factory would, and use both in the
    client's tests.
-3. **The spike** (requirements, section 6): TLS through the Mbed TLS 4.1
-   LTS in PoC-2's transport, with the handshake as steps and `TCP_NODELAY`
-   (milestone 1, done), and c-ares for name resolution (D-13). It answers:
+3. **The spike** (requirements, section 6). Milestones 1 and 2 are done:
+   TLS through the Mbed TLS 4.1 LTS in PoC-2's transport, with the
+   handshake as steps, and c-ares for name resolution in the loop (D-13).
+   They answered:
    - whether the whole path stays free of blocking calls, and how long the
      steps that cannot be split take (EVT-4, R-8). On Linux: yes, and the
      longest is the server's chain check; the devices still need measuring;
-   - the RAM and code of each piece, with a trimmed Mbed TLS configuration
-     (MEM-1, MEM-2, R-11, PoC-1 finding 7);
-   - against an AWS IoT Core test account with JITR: smaller TLS records
-     (R-3), and which certificates the IDevID chain needs (ID-6). This
-     needs a test account from the owner.
+   - the RAM and code of each piece, with a trimmed Mbed TLS configuration:
+     the code fits MEM-2 (95.1 KB of 96 KiB), R-11 is retired, and the RAM
+     is about 9 KB over MEM-1 (R-12).
+
+   Left: milestone 3, against an AWS IoT Core test account with JITR:
+   smaller TLS records (R-3), and which certificates the IDevID chain needs
+   (ID-6). This needs a test account from the owner. Also restartable ECC
+   for the chain check (section 4.2), and R-12's RAM savings.
 4. **Revise the decisions and the memory budget** from the spike's numbers.
 5. **Build the client:** the core, the Linux PAL and the reference
    application, then the FreeRTOS PAL in QEMU, with its PKCS#11 software

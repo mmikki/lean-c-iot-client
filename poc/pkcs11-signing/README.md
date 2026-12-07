@@ -63,7 +63,7 @@ Needs only Podman:
 ```sh
 scripts/podman.sh scripts/build.sh               # fetch, patch, build 3.6, 4.1 and 4.3
 scripts/podman.sh scripts/build-freertos.sh      # the three FreeRTOS firmwares (part 3)
-scripts/podman.sh python -m pytest -v tests      # 63 tests, about 55 s
+scripts/podman.sh python -m pytest -v tests      # 65 tests, about 60 s
 ```
 
 Measurements are appended to `build/measurements.jsonl`.
@@ -133,7 +133,7 @@ opens the token before it calls `psa_crypto_init()`.
 
 ## Part 3: FreeRTOS in QEMU
 
-Two firmwares (`freertos/`) run the same client code as Linux
+The firmwares (`freertos/`) run the same client code as Linux
 (`src/client.c`, `src/p11.c` and the driver) on QEMU's `mps2-an385` board,
 a Cortex-M3. Each has a software token linked in, which signs with the same
 Mbed TLS as the client, as in R-9:
@@ -143,6 +143,12 @@ Mbed TLS as the client, as in R-9:
 | `build/fw-4` | 4.3.0 | the stub on PSA, `src/psa_token.c` |
 | `build/fw-4.1` | 4.1.2 (LTS) | the same stub |
 | `build/fw-3.6` | 3.6.8 | corePKCS11 3.6.4, as FreeRTOS's own integrations use it |
+| `build/fw-4.1-trim` | 4.1.2 (LTS), with the spike's trimmed configuration | the same stub |
+
+`fw-4.1-trim` was added later, to measure the spike's trimmed Mbed TLS
+configuration on a Cortex-M (poc/spike, MEM-1). Its configuration,
+`freertos/mbedtls-4-trim`, is the firmware's own with a copy of the
+spike's `config/trim` on top; CMake picks it with `POC_MBEDTLS_CONFIG`.
 
 - **FreeRTOS 11.3.3 and FreeRTOS-Plus-TCP 4.4.2**, with the board files and
   the LAN9118 network driver from FreeRTOS's QEMU demo. QEMU's user network
@@ -168,7 +174,7 @@ Mbed TLS as the client, as in R-9:
 
 | Test | Shows |
 |---|---|
-| `test_firmware_connects_with_its_idevid` (TLS 1.2 and 1.3; fw-4 and fw-4.1 with the token key imported once or in every signature, and fw-3.6) | Handshake with the signature in the token, inside the driver; CONNACK accepted; the broker's user name is the IDevID's CN; Mbed TLS returns all its heap afterwards; the mutexes leaked (0 with fw-4 and fw-4.1, 3 with fw-3.6). With corePKCS11, the public key comes from the certificate. |
+| `test_firmware_connects_with_its_idevid` (TLS 1.2 and 1.3; fw-4 and fw-4.1 with the token key imported once or in every signature, fw-4.1-trim with it imported once, and fw-3.6) | Handshake with the signature in the token, inside the driver; CONNACK accepted; the broker's user name is the IDevID's CN; Mbed TLS returns all its heap afterwards; the mutexes leaked (0 with fw-4 and fw-4.1, 3 with fw-3.6). With corePKCS11, the public key comes from the certificate. |
 | `test_firmware_rejects_an_untrusted_broker` (each firmware) | With the wrong trust anchor, the firmware stops the handshake (TLS-4). |
 
 **R-9 on FreeRTOS.** Both tokens' signatures run inside the driver's
@@ -215,7 +221,9 @@ At run time, for one connection:
 | Client task stack, used (of 16 KB) | 11.0 to 11.3 KB | 9.4 to 9.7 KB |
 | Mutexes leaked | 0 | 3 |
 
-fw-4.1's heap peak and stack are within 3 bytes of fw-4's.
+fw-4.1's heap peak and stack are within 3 bytes of fw-4's. fw-4.1-trim's
+heap peak is 36.1 to 36.2 KB, with about 5,600 allocations, and its task
+uses 8.0 to 8.4 KB of stack: the spike's README has the rest.
 
 The 3.6 heap excludes corePKCS11's sessions, which it allocates with
 FreeRTOS's allocator instead of Mbed TLS's.
@@ -374,5 +382,5 @@ Gaps, to report to the harness project:
   and decide whether a software token on FreeRTOS is wanted at all (D-4,
   Q-2): the stub shows that a PSA-backed token is small (1.4 KB), and it
   works with Mbed TLS 4.
-- **A minimal Mbed TLS configuration** for flash and heap: the spike
-  (MEM-2).
+- **A minimal Mbed TLS configuration** for flash and heap: done in the
+  spike (MEM-2), and measured here as fw-4.1-trim.

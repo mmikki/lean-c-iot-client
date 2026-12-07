@@ -48,10 +48,12 @@ int identity_open(identity_t *id, const identity_config_t *cfg)
         return tls_error("psa_crypto_init", -1);
     }
 
-    /* The IDevID and its issuing CA, from the token (ID-6). */
-    ret = mbedtls_x509_crt_parse_der(&id->own, id->p11.cert, id->p11.cert_len);
+    /* The IDevID and its issuing CA, from the token (ID-6). Parsed where
+     * p11_open() put them, which lives as long as the identity: a copy on
+     * Mbed TLS's heap would hold them twice. */
+    ret = mbedtls_x509_crt_parse_der_nocopy(&id->own, id->p11.cert, id->p11.cert_len);
     if (ret == 0 && id->p11.chain_len > 0U) {
-        ret = mbedtls_x509_crt_parse_der(&id->own, id->p11.chain, id->p11.chain_len);
+        ret = mbedtls_x509_crt_parse_der_nocopy(&id->own, id->p11.chain, id->p11.chain_len);
     }
     if (ret != 0) {
         return tls_error("parse the certificates", ret);
