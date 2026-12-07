@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from conftest import CLIENT_ID, DEVICE_CN, KEY_LABEL, event, record_measurement
+from conftest import CLIENT_ID, DEVICE_CN, KEY_LABEL, SEND_BUFFER, event, record_measurement
 
 SLOW_STEP_US = 50_000   # a step this long would be a wait, even in a busy container
 VERSION_NAMES = {"1.2": "TLSv1.2", "1.3": "TLSv1.3"}
@@ -208,3 +208,28 @@ def test_a_device_the_cloud_does_not_trust_is_refused(journal, device, proxy, tl
     for attempt, lost in enumerate(losses):
         assert 0 <= lost["delay_ms"] <= min(250 * 2 ** (attempt + 1), 4000)
     assert not proxy.packets("CONNECT")                 # nothing reached the broker
+
+
+@pytest.mark.parametrize("token,tls,fits", [
+    pytest.param({"certificate_message": (SEND_BUFFER + over, tls == "1.3")}, tls, over == 0,
+                 id=f"{tls}-{'at the limit' if over == 0 else 'one byte over'}")
+    for tls in ("1.2", "1.3") for over in (0, 1)
+], indirect=["token"])
+def test_the_certificates_must_fit_the_send_buffer(journal, device, proxy, cloud, token, tls, fits):
+    """Mbed TLS doesn't fragment the client's Certificate message, so the
+    IDevID and its CA must fit MBEDTLS_SSL_OUT_CONTENT_LEN (README, finding
+    7). The IDevID is padded so the message is exactly the limit, or one
+    byte more: at the limit the handshake works, which checks the client's
+    own count against Mbed TLS's; over it the client refuses at start, by
+    name, instead of failing every handshake."""
+    dut = device(tls=tls)
+    if fits:
+        opened = event(dut, "identity.opened", timeout=10)
+        assert opened["certificate_message"] == opened["limit"] == SEND_BUFFER
+        assert event(dut, "tls.handshake", timeout=10)["version"] == VERSION_NAMES[tls]
+        assert event(dut, "mqtt.connack", timeout=10)["status"] == "MQTTSuccess"
+    else:
+        error = event(dut, "identity.error", timeout=10)
+        assert error["certificate_message"] == SEND_BUFFER + 1
+        assert error["limit"] == SEND_BUFFER
+        dut.wait_for_exit(timeout=10, code=2)

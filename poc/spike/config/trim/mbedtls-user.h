@@ -41,9 +41,10 @@
 /* Records: 16 KiB in, as MEM-1 allows until smaller records are known to
  * work (R-3). 2 KiB out: the send queue's largest packet (2 KiB) goes in one
  * record. Mbed TLS doesn't fragment outgoing handshake messages, so the
- * client's Certificate message (the IDevID and its CA, with 3 bytes per
- * certificate and 7 of header) must fit too: about 2,030 bytes of DER at
- * most. Larger certificates need a larger buffer. */
+ * client's Certificate message (the IDevID and its CA, with up to 5 bytes
+ * per certificate and 8 of header) must fit too: 2,030 bytes of DER at most
+ * with TLS 1.3. identity.c checks it at start. Larger certificates need a
+ * larger buffer (README, finding 7; architecture, R-13). */
 #define MBEDTLS_SSL_IN_CONTENT_LEN 16384
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 2048
 

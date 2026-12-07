@@ -53,6 +53,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # linux-trim (config/trim).
 BUILD = os.environ.get("SPIKE_BUILD", "linux")
 BINARY = ROOT / "build" / BUILD / "spike-client"
+# MBEDTLS_SSL_OUT_CONTENT_LEN of each build's configuration (config/).
+SEND_BUFFER = 2048 if BUILD.endswith("trim") else 16384
 MEASUREMENTS = ROOT / "build" / "measurements.jsonl"
 CLIENT_ID = "spike"
 SERIAL = "SN0001"
@@ -61,6 +63,7 @@ KEY_LABEL = "idevid"
 
 ID_ON_HARDWARE_MODULE_NAME = ObjectIdentifier("1.3.6.1.5.5.7.8.4")
 TEST_HW_TYPE = ObjectIdentifier("2.999.1")
+PADDING_EXTENSION = ObjectIdentifier("2.999.2")
 NO_EXPIRY = datetime.datetime(9999, 12, 31, 23, 59, 59, tzinfo=datetime.timezone.utc)
 CURVES = {"P-256": "EC:prime256v1", "P-384": "EC:secp384r1"}
 
@@ -139,6 +142,24 @@ def make_root(cn: str) -> Ca:
     return Ca(cert, key)
 
 
+def _octets(n: int) -> bytes:
+    """A DER OCTET STRING of n bytes in all."""
+    body = n - 2
+    for header in (2, 3, 4):
+        body = n - header
+        length = bytes([body]) if body < 0x80 else (
+            b"\x81" + bytes([body]) if body < 0x100 else b"\x82" + body.to_bytes(2, "big"))
+        if 1 + len(length) == header:
+            return b"\x04" + length + b"\x00" * body
+    raise ValueError(n)
+
+
+def certificate_message(cert: bytes, chain: bytes, tls13: bool) -> int:
+    """The client's Certificate handshake message, in bytes (src/identity.c)."""
+    per_cert = 5 if tls13 else 3
+    return 4 + (1 if tls13 else 0) + 3 + 2 * per_cert + len(cert) + len(chain)
+
+
 def _hardware_module_name(serial: bytes) -> bytes:
     """DER of HardwareModuleName ::= SEQUENCE { hwType OID 2.999.1, hwSerialNum OCTET STRING }."""
     oid = b"\x06\x03\x88\x37\x01"
@@ -152,13 +173,17 @@ class Pki:
     idevid_ca: Ca
     cloud_root: Ca
 
-    def idevid(self, public_key, serial: str) -> x509.Certificate:
+    def idevid(self, public_key, serial: str, padding: int = 0) -> x509.Certificate:
         """An IEEE 802.1AR IDevID: serialNumber in the subject, the
-        HardwareModuleName in subjectAltName, and no expiry (ID-7)."""
-        san = x509.SubjectAlternativeName(
-            [x509.OtherName(ID_ON_HARDWARE_MODULE_NAME, _hardware_module_name(serial.encode()))])
+        HardwareModuleName in subjectAltName, and no expiry (ID-7).
+        padding: bytes of an extra, unknown, non-critical extension, to make
+        the certificate as large as a test needs."""
+        extensions: list = [x509.SubjectAlternativeName(
+            [x509.OtherName(ID_ON_HARDWARE_MODULE_NAME, _hardware_module_name(serial.encode()))])]
+        if padding > 0:
+            extensions.append(x509.UnrecognizedExtension(PADDING_EXTENSION, _octets(padding)))
         return self.idevid_ca.issue(_name(f"device-{serial}", serial), public_key,
-                                    not_after=NO_EXPIRY, extensions=[san])
+                                    not_after=NO_EXPIRY, extensions=extensions)
 
 
 @pytest.fixture(scope="session")
@@ -187,14 +212,35 @@ class Token:
         if result.returncode != 0:
             raise RuntimeError(f"pkcs11-tool {' '.join(args)}: {result.stderr.strip()}")
 
-    def provision(self, pki: Pki, curve: str = "P-256", serial: str = SERIAL) -> None:
+    def provision(self, pki: Pki, curve: str = "P-256", serial: str = SERIAL,
+                  certificate_message: tuple[int, bool] | None = None) -> None:
+        """certificate_message=(n, tls13): pad the IDevID so that the
+        client's Certificate message is exactly n bytes."""
         self.tool("--keypairgen", "--key-type", CURVES[curve], "--usage-sign", "--sensitive",
                   "--label", KEY_LABEL, "--id", "01")
         out = self.workdir / "pub.der"
         self.tool("--read-object", "--type", "pubkey", "--label", KEY_LABEL, "--output-file", str(out))
         public_key = serialization.load_der_public_key(out.read_bytes())
-        self._write(pki.idevid(public_key, serial), KEY_LABEL, "01")
+        cert = pki.idevid(public_key, serial)
+        if certificate_message is not None:
+            cert = self._padded(pki, public_key, serial, *certificate_message)
+        self._write(cert, KEY_LABEL, "01")
         self._write(pki.idevid_ca.cert, f"{KEY_LABEL}-ca", "02")
+
+    @staticmethod
+    def _padded(pki: Pki, public_key, serial: str, target: int, tls13: bool) -> x509.Certificate:
+        """Adjust the padding until the message is exactly target bytes.
+        ECDSA signatures vary by a few bytes, so it may take a few tries."""
+        der = serialization.Encoding.DER
+        chain = pki.idevid_ca.cert.public_bytes(der)
+        padding = 0
+        for _ in range(50):
+            cert = pki.idevid(public_key, serial, padding)
+            size = certificate_message(cert.public_bytes(der), chain, tls13)
+            if size == target:
+                return cert
+            padding = max(padding + target - size, 3)
+        raise RuntimeError(f"could not make a Certificate message of {target} bytes")
 
     def _write(self, cert: x509.Certificate, label: str, object_id: str) -> None:
         path = self.workdir / f"{label}.der"
@@ -203,10 +249,11 @@ class Token:
 
 
 @pytest.fixture
-def token(journal, tmp_path, pki) -> Token:
-    """A token with a P-256 IDevID."""
+def token(request, journal, tmp_path, pki) -> Token:
+    """A token with a P-256 IDevID. Indirectly parametrized with
+    {"certificate_message": (n, tls13)}: the IDevID padded to that size."""
     t = Token(SoftToken(journal, tmp_path / "token"), tmp_path)
-    t.provision(pki)
+    t.provision(pki, **getattr(request, "param", {}))
     return t
 
 

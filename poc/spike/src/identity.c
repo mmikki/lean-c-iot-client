@@ -1,5 +1,6 @@
 #include "identity.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include <psa/crypto.h>
@@ -28,10 +29,24 @@ static int public_key_from_certificate(p11_identity_t *p, const mbedtls_x509_crt
     return p11_set_public_key(p, der + sizeof(der) - len, len);
 }
 
+/* The client's Certificate handshake message, with the IDevID and its CA,
+ * in bytes. Mbed TLS doesn't fragment outgoing handshake messages, so it
+ * must fit in MBEDTLS_SSL_OUT_CONTENT_LEN, or every handshake fails. TLS
+ * 1.3's is the larger: a 4-byte handshake header, the request context's
+ * length (1) and the list's length (3), then each certificate's length (3)
+ * and extensions' length (2) before it. */
+static size_t certificate_message_len(const p11_identity_t *p, bool tls13)
+{
+    size_t per_cert = tls13 ? 5U : 3U, n = p->chain_len > 0U ? 2U : 1U;
+
+    return 4U + (tls13 ? 1U : 0U) + 3U + n * per_cert + p->cert_len + p->chain_len;
+}
+
 int identity_open(identity_t *id, const identity_config_t *cfg)
 {
     p11_labels_t labels = { cfg->token, cfg->key, NULL, NULL };
     mbedtls_svc_key_id_t key_id = mbedtls_svc_key_id_make(0, IOTC_P11_IDEVID_KEY_ID);
+    size_t message_len;
     int ret;
 
     memset(id, 0, sizeof(*id));
@@ -43,6 +58,16 @@ int identity_open(identity_t *id, const identity_config_t *cfg)
     /* The token before PSA (PoC-1, "R-9"). */
     if (p11_open(&id->p11, cfg->module, &labels, cfg->pin) != 0) {
         p11_close(&id->p11);   /* frees what it had read */
+        return -1;
+    }
+    message_len = certificate_message_len(&id->p11, strcmp(cfg->tls_max, "1.2") != 0);
+    if (message_len > MBEDTLS_SSL_OUT_CONTENT_LEN) {
+        /* Refuse here, by name, rather than fail every handshake with
+         * MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL, -0x008a (README, finding 7). */
+        log_event("identity.error", "\"step\":\"certificates too large for the TLS send buffer\","
+                  "\"certificate_message\":%lu,\"limit\":%lu,\"cert\":%lu,\"chain\":%lu",
+                  (unsigned long) message_len, (unsigned long) MBEDTLS_SSL_OUT_CONTENT_LEN,
+                  (unsigned long) id->p11.cert_len, (unsigned long) id->p11.chain_len);
         return -1;
     }
     if (psa_crypto_init() != PSA_SUCCESS) {
@@ -87,8 +112,9 @@ int identity_open(identity_t *id, const identity_config_t *cfg)
     if (ret != 0) {
         return tls_error("own certificate", ret);
     }
-    log_event("identity.opened", "\"key_bits\":%lu,\"chain\":%s", (unsigned long) id->p11.bits,
-              id->p11.chain_len > 0U ? "true" : "false");
+    log_event("identity.opened", "\"key_bits\":%lu,\"chain\":%s,\"certificate_message\":%lu,\"limit\":%lu",
+              (unsigned long) id->p11.bits, id->p11.chain_len > 0U ? "true" : "false",
+              (unsigned long) message_len, (unsigned long) MBEDTLS_SSL_OUT_CONTENT_LEN);
     return 0;
 }
 
