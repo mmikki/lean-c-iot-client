@@ -258,8 +258,8 @@ independent and can run in parallel.
 
 ### PoC-1: PKCS#11 signing in Mbed TLS (decided)
 
-**Status, 2026-12-07:** done. The opaque driver works on Mbed TLS 3.6.8 and
-4.3.0, on Linux and as FreeRTOS firmware in QEMU (Cortex-M3): with Mbed TLS
+**Status, 2026-12-07:** done. The opaque driver works on Mbed TLS 3.6.8,
+4.1.2 (the 4.x LTS) and 4.3.0, on Linux and as FreeRTOS firmware in QEMU (Cortex-M3): with Mbed TLS
 3.6 and corePKCS11, and with Mbed TLS 4 and a stub token on PSA, since
 corePKCS11 supports only Mbed TLS 2.x and 3.x. R-9 is answered. corePKCS11
 differs from a standard PKCS#11 token in several ways and leaks three

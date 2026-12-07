@@ -24,7 +24,7 @@ from tiny_test_harness import DutProcess
 
 from conftest import ROOT, Device, record_measurement
 
-BUILDS = ["3.6", "3.6-mt", "4", "4-mt"]
+BUILDS = ["3.6", "3.6-mt", "4.1", "4.1-mt", "4", "4-mt"]
 MODES = ["eager", "lazy"]
 TLS = ["1.2", "1.3"]
 
@@ -78,7 +78,7 @@ def test_token_signs_through_the_same_psa_core(journal, broker, cloud_ca_file, s
                        handshake_us=handshake["us"], sign_us=handshake["sign_us_max"])
 
 
-@pytest.mark.parametrize("build", ["3.6", "4"])
+@pytest.mark.parametrize("build", ["3.6", "4.1", "4"])
 def test_psa_call_under_the_slot_mutex_is_harmless_without_threading(journal, broker, cloud_ca_file,
                                                                       stub_token, build):
     """The hazard hook calls the PSA API from get_builtin_key. Without

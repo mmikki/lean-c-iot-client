@@ -376,7 +376,7 @@ proposals.
 | D-1 | **Decided:** authenticate with a client certificate through PKCS#11. | Keys stay in hardware, behind one standard interface on every platform. | |
 | D-2 | **Decided:** the device certificate is an IEEE 802.1AR IDevID. | A standard, manufacturer-installed identity that needs no separate provisioning step. | |
 | D-3 | Use coreMQTT for MQTT, and backoffAlgorithm for reconnect delays: coreMQTT 5.0.x for MQTT 5, the default, and 2.3.x for the MQTT 3.1.1 build (MQTT-1, MQTT-2). | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. coreMQTT 5.x speaks only MQTT 5, so 3.1.1 needs 2.3.x (PoC-2). | coreMQTT 2.x is no longer maintained: then decide whether the 3.1.1 build stays. |
-| D-4 | **Proposed after PoC-1:** use Mbed TLS 4.1 LTS (with TF-PSA-Crypto 1.1) first, and keep a 3.6 build for vendor SDKs that still ship 3.6. | 3.6 LTS is supported only until early 2027, and 4.1 LTS until March 2029. PoC-1's driver works on both 3.6 and 4. Vendor SDKs are moving to 4.x. | PoC-1's patch does not carry over to 4.1 LTS (it was tested on 4.3.0). Or a target board's SDK supports only 3.6. With 4, corePKCS11 is not an option (Q-2). |
+| D-4 | **Proposed after PoC-1:** use Mbed TLS 4.1 LTS (with TF-PSA-Crypto 1.1) first, and keep a 3.6 build for vendor SDKs that still ship 3.6. | 3.6 LTS is supported only until early 2027, and 4.1 LTS until March 2029. PoC-1's driver works on both 3.6 and 4. Vendor SDKs are moving to 4.x. | A target board's SDK supports only 3.6. With 4, corePKCS11 is not an option (Q-2). PoC-1 rechecked the driver on 4.1.2: it works unchanged, and the patch differs only in the driver list's format (PoC-1, finding 13). |
 | D-5 | Sign through a PSA opaque driver (section 6.2, option B). **Proven by PoC-1** on Mbed TLS 3.6 and 4, on Linux and FreeRTOS. | The supported way to use an external key in Mbed TLS 3.6 and 4.0. | PoC-1 goes badly, or PKCS#11 has a limitation on FreeRTOS: then the platform's PSA key store (option C). |
 | D-6 | **Decided:** a strict event loop: one task, driven by deadlines, where only the wait blocks and every step is bounded. Other tasks use a command queue (section 4.2). | Safe and predictable: no locks in the core, the same model on Linux and FreeRTOS, and easy to unit test with a fake clock. | Measurements show a rule cannot be met in practice, such as a step that cannot be split being too long (R-8). Or an application needs to publish faster than one task can serve. |
 | D-7 | All limits are build-time settings, and all memory is fixed. | Predictable memory, which is the project's main quality goal. | A Linux application needs limits it can only know at run time. |
@@ -410,8 +410,7 @@ PoC-1 and PoC-2 are done, and their results are in sections 5, 6 and 8 and
 in [upstream-issues.md](upstream-issues.md). In order:
 
 1. **Decide D-4,** the Mbed TLS version, and with it Q-2's software token
-   for QEMU. Before deciding, check that PoC-1's driver and patch work on
-   Mbed TLS 4.1 LTS.
+   for QEMU. PoC-1's driver works on the Mbed TLS 4.1 LTS (finding 13).
 2. **Check the upstream issues** (UP-1 to UP-5) against each project's
    tracker, and report the new ones. Small, and it can run alongside the
    rest.

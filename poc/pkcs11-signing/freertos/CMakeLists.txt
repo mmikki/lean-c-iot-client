@@ -12,9 +12,16 @@ set(POC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(THIRD ${POC_DIR}/third_party)
 set(KERNEL ${THIRD}/freertos-kernel)
 set(TCP ${THIRD}/freertos-plus-tcp/source)
-set(POC_MBEDTLS "4" CACHE STRING "Mbed TLS version: 4 or 3.6")
+set(POC_MBEDTLS "4" CACHE STRING "Mbed TLS version: 4, 4.1 (LTS) or 3.6")
 set(MBEDTLS_DIR ${THIRD}/mbedtls-${POC_MBEDTLS})
-set(MBEDTLS_CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/mbedtls-${POC_MBEDTLS})
+# 4 and 4.1 share one configuration.
+if(POC_MBEDTLS MATCHES "^4")
+    set(POC_MBEDTLS_MAJOR 4)
+    set(MBEDTLS_CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/mbedtls-4)
+else()
+    set(POC_MBEDTLS_MAJOR 3)
+    set(MBEDTLS_CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/mbedtls-3.6)
+endif()
 set(COREPKCS11 ${THIRD}/corepkcs11/source)
 
 # Visible to everything, Mbed TLS included: its dispatch layer includes
@@ -33,7 +40,7 @@ set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_USER_CONFIG_FILE ${MBEDTLS_CONFIG}/mbedtls-user.h CACHE FILEPATH "" FORCE)
-if(POC_MBEDTLS STREQUAL "4")
+if(POC_MBEDTLS_MAJOR EQUAL 4)
     set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${MBEDTLS_CONFIG}/tf-psa-crypto-user.h
         CACHE FILEPATH "" FORCE)
     set(CRYPTO_TARGET tfpsacrypto)
@@ -62,7 +69,7 @@ target_include_directories(freertos_tcp PUBLIC
 target_link_libraries(freertos_tcp PUBLIC freertos)
 
 # --- The token -------------------------------------------------------------
-if(POC_MBEDTLS STREQUAL "4")
+if(POC_MBEDTLS_MAJOR EQUAL 4)
     # The stub token, as on Linux (poc-client-reentrant), without files.
     add_library(token STATIC ${POC_DIR}/src/psa_token.c)
     target_include_directories(token PRIVATE ${POC_DIR}/src ${POC_DIR}/driver)

@@ -114,6 +114,6 @@ with UP-4.
 ### UP-5: no `sign_hash` dispatch for out-of-tree opaque drivers
 
 - **Status:** to check (a feature request, not a bug).
-- **What happens:** Mbed TLS 3.6 and 4 do not generate the driver wrapper
+- **What happens:** Mbed TLS 3.6, 4.1 and 4.3 do not generate the driver wrapper
   entry points for an opaque driver outside the tree, so PoC-1 carries a
   small patch (`poc/pkcs11-signing/patches/`). PoC-1, finding 1.

@@ -24,8 +24,10 @@ patch_tree() { # dir patch
 
 fetch v3.6.8 mbedtls-3.6
 fetch v4.3.0 mbedtls-4
+fetch v4.1.2 mbedtls-4.1   # the 4.x LTS, supported until March 2029
 patch_tree third_party/mbedtls-3.6 "$PWD/patches/mbedtls-3.6.8.patch"
 patch_tree third_party/mbedtls-4/tf-psa-crypto "$PWD/patches/tf-psa-crypto-mbedtls-4.3.0.patch"
+patch_tree third_party/mbedtls-4.1/tf-psa-crypto "$PWD/patches/tf-psa-crypto-mbedtls-4.1.2.patch"
 
 # Mbed TLS 3.6 keeps its generated dispatch layer in the source tree, so it
 # is regenerated here. Mbed TLS 4 generates it during the build.

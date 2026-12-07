@@ -14,7 +14,7 @@ from tiny_test_harness import DutProcess
 
 from conftest import Device, record_measurement
 
-MBEDTLS = ["3.6", "4"]
+MBEDTLS = ["3.6", "4.1", "4"]
 TLS = ["1.2", "1.3"]
 VERSION_NAMES = {"1.2": "TLSv1.2", "1.3": "TLSv1.3"}
 

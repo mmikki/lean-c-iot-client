@@ -32,7 +32,7 @@ from tiny_test_harness import DutProcess
 
 from conftest import ROOT, record_measurement
 
-BUILDS = ["4", "3.6"]
+BUILDS = ["4", "4.1", "3.6"]
 BLOB_ADDR = 0x20380000   # freertos/board/mps2_m3.ld
 TIMEOUT = float(os.environ.get("POC_QEMU_TIMEOUT", "60"))   # per wait
 
@@ -70,7 +70,7 @@ def firmware(build: str) -> Path:
 
 def private_key_value(build: str, key: ec.EllipticCurvePrivateKey) -> bytes:
     """The stub token takes the scalar; corePKCS11 parses DER."""
-    if build == "4":
+    if build.startswith("4"):
         return key.private_numbers().private_value.to_bytes(32, "big")
     return key.private_bytes(serialization.Encoding.DER,
                              serialization.PrivateFormat.TraditionalOpenSSL,
@@ -94,20 +94,20 @@ def device_blob(pki, tmp_path: Path, broker, *, build: str, tls: str, mode: str,
         server_name=b"localhost",
         seed=os.urandom(32),   # TEST ONLY: stands in for the board's TRNG
         # The stub token's mode; corePKCS11 has none.
-        **({"mode": mode.encode()} if build == "4" else {}),
+        **({"mode": mode.encode()} if build.startswith("4") else {}),
     ))
     return path
 
 
 @pytest.mark.parametrize("tls", ["1.2", "1.3"])
-@pytest.mark.parametrize("build,mode", [("4", "eager"), ("4", "lazy"), ("3.6", "corepkcs11")])
+@pytest.mark.parametrize("build,mode", [("4", "eager"), ("4", "lazy"), ("4.1", "eager"), ("4.1", "lazy"), ("3.6", "corepkcs11")])
 def test_firmware_connects_with_its_idevid(journal, pki, broker, tmp_path, build, mode, tls):
     config = device_blob(pki, tmp_path, broker, build=build, tls=tls, mode=mode, serial="SN0200")
     with DutProcess(journal, qemu(firmware(build), config), name="device") as dut:
         dut.start()
         dut.wait_for_log("tcp.connected", timeout=TIMEOUT)
         opened = dut.wait_for_log("p11.opened", timeout=TIMEOUT)
-        if build == "4":
+        if build.startswith("4"):
             assert opened["public_key"] == "token"
             signed = dut.wait_for_log("psa_token.signed", timeout=TIMEOUT)
             assert signed["inside_driver"] is True
@@ -128,7 +128,7 @@ def test_firmware_connects_with_its_idevid(journal, pki, broker, tmp_path, build
     assert resources["mbedtls_heap_leaked"] == 0
     # corePKCS11's C_Initialize re-initialises PSA's three global mutexes,
     # which Mbed TLS had already created: the old ones are lost (README, R-9).
-    assert resources["mutexes_leaked"] == (0 if build == "4" else 3)
+    assert resources["mutexes_leaked"] == (0 if build.startswith("4") else 3)
     record_measurement(test="freertos", build=f"fw-{build}", mode=mode, tls=tls,
                        handshake_us=handshake["us"], sign_us=handshake["sign_us_max"],
                        stack_used_bytes=resources["stack_used_bytes"],
