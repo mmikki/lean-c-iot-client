@@ -52,7 +52,7 @@ target_include_directories(iotc_p11 PUBLIC src driver ${P11KIT_INCLUDE_DIRS})
 target_link_libraries(iotc_p11 PUBLIC ${CRYPTO_TARGET} ${CMAKE_DL_LIBS})
 target_compile_options(iotc_p11 PRIVATE -Wall -Wextra -Werror)
 
-add_executable(poc-client src/main.c)
+add_executable(poc-client src/main.c src/client.c)
 # The library calls back into the driver, so link the driver's objects
 # whole rather than relying on the order of static libraries.
 target_link_libraries(poc-client PRIVATE
@@ -68,7 +68,7 @@ target_compile_definitions(iotc_p11_reentrant PRIVATE P11_BUILTIN_TOKEN POC_HAZA
 target_link_libraries(iotc_p11_reentrant PUBLIC ${CRYPTO_TARGET} ${CMAKE_DL_LIBS})
 target_compile_options(iotc_p11_reentrant PRIVATE -Wall -Wextra -Werror)
 
-add_executable(poc-client-reentrant src/main.c)
+add_executable(poc-client-reentrant src/main.c src/client.c)
 target_link_libraries(poc-client-reentrant PRIVATE
     -Wl,--whole-archive iotc_p11_reentrant -Wl,--no-whole-archive
     mbedtls mbedx509 ${CRYPTO_TARGET})

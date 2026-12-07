@@ -1,5 +1,6 @@
-# PoC-1 build and test environment: a C toolchain, SoftHSM2 and OpenSC for
-# the token, Mosquitto for the broker, and tiny-test-harness for the tests.
+# PoC-1 build and test environment: C toolchains for Linux and Cortex-M,
+# QEMU for the FreeRTOS build, SoftHSM2 and OpenSC for the token, Mosquitto
+# for the broker, and tiny-test-harness for the tests.
 # Run everything through scripts/podman.sh, which mounts this directory at /work.
 FROM docker.io/library/python:3.13-slim-trixie
 
@@ -10,6 +11,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        build-essential cmake ninja-build git pkg-config libp11-kit-dev \
        softhsm2 opensc mosquitto openssl \
+       gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 

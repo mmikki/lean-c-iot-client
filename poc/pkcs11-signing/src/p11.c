@@ -3,15 +3,20 @@
  */
 #include "p11.h"
 
-#include <dlfcn.h>
+#include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 #include <p11-kit/pkcs11.h>
 
 #include "log.h"
+#include "platform.h"
 
+/* P11_NO_DLOPEN: no shared libraries, as on FreeRTOS. Only the token linked
+ * in (P11_BUILTIN_TOKEN) can be used. */
+#if !defined(P11_NO_DLOPEN)
+#include <dlfcn.h>
 static void *lib;
+#endif
 static CK_FUNCTION_LIST_PTR f;
 static CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
 static CK_OBJECT_HANDLE key = CK_INVALID_HANDLE;
@@ -31,13 +36,6 @@ static int fail(const char *what, CK_RV rv)
 {
     log_event("p11.error", "\"step\":\"%s\",\"rv\":%lu", what, (unsigned long) rv);
     return -1;
-}
-
-static uint64_t now_us(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t) ts.tv_sec * 1000000u + (uint64_t) ts.tv_nsec / 1000u;
 }
 
 /* The object of this class and label, or CK_INVALID_HANDLE. */
@@ -116,20 +114,21 @@ int p11_open(p11_identity_t *id, const char *module, const char *token_label,
     CK_RV rv;
 
     memset(id, 0, sizeof(*id));
+    get_list = NULL;
 #if defined(P11_BUILTIN_TOKEN)
     if (strcmp(module, "builtin") == 0) {
         get_list = psa_token_GetFunctionList;
-        goto have_list;
     }
 #endif
-    lib = dlopen(module, RTLD_NOW | RTLD_LOCAL);
-    if (lib == NULL) {
-        log_event("p11.error", "\"step\":\"dlopen\",\"error\":\"%s\"", dlerror());
-        return -1;
+#if !defined(P11_NO_DLOPEN)
+    if (get_list == NULL) {
+        lib = dlopen(module, RTLD_NOW | RTLD_LOCAL);
+        if (lib == NULL) {
+            log_event("p11.error", "\"step\":\"dlopen\",\"error\":\"%s\"", dlerror());
+            return -1;
+        }
+        get_list = (CK_C_GetFunctionList) dlsym(lib, "C_GetFunctionList");
     }
-    get_list = (CK_C_GetFunctionList) dlsym(lib, "C_GetFunctionList");
-#if defined(P11_BUILTIN_TOKEN)
-have_list:
 #endif
     if (get_list == NULL || get_list(&f) != CKR_OK) {
         return fail("C_GetFunctionList", CKR_GENERAL_ERROR);
@@ -199,8 +198,8 @@ have_list:
     }
 
     driver_identity = id;
-    log_event("p11.opened", "\"token\":\"%s\",\"key\":\"%s\",\"bits\":%zu,"
-              "\"chain\":%s,\"login\":%s", token_label, key_label, id->bits,
+    log_event("p11.opened", "\"token\":\"%s\",\"key\":\"%s\",\"bits\":%lu,"
+              "\"chain\":%s,\"login\":%s", token_label, key_label, (unsigned long) id->bits,
               id->chain_len ? "true" : "false",
               (flags & CKF_LOGIN_REQUIRED) ? "true" : "false");
     return 0;
@@ -211,7 +210,7 @@ int p11_sign(p11_identity_t *id, const uint8_t *hash, size_t hash_len,
 {
     CK_MECHANISM mech = { CKM_ECDSA, NULL, 0 };
     CK_ULONG out = sig_size;
-    uint64_t start = now_us(), took;
+    uint64_t start = poc_now_us(), took;
     CK_RV rv;
 
     rv = f->C_SignInit(session, &mech, key);
@@ -222,15 +221,15 @@ int p11_sign(p11_identity_t *id, const uint8_t *hash, size_t hash_len,
     if (rv != CKR_OK) {
         return fail("C_Sign", rv);
     }
-    took = now_us() - start;
+    took = poc_now_us() - start;
     *sig_len = out;
     id->sign_count++;
     id->sign_us_last = took;
     if (took > id->sign_us_max) {
         id->sign_us_max = took;
     }
-    log_event("p11.signed", "\"hash_len\":%zu,\"sig_len\":%lu,\"us\":%llu",
-              hash_len, (unsigned long) out, (unsigned long long) took);
+    log_event("p11.signed", "\"hash_len\":%lu,\"sig_len\":%lu,\"us\":%llu",
+              (unsigned long) hash_len, (unsigned long) out, (unsigned long long) took);
     return 0;
 }
 
@@ -243,12 +242,14 @@ void p11_close(p11_identity_t *id)
         }
         f->C_Finalize(NULL);
     }
+#if !defined(P11_NO_DLOPEN)
     if (lib != NULL) {
         dlclose(lib);
     }
+    lib = NULL;
+#endif
     session = CK_INVALID_HANDLE;
     key = CK_INVALID_HANDLE;
     f = NULL;
-    lib = NULL;
     memset(id, 0, sizeof(*id));
 }

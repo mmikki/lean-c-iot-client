@@ -22,7 +22,10 @@
  * as corePKCS11 with Mbed TLS 3.6's PSA-backed pk_sign() does. The default,
  * "eager", imports it once in C_Initialize.
  *
- * This is test code: the private key is a plain file.
+ * On FreeRTOS there are no files: the firmware calls psa_token_set_objects()
+ * before C_Initialize, with the objects from its configuration blob.
+ *
+ * This is test code: the private key is a plain file or plain memory.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +56,30 @@ static struct {
     int find_active;
 } t;
 
+int psa_token_set_objects(const uint8_t *scalar, size_t scalar_len, const uint8_t *cert,
+                          size_t cert_len, const uint8_t *ca, size_t ca_len, int lazy);
+
+static int objects_set;
+
+/* Objects from memory instead of $PSA_TOKEN_DIR. Call before C_Initialize. */
+int psa_token_set_objects(const uint8_t *scalar, size_t scalar_len, const uint8_t *cert,
+                          size_t cert_len, const uint8_t *ca, size_t ca_len, int lazy)
+{
+    if (scalar_len > sizeof(t.scalar) || cert_len > sizeof(t.cert) || ca_len > sizeof(t.ca)) {
+        return -1;
+    }
+    memcpy(t.scalar, scalar, scalar_len);
+    t.scalar_len = scalar_len;
+    memcpy(t.cert, cert, cert_len);
+    t.cert_len = cert_len;
+    memcpy(t.ca, ca, ca_len);
+    t.ca_len = ca_len;
+    t.lazy = lazy;
+    objects_set = 1;
+    return 0;
+}
+
+#if !defined(PSA_TOKEN_NO_FILES)
 static size_t read_file(const char *dir, const char *name, uint8_t *buf, size_t size)
 {
     char path[512];
@@ -68,6 +95,7 @@ static size_t read_file(const char *dir, const char *name, uint8_t *buf, size_t 
     fclose(fp);
     return n;
 }
+#endif
 
 static psa_status_t import_key(psa_key_id_t *key)
 {
@@ -85,8 +113,6 @@ static psa_status_t import_key(psa_key_id_t *key)
 
 static CK_RV tok_Initialize(CK_VOID_PTR args)
 {
-    const char *dir = getenv("PSA_TOKEN_DIR");
-    const char *mode = getenv("PSA_TOKEN_MODE");
     psa_key_id_t key;
     size_t len;
 
@@ -94,13 +120,22 @@ static CK_RV tok_Initialize(CK_VOID_PTR args)
     if (t.initialized) {
         return CKR_CRYPTOKI_ALREADY_INITIALIZED;
     }
-    if (dir == NULL || psa_crypto_init() != PSA_SUCCESS) {
+    if (psa_crypto_init() != PSA_SUCCESS) {
         return CKR_GENERAL_ERROR;
     }
-    t.lazy = mode != NULL && strcmp(mode, "lazy") == 0;
-    t.scalar_len = read_file(dir, "key.raw", t.scalar, sizeof(t.scalar));
-    t.cert_len = read_file(dir, "idevid.der", t.cert, sizeof(t.cert));
-    t.ca_len = read_file(dir, "idevid-ca.der", t.ca, sizeof(t.ca));
+#if !defined(PSA_TOKEN_NO_FILES)
+    if (!objects_set) {
+        const char *dir = getenv("PSA_TOKEN_DIR");
+        const char *mode = getenv("PSA_TOKEN_MODE");
+        if (dir == NULL) {
+            return CKR_GENERAL_ERROR;
+        }
+        t.lazy = mode != NULL && strcmp(mode, "lazy") == 0;
+        t.scalar_len = read_file(dir, "key.raw", t.scalar, sizeof(t.scalar));
+        t.cert_len = read_file(dir, "idevid.der", t.cert, sizeof(t.cert));
+        t.ca_len = read_file(dir, "idevid-ca.der", t.ca, sizeof(t.ca));
+    }
+#endif
     if ((t.scalar_len != 32 && t.scalar_len != 48) || t.cert_len == 0) {
         return CKR_GENERAL_ERROR;
     }
@@ -129,6 +164,7 @@ static CK_RV tok_Finalize(CK_VOID_PTR reserved)
         psa_destroy_key(t.key);
     }
     memset(&t, 0, sizeof(t));
+    objects_set = 0;
     return CKR_OK;
 }
 
