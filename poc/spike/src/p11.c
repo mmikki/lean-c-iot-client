@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <mbedtls/platform.h>
 #include <p11-kit/pkcs11.h>
 
 #include "log.h"
@@ -84,6 +85,26 @@ static int read_attr(CK_OBJECT_HANDLE h, CK_ATTRIBUTE_TYPE type, uint8_t *buf,
     }
     if (rv == CKR_OK) {
         a.pValue = buf;
+        rv = f->C_GetAttributeValue(session, h, &a, 1);
+    }
+    if (rv != CKR_OK) {
+        return fail("C_GetAttributeValue", rv);
+    }
+    *len = a.ulValueLen;
+    return 0;
+}
+
+/* An attribute in an allocation of its own size. */
+static int read_attr_alloc(CK_OBJECT_HANDLE h, CK_ATTRIBUTE_TYPE type, uint8_t **buf, size_t *len)
+{
+    CK_ATTRIBUTE a = { type, NULL, 0 };
+    CK_RV rv = f->C_GetAttributeValue(session, h, &a, 1);
+
+    if (rv == CKR_OK && (a.ulValueLen == 0 || (*buf = mbedtls_calloc(1, a.ulValueLen)) == NULL)) {
+        rv = CKR_HOST_MEMORY;
+    }
+    if (rv == CKR_OK) {
+        a.pValue = *buf;
         rv = f->C_GetAttributeValue(session, h, &a, 1);
     }
     if (rv != CKR_OK) {
@@ -203,7 +224,7 @@ int p11_open(p11_identity_t *id, const char *module, const p11_labels_t *labels,
     if (h == CK_INVALID_HANDLE) {
         return fail("certificate not found", CKR_OBJECT_HANDLE_INVALID);
     }
-    if (read_attr(h, CKA_VALUE, id->cert, sizeof(id->cert), &id->cert_len) != 0) {
+    if (read_attr_alloc(h, CKA_VALUE, &id->cert, &id->cert_len) != 0) {
         return -1;
     }
 
@@ -214,7 +235,7 @@ int p11_open(p11_identity_t *id, const char *module, const p11_labels_t *labels,
     }
     h = find(CKO_CERTIFICATE, ca_label);
     if (h != CK_INVALID_HANDLE
-        && read_attr(h, CKA_VALUE, id->chain, sizeof(id->chain), &id->chain_len) != 0) {
+        && read_attr_alloc(h, CKA_VALUE, &id->chain, &id->chain_len) != 0) {
         return -1;
     }
 
@@ -305,5 +326,7 @@ void p11_close(p11_identity_t *id)
     session = CK_INVALID_HANDLE;
     key = CK_INVALID_HANDLE;
     f = NULL;
+    mbedtls_free(id->cert);
+    mbedtls_free(id->chain);
     memset(id, 0, sizeof(*id));
 }

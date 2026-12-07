@@ -2,7 +2,8 @@
 
 Status, 2026-12-07: **milestones 1 and 2 of 3 done**: TLS in the event loop
 and name resolution, on Linux against Mosquitto through tiny-test-harness's
-MQTT proxy; and the code and RAM of each piece for a Cortex-M4.
+MQTT proxy; the code and RAM of each piece for a Cortex-M4; and the same
+client on FreeRTOS in QEMU, where it now fits MEM-1.
 
 The spike joins PoC-1 and PoC-2 with the smallest possible code
 ([requirements.md](../../docs/requirements.md), section 6). It runs:
@@ -29,7 +30,7 @@ step:
 
 No step reads or writes more than the socket allows now. The longest step,
 in every test, is the one that parses and verifies the server's
-certificate chain (`MBEDTLS_SSL_SERVER_CERTIFICATE`): 1.5 to 3.5 ms on
+certificate chain (`MBEDTLS_SSL_SERVER_CERTIFICATE`): 1.5 to 4.1 ms on
 x86-64. The ECDSA signature in the token takes 0.13 to 0.27 ms in
 SoftHSM2. On a Cortex-M4 the chain check will take hundreds of
 milliseconds (R-8; see "What is left" for splitting it).
@@ -52,34 +53,38 @@ EVT-5):
 c-ares costs little RAM when idle (2.9 KB), but takes a 128 KiB buffer for
 the length of each lookup (finding 5).
 
-**Question 2: the client's code fits MEM-2 with the trimmed configuration;
-its RAM is about 9 KB over MEM-1** (milestone 2). On a Cortex-M4 at `-Os`:
+**Question 2: with the trimmed configuration the client fits MEM-2 and
+MEM-1** (milestone 2). On a Cortex-M4 at `-Os`:
 
 | | Flash | Limit (MEM-2) |
 |---|---|---|
 | The core: state machine, TLS transport and identity, token bridge | 5.9 KB | |
 | coreMQTT 5.0.2 and backoffAlgorithm | 13.9 KB | |
 | **Core, coreMQTT and backoff** | **19.8 KB** | 24 KiB (24,576) |
-| Mbed TLS 4.1.2, trimmed (`config/trim`) | 75.0 KB | |
-| **All of the client** | **95.1 KB** | 96 KiB (98,304) |
-| The same with TLS 1.2 only | 83.3 KB | |
-| The same with Mbed TLS's default configuration | 324.7 KB | |
+| Mbed TLS 4.1.2, trimmed (`config/trim`) | 73.8 KB | |
+| **All of the client** | **93.8 KB** | 96 KiB (98,304) |
+| The same with TLS 1.2 only | 82.1 KB | |
+| The same with Mbed TLS's default configuration | 324.6 KB | |
 
 R-11 is retired: the core and its PAL glue are 5.9 KB, well within the
 10 KB that MQTT 5 left. The C library adds 14.3 KB that depends on the
 platform; it isn't counted above (finding 9).
 
-RAM, for one connection with TLS 1.3:
+RAM, for one connection with TLS 1.3 and 16 KiB records, measured on the
+spike's own client running on FreeRTOS in QEMU (Cortex-M3; `freertos/`):
 
-| | Bytes | How it was measured |
-|---|---|---|
-| The client's state (`client_t`), static | 12,544 | Cortex-M4 build |
-| Mbed TLS's static data | 624 | Cortex-M4 build |
-| Mbed TLS's heap, peak | 36,172 | Cortex-M3 in QEMU: PoC-1's firmware with this configuration (fw-4.1-trim) |
-| The client task's stack, used | 8,448 | The same |
-| **Total** | **57,788** | MEM-1: 48 KiB (49,152) with 16 KiB records |
+| | Bytes, first | Bytes, now | |
+|---|---|---|---|
+| The client's state (`client_t`), static | 12,544 | 5,384 | also the Cortex-M4 build's figure |
+| Mbed TLS's static data | 624 | 624 | Cortex-M4 build |
+| Mbed TLS's heap, peak | 35,136 | 28,157 | counted by `heap.c` |
+| The client task's stack, used | 2,792 | 2,760 | FreeRTOS's high-water mark, with logging |
+| **Total** | **51,096** | **36,925** | MEM-1: 48 KiB (49,152) |
 
-Finding 7 says where the RAM goes, and what would bring it under MEM-1.
+"First" is the client as milestone 2 left it; "now" is with four savings
+(finding 7). The estimate from PoC-1's firmware had been 57,788 bytes: its
+blocking client used 8.4 KB of stack. The network stack's own RAM isn't
+counted (finding 11).
 
 ## How it works
 
@@ -141,6 +146,23 @@ state machine (client.c):                          ▼
 - **Measuring the heap.** `heap.c` gives Mbed TLS a counting `calloc` and
   `free` (`MBEDTLS_PLATFORM_MEMORY`), and `resolver.c` does the same for
   c-ares. The client logs what each holds and its peaks.
+- **On FreeRTOS** (`freertos/`, QEMU's mps2-an385, a Cortex-M3). The
+  portable code in `src/` builds unchanged; only the platform differs:
+  - `fw_main.c` runs `main.c`'s loop in one task, for a set time, then
+    stops the client and logs its stack and heap;
+  - `sockets.c` gives the POSIX calls the code makes, and `poll()`, on
+    FreeRTOS-Plus-TCP, with non-blocking sockets and `FreeRTOS_select()`
+    (finding 11). The declarations are `size/include`'s;
+  - `resolver.c` takes IPv4 addresses only, for now;
+  - the token is PoC-1's stub on PSA (`psa_token.c`, a copy), with its
+    objects from a configuration blob that QEMU loads, because the board
+    has no secure storage;
+  - `fw_platform.c`: a test-only entropy source seeded from the blob, the
+    clock, newlib's malloc lock, and exit through semihosting.
+
+  Mbed TLS is built with `size/config`'s bare-metal configurations, without
+  threading (one task) and without wall-clock time, so certificates'
+  dates aren't checked here.
 
 ## The Mbed TLS configurations
 
@@ -152,42 +174,43 @@ TF-PSA-Crypto:
 - `config/trim`: a TLS 1.2 and 1.3 client with ECDHE-ECDSA on P-256,
   AES-128-GCM and SHA-256, and nothing else:
   - one cipher suite for each version;
-  - a 16 KiB receive buffer (MEM-1, until R-3 is known) and a 4 KiB send
-    buffer;
+  - a 16 KiB receive buffer (MEM-1, until R-3 is known) and a 2 KiB send
+    buffer, which the client's Certificate message must fit (finding 7);
   - AES tables in flash, not RAM;
+  - no copies of callers' buffers in PSA
+    (`MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS`, finding 10);
   - no RSA, DHE, PSK, DTLS, server code, X.509 writing, session tickets,
     error strings or self-tests.
 
 The size build (`size/`) adds what a board without POSIX lacks: no
 sockets, files or OS entropy source, and the platform's clock.
-`size/config/trim-tls12` is `trim` without TLS 1.3, for R-4.
+`size/config/trim-tls12` is `trim` without TLS 1.3, for R-4. The firmware
+(`freertos/config`) uses the size build's configurations, without
+wall-clock time.
 
 ## Running it
 
 Everything runs in a container (`Containerfile`: Debian trixie, GCC,
-`arm-none-eabi-gcc`, SoftHSM2, OpenSC, Mosquitto, c-ares 1.34.9,
+`arm-none-eabi-gcc`, QEMU, SoftHSM2, OpenSC, Mosquitto, c-ares 1.34.9,
 tiny-test-harness 0.3.0):
 
 ```sh
 scripts/podman.sh scripts/build.sh                 # fetch, patch Mbed TLS, build both configurations
-scripts/podman.sh python -m pytest -v tests        # 14 tests, about 15 s, default configuration
-scripts/podman.sh env SPIKE_BUILD=linux-trim python -m pytest -v tests   # the trimmed one
+scripts/podman.sh scripts/build-freertos.sh        # the firmware, both configurations
+scripts/podman.sh python -m pytest -v tests        # 19 tests, about 60 s, default configuration on Linux
+scripts/podman.sh env SPIKE_BUILD=linux-trim python -m pytest -v tests   # the trimmed one on Linux
 scripts/podman.sh scripts/size.sh                  # code and static RAM on a Cortex-M4
 ```
 
-`scripts/fetch.sh` fetches coreMQTT v5.0.2, backoffAlgorithm v1.4.2 and
-Mbed TLS v4.1.2. It applies `patches/tf-psa-crypto-mbedtls-4.1.2.patch`,
-PoC-1's change to the PSA driver dispatch. The clients are
-`build/linux/spike-client` and `build/linux-trim/spike-client`.
+`scripts/fetch.sh` fetches coreMQTT v5.0.2, backoffAlgorithm v1.4.2,
+Mbed TLS v4.1.2, and for the firmware FreeRTOS-Kernel V11.3.3 and
+FreeRTOS-Plus-TCP V4.4.2 (PoC-1's). It applies
+`patches/tf-psa-crypto-mbedtls-4.1.2.patch`, PoC-1's change to the PSA
+driver dispatch. The clients are `build/linux/spike-client` and
+`build/linux-trim/spike-client`; the firmware is
+`build/fw-trim/spike-fw.axf` and `build/fw-default/spike-fw.axf`.
 Measurements go to `build/measurements.jsonl`, and the harness's journal to
 `harness.db`.
-
-The heap and stack on a Cortex-M come from PoC-1's firmware built with the
-trimmed configuration, in QEMU: `fw-4.1-trim` in
-`poc/pkcs11-signing` (its `scripts/build-freertos.sh` and
-`tests/test_freertos.py`). Its configuration,
-`freertos/mbedtls-4-trim`, is a copy of `config/trim` on top of the
-firmware's own.
 
 ## The tests
 
@@ -200,7 +223,8 @@ service:
 
 Each test's token is made by `pkcs11-tool`. The key is generated in the
 token, and the IDevID (no expiry, HardwareModuleName in subjectAltName) and
-its CA are written next to it. All 14 tests pass with both configurations.
+its CA are written next to it. All 14 Linux tests pass with both
+configurations, and the 5 firmware tests with both.
 
 `tests/test_whole_path.py`:
 
@@ -223,8 +247,16 @@ its CA are written next to it. All 14 tests pass with both configurations.
 | `test_an_unknown_name_backs_off` | NXDOMAIN four times: one query per attempt, growing backoff delays, and no TCP connection. |
 | `test_every_attempt_looks_the_name_up_again` (TTL 0 s, 60 s) | After a lost connection the client resolves again: a new query with a TTL of 0, c-ares's cached answer with 60. |
 
-Every test also checks that no step took 50 ms or more. That limit is
-generous, for a busy container; the real steps are about 3.5 ms at most.
+`tests/test_freertos.py`, the firmware in QEMU against the same proxy,
+which QEMU's user network reaches at 10.0.2.2:
+
+| Test | Checks |
+|---|---|
+| `test_firmware_runs_the_whole_path` (trim, default; TLS 1.2, 1.3) | The handshake with one signature in the token; the proxy sees the IDevID. CONNACK, SUBACK, a PUBLISH and its PUBACK, and a message from the cloud. After 10 s the firmware stops the client: DISCONNECT reaches the proxy, Mbed TLS returns all its heap, and QEMU exits with 0. Records the RAM. |
+| `test_firmware_refuses_a_broker_it_does_not_trust` | The firmware trusts another CA: the handshake fails on the certificate, the client backs off, and QEMU exits with 1. |
+
+Every Linux test also checks that no step took 50 ms or more. That limit
+is generous, for a busy container; the real steps are about 4 ms at most.
 
 ## Measurements
 
@@ -236,24 +268,24 @@ server's choice among those the client offers.
 | | default, TLS 1.2 | default, TLS 1.3 | trim, TLS 1.2 | trim, TLS 1.3 |
 |---|---|---|---|---|
 | Cipher suite | ECDHE-ECDSA-AES-256-GCM-SHA384 | AES-256-GCM-SHA384 | ECDHE-ECDSA-AES-128-GCM-SHA256 | AES-128-GCM-SHA256 |
-| Handshake | 7 to 12 ms | 5 to 9 ms | 7 to 12 ms | 8 to 10 ms |
+| Handshake | 10 to 16 ms | 9 to 10 ms | 7 to 10 ms | 9 to 11 ms |
 | Handshake steps | 16 | 14 | 16 | 14 |
-| Longest step | 1.8 to 2.9 ms | 1.5 to 2.4 ms | 1.7 to 3.5 ms | 1.8 to 2.3 ms |
-| Signature in the token (SoftHSM2) | 0.16 to 0.25 ms | 0.13 to 0.20 ms | 0.16 to 0.27 ms | 0.17 to 0.21 ms |
-| Bytes sent / received in the handshake | 1,442–1,444 / 841–844 | 1,609–1,625 / 968–969 | 1,379–1,384 / 874–875 | 1,501–1,517 / 984–986 |
-| Mbed TLS heap before connecting | 41,660 | 41,660 | 26,304 | 26,304 |
-| Mbed TLS heap, peak | 61,010 | 62,329 | 32,735 | 33,237 |
-| Mbed TLS allocations | 9,435 | 9,581 | 4,673 | 4,752 |
-| `sizeof(client_t)` | 15,512 | 15,512 | 13,856 | 13,856 |
+| Longest step | 3.3 to 4.1 ms | 2.2 to 2.8 ms | 2.1 to 2.8 ms | 2.4 to 2.8 ms |
+| Signature in the token (SoftHSM2) | 0.16 to 0.32 ms | 0.17 to 0.21 ms | 0.14 to 0.19 ms | 0.18 to 0.23 ms |
+| Bytes sent / received in the handshake | 1,442–1,444 / 842 | 1,609–1,625 / 967–970 | 1,381–1,383 / 874–876 | 1,501–1,517 / 987–988 |
+| Mbed TLS heap before connecting | 42,714 | 42,714 | 25,310 | 25,310 |
+| Mbed TLS heap, peak | 62,065 | 63,383 | 30,387 | 30,508 |
+| Mbed TLS allocations | 9,437 | 9,583 | 4,313 | 4,322 |
+| `sizeof(client_t)` | 11,432 | 11,432 | 9,776 | 9,776 |
 
-The heap figures were the same to within 2 bytes in every run. The
-longest step was the server's chain check in all but one run, where it was
-the token's signature in TLS 1.3's CertificateVerify.
+With the savings of finding 7; the Linux build keeps coreMQTT's 4 KiB
+buffer. The heap figures were the same to within 3 bytes in every run. The
+longest step was the server's chain check in every run.
 
 The heap before connecting is mostly the two TLS record buffers, which
-`mbedtls_ssl_setup()` allocates once: 16 KiB in and 16 KiB out by default,
-16 KiB and 4 KiB trimmed. Mbed TLS returns all its heap when the client
-stops.
+`mbedtls_ssl_setup()` allocates once (16 KiB in and 16 KiB out by default,
+16 KiB and 2 KiB trimmed), and the IDevID and its CA (finding 8). Mbed TLS
+returns all its heap when the client stops.
 
 c-ares, with `--dns-server`: 2.9 KB held after `ares_init_options()` (a
 peak of 4.3 KB), 3.9 KB while connected, and a peak of 137.5 KB during a
@@ -270,44 +302,57 @@ merged string constants out by each library's own strings.
 
 | Bytes, flash / static RAM | trim | trim, TLS 1.2 only | default |
 |---|---|---|---|
-| State machine (`client.c`, `mqtt_conn.c`) | 2,786 / 4 | 2,774 / 4 | 2,791 / 4 |
-| TLS transport and identity | 1,623 / 0 | 1,623 / 0 | 1,628 / 0 |
-| Token bridge (`p11.c`, the driver) | 1,455 / 20 | 1,455 / 20 | 1,456 / 20 |
+| State machine (`client.c`, `mqtt_conn.c`) | 2,676 / 4 | 2,666 / 4 | 2,723 / 4 |
+| TLS transport and identity | 1,605 / 0 | 1,605 / 0 | 1,610 / 0 |
+| Token bridge (`p11.c`, the driver) | 1,497 / 20 | 1,497 / 20 | 1,498 / 20 |
 | coreMQTT 5.0.2 | 13,874 / 0 | 13,874 / 0 | 13,874 / 0 |
 | backoffAlgorithm 1.4.2 | 70 / 0 | 70 / 0 | 70 / 0 |
-| Mbed TLS: TLS | 21,687 / 0 | 11,455 / 0 | 150,596 / 460 |
+| Mbed TLS: TLS | 21,699 / 0 | 11,467 / 0 | 150,596 / 460 |
 | Mbed TLS: X.509 | 7,479 / 0 | 7,476 / 0 | 19,875 / 0 |
-| Mbed TLS: TF-PSA-Crypto | 45,824 / 624 | 44,305 / 624 | 134,091 / 9,398 |
-| The loop (`main.c`) and `client_t` | 294 / 12,544 | 293 / 12,536 | 296 / 14,120 |
-| **All of the client** | **95,092 / 13,192** | **83,325 / 13,184** | **324,677 / 24,002** |
+| Mbed TLS: TF-PSA-Crypto | 44,616 / 624 | 43,173 / 624 | 134,091 / 9,398 |
+| The loop (`main.c`) and `client_t` | 294 / 5,384 | 293 / 5,376 | 296 / 6,960 |
+| **All of the client** | **93,810 / 6,032** | **82,121 / 6,024** | **324,633 / 16,842** |
 | C library (newlib-nano), not counted | 14,264 / 596 | 14,262 / 596 | 14,738 / 596 |
 
-`client_t` on the Cortex-M4, 12,544 bytes:
+The size build uses coreMQTT's buffer at 1 KiB, as the firmware does.
+
+`client_t` on the Cortex-M4, 5,384 bytes (12,544 before finding 7's
+savings):
 
 | Part | Bytes |
 |---|---|
-| coreMQTT's receive buffer (`CLIENT_BUFFER_MAX`; the tests use 1 KiB of it) | 4,096 |
-| The token bridge's copies of the IDevID and its CA (`p11_identity_t`, two 2 KiB buffers) | 4,272 |
 | The send queue | 2,048 |
 | The rest of the identity: two parsed certificate lists, the TLS configuration | 1,176 |
+| coreMQTT's receive buffer (`CLIENT_BUFFER_MAX`, 1 KiB; was 4 KiB) | 1,024 |
 | `mbedtls_ssl_context` | 232 |
+| The token bridge's `p11_identity_t`: pointers to the certificates, the public key (was two 2 KiB buffers more) | 184 |
 | coreMQTT's context, the slots, the resolver, the rest | 720 |
 
 ### Cortex-M3 in QEMU, heap and stack
 
-PoC-1's firmware (FreeRTOS, FreeRTOS-Plus-TCP, its stub PKCS#11 token on
-PSA), with Mbed TLS 4.1.2; 3 runs each.
+The spike's own client on FreeRTOS (`freertos/`), with Mbed TLS 4.1.2 and
+PoC-1's stub PKCS#11 token on PSA; 3 runs each, after the savings.
 
-| | fw-4.1 (default) | fw-4.1-trim |
-|---|---|---|
-| Mbed TLS heap, peak | 76.5 to 76.8 KB | 36.1 to 36.2 KB |
-| Allocations | about 10,400 | about 5,600 |
-| Client task stack, used | 11.0 to 11.3 KB | 8.0 to 8.4 KB |
+| | default, TLS 1.2 | default, TLS 1.3 | trim, TLS 1.2 | trim, TLS 1.3 |
+|---|---|---|---|---|
+| `sizeof(client_t)` | 6,960 | 6,960 | 5,384 | 5,384 |
+| Mbed TLS heap before connecting | 41,139 | 41,139 | 23,779 | 23,779 |
+| Mbed TLS heap, peak | 77,172 | 76,900 | 28,058 | 28,157 |
+| Mbed TLS allocations | 10,470 | 10,616 | 5,248 | 5,260 |
+| Client task stack, used | 4,224 | 3,944 | 2,408 | 2,760 |
+| Handshake steps | 16 | 14 | 16 | 14 |
 
-The stub token signs with Mbed TLS's own ECDSA, so its work is in these
-numbers; a secure element would sign outside Mbed TLS's heap. The stack is
-PoC-1's blocking client's, with logging; the spike's own client hasn't run
-on a Cortex-M yet.
+Each figure is the largest of the three runs; the runs differed by at
+most 4 bytes of heap and 8 bytes of stack. The stub token signs with Mbed
+TLS's own ECDSA, so its work is in these numbers; a secure element would
+sign outside Mbed TLS's heap. The stack includes logging (newlib's
+`vfprintf`), which a product may leave out. QEMU doesn't run at a real
+Cortex-M3's speed: its times (a handshake of about 150 ms, a longest step
+of 40 to 46 ms) say nothing about a device's (R-8).
+
+Before the savings, the trimmed firmware measured `client_t` 12,544 bytes,
+a heap of 24,771 before connecting and a peak of 35,031 (TLS 1.2) and
+35,135 (TLS 1.3), and 2,424 and 2,792 bytes of stack.
 
 ## Findings
 
@@ -376,36 +421,49 @@ on a Cortex-M yet.
    ignore the TTL, `ARES_OPT_QUERY_CACHE` with a maximum TTL of 0 turns the
    cache off.
 
-7. **MEM-2 is met with the trimmed configuration; MEM-1 is about 9 KB
-   over.** Code: 95.1 KB of 96 KiB for the whole client, and 19.8 KB of
-   24 KiB for the core, coreMQTT and backoffAlgorithm. TLS 1.3 costs
-   11.8 KB of it (R-4). Mbed TLS's default configuration would be 324.7 KB.
+7. **With the trimmed configuration the client meets MEM-2 and MEM-1.**
+   Code: 93.8 KB of 96 KiB for the whole client, and 19.7 KB of 24 KiB for
+   the core, coreMQTT and backoffAlgorithm. TLS 1.3 costs 11.7 KB of it
+   (R-4). Mbed TLS's default configuration would be 324.6 KB.
 
-   RAM: 57.8 KB against 48 KiB. The levers, largest first, with the
-   savings estimated:
-   - **smaller records (R-3):** a 4 KiB receive buffer instead of 16 KiB
-     saves 12 KB, if the server agrees (milestone 3);
-   - **the token bridge** keeps both certificates in two 2 KiB buffers for
-     the client's life (finding 8): buffers sized to the certificates, or
-     parsing them where the device stores them, saves about 3 KB;
-   - **coreMQTT's receive buffer** is 4 KiB, of which the tests use 1 KiB:
-     sized to the application's largest message, about 3 KB;
-   - **Mbed TLS's send buffer** of 4 KiB could be 2 KiB, since the send
-     queue holds whole MQTT packets of at most 2 KiB: 2 KB.
+   RAM: milestone 2's estimate, from PoC-1's firmware, was 57.8 KB against
+   48 KiB. The spike's own client on FreeRTOS measured 51.1 KB (its stack
+   is 5.7 KB smaller than PoC-1's blocking client's), and 36.9 KB after
+   four savings. Measured on the Cortex-M3, TLS 1.3, one at a time:
 
-   Without smaller records that is about 49.6 KB, right at MEM-1's limit.
-   With them, about 37.6 KB, within 48 KiB but above the 32 KiB that MEM-1
-   sets for smaller records. The heap and stack figures come from PoC-1's
-   firmware; the spike's own client on a Cortex-M may differ. MEM-1 needs
-   either these changes and a target measurement of the real client, or the
-   owner's decision on the limit.
+   | Saving | `client_t` | Heap peak |
+   |---|---|---|
+   | The certificates in allocations of their own size, not two 2 KiB buffers (finding 8) | −4,096 | +1,055 |
+   | coreMQTT's buffer at 1 KiB, the tests' largest packet, not 4 KiB (`CLIENT_BUFFER_MAX`, set by the build) | −3,072 | |
+   | Mbed TLS's send buffer at 2 KiB, not 4 KiB (`MBEDTLS_SSL_OUT_CONTENT_LEN`) | | −6,145 |
+   | No PSA copies of callers' buffers (finding 10) | | −1,889 |
 
-8. **The certificates were held twice.** The token bridge copies the
-   IDevID and its CA into its own buffers, and `mbedtls_x509_crt_parse_der()`
-   copied them again onto Mbed TLS's heap. `identity.c` now uses
-   `mbedtls_x509_crt_parse_der_nocopy()` on the bridge's buffers, which live
-   as long as the identity: 1.1 KB less heap. The buffers themselves are
-   the next saving (finding 7).
+   The send buffer saved three times its 2 KiB: PSA copied each record it
+   encrypted into a temporary buffer as large as the space left in the send
+   buffer (finding 10).
+
+   The limits that come with it:
+   - **The client's Certificate message must fit the 2 KiB send buffer.**
+     Mbed TLS doesn't fragment outgoing handshake messages (`ssl_msg.c`:
+     "Record too large"), so the IDevID and its CA together can be about
+     2,030 bytes of DER at most. The test certificates are about 1 KB. A
+     manufacturer's chain with long names or many extensions needs a larger
+     buffer; check the reference devices' certificates.
+   - **coreMQTT's buffer bounds the largest incoming packet.** The
+     application sets it at build time.
+   - **Smaller records (R-3)** would save 12 KB more (a 4 KiB receive
+     buffer), if the server agrees (milestone 3). They are no longer needed
+     for MEM-1's 48 KiB.
+
+8. **The certificates were held twice, then in fixed buffers.** The token
+   bridge copies the IDevID and its CA into its own buffers, and
+   `mbedtls_x509_crt_parse_der()` copied them again onto Mbed TLS's heap.
+   `identity.c` now uses `mbedtls_x509_crt_parse_der_nocopy()` on the
+   bridge's copies, which live as long as the identity: 1.1 KB less heap.
+   The bridge now reads each certificate's length from the token first and
+   allocates just that (`p11.c`, with Mbed TLS's allocator, so the counted
+   heap includes them): 1,055 bytes for the test certificates instead of
+   two 2 KiB buffers.
 
 9. **Some things the configuration can't remove.**
    - TLS 1.3 requires `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE`
@@ -421,6 +479,48 @@ on a Cortex-M yet.
      client's own `snprintf` calls (the payload, the token's labels) could
      go.
 
+10. **PSA copies callers' buffers, and that costs RAM in TLS.** By default
+    TF-PSA-Crypto copies every input and output buffer a PSA function is
+    given (`psa_crypto_local_output_alloc()`), in case the caller's memory
+    is shared with another security domain. Instrumenting `heap.c` showed
+    that the heap's peak was such a copy: an output buffer as large as the
+    room left in the TLS send buffer, about 4 KB with a 4 KiB send buffer.
+    `MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS` turns the copies off: 1.9 KB less
+    heap at the peak on the Cortex-M3, and 1.2 KB less code. It is safe
+    when PSA runs in the client's own memory, as here and on a Linux device.
+    It must stay off where PSA calls cross a trust boundary, such as TF-M on
+    a Cortex-M33; there the copies are on the secure side. Mbed TLS encrypts
+    records in place, and in-place calls still work with the option (every
+    test passes); only partly overlapping buffers aren't supported. On
+    Linux the peak fell by only 0.1 KB: there it falls at another point of
+    the handshake.
+
+11. **FreeRTOS-Plus-TCP fits the loop, with three differences from POSIX**
+    (`freertos/sockets.c`):
+    - `FreeRTOS_select()` reports a connecting socket as writable before it
+      is connected, because it has room to send. POSIX's "writable means
+      connected" doesn't hold. The layer checks
+      `FreeRTOS_issocketconnected()` while connecting, waking every 5 ms to
+      look, since nothing else wakes the select at that moment.
+    - There is no `SO_ERROR`: the connection state answers instead.
+    - `FreeRTOS_closesocket()` drops what is still unsent, so a DISCONNECT
+      and close_notify just written would be lost. `close()` calls
+      `FreeRTOS_shutdown()`, which sends FIN once the data is out, and the
+      socket is released later, when the peer has closed or after 2 s.
+
+    Plus-TCP's own RAM isn't in MEM-1's count: PoC-1's IP configuration
+    (60 network buffers, 10,000-byte TCP windows) makes the firmware's
+    whole newlib heap 153 KB (trim) and 208 to 212 KB (default), most of it
+    the stack's. A device's IP configuration should be sized with it.
+
+12. **PoC-1's firmware clock could go back by a tick.** `poc_now_us()`
+    read the tick count and SysTick's counter with interrupts masked. If
+    SysTick wrapped in between, its interrupt was still pending, and the
+    time came out up to 1 ms early: one step measured −1 ms (as
+    4,294,966,489 µs). The spike's copy checks the pending bit
+    (`freertos/fw_platform.c`). PoC-1's firmware has the same bug; it only
+    affects its measurements.
+
 ## What is left
 
 - **Milestone 3** (needs an AWS IoT Core test account from the owner):
@@ -433,8 +533,11 @@ on a Cortex-M yet.
   checked in steps limited by `psa_interruptible_set_max_ops()`, outside
   PSA. ECDH isn't split, and TLS 1.3 not at all. To try as a build
   variant, with `MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS` as one more "again".
-- **The RAM levers of finding 7**, then the spike's own client on a
-  Cortex-M in QEMU, for its real heap and stack.
+- **Name lookup on FreeRTOS:** `FreeRTOS_gethostbyname_a()` in the loop
+  (with `ipconfigDNS_USE_CALLBACKS`); the firmware takes IPv4 addresses
+  only.
+- **The certificates on the reference devices:** that the IDevID and its
+  CA fit the 2 KiB send buffer (finding 7).
 - **Finding 2:** report a fatal alert during MQTT connecting as "the cloud
   refused the certificate", and log the alert's description.
 - **Finding 5:** investigate c-ares's 128 KiB read buffer, and ask upstream

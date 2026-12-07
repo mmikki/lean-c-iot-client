@@ -39,9 +39,13 @@
     MBEDTLS_TLS1_3_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
 
 /* Records: 16 KiB in, as MEM-1 allows until smaller records are known to
- * work (R-3); 4 KiB out, more than the 2 KiB send queue's largest packet. */
+ * work (R-3). 2 KiB out: the send queue's largest packet (2 KiB) goes in one
+ * record. Mbed TLS doesn't fragment outgoing handshake messages, so the
+ * client's Certificate message (the IDevID and its CA, with 3 bytes per
+ * certificate and 7 of header) must fit too: about 2,030 bytes of DER at
+ * most. Larger certificates need a larger buffer. */
 #define MBEDTLS_SSL_IN_CONTENT_LEN 16384
-#define MBEDTLS_SSL_OUT_CONTENT_LEN 4096
+#define MBEDTLS_SSL_OUT_CONTENT_LEN 2048
 
 /* MBEDTLS_SSL_KEEP_PEER_CERTIFICATE stays: TLS 1.3 requires it
  * (mbedtls_check_config.h), so the server's chain is kept after the handshake. */

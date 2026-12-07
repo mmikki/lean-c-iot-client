@@ -11,14 +11,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define P11_MAX_CERT 2048
 #define P11_MAX_POINT 133 /* uncompressed P-521 point; P-256 needs 65 */
 
 typedef struct {
     /* Read by p11_open(). */
-    uint8_t cert[P11_MAX_CERT];       /* the IDevID certificate, DER */
+    /* Each certificate in an allocation of its own size, from Mbed TLS's
+     * allocator (mbedtls_calloc), freed by p11_close(). */
+    uint8_t *cert;                    /* the IDevID certificate, DER */
     size_t cert_len;
-    uint8_t chain[P11_MAX_CERT];      /* the issuing CA certificate, DER; optional */
+    uint8_t *chain;                   /* the issuing CA certificate, DER; optional */
     size_t chain_len;
     uint8_t point[P11_MAX_POINT];     /* the public key, 0x04 || X || Y */
     size_t point_len;

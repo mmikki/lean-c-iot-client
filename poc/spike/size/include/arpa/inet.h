@@ -1,4 +1,4 @@
-/* Code-size build only: see sys/socket.h. */
+/* See sys/socket.h. */
 #ifndef SIZE_ARPA_INET_H
 #define SIZE_ARPA_INET_H
 

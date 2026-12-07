@@ -29,7 +29,12 @@
 
 #define CLIENT_SLOTS 2            /* unacknowledged QoS 1 messages (MQTT-5) */
 #define CLIENT_INCOMING_RECORDS 4
+/* coreMQTT's buffer, in client_t: the largest packet the application
+ * receives, and its own outgoing packets' headers. cfg.buffer_size picks how
+ * much of it is used; the build picks its size (the firmware: 1024). */
+#ifndef CLIENT_BUFFER_MAX
 #define CLIENT_BUFFER_MAX 4096
+#endif
 
 typedef struct {
     const char *host;           /* a name, or an IPv4 address */

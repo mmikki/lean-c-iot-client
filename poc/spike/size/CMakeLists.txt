@@ -11,6 +11,8 @@ set(THIRD ${SPIKE}/third_party)
 set(SPIKE_CONFIG "trim" CACHE STRING "Mbed TLS configuration: default or trim")
 
 add_compile_definitions(IOTC_P11_DRIVER_ENABLED)
+# coreMQTT's buffer in client_t, as the firmware's (freertos/CMakeLists.txt).
+add_compile_definitions(CLIENT_BUFFER_MAX=1024)
 include_directories(${SPIKE}/driver)
 
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)

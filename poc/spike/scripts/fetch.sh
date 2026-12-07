@@ -13,6 +13,9 @@ fetch() { # repository tag dir
 fetch https://github.com/FreeRTOS/coreMQTT.git v5.0.2 coremqtt
 fetch https://github.com/FreeRTOS/backoffAlgorithm.git v1.4.2 backoff
 fetch https://github.com/Mbed-TLS/mbedtls.git v4.1.2 mbedtls   # D-4: the 4.1 LTS
+# The firmware (freertos/): PoC-1's versions.
+fetch https://github.com/FreeRTOS/FreeRTOS-Kernel.git V11.3.3 freertos-kernel
+fetch https://github.com/FreeRTOS/FreeRTOS-Plus-TCP.git V4.4.2 freertos-plus-tcp
 
 patch=$PWD/patches/tf-psa-crypto-mbedtls-4.1.2.patch
 if git -C third_party/mbedtls/tf-psa-crypto apply --reverse --check "$patch" 2>/dev/null; then

@@ -42,6 +42,7 @@ int identity_open(identity_t *id, const identity_config_t *cfg)
 
     /* The token before PSA (PoC-1, "R-9"). */
     if (p11_open(&id->p11, cfg->module, &labels, cfg->pin) != 0) {
+        p11_close(&id->p11);   /* frees what it had read */
         return -1;
     }
     if (psa_crypto_init() != PSA_SUCCESS) {

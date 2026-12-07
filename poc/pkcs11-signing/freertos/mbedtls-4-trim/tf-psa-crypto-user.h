@@ -2,7 +2,8 @@
  * fw-4.1-trim: the firmware's crypto configuration (../mbedtls-4), then the
  * spike's trimmed one, to measure its heap and stack on a Cortex-M
  * (poc/spike, MEM-1). From here on a copy of poc/spike/config/trim/
- * tf-psa-crypto-user.h, which is the original: change both together. The
+ * tf-psa-crypto-user.h as of commit 4fb072c, kept as PoC-1 measured it: the
+ * spike now measures its own client and configuration (poc/spike/freertos). The
  * stub token signs with Mbed TLS's ECDSA, which the trimmed one keeps.
  */
 #include "../mbedtls-4/tf-psa-crypto-user.h"

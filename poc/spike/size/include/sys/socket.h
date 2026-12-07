@@ -1,6 +1,7 @@
-/* Code-size build only: the POSIX socket declarations the spike's portable
- * code uses, for a target without them. size/stubs.c defines the functions;
- * on a device they are the TCP/IP stack's. */
+/* The POSIX socket declarations the spike's portable code uses, for a
+ * target without them. The code-size build stubs the functions out
+ * (size/stubs.c); the FreeRTOS firmware maps them onto FreeRTOS-Plus-TCP
+ * (freertos/sockets.c). */
 #ifndef SIZE_SYS_SOCKET_H
 #define SIZE_SYS_SOCKET_H
 
@@ -29,5 +30,6 @@ ssize_t send(int fd, const void *buf, size_t len, int flags);
 ssize_t recv(int fd, void *buf, size_t len, int flags);
 int getsockopt(int fd, int level, int name, void *value, socklen_t *len);
 int setsockopt(int fd, int level, int name, const void *value, socklen_t len);
+int close(int fd);
 
 #endif

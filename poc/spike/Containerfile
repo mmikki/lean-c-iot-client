@@ -1,5 +1,5 @@
 # Spike build and test environment: C toolchains for Linux and Cortex-M (code
-# size), SoftHSM2 and OpenSC for the token, c-ares for name resolution,
+# size, firmware), QEMU for the firmware, SoftHSM2 and OpenSC for the token, c-ares for name resolution,
 # Mosquitto for the broker, and tiny-test-harness for the tests.
 # Run everything through scripts/podman.sh, which mounts this directory at /work.
 FROM docker.io/library/python:3.13-slim-trixie
@@ -11,7 +11,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        build-essential cmake ninja-build git pkg-config libp11-kit-dev libc-ares-dev \
        softhsm2 opensc mosquitto openssl \
-       gcc-arm-none-eabi libnewlib-arm-none-eabi \
+       gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 

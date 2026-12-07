@@ -96,3 +96,13 @@
 #define MBEDTLS_AES_ROM_TABLES                /* AES tables in flash, not 8 KB of RAM */
 #define MBEDTLS_AES_FEWER_TABLES
 #define MBEDTLS_SHA256_SMALLER
+
+/* --- No copies of callers' buffers ---------------------------------------- */
+/* PSA copies every input and output buffer by default, in case it is
+ * memory shared with another security domain. TLS's record encryption then
+ * allocates a temporary copy as large as the record space (MBEDTLS_SSL_OUT_
+ * CONTENT_LEN): measured on the Cortex-M3, the largest share of the heap
+ * peak after the record buffers. Here PSA runs in the client's own task and
+ * memory, so nothing is shared. MUST be off where PSA calls cross a trust
+ * boundary (TF-M; then the copies are on the secure side). */
+#define MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS
