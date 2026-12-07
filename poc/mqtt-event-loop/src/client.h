@@ -1,5 +1,6 @@
 /*
- * PoC-2: an MQTT client in a strict event loop, on coreMQTT 2.3.1.
+ * PoC-2: an MQTT client in a strict event loop, on coreMQTT 5.0.2 (MQTT 5,
+ * POC_MQTT5) or 2.3.1 (MQTT 3.1.1).
  *
  * The connection is a state machine (architecture, section 4.4), stepped by
  * client_step(). A step never waits: it does what the socket and the clock
@@ -72,10 +73,15 @@ typedef struct {
     unsigned failures;       /* in a row, for the backoff */
     bool more_work;          /* the step stopped at its limit */
     bool subscribed;
+    bool server_disconnected; /* MQTT 5: a DISCONNECT from the server */
 
     NetworkContext_t net;
     MQTTContext_t mqtt;
     MQTTConnectInfo_t connect_info;
+#if POC_MQTT5
+    MQTTPropBuilder_t connect_props;
+    uint8_t connect_props_buf[16];
+#endif
     mqtt_conn_t conn;
     uint8_t buffer[CLIENT_BUFFER_MAX];
     MQTTPubAckInfo_t outgoing[CLIENT_SLOTS];

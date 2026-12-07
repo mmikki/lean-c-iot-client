@@ -9,6 +9,8 @@ first draft on 2026-12-07 and decided:
   only if measurements show it cannot be met.
 - A modular solution, delivered as a library by default (Q-4).
 - AWS IoT Core as one target, with just-in-time registration (CLOUD-5).
+- MQTT 5 as the default, with MQTT 3.1.1 as a build option (MQTT-1,
+  MQTT-2, Q-7). Decided after PoC-2.
 - Dedicated proofs of concept for PKCS#11 signing in Mbed TLS, and for
   coreMQTT in the strict event loop (section 6).
 - The reference devices in section 7, starting with the ones
@@ -129,8 +131,8 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| MQTT-1 | M | B | Support MQTT 3.1.1. |
-| MQTT-2 | S | P | Support MQTT 5.0 where the cloud service offers it, chosen at build or connect time. coreMQTT 5.x supports it, but only MQTT 5, so this means a second build with 5.x (Q-7, PoC-2). |
+| MQTT-1 | M | R | Support MQTT 5.0, the default. Report the server's reason codes and reason strings to the application, for refused connections, refused messages and disconnects (CONN-5). |
+| MQTT-2 | M | R | Support MQTT 3.1.1 as a build-time option, for servers without MQTT 5. It uses coreMQTT 2.3.x, because coreMQTT 5.x speaks only MQTT 5 (PoC-2). |
 | MQTT-3 | M | P | Publish with QoS 0 and 1. QoS 2 is not needed: AWS IoT Core does not support it. |
 | MQTT-4 | M | P | Subscribe and unsubscribe with QoS 0 and 1, and deliver received messages to a handler for each topic filter, wildcards included. |
 | MQTT-5 | M | P | Keep a fixed, configured number of unacknowledged QoS 1 messages. When the limit is reached, a publish fails at once with a clear error. It never blocks and never drops a message silently. |
@@ -175,7 +177,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 3.1.1 over mutual TLS. Tests use Mosquitto. |
+| CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 5, or MQTT 3.1.1 with the 3.1.1 build (MQTT-2), over mutual TLS. Tests use Mosquitto. |
 | CLOUD-2 | M | B | Provide a profile for AWS IoT Core: endpoint, ALPN, client ID rules, and its limits on topic length, topic levels, keep-alive and message size. |
 | CLOUD-3 | S | P | Provide a profile for Azure IoT Hub with X.509 authentication: the user name format and its topic rules. |
 | CLOUD-4 | S | P | Cloud-specific services, such as AWS Device Shadow, can be added as separate modules on top of the public API, without changing the core. |
@@ -229,7 +231,7 @@ reference devices (section 7) will replace them.
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 3.1.1, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. |
+| MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. |
 | MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. |
 | MEM-3 | M | P | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, and its peak use is measured. |
 | MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. |
@@ -284,12 +286,14 @@ work around, the fallback is the platform's PSA key store, such as TF-M
 
 ### PoC-2: coreMQTT in a strict event loop (decided)
 
-**Status, 2026-12-07:** done. Option A works with coreMQTT 2.3.1 and its
-public API only: the loop sends CONNECT and reads CONNACK, then
-`MQTT_Connect()` runs on the CONNACK already received and does its own
-session handling. Nothing waits, MQTT-6 works, and the step adds about
-400 bytes on a Cortex-M4. coreMQTT 5.x supports only MQTT 5 and still waits
-for CONNACK, so the client uses 2.3.x. Results: [poc/mqtt-event-loop](../poc/mqtt-event-loop/README.md).
+**Status, 2026-12-07:** done, for MQTT 5 with coreMQTT 5.0.2 and for MQTT
+3.1.1 with coreMQTT 2.3.1. Option A works on both with the public API only:
+the loop sends CONNECT and reads CONNACK, then `MQTT_Connect()` runs on the
+CONNACK already received and does its own session handling. Nothing waits,
+MQTT-6 works, and the step adds 460 bytes on a Cortex-M4 (360 for 3.1.1).
+coreMQTT 5.x supports only MQTT 5 and still waits for CONNACK. It is 13.4 KB
+against 2.3.1's 5.0 KB, and has three bugs that the client works round.
+Results: [poc/mqtt-event-loop](../poc/mqtt-event-loop/README.md).
 
 `MQTT_Connect()` waits for CONNACK in a loop, which the event loop cannot
 allow (EVT-2). The decided way round it is to send CONNECT and read CONNACK
@@ -400,7 +404,7 @@ The working assumptions apply until we have answers.
 | Q-4 | On Linux, is the deliverable a library that applications link, or a daemon that other programs send data to? | A daemon needs local IPC, configuration files and service integration. | **Answered:** a modular solution. A library is the default whenever it can be justified. Anything more, such as a daemon, needs its own justification. |
 | Q-5 | Which hardware reference devices? | Determines the PALs, key stores and measurements. | **Answered:** section 7. Start with the devices tiny-test-harness can run: a PC with SoftHSM2, and QEMU. |
 | Q-6 | lwIP or FreeRTOS-Plus-TCP first? | Each needs its own socket PAL. | FreeRTOS-Plus-TCP for QEMU, lwIP for hardware. Both, eventually. |
-| Q-7 | Is MQTT 5.0 needed in the first version? | It adds code and RAM. AWS IoT Core supports it. coreMQTT 5.x supports only MQTT 5, so 3.1.1 and 5 mean two coreMQTT versions (PoC-2). | No: 3.1.1 first, with coreMQTT 2.3.x (MQTT-2 is S). |
+| Q-7 | Is MQTT 5.0 needed in the first version? | It adds code and RAM. AWS IoT Core supports it. coreMQTT 5.x supports only MQTT 5, so 3.1.1 and 5 mean two coreMQTT versions (PoC-2). | **Answered:** MQTT 5 is the default, and 3.1.1 a build option (MQTT-1, MQTT-2). Popular brokers support MQTT 5, coreMQTT's new releases are MQTT 5 only, and its reason codes help. It costs 8.4 KB more code than 3.1.1 (PoC-2), which presses on MEM-2. |
 | Q-8 | How does an RTOS device know the time before checking certificate dates? | Without it, TLS-4 cannot check expiry. | The firmware's build time as the earliest time, then SNTP. |
 | Q-9 | Must a PKCS#11 PIN be supported, and where is it stored? | A TPM or SoftHSM2 needs a PIN. Many secure elements don't. | The PIN comes from the PAL's configuration and is never logged. |
 | Q-10 | Licence? | Must suit coreMQTT (MIT) and Mbed TLS (Apache-2.0). | Apache-2.0, as in tiny-test-harness. |

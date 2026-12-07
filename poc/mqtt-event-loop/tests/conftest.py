@@ -26,7 +26,6 @@ from tiny_test_harness.mqtt import Mosquitto, MqttClient
 from tiny_test_harness.mqtt_proxy import MqttProxy
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "build" / "linux" / "poc-mqtt"
 MEASUREMENTS = ROOT / "build" / "measurements.jsonl"
 CLIENT_ID = "poc-mqtt"
 
@@ -77,15 +76,23 @@ def cloud(journal, broker, ca):
         yield cloud
 
 
+@pytest.fixture(params=["5", "3"], ids=["mqtt5", "mqtt3"])
+def mqtt_version(request) -> str:
+    """Which build: coreMQTT 5.0.2 (MQTT 5, the default) or 2.3.1 (3.1.1).
+    A test for one version only parametrizes this name itself."""
+    return request.param
+
+
 @pytest.fixture
-def device(journal, proxy):
+def device(journal, proxy, mqtt_version):
     """Start poc-mqtt against the proxy: device(publish_every=500, ...)."""
-    if not BINARY.exists():
-        pytest.fail(f"{BINARY} is missing: run scripts/build.sh first")
+    binary = ROOT / "build" / f"mqtt{mqtt_version}" / "poc-mqtt"
+    if not binary.exists():
+        pytest.fail(f"{binary} is missing: run scripts/build.sh first")
     duts: list[DutProcess] = []
 
     def start(**options: Any) -> DutProcess:
-        command = [str(BINARY), "--port", str(proxy.port), "--client-id", CLIENT_ID]
+        command = [str(binary), "--port", str(proxy.port), "--client-id", CLIENT_ID]
         for name, value in options.items():
             flag = "--" + name.replace("_", "-")
             command += [flag] if value is True else [flag, str(value)]

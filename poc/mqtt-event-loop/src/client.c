@@ -15,8 +15,11 @@
 #define BACKOFF_MAX_MS 4000U
 #define PACKETS_PER_STEP 8U   /* EVT-3 */
 /* coreMQTT sends at most one packet per MQTT_ProcessLoop() call: a PUBACK
- * (4 bytes) or a PINGREQ (2 bytes). */
-#define PROCESS_LOOP_TX_ROOM 4U
+ * (4 bytes, or with MQTT 5 a reason code and properties, which we never
+ * add) or a PINGREQ (2 bytes). */
+#define PROCESS_LOOP_TX_ROOM 8U
+/* MQTT 5: how long the broker keeps a persistent session after a disconnect. */
+#define SESSION_EXPIRY_S 3600U
 
 /* coreMQTT reads the time through a function without a context, and the
  * core reads it only from now_ms (EVT-7): coreMQTT gets the step's time. */
@@ -26,6 +29,12 @@ static uint32_t get_time(void)
 {
     return step_now_ms;
 }
+
+#if POC_MQTT5
+#define CONNECT_PROPS(c) (&(c)->connect_props)
+#else
+#define CONNECT_PROPS(c) NULL
+#endif
 
 static bool due(uint32_t now, uint32_t at)
 {
@@ -63,7 +72,9 @@ static void lost(client_t *c, uint32_t now, const char *reason, MQTTStatus_t sta
     log_event("conn.lost", "\"reason\":\"%s\",\"state\":\"%s\",\"status\":\"%s\",\"delay_ms\":%u",
               reason, client_state_name(c->state), MQTT_Status_strerror(status), (unsigned) delay);
     /* The slots stay as they are: what was sent is resent after the reconnect. */
+    mqtt_conn_reset(&c->mqtt, &c->net);
     transport_close(&c->net);
+    c->server_disconnected = false;
     enter(c, CLIENT_BACKOFF, now, delay);
 }
 
@@ -90,8 +101,14 @@ static MQTTStatus_t send_slot(client_t *c, client_slot_t *s, bool dup)
         .topicNameLength = (uint16_t) strlen(c->cfg.publish_topic),
         .pPayload = s->payload, .payloadLength = s->payload_len,
     };
+#if POC_MQTT5
+    uint32_t remaining = 0, size = 0;
+    MQTTStatus_t status = MQTT_GetPublishPacketSize(&info, NULL, &remaining, &size,
+                                                    c->mqtt.connectionProperties.serverMaxPacketSize);
+#else
     size_t remaining = 0, size = 0;
     MQTTStatus_t status = MQTT_GetPublishPacketSize(&info, &remaining, &size);
+#endif
 
     if (status != MQTTSuccess) {
         return status;
@@ -102,7 +119,11 @@ static MQTTStatus_t send_slot(client_t *c, client_slot_t *s, bool dup)
     if (!dup) {
         s->packet_id = MQTT_GetPacketId(&c->mqtt);
     }
+#if POC_MQTT5
+    status = MQTT_Publish(&c->mqtt, &info, s->packet_id, NULL);
+#else
     status = MQTT_Publish(&c->mqtt, &info, s->packet_id);
+#endif
     if (status == MQTTSuccess) {
         s->sent = true;
         log_event("mqtt.publish", "\"seq\":%lu,\"packet_id\":%u,\"dup\":%s",
@@ -162,7 +183,11 @@ static bool subscribe(client_t *c, uint32_t now)
         .topicFilterLength = (uint16_t) strlen(c->cfg.subscribe),
     };
     uint16_t packet_id = MQTT_GetPacketId(&c->mqtt);
+#if POC_MQTT5
+    MQTTStatus_t status = MQTT_Subscribe(&c->mqtt, &sub, 1, packet_id, NULL);
+#else
     MQTTStatus_t status = MQTT_Subscribe(&c->mqtt, &sub, 1, packet_id);
+#endif
 
     if (status != MQTTSuccess) {
         lost(c, now, "subscribe_failed", status);
@@ -178,7 +203,9 @@ static void session_resumed(client_t *c, uint32_t now)
     uint16_t packet_id;
 
     /* coreMQTT kept its records of unacknowledged messages; the payloads
-     * are ours. */
+     * are ours. coreMQTT 5 can resend them itself, from serialized copies
+     * the application stores (MQTT_InitRetransmits); keeping the payload
+     * costs less RAM, and works the same with both versions. */
     while ((packet_id = MQTT_PublishToResend(&c->mqtt, &cursor)) != MQTT_PACKET_ID_INVALID) {
         client_slot_t *s = slot_by_packet_id(c, packet_id);
         MQTTStatus_t status;
@@ -220,9 +247,25 @@ static void session_new(client_t *c, uint32_t now)
 
 /* --- coreMQTT's callback -------------------------------------------------- */
 
-static void on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info)
+/* The reason code of an acknowledgement or DISCONNECT (MQTT 5): 0 is
+ * success, 0x80 and above a failure, such as 0x87 "not authorized". MQTT
+ * 3.1.1 has none, except in SUBACK. */
+static int reason_code(const MQTTDeserializedInfo_t *info, size_t i)
 {
-    client_t *c = client_of(ctx);
+#if POC_MQTT5
+    if (info->pReasonCode != NULL && i < info->pReasonCode->reasonCodeLength) {
+        return info->pReasonCode->reasonCode[i];
+    }
+#else
+    (void) info;
+    (void) i;
+#endif
+    return 0;
+}
+
+static void handle_packet(client_t *c, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info,
+                          const char *reason_string)
+{
     uint8_t type = packet->type & 0xF0U;
 
     c->stats.packets_in++;
@@ -236,22 +279,95 @@ static void on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserial
                                   p->payloadLength < 64 ? p->payloadLength : 64));
     } else if (type == MQTT_PACKET_TYPE_PUBACK) {
         client_slot_t *s = slot_by_packet_id(c, info->packetIdentifier);
-        log_event("mqtt.puback", "\"packet_id\":%u,\"seq\":%lu", info->packetIdentifier,
-                  s != NULL ? (unsigned long) s->seq : 0UL);
+        int rc = reason_code(info, 0);
+        log_event("mqtt.puback", "\"packet_id\":%u,\"seq\":%lu,\"reason_code\":%d,\"reason\":%s",
+                  info->packetIdentifier, s != NULL ? (unsigned long) s->seq : 0UL, rc, reason_string);
         if (s != NULL) {
+            if (rc >= 0x80) {
+                /* The broker refused the message, and says why. Resending
+                 * would not help: the application is told. */
+                log_event("app.publish_failed", "\"seq\":%lu,\"reason_code\":%d",
+                          (unsigned long) s->seq, rc);
+            }
             s->used = false;
         }
     } else if (type == MQTT_PACKET_TYPE_SUBACK) {
+        int granted;
+#if POC_MQTT5
+        granted = info->pReasonCode != NULL && info->pReasonCode->reasonCodeLength > 0
+                  ? (int) info->pReasonCode->reasonCode[0] : -1;
+#else
         uint8_t *codes = NULL;
         size_t n = 0;
         (void) MQTT_GetSubAckStatusCodes(packet, &codes, &n);
-        log_event("mqtt.suback", "\"packet_id\":%u,\"granted\":%d", info->packetIdentifier,
-                  n > 0 ? (int) codes[0] : -1);
-        c->subscribed = n > 0 && codes[0] != 0x80U;
+        granted = n > 0 ? (int) codes[0] : -1;
+#endif
+        log_event("mqtt.suback", "\"packet_id\":%u,\"granted\":%d", info->packetIdentifier, granted);
+        c->subscribed = granted >= 0 && granted < 0x80;
     } else if (type == MQTT_PACKET_TYPE_PINGRESP) {
         log_event("mqtt.pingresp", NULL);
+    } else if (type == 0xE0U) {   /* DISCONNECT from the server: MQTT 5 only */
+        log_event("mqtt.server_disconnect", "\"reason_code\":%d,\"reason\":%s",
+                  reason_code(info, 0), reason_string);
+        c->server_disconnected = true;
     }
 }
+
+#if POC_MQTT5
+/* The Reason String property, as a JSON string, or null.
+ *
+ * Two workarounds for coreMQTT 5.0.2: MQTT_GetNextPropertyType() never reads
+ * the type from the buffer (it only checks the value passed in), so the
+ * type byte is read here; and for an incoming DISCONNECT the property
+ * buffer's end (currentIndex) is left at 0, so the getters would see no
+ * properties. Every property must be read or skipped (core_mqtt.h). */
+static const char *reason_string_json(const MQTTPropBuilder_t *props, char *out, size_t size)
+{
+    MQTTPropBuilder_t p;
+    size_t index = 0;
+
+    if (props == NULL || props->pBuffer == NULL) {
+        return "null";
+    }
+    p = *props;
+    if (p.currentIndex == 0U) {
+        p.currentIndex = p.bufferLength;
+    }
+    while (index < p.currentIndex) {
+        if (p.pBuffer[index] == MQTT_REASON_STRING_ID) {
+            const char *text;
+            size_t len;
+            if (MQTTPropGet_ReasonString(&p, &index, &text, &len) != MQTTSuccess) {
+                break;
+            }
+            return log_json_string(out, size, text, len < 64 ? len : 64);
+        }
+        if (MQTT_SkipNextProperty(&p, &index) != MQTTSuccess) {
+            break;
+        }
+    }
+    return "null";
+}
+
+/* Returning false would ask coreMQTT to give the packet again on a later
+ * MQTT_ProcessLoop(): a way for the application to push back. */
+static bool on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info,
+                      MQTTSuccessFailReasonCode_t *ack_reason, MQTTPropBuilder_t *ack_props,
+                      MQTTPropBuilder_t *props)
+{
+    char reason[160];
+
+    (void) ack_reason;
+    (void) ack_props;
+    handle_packet(client_of(ctx), packet, info, reason_string_json(props, reason, sizeof(reason)));
+    return true;
+}
+#else
+static void on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info)
+{
+    handle_packet(client_of(ctx), packet, info, "null");
+}
+#endif
 
 /* --- The steps ------------------------------------------------------------ */
 
@@ -281,7 +397,7 @@ static void step_tcp_connecting(client_t *c, uint32_t now, short revents)
         return;
     }
     log_event("tcp.connected", "\"ms\":%u", (unsigned) (now - c->entered_ms));
-    status = mqtt_conn_start(&c->conn, &c->net, &c->connect_info);
+    status = mqtt_conn_start(&c->conn, &c->net, &c->connect_info, CONNECT_PROPS(c));
     if (status != MQTTSuccess) {
         lost(c, now, "connect_send_failed", status);
         return;
@@ -306,10 +422,12 @@ static void step_mqtt_connecting(client_t *c, uint32_t now)
         lost(c, now, "connack_read_failed", status);
         return;
     }
-    status = mqtt_conn_finish(&c->conn, &c->mqtt, &c->net, &c->connect_info, &session_present);
-    log_event("mqtt.connack", "\"status\":\"%s\",\"return_code\":%u,\"session_present\":%s,\"ms\":%u",
-              MQTT_Status_strerror(status), c->conn.connack[3], session_present ? "true" : "false",
-              (unsigned) (now - c->entered_ms));
+    status = mqtt_conn_finish(&c->conn, &c->mqtt, &c->net, &c->connect_info, CONNECT_PROPS(c),
+                              &session_present);
+    log_event("mqtt.connack", "\"status\":\"%s\",\"reason_code\":%u,\"session_present\":%s,"
+              "\"ms\":%u,\"bytes\":%lu", MQTT_Status_strerror(status), mqtt_conn_reason_code(&c->conn),
+              session_present ? "true" : "false", (unsigned) (now - c->entered_ms),
+              (unsigned long) c->conn.connack_len);
     if (status != MQTTSuccess) {
         lost(c, now, "connect_refused", status);
         return;
@@ -344,6 +462,10 @@ static void step_connected(client_t *c, uint32_t now)
             return;
         }
         if (c->state != CLIENT_CONNECTED) {
+            return;
+        }
+        if (c->server_disconnected) {
+            lost(c, now, "server_disconnect", status);
             return;
         }
         /* Nothing arrived and nothing is left in coreMQTT's buffer. */
@@ -453,10 +575,34 @@ int client_init(client_t *c, const client_config_t *cfg, uint32_t now)
     transport_init(&c->net, cfg->recv_chunk);
     step_now_ms = now;
     if (MQTT_Init(&c->mqtt, &transport, get_time, on_packet, &buffer) != MQTTSuccess ||
+#if POC_MQTT5
         MQTT_InitStatefulQoS(&c->mqtt, c->outgoing, CLIENT_SLOTS, c->incoming,
-                             CLIENT_INCOMING_RECORDS) != MQTTSuccess) {
+                             CLIENT_INCOMING_RECORDS, NULL, 0) != MQTTSuccess
+#else
+        MQTT_InitStatefulQoS(&c->mqtt, c->outgoing, CLIENT_SLOTS, c->incoming,
+                             CLIENT_INCOMING_RECORDS) != MQTTSuccess
+#endif
+        ) {
         return -1;
     }
+#if POC_MQTT5
+    /* MQTT 5: a persistent session needs a session expiry, or it ends with
+     * the connection. The maximum packet size makes the broker drop a
+     * message larger than our buffer instead of sending it (MQTT-8).
+     * MQTT_Connect() adds the latter itself only when given no properties. */
+    if (MQTTPropertyBuilder_Init(&c->connect_props, c->connect_props_buf,
+                                 sizeof(c->connect_props_buf)) != MQTTSuccess ||
+        MQTTPropAdd_MaxPacketSize(&c->connect_props, (uint32_t) cfg->buffer_size, NULL) != MQTTSuccess ||
+        /* coreMQTT 5.0.2 takes a missing Request Problem Information as 0,
+         * not 1 as MQTT 5 says (3.1.2.11.7), when CONNECT has other
+         * properties. It then rejects any acknowledgement with properties,
+         * even an empty list, and drops the connection. So it is set. */
+        MQTTPropAdd_RequestProbInfo(&c->connect_props, true, NULL) != MQTTSuccess ||
+        (!cfg->clean_session &&
+         MQTTPropAdd_SessionExpiry(&c->connect_props, SESSION_EXPIRY_S, NULL) != MQTTSuccess)) {
+        return -1;
+    }
+#endif
     c->connect_info = (MQTTConnectInfo_t) {
         .cleanSession = cfg->clean_session,
         .keepAliveSeconds = cfg->keep_alive_s,
@@ -472,7 +618,11 @@ void client_stop(client_t *c, uint32_t now)
 {
     step_now_ms = now;
     if (c->state == CLIENT_CONNECTED) {
+#if POC_MQTT5
+        (void) MQTT_Disconnect(&c->mqtt, NULL, NULL);
+#else
         (void) MQTT_Disconnect(&c->mqtt);
+#endif
         (void) transport_flush(&c->net);
     }
     transport_close(&c->net);

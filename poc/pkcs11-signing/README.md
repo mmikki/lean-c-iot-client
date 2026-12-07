@@ -345,7 +345,8 @@ Gaps, to report to the harness project:
 - **A real token on a real board.** The stub keeps its key in RAM. A
   reference device with a secure element (section 7) gives the real
   signing and handshake times, and replaces the test entropy with a TRNG.
-- **Report corePKCS11's mutex re-initialisation upstream** (finding 11),
+- **Report corePKCS11's mutex re-initialisation upstream** (finding 11;
+  docs/upstream-issues.md, UP-4),
   and decide whether a software token on FreeRTOS is wanted at all (D-4,
   Q-2): the stub shows that a PSA-backed token is small (1.4 KB), and it
   works with Mbed TLS 4.

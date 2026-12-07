@@ -214,8 +214,12 @@ The core keeps:
   (MQTT-6).
 - **Outgoing QoS 1 messages:** a fixed number of slots. Each holds the
   packet ID and a pointer to the application's buffer, which the
-  application keeps until it is told the result (API-4, API-5). coreMQTT's
-  retransmit hooks resend them with DUP set after a reconnect.
+  application keeps until it is told the result (API-4, API-5). After a
+  reconnect to a persistent session, the core resends them with DUP set,
+  for the packet IDs coreMQTT lists (`MQTT_PublishToResend()`). After a
+  lost session, it publishes them again as new messages (PoC-2). coreMQTT
+  5's own retransmit hooks would need a serialized copy of each message,
+  which costs more RAM than the pointer.
 
 ## 5. Transport and TLS
 
@@ -362,7 +366,7 @@ proposals.
 |---|---|---|---|
 | D-1 | **Decided:** authenticate with a client certificate through PKCS#11. | Keys stay in hardware, behind one standard interface on every platform. | |
 | D-2 | **Decided:** the device certificate is an IEEE 802.1AR IDevID. | A standard, manufacturer-installed identity that needs no separate provisioning step. | |
-| D-3 | Use coreMQTT 2.3.x for MQTT and backoffAlgorithm for reconnect delays. | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. 2.3.x because 5.x supports only MQTT 5, and MQTT-1 needs 3.1.1 (PoC-2). | MQTT 5 becomes a must: then coreMQTT 5.x, with the same connect step. |
+| D-3 | Use coreMQTT for MQTT, and backoffAlgorithm for reconnect delays: coreMQTT 5.0.x for MQTT 5, the default, and 2.3.x for the MQTT 3.1.1 build (MQTT-1, MQTT-2). | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. coreMQTT 5.x speaks only MQTT 5, so 3.1.1 needs 2.3.x (PoC-2). | coreMQTT 2.x is no longer maintained: then decide whether the 3.1.1 build stays. |
 | D-4 | Use Mbed TLS 3.6 LTS first, and plan for 4.0. | 3.6 is supported and widespread in vendor SDKs. 4.0 is PSA-only, which option B in section 6.2 already follows. | Option B works more easily on 4.0, or 3.6's support period ends. |
 | D-5 | Sign through a PSA opaque driver (section 6.2, option B), proven in a dedicated PoC (PoC-1). | The supported way to use an external key in Mbed TLS 3.6 and 4.0. | PoC-1 goes badly, or PKCS#11 has a limitation on FreeRTOS: then the platform's PSA key store (option C). |
 | D-6 | **Decided:** a strict event loop: one task, driven by deadlines, where only the wait blocks and every step is bounded. Other tasks use a command queue (section 4.2). | Safe and predictable: no locks in the core, the same model on Linux and FreeRTOS, and easy to unit test with a fake clock. | Measurements show a rule cannot be met in practice, such as a step that cannot be split being too long (R-8). Or an application needs to publish faster than one task can serve. |
@@ -373,14 +377,14 @@ proposals.
 | D-11 | **Decided:** use the IDevID directly for every connection. Add an LDevID only when a concrete need justifies it. | No enrollment infrastructure is needed, and nothing requires a second identity today. | A use case or requirement for a separate operational identity, such as privacy or an operator's own CA. |
 | D-12 | **Decided:** a modular solution, delivered as a library by default. | Products link only what they use. Anything bigger must justify itself. | A product needs a shared client for several local programs. |
 | D-13 | Main candidate: c-ares for name resolution in the Linux PAL, driven by the loop. On FreeRTOS, the TCP/IP stack's lookup with a callback. | Keeps DNS in the loop without a thread, and fits devices whose DNS setup is strictly controlled, where the client can be given its servers directly. MIT licence. | The device's DNS setup is not under our control, such as `nsswitch.conf` with mDNS or LDAP, which c-ares does not follow: then `getaddrinfo()` in a helper thread. Or c-ares's size or memory use is too much for small Linux devices, even with the bounded allocator the PAL gives it (MEM-3). |
-| D-14 | **Decided, proven by PoC-2:** send CONNECT and read CONNACK as steps of the state machine. The loop sends CONNECT with coreMQTT's serializer and reads CONNACK's four bytes; then `MQTT_Connect()` runs with the transport replaying them, and does its own session handling. Public API only; about 400 bytes on a Cortex-M4. | `MQTT_Connect()` waits for CONNACK, which breaks EVT-2. No coreMQTT version, 5.0.2 included, connects without waiting. | A coreMQTT version that connects without waiting, or one whose `MQTT_Connect()` no longer sends one CONNECT and reads one CONNACK (the step detects that). |
+| D-14 | **Decided, proven by PoC-2:** send CONNECT and read CONNACK as steps of the state machine. The loop sends CONNECT with coreMQTT's serializer and reads CONNACK, whose length MQTT 5 gives in its header; then `MQTT_Connect()` runs with the transport replaying them, and does its own session handling. Public API only, with coreMQTT 5.0.2 and 2.3.1; 460 bytes on a Cortex-M4 (360 for 3.1.1). | `MQTT_Connect()` waits for CONNACK, which breaks EVT-2. No coreMQTT version, 5.0.2 included, connects without waiting. | A coreMQTT version that connects without waiting, or one whose `MQTT_Connect()` no longer sends one CONNECT and reads one CONNACK (the step detects that). |
 
 ## 9. Main risks
 
 | ID | Risk | How to reduce it |
 |---|---|---|
 | R-1 | Signing with a PKCS#11 key in Mbed TLS takes more work than expected, or differs between 3.6 and 4.0. | **Mostly retired by PoC-1:** option B works on 3.6.8 and 4.3.0 with the same driver. What remains is an 18-line patch to Mbed TLS's dispatch templates, carried until upstream generates `sign_hash` for out-of-tree drivers. |
-| R-2 | coreMQTT's `MQTT_Connect()` waits for CONNACK in a loop, which would block the core. | **Retired by PoC-2:** with coreMQTT 2.3.1, `MQTT_Connect()` still does all its session handling, on a CONNACK the loop has already read, so nothing is duplicated. Resent QoS 1 messages with DUP after a reconnect, and subscribing again after a lost session, work (MQTT-6). What remains: a packet larger than the buffer drops the connection if its rest has not arrived yet (MQTT-8); the core must skip such packets itself. |
+| R-2 | coreMQTT's `MQTT_Connect()` waits for CONNACK in a loop, which would block the core. | **Retired by PoC-2**, with coreMQTT 5.0.2 and 2.3.1: `MQTT_Connect()` still does all its session handling, on a CONNACK the loop has already read, so nothing is duplicated. Resent QoS 1 messages with DUP after a reconnect, and subscribing again after a lost session, work (MQTT-6). With MQTT 5 the client states its maximum packet size, so the broker never sends a larger message (MQTT-8). With 3.1.1, such a message drops the connection if its rest has not arrived yet; the core must skip it itself. |
 | R-3 | The cloud service ignores requests for smaller TLS records, so the 16 KiB receive buffer stays. | Test against AWS IoT Core in the spike. MEM-1 already allows 16 KiB. |
 | R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. |
 | R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, corePKCS11 and one secure element. Keep the PKCS#11 calls we use few. |
@@ -388,6 +392,8 @@ proposals.
 | R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. |
 | R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. Also, corePKCS11 supports only Mbed TLS 2.x and 3.x (PoC-1). | **Answered by PoC-1, on Linux and on FreeRTOS in QEMU:** re-entry from the driver's `sign_hash` works on 3.6 and 4, with and without Mbed TLS's mutexes, and on FreeRTOS mutexes with both corePKCS11 (3.6) and a stub token (4). corePKCS11's `C_Initialize` re-initialises PSA's global mutexes, leaking three per call: initialise it once per boot, before any other PSA use. Rule: `get_builtin_key` and `get_key_buffer_size` must never call PSA or the token, because the core holds its key slot mutex there; in a threaded build that deadlocks. With Mbed TLS 4, corePKCS11 is not an option. |
 | R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
+| R-10 | coreMQTT 5.x is new (5.0.0 in February 2026). PoC-2 found three bugs in 5.0.2: a missing Request Problem Information is taken as 0, not 1, so an acknowledgement with properties drops the connection; `MQTT_GetNextPropertyType()` never reads the type; and a DISCONNECT's properties cannot be read. | The client works round all three (poc/mqtt-event-loop, findings). Check them upstream and report them if new (upstream-issues.md, UP-1 to UP-3); keep the MQTT 5 tests that found them. |
+| R-11 | MQTT 5 makes MEM-2's 24 KiB for the core, coreMQTT and PAL tight: coreMQTT 5.0.2 alone is 13.4 KB on a Cortex-M4, against 5.0 KB for 2.3.1. | Measure the core and PAL in the spike. If they need more than about 10 KB, revisit MEM-2 with the owner. |
 
 ## 10. Suggested next steps
 
