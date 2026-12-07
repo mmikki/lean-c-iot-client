@@ -368,14 +368,14 @@ proposals.
 
 | ID | Risk | How to reduce it |
 |---|---|---|
-| R-1 | Signing with a PKCS#11 key in Mbed TLS takes more work than expected, or differs between 3.6 and 4.0. | Try it first, in the spike (section 6.2). |
+| R-1 | Signing with a PKCS#11 key in Mbed TLS takes more work than expected, or differs between 3.6 and 4.0. | **Mostly retired by PoC-1:** option B works on 3.6.8 and 4.3.0 with the same driver. What remains is an 18-line patch to Mbed TLS's dispatch templates, carried until upstream generates `sign_hash` for out-of-tree drivers. |
 | R-2 | coreMQTT's `MQTT_Connect()` waits for CONNACK in a loop, which would block the core. | Decided: CONNECT and CONNACK are steps of the state machine (D-14). The risk left is that the serializer path duplicates session handling that `MQTT_Connect()` does, such as resending unacknowledged messages. PoC-2 checks this, which coreMQTT version (2.3 or 5.x) fits, and whether 5.x keeps MQTT 3.1.1. |
 | R-3 | The cloud service ignores requests for smaller TLS records, so the 16 KiB receive buffer stays. | Test against AWS IoT Core in the spike. MEM-1 already allows 16 KiB. |
 | R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. |
 | R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, corePKCS11 and one secure element. Keep the PKCS#11 calls we use few. |
 | R-6 | Using the IDevID directly for every connection lets anyone who sees the TLS handshake identify the device. With TLS 1.2, the client certificate is sent unencrypted. | Accepted for now (D-11). TLS 1.3 encrypts the client certificate (TLS-3). Revisit if a product has privacy requirements. |
 | R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. |
-| R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. | Check in PoC-1. If it fails, use corePKCS11's cryptography without PSA, or a secure element, or option C. |
+| R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. Also, corePKCS11 supports only Mbed TLS 2.x and 3.x (PoC-1). | Check in PoC-1, part 3. If it fails, use corePKCS11's cryptography without PSA, or a secure element, or option C. With Mbed TLS 4, corePKCS11 is not an option. |
 | R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
 
 ## 10. Suggested next steps

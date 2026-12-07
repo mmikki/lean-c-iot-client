@@ -1,0 +1,23 @@
+# PoC-1 build and test environment: a C toolchain, SoftHSM2 and OpenSC for
+# the token, Mosquitto for the broker, and tiny-test-harness for the tests.
+# Run everything through scripts/podman.sh, which mounts this directory at /work.
+FROM docker.io/library/python:3.13-slim-trixie
+
+# mosquitto-test: a copy of the broker at another path, so that the AppArmor
+# profile Ubuntu hosts attach to /usr/sbin/mosquitto does not apply
+# (tiny-test-harness, docs/using-in-your-project.md, section 2).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       build-essential cmake ninja-build git pkg-config libp11-kit-dev \
+       softhsm2 opensc mosquitto openssl \
+    && rm -rf /var/lib/apt/lists/* \
+    && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
+
+# jinja2 and jsonschema: Mbed TLS generates its PSA driver dispatch layer.
+RUN pip install --no-cache-dir jinja2 jsonschema \
+    "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@v0.3.0" \
+    pytest paho-mqtt cryptography trustme python-pkcs11
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /work
+CMD ["python", "-m", "pytest"]

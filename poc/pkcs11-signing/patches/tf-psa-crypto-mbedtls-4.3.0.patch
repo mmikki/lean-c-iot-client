@@ -1,0 +1,77 @@
+diff --git a/scripts/data_files/driver_jsons/driverlist.json b/scripts/data_files/driver_jsons/driverlist.json
+index 070d54f..50860c3 100644
+--- a/scripts/data_files/driver_jsons/driverlist.json
++++ b/scripts/data_files/driver_jsons/driverlist.json
+@@ -2,5 +2,6 @@
+     "p256_transparent_driver.json",
+     "pqcp_driver.json",
+     "mbedtls_test_transparent_driver.json",
+-    "mbedtls_test_opaque_driver.json"
++    "mbedtls_test_opaque_driver.json",
++    "iotc_p11_driver.json"
+ ]
+diff --git a/scripts/data_files/driver_jsons/iotc_p11_driver.json b/scripts/data_files/driver_jsons/iotc_p11_driver.json
+new file mode 100644
+index 0000000..e2b6638
+--- /dev/null
++++ b/scripts/data_files/driver_jsons/iotc_p11_driver.json
+@@ -0,0 +1,19 @@
++{
++    "prefix": "iotc_p11",
++    "type": "opaque",
++    "location": "0x800c11",
++    "mbedtls/h_condition": "defined(IOTC_P11_DRIVER_ENABLED)",
++    "headers": [
++        "iotc_p11_driver.h"
++    ],
++    "capabilities": [
++        {
++            "_comment": "lean-c-iot-client PoC-1: the IDevID key in a PKCS#11 token. sign_hash and the key buffer size are added to the templates by hand.",
++            "mbedtls/c_condition": "defined(IOTC_P11_DRIVER_ENABLED)",
++            "entry_points": [
++                "export_public_key",
++                "get_builtin_key"
++            ]
++        }
++    ]
++}
+diff --git a/scripts/data_files/driver_templates/psa_crypto_driver_wrappers.h.jinja b/scripts/data_files/driver_templates/psa_crypto_driver_wrappers.h.jinja
+index 443fc8b..4562ce0 100644
+--- a/scripts/data_files/driver_templates/psa_crypto_driver_wrappers.h.jinja
++++ b/scripts/data_files/driver_templates/psa_crypto_driver_wrappers.h.jinja
+@@ -767,6 +767,18 @@ static inline psa_status_t psa_driver_wrapper_sign_hash(
+ 
+         /* Add cases for opaque driver here */
+ #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
++#if defined(IOTC_P11_DRIVER_ENABLED)
++        case IOTC_P11_LOCATION:
++            return( iotc_p11_opaque_sign_hash( attributes,
++                                               key_buffer,
++                                               key_buffer_size,
++                                               alg,
++                                               hash,
++                                               hash_length,
++                                               signature,
++                                               signature_size,
++                                               signature_length ) );
++#endif /* IOTC_P11_DRIVER_ENABLED */
+ #if defined(PSA_CRYPTO_DRIVER_TEST)
+         case PSA_CRYPTO_TEST_DRIVER_LOCATION:
+             return( mbedtls_test_opaque_signature_sign_hash( attributes,
+diff --git a/scripts/data_files/driver_templates/psa_crypto_driver_wrappers_no_static.c.jinja b/scripts/data_files/driver_templates/psa_crypto_driver_wrappers_no_static.c.jinja
+index b84d99b..14c335e 100644
+--- a/scripts/data_files/driver_templates/psa_crypto_driver_wrappers_no_static.c.jinja
++++ b/scripts/data_files/driver_templates/psa_crypto_driver_wrappers_no_static.c.jinja
+@@ -107,6 +107,12 @@ psa_status_t psa_driver_wrapper_get_key_buffer_size(
+                     PSA_SUCCESS : PSA_ERROR_NOT_SUPPORTED );
+ #endif /* PSA_CRYPTO_DRIVER_TEST */
+ 
++#if defined(IOTC_P11_DRIVER_ENABLED)
++        case IOTC_P11_LOCATION:
++            *key_buffer_size = iotc_p11_opaque_key_buffer_size( attributes );
++            return( PSA_SUCCESS );
++#endif /* IOTC_P11_DRIVER_ENABLED */
++
+         default:
+             (void)key_type;
+             (void)key_bits;
