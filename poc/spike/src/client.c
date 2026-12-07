@@ -492,12 +492,14 @@ static void step_tls_handshake(client_t *c, uint32_t now)
     }
     log_event("tls.handshake", "\"version\":\"%s\",\"ciphersuite\":\"%s\",\"ms\":%u,\"steps\":%u,"
               "\"signatures\":%u,\"sign_us_last\":%llu,\"wire_tx\":%llu,\"wire_rx\":%llu,\"wire_reads\":%u,\"max_hs_step_us\":%u,\"max_hs_state\":%d,"
+              "\"ecc_steps\":%u,\"ecc_step_max_us\":%u,\"busy_us\":%llu,"
               "\"heap_now\":%lu,\"heap_peak\":%lu",
               mbedtls_ssl_get_version(&c->net.ssl), mbedtls_ssl_get_ciphersuite(&c->net.ssl),
               (unsigned) (now - c->entered_ms), c->net.handshake_steps,
               c->identity.p11.sign_count, (unsigned long long) c->identity.p11.sign_us_last,
               (unsigned long long) c->net.wire_tx, (unsigned long long) c->net.wire_rx,
               (unsigned) c->net.wire_reads, (unsigned) c->net.hs_max_us, c->net.hs_max_state,
+              c->net.ecc_steps, (unsigned) c->net.ecc_step_max_us, (unsigned long long) c->net.hs_busy_us,
               (unsigned long) heap_stats().now, (unsigned long) heap_stats().peak_mark);
     status = mqtt_conn_start(&c->conn, &c->net, &c->connect_info, CONNECT_PROPS(c));
     if (status != MQTTSuccess) {

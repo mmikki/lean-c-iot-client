@@ -49,12 +49,14 @@ from tiny_test_harness.pkcs11 import SoftToken
 from dns_server import DnsServer
 
 ROOT = Path(__file__).resolve().parents[1]
-# SPIKE_BUILD picks the build: linux (Mbed TLS's default configuration) or
-# linux-trim (config/trim).
+# SPIKE_BUILD picks the build: linux (Mbed TLS's default configuration),
+# linux-trim (config/trim) or linux-trim-restartable (config/trim-restartable).
 BUILD = os.environ.get("SPIKE_BUILD", "linux")
 BINARY = ROOT / "build" / BUILD / "spike-client"
 # MBEDTLS_SSL_OUT_CONTENT_LEN of each build's configuration (config/).
-SEND_BUFFER = 2048 if BUILD.endswith("trim") else 16384
+SEND_BUFFER = 2048 if BUILD.startswith("linux-trim") else 16384
+# Built with MBEDTLS_ECP_RESTARTABLE (test_restartable_ecc.py).
+RESTARTABLE = BUILD.endswith("-restartable")
 MEASUREMENTS = ROOT / "build" / "measurements.jsonl"
 CLIENT_ID = "spike"
 SERIAL = "SN0001"

@@ -37,7 +37,7 @@ VERSION_NAMES = {"1.2": "TLSv1.2", "1.3": "TLSv1.3"}
 TAG = {
     "key": 1, "cert": 2, "chain": 3, "cloud_ca": 4, "broker_ip": 5, "port": 6,
     "tls": 7, "client_id": 8, "server_name": 9, "seed": 10,
-    "run_ms": 12, "publish_every": 13, "buffer": 14,
+    "run_ms": 12, "publish_every": 13, "buffer": 14, "ecc_max_ops": 15,
 }
 
 
@@ -68,7 +68,8 @@ def firmware(config: str) -> Path:
 
 
 def device_blob(pki, tmp_path: Path, port: int, *, tls: str, run_ms: int,
-                publish_every: int = 1000, buffer: int = 1024, cloud_ca: bytes | None = None) -> Path:
+                publish_every: int = 1000, buffer: int = 1024, cloud_ca: bytes | None = None,
+                ecc_max_ops: int = 0) -> Path:
     key = ec.generate_private_key(ec.SECP256R1())
     der = serialization.Encoding.DER
     path = tmp_path / "config.bin"
@@ -86,6 +87,7 @@ def device_blob(pki, tmp_path: Path, port: int, *, tls: str, run_ms: int,
         run_ms=struct.pack("<I", run_ms),
         publish_every=struct.pack("<I", publish_every),
         buffer=struct.pack("<I", buffer),
+        ecc_max_ops=struct.pack("<I", ecc_max_ops),
     ))
     return path
 
@@ -152,3 +154,32 @@ def test_firmware_refuses_a_broker_it_does_not_trust(journal, pki, proxy, tmp_pa
         resources = event(dut, "fw.resources", timeout=TIMEOUT)
         dut.wait_for_exit(timeout=TIMEOUT, code=1)
     assert resources["mbedtls_heap_leaked"] == 0
+
+
+@pytest.mark.parametrize("max_ops", [0, 2000, 500, 200])
+def test_restartable_ecc_splits_the_chain_check(journal, pki, proxy, cloud, tmp_path, max_ops):
+    """Restartable ECC (R-8, EVT-4; test_restartable_ecc.py on Linux), where
+    the steps' times mean something: TLS 1.2 ECDHE-ECDSA, with the server's
+    chain and its ServerKeyExchange signature checked in steps of at most
+    max_ops basic ECC operations (0: no limit)."""
+    blob_file = device_blob(pki, tmp_path, proxy.port, tls="1.2", run_ms=6000, ecc_max_ops=max_ops)
+    with DutProcess(journal, qemu(firmware("trim-restartable"), blob_file), name="device") as dut:
+        dut.start()
+        handshake = event(dut, "tls.handshake", timeout=TIMEOUT)
+        assert handshake["version"] == "TLSv1.2"
+        assert (handshake["ecc_steps"] > 0) == (max_ops > 0)
+        assert event(dut, "mqtt.connack", timeout=TIMEOUT)["status"] == "MQTTSuccess"
+        seq = cloud.wait_for_publish("poc/out", timeout=TIMEOUT).json()["seq"]
+        assert event(dut, "mqtt.puback", seq=seq, timeout=TIMEOUT)
+        resources = event(dut, "fw.resources", timeout=TIMEOUT)
+        dut.wait_for_exit(timeout=TIMEOUT, code=0)
+    assert resources["mbedtls_heap_leaked"] == 0
+    record_measurement(test="freertos-restartable", firmware="fw-trim-restartable", tls="1.2",
+                       ecc_max_ops=max_ops, handshake_ms=handshake["ms"],
+                       handshake_steps=handshake["steps"], ecc_steps=handshake["ecc_steps"],
+                       ecc_step_max_us=handshake["ecc_step_max_us"], busy_us=handshake["busy_us"],
+                       max_hs_step_us=handshake["max_hs_step_us"],
+                       max_hs_state=handshake["max_hs_state"],
+                       max_step_us=resources["max_step_us"], max_step_state=resources["max_step_state"],
+                       mbedtls_heap_peak=resources["mbedtls_heap_peak"],
+                       stack_used_bytes=resources["stack_used_bytes"])

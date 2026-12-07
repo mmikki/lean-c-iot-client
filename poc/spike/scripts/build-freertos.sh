@@ -2,13 +2,14 @@
 # Build the spike's client as FreeRTOS firmware for QEMU's mps2-an385
 # (freertos/), with each Mbed TLS configuration: build/fw-trim and
 # build/fw-default, with the small network configuration; and
-# build/fw-trim-netdemo, with PoC-1's (MEM-6). In the container:
-#   scripts/podman.sh scripts/build-freertos.sh          # all three
+# build/fw-trim-netdemo, with PoC-1's (MEM-6); and build/fw-trim-restartable,
+# with restartable ECC (README, finding 14). In the container:
+#   scripts/podman.sh scripts/build-freertos.sh          # all four
 #   scripts/podman.sh scripts/build-freertos.sh trim     # one
 set -eu
 cd "$(dirname "$0")/.."
 scripts/fetch.sh
-for build in ${1:-trim default trim-netdemo}; do
+for build in ${1:-trim default trim-netdemo trim-restartable}; do
     config=${build%-netdemo}
     net=small
     [ "$config" = "$build" ] || net=demo

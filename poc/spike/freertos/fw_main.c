@@ -56,6 +56,7 @@ enum {
     TAG_RUN_MS = 12,      /* u32: how long to run before stopping */
     TAG_PUBLISH_EVERY = 13, /* u32, ms; 0: publish nothing */
     TAG_BUFFER = 14,      /* u32: coreMQTT's buffer, bytes */
+    TAG_ECC_MAX_OPS = 15, /* u32: restartable ECC's limit per step; 0: none (trim-restartable) */
     TAG_COUNT
 };
 
@@ -154,6 +155,7 @@ static void client_task(void *arg)
     cfg.port = (uint16_t) (blob[TAG_PORT].value[0] | blob[TAG_PORT].value[1] << 8);
     cfg.publish_every_ms = blob_u32(TAG_PUBLISH_EVERY, 0);
     cfg.buffer_size = blob_u32(TAG_BUFFER, 1024);
+    cfg.identity.ecc_max_ops = blob_u32(TAG_ECC_MAX_OPS, 0);
     cfg.identity.ca = cloud_ca;
     cfg.identity.ca_len = blob[TAG_CLOUD_CA].len + 1u;
     run_ms = blob_u32(TAG_RUN_MS, 10000);

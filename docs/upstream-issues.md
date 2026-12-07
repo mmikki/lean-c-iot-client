@@ -8,6 +8,8 @@ Status values:
 
 - **to check**: not yet compared with the upstream tracker and recent commits.
 - **to report**: checked, not known upstream, and still in the latest code.
+  Reporting is postponed (owner, 2026-12-07): the owner will review the
+  drafts later.
 - **known**: already reported or fixed upstream; link it.
 - **reported**: we reported it; link it.
 - **fixed in X**: an upstream release fixes it; remove our workaround when
@@ -155,6 +157,28 @@ with UP-4.
   wrapper's `sign_hash` and key buffer size entry points for an opaque
   driver outside the tree, so PoC-1 carries a small patch
   (`poc/pkcs11-signing/patches/`). PoC-1, finding 1.
+
+### UP-8: restartable ECC doesn't split ECDHE, and its description is out of date
+
+- **Status:** known, for ECDHE: Mbed TLS's description of
+  `MBEDTLS_ECP_RESTARTABLE` (TF-PSA-Crypto's `crypto_config.h`) calls it a
+  temporary limitation and cites
+  [mbedtls#9784](https://github.com/Mbed-TLS/mbedtls/issues/9784) and
+  [mbedtls#9817](https://github.com/Mbed-TLS/mbedtls/issues/9817). To
+  check, for the description: not yet compared with the tracker.
+- **What happens:** in Mbed TLS 4.1.2, a TLS 1.2 ECDHE-ECDSA client checks
+  the server's chain and ServerKeyExchange signature in steps, but makes
+  the ECDHE key pair and shared secret in one call each, although
+  TF-PSA-Crypto offers `psa_generate_key_iop_*()` and
+  `psa_key_agreement_iop_*()`. TLS 1.3 is not split at all. The same
+  description says the restartable operations in PK, X.509 and TLS don't
+  use PSA, but 4.1's `pk_wrap.c` runs them through PSA's interruptible
+  verify (`psa_verify_hash_start()`).
+- **Why it matters:** ECDHE becomes the longest step, about four fifths of
+  the chain check's, so restartable ECC shortens the longest step by only
+  about a fifth (R-8, EVT-4).
+- **Test:** `poc/spike`, finding 14: `test_restartable_ecc_splits_the_chain_check`
+  (firmware) and `tests/test_restartable_ecc.py` (Linux).
 
 ## c-ares 1.34.9
 

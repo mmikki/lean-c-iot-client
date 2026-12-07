@@ -26,6 +26,9 @@ typedef struct {
     const unsigned char *ca;  /* trust anchors, PEM, NUL-terminated */
     size_t ca_len;            /* including the NUL */
     const char *tls_max;      /* "1.2" or "1.3": the highest version offered */
+    uint32_t ecc_max_ops;     /* restartable ECC: basic ECC operations per
+                               * handshake step; 0: no limit. Needs
+                               * MBEDTLS_ECP_RESTARTABLE (config/trim-restartable) */
 } identity_config_t;
 
 typedef struct {

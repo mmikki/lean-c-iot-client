@@ -105,6 +105,9 @@ int transport_connect(NetworkContext_t *n, const struct in_addr *address, uint16
     n->sys_errno = 0;
     n->tx_len = 0;
     n->handshake_steps = 0;
+    n->ecc_steps = 0;
+    n->ecc_step_max_us = 0;
+    n->hs_busy_us = 0;
     n->wire_rx = n->wire_tx = 0;     /* per connection: tls.handshake reports its own */
     n->wire_reads = 0;
     n->hs_max_us = 0;
@@ -144,6 +147,7 @@ transport_hs_t transport_handshake_step(NetworkContext_t *n)
     start = poc_now_us();
     ret = mbedtls_ssl_handshake_step(&n->ssl);
     took = poc_now_us() - start;
+    n->hs_busy_us += took;
     if (took > n->hs_max_us) {
         n->hs_max_us = (uint32_t) took;
         n->hs_max_state = state;
@@ -151,6 +155,16 @@ transport_hs_t transport_handshake_step(NetworkContext_t *n)
     if (ret == 0) {
         n->handshake_steps++;
         return mbedtls_ssl_is_handshake_over(&n->ssl) ? TRANSPORT_HS_DONE : TRANSPORT_HS_AGAIN;
+    }
+    if (ret == MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS) {
+        /* Restartable ECC (identity.c): the state's ECC work stopped at its
+         * limit, and goes on at the next call. Nothing to wait for. */
+        n->handshake_steps++;
+        n->ecc_steps++;
+        if (took > n->ecc_step_max_us) {
+            n->ecc_step_max_us = (uint32_t) took;
+        }
+        return TRANSPORT_HS_AGAIN;
     }
     if (would_block(n, ret)) {
         return TRANSPORT_HS_WAIT;

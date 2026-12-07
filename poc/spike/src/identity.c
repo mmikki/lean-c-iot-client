@@ -73,6 +73,20 @@ int identity_open(identity_t *id, const identity_config_t *cfg)
     if (psa_crypto_init() != PSA_SUCCESS) {
         return tls_error("psa_crypto_init", -1);
     }
+#if defined(MBEDTLS_ECP_RESTARTABLE)
+    /* Restartable ECC (R-8, EVT-4): in a TLS 1.2 ECDHE-ECDSA handshake, the
+     * server's chain and its ServerKeyExchange signature are checked through
+     * PSA's interruptible verify, at most this many basic ECC operations per
+     * handshake step; the step then returns MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS
+     * (transport.c). The limit is global to PSA, not per connection. */
+    psa_interruptible_set_max_ops(cfg->ecc_max_ops != 0U ? cfg->ecc_max_ops
+                                  : PSA_INTERRUPTIBLE_MAX_OPS_UNLIMITED);
+#else
+    if (cfg->ecc_max_ops != 0U) {
+        log_event("identity.error", "\"step\":\"ecc_max_ops needs MBEDTLS_ECP_RESTARTABLE\"");
+        return -1;
+    }
+#endif
 
     /* The IDevID and its issuing CA, from the token (ID-6). Parsed where
      * p11_open() put them, which lives as long as the identity: a copy on

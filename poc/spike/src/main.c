@@ -5,8 +5,11 @@
  *                [--host 127.0.0.1] [--server-name localhost] [--token LABEL]
  *                [--pin-file FILE] [--tls 1.2|1.3] [--client-id ID]
  *                [--keep-alive 60] [--clean] [--publish-every 1000]
- *                [--buffer 1024] [--recv-chunk 0]
+ *                [--buffer 1024] [--recv-chunk 0] [--ecc-max-ops 0]
  *                [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
+ *
+ * --ecc-max-ops limits restartable ECC's work per handshake step (only in
+ * a build with MBEDTLS_ECP_RESTARTABLE, config/trim-restartable).
  *
  * --host takes a name or an IPv4 address. A name is looked up with c-ares,
  * at the --dns-server servers if given, and otherwise as the system does.
@@ -118,6 +121,7 @@ int main(int argc, char **argv)
         { "dns-server", required_argument, NULL, 'd' },
         { "dns-timeout", required_argument, NULL, 'o' },
         { "dns-tries", required_argument, NULL, 'T' },
+        { "ecc-max-ops", required_argument, NULL, 'E' },
         { NULL, 0, NULL, 0 },
     };
     static client_t client;
@@ -157,6 +161,7 @@ int main(int argc, char **argv)
         case 'd': cfg.dns.servers = optarg; break;
         case 'o': cfg.dns.timeout_ms = (uint32_t) atol(optarg); break;
         case 'T': cfg.dns.tries = (uint32_t) atol(optarg); break;
+        case 'E': cfg.identity.ecc_max_ops = (uint32_t) atol(optarg); break;
         default: return usage();
         }
     }

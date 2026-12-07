@@ -13,7 +13,8 @@
  * And two new ones:
  * - The handshake runs one Mbed TLS state per call of
  *   transport_handshake_step(), so the loop does other work, and sees each
- *   step's time (EVT-4).
+ *   step's time (EVT-4). With restartable ECC (identity.c), a state's ECC
+ *   work may take several calls: MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS.
  * - Mbed TLS may hold a whole record that poll() can no longer see:
  *   transport_rx_pending() tells the loop to run again without waiting.
  *
@@ -57,6 +58,9 @@ struct NetworkContext {
     uint32_t hs_max_us;           /* the longest handshake step this connection */
     int hs_max_state;             /* the Mbed TLS state it ran (enum mbedtls_ssl_states) */
     unsigned handshake_steps;
+    unsigned ecc_steps;           /* steps that ended with CRYPTO_IN_PROGRESS (restartable ECC) */
+    uint32_t ecc_step_max_us;     /* the longest of those */
+    uint64_t hs_busy_us;          /* the handshake steps' time, summed: the CPU it took */
     transport_replay_t *replay;   /* set only during the connect step */
 };
 
