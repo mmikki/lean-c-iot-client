@@ -1,7 +1,7 @@
 # PoC-1: PKCS#11 signing in Mbed TLS
 
-Status: **parts 1, 2 and 4 done on Linux, 2026-12-07. Part 3 (FreeRTOS with
-corePKCS11) not started**, see "What is left".
+Status, 2026-12-07: **parts 1, 2 and 4 done on Linux, and R-9 answered on
+Linux. Part 3, the FreeRTOS build, not started**, see "What is left".
 
 The question, from [requirements.md](../../docs/requirements.md), section 6:
 can Mbed TLS sign the TLS handshake with an IDevID key that stays in a
@@ -16,7 +16,7 @@ PKCS#11 token, in Mbed TLS 3.6 and 4.x, and what does it cost?
 |---|---|
 | 1. TLS 1.2 and 1.3 handshake, ECDSA P-256 key in SoftHSM2, key non-extractable | Works. The broker accepts the IDevID, and tiny-test-harness confirms the key was generated in the token and can never leave it. |
 | 2. Mbed TLS 3.6 LTS (3.6.8) and 4.x (4.3.0) | Both work with the same driver code and the same changes to Mbed TLS. P-384 works too (ID-5). |
-| 3. FreeRTOS in QEMU with corePKCS11 | **Not done.** corePKCS11 supports only Mbed TLS 2.x and 3.x, see "Findings". |
+| 3. FreeRTOS in QEMU with corePKCS11 | **Not done.** corePKCS11 supports only Mbed TLS 2.x and 3.x, see "Findings". Its main risk, R-9, is answered on Linux: a token may re-enter the PSA core from `sign_hash`, but never from `get_builtin_key` (section "R-9"). |
 | 4. Code size and signing time | The bridge is 447 lines and about 3.4 KB of x86-64 code. Signing takes 0.14 to 0.18 ms for P-256 in SoftHSM2, once per handshake. |
 
 ## How it works
@@ -58,7 +58,7 @@ Needs only Podman:
 
 ```sh
 scripts/podman.sh scripts/build.sh               # fetch, patch, build both versions
-scripts/podman.sh python -m pytest -v tests      # 14 tests, a few seconds
+scripts/podman.sh python -m pytest -v tests      # 34 tests, about 15 s
 ```
 
 Measurements are appended to `build/measurements.jsonl`.
@@ -72,11 +72,56 @@ The tests (`tests/test_pkcs11_signing.py`) use tiny-test-harness 0.3.0:
 | `test_broker_rejects_a_certificate_for_another_key` | The token's key doesn't match the certificate, and the broker logs "bad signature". So the server really checks the token's signature. |
 | `test_broker_rejects_a_device_without_its_ca_certificate` | The broker trusts only the manufacturer's root, so the client must send the IDevID CA's certificate. |
 | `test_wrong_pin_stops_before_connecting` | A wrong PIN stops the client at `C_Login`. |
+| `test_reentrancy.py` | R-9, see the next section. |
 
 The test PKI imitates JITR (CLOUD-5): a manufacturer root and IDevID CA, and
 a separate cloud CA for the broker. The IDevIDs have the 802.1AR fields:
 serialNumber in the subject, HardwareModuleName in subjectAltName, and
 notAfter 99991231235959Z (ID-7). Mbed TLS parses them without trouble.
+
+## R-9: a token on the same Mbed TLS
+
+On FreeRTOS, a software token such as corePKCS11 uses the same Mbed TLS as
+the client. A TLS signature then re-enters the PSA core:
+
+```
+psa_sign_hash(IDevID)                 outer call, PSA core
+  -> iotc_p11 driver sign_hash
+    -> C_Sign                         the token
+      -> psa_sign_hash(volatile key)  inner call, same PSA core
+```
+
+`poc-client-reentrant` tests exactly this on Linux. It links in a stub
+token, `src/psa_token.c`, that signs with Mbed TLS's own PSA API. Each Mbed
+TLS version is built twice: as before, and with Mbed TLS's mutexes
+(`MBEDTLS_THREADING_C`, the `-mt` builds), as an RTOS build would be.
+
+**Result: re-entry from `sign_hash` works in every combination.** That is
+3.6 and 4, with and without mutexes, TLS 1.2 and 1.3, and the token's key
+either imported once or imported and destroyed inside every signature
+(`PSA_TOKEN_MODE=lazy`, as corePKCS11 on Mbed TLS 3.6 does). The tests
+check that the inner call really ran inside the outer one.
+
+The reason, from the 4.3.0 source (`psa_crypto_slot_management.c`): the
+PSA core takes its key slot mutex only while it finds or loads a key. It
+releases the mutex before it calls the driver's `sign_hash`.
+
+**But a built-in key is loaded with the mutex held.** The core calls the
+driver's `get_builtin_key`, and `get_key_buffer_size`, under the key slot
+mutex. Mbed TLS's mutexes are not recursive, so a PSA call from there waits
+forever. The tests show it: with the hazard hook
+(`POC_HAZARD_PSA_IN_GET_BUILTIN_KEY`), the `-mt` builds hang, while the
+builds without mutexes carry on. **Rule for the real driver: those two
+entry points must not call PSA or the token.** This one doesn't: it reads
+the public key and curve once, in `p11_open()`, before TLS starts.
+
+**corePKCS11 has a problem of its own here** (from reading its code, not
+tested): its `C_Initialize` re-initialises Mbed TLS's three global PSA
+mutexes (`core_pkcs11_mbedtls.c`, for Mbed TLS 3.6.3 and later). That is
+safe only if it runs before anything else uses PSA. If another task uses
+PSA at that moment, it is a race, and on FreeRTOS it would also leak the
+old mutexes. So with corePKCS11, `C_Initialize` must come before any other
+PSA use.
 
 ## Measurements
 
@@ -112,9 +157,12 @@ measure a minimal one (MEM-2).
    callback, 291 `mbedtls_` calls), and its README says Mbed TLS 2.x or 3.x.
    Mbed TLS 4 removed that API. On FreeRTOS, corePKCS11 as a software token
    therefore means Mbed TLS 3.6. This affects D-4 and Q-2.
-3. **R-9 is still open.** Re-entering the PSA core from inside our driver,
-   which corePKCS11 on the same Mbed TLS would do, isn't tested. The PSA
-   driver interface documents don't say whether it is allowed.
+3. **R-9: re-entry works, with one rule.** A token on the same Mbed TLS
+   may call PSA from inside our `sign_hash`, with or without mutexes. The
+   driver's `get_builtin_key` and `get_key_buffer_size` must never call
+   PSA, because the core holds its key slot mutex there (section "R-9").
+   The PSA driver interface documents don't state either rule. Both come
+   from the source and the tests.
 4. **TLS 1.2 handshake time: 45 ms instead of 5 ms, because of TCP.** The
    client sends its Certificate, ClientKeyExchange and CertificateVerify as
    separate small writes, and Nagle's algorithm waits for the server's
@@ -150,13 +198,10 @@ Gaps, to report to the harness project:
 
 ## What is left
 
-**Part 3: FreeRTOS.** Two things to settle first, both decisions for the
-project:
-1. **Which Mbed TLS on FreeRTOS.** With corePKCS11 as the software token, it
-   has to be 3.6. With Mbed TLS 4, the QEMU build needs another token: a
-   small PKCS#11 stub on PSA, a real secure element's library, or TF-M's
-   PSA key store (option C).
-2. **R-9 can be tested on Linux first**, without QEMU: link corePKCS11 into
-   the 3.6 client, so a signature goes from our driver through corePKCS11
-   back into the same Mbed TLS. That answers R-9 cheaply, and leaves only
-   the FreeRTOS port itself for QEMU.
+**Part 3: FreeRTOS.** R-9 no longer blocks it. What is left is the port
+itself: the client and driver in QEMU with FreeRTOS, with a token on the
+same Mbed TLS. The token depends on the Mbed TLS version:
+- **Mbed TLS 4:** `src/psa_token.c` already is such a token. It needs files
+  replaced by flash or RAM, and its private key stays a test stand-in.
+- **Mbed TLS 3.6:** corePKCS11, with its `C_Initialize` run before any
+  other PSA use.

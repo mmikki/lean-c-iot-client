@@ -51,6 +51,10 @@ psa_status_t iotc_p11_opaque_sign_hash(
 
 size_t iotc_p11_opaque_key_buffer_size(const psa_key_attributes_t *attributes);
 
+/* Nonzero while the driver's sign_hash is running. The R-9 tests use it to
+ * show that the token signed from inside the PSA core's call. */
+int iotc_p11_driver_signing(void);
+
 #endif /* IOTC_P11_DRIVER_ENABLED */
 
 #endif /* IOTC_P11_DRIVER_H */

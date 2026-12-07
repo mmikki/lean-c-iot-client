@@ -17,6 +17,11 @@ static CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
 static CK_OBJECT_HANDLE key = CK_INVALID_HANDLE;
 static p11_identity_t *driver_identity;
 
+#if defined(P11_BUILTIN_TOKEN)
+/* src/psa_token.c, linked in: selected with the module name "builtin". */
+CK_RV psa_token_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR list);
+#endif
+
 p11_identity_t *p11_driver_identity(void)
 {
     return driver_identity;
@@ -111,12 +116,21 @@ int p11_open(p11_identity_t *id, const char *module, const char *token_label,
     CK_RV rv;
 
     memset(id, 0, sizeof(*id));
+#if defined(P11_BUILTIN_TOKEN)
+    if (strcmp(module, "builtin") == 0) {
+        get_list = psa_token_GetFunctionList;
+        goto have_list;
+    }
+#endif
     lib = dlopen(module, RTLD_NOW | RTLD_LOCAL);
     if (lib == NULL) {
         log_event("p11.error", "\"step\":\"dlopen\",\"error\":\"%s\"", dlerror());
         return -1;
     }
     get_list = (CK_C_GetFunctionList) dlsym(lib, "C_GetFunctionList");
+#if defined(P11_BUILTIN_TOKEN)
+have_list:
+#endif
     if (get_list == NULL || get_list(&f) != CKR_OK) {
         return fail("C_GetFunctionList", CKR_GENERAL_ERROR);
     }

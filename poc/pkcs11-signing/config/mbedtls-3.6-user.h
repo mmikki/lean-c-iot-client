@@ -9,3 +9,9 @@
 
 /* AWS IoT Core doesn't support session tickets (requirements, TLS-10). */
 #undef MBEDTLS_SSL_SESSION_TICKETS
+
+/* R-9: the threaded builds (build/3.6-mt), as an RTOS build would be. */
+#if defined(POC_THREADING)
+#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_PTHREAD
+#endif

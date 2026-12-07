@@ -255,8 +255,8 @@ independent and can run in parallel.
 ### PoC-1: PKCS#11 signing in Mbed TLS (decided)
 
 **Status, 2026-12-07:** parts 1, 2 and 4 done on Linux. The opaque driver
-works on Mbed TLS 3.6.8 and 4.3.0. Part 3 is open: corePKCS11 supports only
-Mbed TLS 2.x and 3.x. Results: [poc/pkcs11-signing](../poc/pkcs11-signing/README.md).
+works on Mbed TLS 3.6.8 and 4.3.0. R-9 is answered on Linux. Part 3, the
+FreeRTOS build, is open: corePKCS11 supports only Mbed TLS 2.x and 3.x. Results: [poc/pkcs11-signing](../poc/pkcs11-signing/README.md).
 
 Mbed TLS has no PKCS#11 support of its own, and Mbed TLS 4.0 removed the
 old ways to plug in an external key. This is the project's biggest

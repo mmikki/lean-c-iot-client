@@ -16,6 +16,14 @@ get_filename_component(MBEDTLS_DIR "${MBEDTLS_DIR}" ABSOLUTE)
 # directory and its enable macro must be visible to the library too.
 set(DRIVER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/driver)
 add_compile_definitions(IOTC_P11_DRIVER_ENABLED)
+
+# R-9: build Mbed TLS with its mutexes, as an RTOS build would be.
+option(POC_THREADING "Build Mbed TLS with MBEDTLS_THREADING_C (pthreads)" OFF)
+if(POC_THREADING)
+    add_compile_definitions(POC_THREADING)
+    find_package(Threads REQUIRED)
+    link_libraries(Threads::Threads)
+endif()
 include_directories(${DRIVER_DIR})
 
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
@@ -51,3 +59,17 @@ target_link_libraries(poc-client PRIVATE
     -Wl,--whole-archive iotc_p11 -Wl,--no-whole-archive
     mbedtls mbedx509 ${CRYPTO_TARGET})
 target_compile_options(poc-client PRIVATE -Wall -Wextra -Werror)
+
+# R-9: the same client with a PKCS#11 token linked in that signs through
+# this Mbed TLS's own PSA API (src/psa_token.c), and the hazard hooks on.
+add_library(iotc_p11_reentrant STATIC driver/iotc_p11_driver.c src/p11.c src/psa_token.c)
+target_include_directories(iotc_p11_reentrant PUBLIC src driver ${P11KIT_INCLUDE_DIRS})
+target_compile_definitions(iotc_p11_reentrant PRIVATE P11_BUILTIN_TOKEN POC_HAZARD_HOOKS)
+target_link_libraries(iotc_p11_reentrant PUBLIC ${CRYPTO_TARGET} ${CMAKE_DL_LIBS})
+target_compile_options(iotc_p11_reentrant PRIVATE -Wall -Wextra -Werror)
+
+add_executable(poc-client-reentrant src/main.c)
+target_link_libraries(poc-client-reentrant PRIVATE
+    -Wl,--whole-archive iotc_p11_reentrant -Wl,--no-whole-archive
+    mbedtls mbedx509 ${CRYPTO_TARGET})
+target_compile_options(poc-client-reentrant PRIVATE -Wall -Wextra -Werror)

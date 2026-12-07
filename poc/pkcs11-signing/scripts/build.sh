@@ -4,8 +4,14 @@
 set -eu
 cd "$(dirname "$0")/.."
 scripts/fetch-mbedtls.sh
+# build/<version>: as in production. build/<version>-mt: with Mbed TLS's
+# mutexes (MBEDTLS_THREADING_C), for the R-9 tests.
 for v in 3.6 4; do
-    cmake -S . -B "build/$v" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
-        -DMBEDTLS_DIR="third_party/mbedtls-$v" >/dev/null
-    cmake --build "build/$v"
+    for mt in OFF ON; do
+        dir="build/$v"
+        [ "$mt" = ON ] && dir="build/$v-mt"
+        cmake -S . -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DMBEDTLS_DIR="third_party/mbedtls-$v" -DPOC_THREADING="$mt" >/dev/null
+        cmake --build "$dir"
+    done
 done
