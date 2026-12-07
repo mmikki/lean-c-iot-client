@@ -1,0 +1,392 @@
+# Requirements
+
+Status: **second draft, for discussion.** The project owner reviewed the
+first draft on 2026-12-07 and decided:
+- Client certificate authentication through a PKCS#11-style API (ID-1).
+- An IEEE 802.1AR IDevID as the device certificate, used directly for every
+  connection (ID-2, Q-3).
+- A strict event-loop design as the goal (section 4.8). It is reconsidered
+  only if measurements show it cannot be met.
+- A modular solution, delivered as a library by default (Q-4).
+- AWS IoT Core as one target, with just-in-time registration (CLOUD-5).
+- Dedicated proofs of concept for PKCS#11 signing in Mbed TLS, and for
+  coreMQTT in the strict event loop (section 6).
+- The reference devices in section 7, starting with the ones
+  tiny-test-harness can run (Q-5).
+
+Requirements with origin **R** record these decisions. The rest are still
+proposals.
+
+See [architecture.md](architecture.md) for how the client is designed.
+
+## 1. Purpose
+
+The project builds a small MQTT client, written in C, that connects a device
+to a cloud IoT service, such as AWS IoT Core, over mutual TLS. The same code
+runs on embedded Linux and on FreeRTOS microcontrollers. The device proves
+its identity with the certificate its manufacturer installed (an IEEE
+802.1AR IDevID), and its private key never leaves the key store.
+
+Example: a sensor boots, connects to AWS IoT Core with its IDevID, publishes
+a reading every minute with QoS 1, and accepts commands on a topic of its
+own. If the network drops, it reconnects with a growing, randomised delay
+and resends the messages the service had not yet acknowledged. On a
+Cortex-M with 256 KiB of RAM, the whole client, TLS included, uses only a
+small, fixed part of it.
+
+The project's central assumption is that **existing, well-tested libraries
+(coreMQTT and Mbed TLS) can be joined by a thin, OS-independent core into a
+client that is smaller and easier to port than the vendors' SDKs, without
+losing their quality**. Section 6 says how to check that assumption before
+building much.
+
+### In scope
+
+- An MQTT client library over TLS with client certificate authentication.
+- Connection management: connecting, keep-alive, reconnecting with backoff,
+  and sessions.
+- Device identity from an IDevID, with the private key behind a PKCS#11
+  interface.
+- Platform layers for Linux and FreeRTOS.
+- A small reference application per platform, used for tests and as an
+  example.
+- Tests, including system tests with
+  [tiny-test-harness](https://github.com/mmikki/tiny-test-harness).
+
+### Out of scope (first version)
+
+- Cloud-specific services: AWS Device Shadow, Jobs, Fleet Provisioning, and
+  Azure Device Twins. The design keeps room for them as optional modules
+  (CLOUD-4).
+- Firmware updates (OTA).
+- Creating or provisioning the IDevID. The manufacturer does that. The
+  client only uses it.
+- An LDevID (an operator-issued certificate), until there is a concrete need
+  for a second identity. See Q-3 and ID-8.
+- HTTP, CoAP, WebSockets, and MQTT over QUIC.
+- Storing unsent messages across a reboot.
+- Other RTOSes, such as Zephyr. The platform layer keeps the option open
+  (PAL-5).
+- A Linux daemon that other local programs send data through. The client is
+  a library by default. A daemon can be built on it if a need justifies one
+  (Q-4).
+
+## 2. Terms
+
+| Term | Meaning |
+|---|---|
+| Client | The library this project builds, together with its platform layer. |
+| Application | The code that uses the client: it publishes data and handles commands. |
+| Core | The OS-independent part of the client: connection state, sessions, timers and the public API. |
+| PAL | Platform abstraction layer: sockets, time, waiting, randomness and logging for one OS. |
+| Cloud service | The MQTT server the client connects to, such as AWS IoT Core, Azure IoT Hub or Mosquitto. |
+| IDevID | Initial device identifier (IEEE 802.1AR): a certificate and private key the manufacturer installs. It stays valid for the device's whole life and cannot be changed. |
+| LDevID | Locally significant device identifier (IEEE 802.1AR): a certificate and key that the operator issues to the device later, usually after checking its IDevID. |
+| Token | The PKCS#11 key store that holds the private key: a secure element, a TPM, a TrustZone service or, in tests, SoftHSM2. |
+| Reference device | A board or emulator on which the project builds, measures and tests the client. |
+
+## 3. How to read the requirements
+
+The same rules as in tiny-test-harness.
+
+**Priority:** **M** (must, needed for the first useful version), **S**
+(should, important but can come later), **C** (could, only for a concrete
+need).
+
+**Origin:** **B** stated in the project brief, **P** proposed while
+drafting, **R** decided by the project owner.
+
+IDs are permanent. If a requirement is dropped, its ID is not reused.
+*Status* and *Evidence* columns are added once there is code.
+
+## 4. Functional requirements
+
+### 4.1 Platforms
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| PAL-1 | M | B | The client runs on Linux and on FreeRTOS. |
+| PAL-2 | M | B | The core includes no OS headers (no POSIX, no FreeRTOS). It reaches the OS only through the PAL. |
+| PAL-3 | M | B | The PAL provides: a TCP socket (connect, send, receive, close, without blocking the core), a monotonic clock in milliseconds, a wait that returns when the socket is readable, a deadline passes or another task wakes the client, a source of random bytes for TLS, and log output. |
+| PAL-4 | M | P | On FreeRTOS, the PAL works with at least one TCP/IP stack: lwIP or FreeRTOS-Plus-TCP (Q-6). |
+| PAL-5 | S | P | A new platform, such as Zephyr or bare metal, needs only a new PAL, not changes to the core. |
+| PAL-6 | M | P | The PAL is small enough to write in a day: the target is under 500 lines for each platform, excluding the TCP/IP stack. |
+
+### 4.2 Connection
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| CONN-1 | M | B | Connect to a configured host name and port, resolving the name through the PAL. |
+| CONN-2 | M | P | Keep the connection alive with MQTT keep-alive, and treat a missing PINGRESP as a lost connection. |
+| CONN-3 | M | B | After a lost or failed connection, reconnect with exponential backoff and random jitter, up to a configured maximum delay. The delay resets after a connection stays up for a configured time. |
+| CONN-4 | M | P | Every step has a time limit: DNS, TCP connect, TLS handshake, CONNACK, SUBACK and PUBACK. |
+| CONN-5 | M | P | The application can see the connection state, and is told when it changes and why: for example, a TLS failure, a refused CONNECT or a lost connection. |
+| CONN-6 | M | P | The application can disconnect cleanly, and the client then sends DISCONNECT. |
+| CONN-7 | S | P | Connect over port 443 with the ALPN name the cloud service needs, such as `x-amzn-mqtt-ca` for AWS IoT Core, for networks that allow only HTTPS. |
+| CONN-8 | S | P | Connect through an HTTP CONNECT proxy on Linux. |
+
+### 4.3 MQTT
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| MQTT-1 | M | B | Support MQTT 3.1.1. |
+| MQTT-2 | S | P | Support MQTT 5.0 where the cloud service offers it, chosen at build or connect time. coreMQTT 5.x supports it (Q-7). |
+| MQTT-3 | M | P | Publish with QoS 0 and 1. QoS 2 is not needed: AWS IoT Core does not support it. |
+| MQTT-4 | M | P | Subscribe and unsubscribe with QoS 0 and 1, and deliver received messages to a handler for each topic filter, wildcards included. |
+| MQTT-5 | M | P | Keep a fixed, configured number of unacknowledged QoS 1 messages. When the limit is reached, a publish fails at once with a clear error. It never blocks and never drops a message silently. |
+| MQTT-6 | M | P | After reconnecting to a persistent session, resend unacknowledged QoS 1 messages, with the DUP flag set. If the service has lost the session, the client subscribes again by itself. |
+| MQTT-7 | M | P | The application chooses a clean or a persistent session. |
+| MQTT-8 | M | P | A received message larger than the receive buffer is discarded and reported, and the connection stays up where the protocol allows. |
+| MQTT-9 | S | P | Support the will message and retained messages. |
+| MQTT-10 | M | P | Check topic names, filters and the client ID against MQTT's rules, and against the cloud profile's limits (CLOUD-2), before sending. |
+
+### 4.4 TLS
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| TLS-1 | M | B | Use Mbed TLS for TLS. |
+| TLS-2 | M | P | Support TLS 1.2. Never offer anything older. |
+| TLS-3 | S | P | Support TLS 1.3. AWS IoT Core supports it through its TLS 1.3 security policies. |
+| TLS-4 | M | P | Always check the server's certificate chain against configured trust anchors, and its name against the host name. Release builds cannot turn this off. |
+| TLS-5 | M | P | Send the server name (SNI). AWS IoT Core needs it. |
+| TLS-6 | M | P | Offer only ECDHE key exchange with AES-GCM, and optionally ChaCha20-Poly1305. The list is set at build time. |
+| TLS-7 | M | P | Hold several trust anchors, so a cloud service can change its root CA without a firmware update. AWS uses Amazon Root CA 1 (RSA) and Root CA 3 (ECC). |
+| TLS-8 | M | P | Have a defined policy for certificate dates when the device has no reliable time: for example, accept a time no earlier than the firmware's build date, until SNTP or the network provides one (Q-8). |
+| TLS-9 | S | P | Ask the server for smaller TLS records (record_size_limit or max_fragment_length), so the receive buffer can be smaller. Whether AWS IoT Core honours this must be tested (R-3). |
+| TLS-10 | C | P | Resume TLS sessions, to shorten reconnects. AWS IoT Core does not support session tickets. |
+
+### 4.5 Device identity and keys
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| ID-1 | M | R | The client authenticates with a client certificate. It reaches the private key, and reads the certificate, only through a PKCS#11 (Cryptoki) interface. |
+| ID-2 | M | R | The certificate is an IEEE 802.1AR IDevID. |
+| ID-3 | M | P | The private key never leaves the token. The client asks the token to sign during the TLS handshake, and never reads, copies or exports the key. |
+| ID-4 | M | P | The client never changes or deletes the IDevID's key or certificate. It opens the token read-only. |
+| ID-5 | M | P | Support the key types IEEE 802.1AR-2018 allows for IDevIDs: ECDSA P-256 with SHA-256 (must), ECDSA P-384 with SHA-384 (should), and RSA-2048 with SHA-256 (should). AWS IoT Core accepts all three. |
+| ID-6 | M | P | Send the IDevID certificate, and the intermediate CA certificates stored with it, in the TLS handshake. |
+| ID-7 | M | P | Accept the certificate fields 802.1AR uses: a `notAfter` of 99991231235959Z (no expiry), the serial number in the subject, and the HardwareModuleName in subjectAltName. |
+| ID-8 | C | R | If a concrete need for a second identity arises, such as an LDevID, it can be added in the same token without changing the rest of the client. Until then, the client uses only the IDevID (Q-3). |
+| ID-9 | M | P | The client finds the key and certificate by the token's label or ID attributes, set in its configuration. |
+| ID-10 | S | P | The client can derive its MQTT client ID from the certificate, for example from the subject serial number, so each device needs no separate setting. |
+| ID-11 | M | P | Work with these tokens: SoftHSM2 on Linux in tests; on Linux devices, a TPM 2.0 through tpm2-pkcs11; on FreeRTOS, at least one secure element's PKCS#11 library, or corePKCS11 (Q-2). |
+
+### 4.6 Cloud services
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 3.1.1 over mutual TLS. Tests use Mosquitto. |
+| CLOUD-2 | M | B | Provide a profile for AWS IoT Core: endpoint, ALPN, client ID rules, and its limits on topic length, topic levels, keep-alive and message size. |
+| CLOUD-3 | S | P | Provide a profile for Azure IoT Hub with X.509 authentication: the user name format and its topic rules. |
+| CLOUD-4 | S | P | Cloud-specific services, such as AWS Device Shadow, can be added as separate modules on top of the public API, without changing the core. |
+| CLOUD-5 | M | R | Work with AWS IoT Core's just-in-time registration (JITR). For the client, this means presenting a certificate chain that JITR can verify against the registered CA (ID-6). AWS closes the first connection while it registers the certificate, so the client must reconnect, which CONN-3 already covers. |
+
+### 4.7 Application interface
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| API-1 | M | P | The public API is a small set of C functions: initialise, connect, publish, subscribe, unsubscribe, disconnect, and a step function that the platform loop calls. |
+| API-2 | M | P | Other tasks call the API through a fixed-size queue that wakes the event loop (EVT-1, PAL-3). |
+| API-3 | M | P | Every function returns a status code. The client never calls `abort()`, `exit()` or `assert()` in release builds. |
+| API-4 | M | P | The client tells the application when each QoS 1 publish is acknowledged, or that it failed. |
+| API-5 | M | P | The application owns all buffers it gives the client, and the API says how long the client may use each one. |
+
+### 4.8 Event loop
+
+The owner decided on a strict event-loop design, to keep the client safe
+and predictable. These requirements make "strict" checkable. Strictness is
+the goal, not a dogma: if measurements on the reference devices show that a
+requirement here cannot be met in practice, for example because a step that
+cannot be split is too long (EVT-4), the owner reconsiders that requirement
+on the basis of the numbers.
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| EVT-1 | M | R | All of the client's work happens in one event loop, in one task or thread. No other task touches the client's state. |
+| EVT-2 | M | R | Only the loop's wait blocks (`pal_wait()`). Every other call, in the core, the TLS transport and the PAL, returns at once, with "would block" if it cannot proceed. |
+| EVT-3 | M | R | Each step does a bounded amount of work, such as a set number of received packets and queued commands, and then returns, so that timers are never starved. |
+| EVT-4 | M | R | Calls that cannot be made non-blocking are listed, with their measured worst-case duration on each reference device. Today these are the token's signature (`C_Sign`) and CPU-heavy cryptography in the TLS handshake (architecture, section 4.2). |
+| EVT-5 | M | P | Name resolution goes through the PAL without blocking: the PAL starts a lookup, and the loop polls for its result. On Linux, the main candidate is c-ares, driven by the loop, with the DNS servers set by the client's configuration where the device's environment allows it (architecture, D-13). |
+| EVT-6 | M | P | Callbacks to the application run in the loop, must return quickly, and must not block. From a callback, the application may call the public API, which queues the command for the next step. |
+| EVT-7 | M | P | Given the same inputs (times, received bytes, API calls), the core always makes the same outputs and calls. Unit tests drive it with a fake clock and a fake PAL (TEST-1). |
+| EVT-8 | S | P | The loop reports how long each step took, and the longest step so far, so the application can feed a watchdog and catch steps that run too long. |
+| EVT-9 | M | P | No recursion, and the stack depth of each step is bounded and measured (MEM-5). |
+
+### 4.9 Logs and diagnostics
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| LOG-1 | M | P | The client reports events through the PAL's log function: event ID, severity and a few typed fields. Formatting is the PAL's job. |
+| LOG-2 | M | P | The events form a versioned log contract, so tests can rely on them (tiny-test-harness LOG-3, LOG-4). |
+| LOG-3 | M | P | Log levels and text can be removed at build time to save space. |
+| LOG-4 | M | P | Logs never contain secrets: no PINs, keys or message payloads unless a debug build asks for them. |
+| LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. |
+
+## 5. Quality requirements
+
+The numbers below are starting points. The first measurements on the
+reference devices (section 7) will replace them.
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 3.1.1, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. |
+| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. |
+| MEM-3 | M | P | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, and its peak use is measured. |
+| MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. |
+| MEM-5 | M | P | Stack depth is measured on the RTOS build, and the client's task stack size is documented. |
+| PERF-1 | S | P | The time from starting to connect to CONNACK is measured on each reference device, split into DNS, TCP, TLS and MQTT. |
+| SEC-1 | M | P | Code that reads data from the network is covered by fuzz tests. coreMQTT and Mbed TLS are already fuzzed. |
+| SEC-2 | M | P | Random numbers for TLS come from a hardware source or the OS, never from a fixed seed. |
+| SEC-3 | M | P | A security policy (`SECURITY.md`) says how to report vulnerabilities, and the project follows the security releases of coreMQTT and Mbed TLS. |
+| CODE-1 | M | P | C99. Builds without warnings with GCC and Clang at `-Wall -Wextra -Werror`, and passes cppcheck and clang-tidy. |
+| CODE-2 | S | P | Follow MISRA C:2012 where it is practical, with documented deviations. |
+| CODE-3 | M | P | Builds with CMake. Each dependency's version is pinned. |
+| TEST-1 | M | P | The core is unit tested on the host with no hardware and no network. |
+| TEST-2 | M | P | System tests run with tiny-test-harness against the Linux build, and against the FreeRTOS build in QEMU, in CI. |
+| TEST-3 | S | P | The same system tests run on the hardware reference devices. |
+
+## 6. How to check the assumption first
+
+Two proofs of concept and a spike come before the client itself. Their
+answers decide the main design choices in
+[architecture.md](architecture.md), section 8. The proofs of concept are
+independent and can run in parallel.
+
+### PoC-1: PKCS#11 signing in Mbed TLS (decided)
+
+Mbed TLS has no PKCS#11 support of its own, and Mbed TLS 4.0 removed the
+old ways to plug in an external key. This is the project's biggest
+technical risk (R-1), so it gets a dedicated proof of concept.
+
+It is done when it shows, with numbers:
+1. A TLS 1.2 and a TLS 1.3 handshake whose signature is made by an ECDSA
+   P-256 key in SoftHSM2, through PKCS#11, on Linux. The key is
+   non-extractable, which tiny-test-harness checks (harness TLS-8).
+2. The same on Mbed TLS 3.6 LTS and on 4.0, or a clear reason why one of
+   them is not practical.
+3. The same on FreeRTOS in QEMU with corePKCS11. corePKCS11 itself uses
+   Mbed TLS for its cryptography, so a signature goes from Mbed TLS, through
+   PKCS#11, back into Mbed TLS. The PoC must show that this works without
+   re-entering Mbed TLS's PSA core in a way it doesn't allow (R-9).
+4. The code size and RAM the bridge adds, and how long `C_Sign` takes
+   (EVT-4).
+
+If PKCS#11 turns out badly, or has a limitation on FreeRTOS that we can't
+work around, the fallback is the platform's PSA key store, such as TF-M
+(architecture, section 6.2, option C).
+
+### PoC-2: coreMQTT in a strict event loop (decided)
+
+`MQTT_Connect()` waits for CONNACK in a loop, which the event loop cannot
+allow (EVT-2). The decided way round it is to send CONNECT and read CONNACK
+with coreMQTT's serializer functions (architecture, D-14). But
+`MQTT_Connect()` does more than wait: it marks the connection as open in
+coreMQTT's state, resets or keeps the record of unacknowledged messages
+depending on `session present`, and resends them. If we bypass it, we may
+have to do that work ourselves (R-2).
+
+It is done when it shows, against Mosquitto through tiny-test-harness:
+1. Which way works, with the coreMQTT version we choose:
+   - **A.** Serializer functions for CONNECT and CONNACK, then coreMQTT's
+     normal API (`MQTT_Publish()`, `MQTT_ProcessLoop()`) for the rest. This
+     needs a supported way to put its state into "connected".
+   - **B.** Only the serializer functions, with our own state for packet
+     IDs, unacknowledged QoS 1 messages and keep-alive.
+   - **C.** A coreMQTT version that already connects without waiting.
+2. That nothing else in the chosen way waits, such as `MQTT_ProcessLoop()`
+   when only part of a packet has arrived.
+3. That a QoS 1 message unacknowledged before a dropped connection is
+   resent with DUP after a reconnect to a persistent session, and that the
+   client subscribes again when the session is gone (MQTT-6). The harness's
+   proxy mode withholds the PUBACK and drops the connection (harness
+   MQTT-6).
+4. Whether coreMQTT 5.x still supports MQTT 3.1.1.
+5. How much code the chosen way adds, compared with using `MQTT_Connect()`.
+
+If none of A to C is clean, the options are a small change to coreMQTT,
+offered upstream, or reconsidering EVT-2 for the CONNACK wait, on the
+basis of the numbers (section 4.8).
+
+### Spike: the whole path
+
+Once PoC-1 and PoC-2 work: coreMQTT, backoffAlgorithm and Mbed TLS joined by the
+smallest possible code, on Linux, in the event-loop design (section 4.8).
+It connects to Mosquitto through tiny-test-harness, and to an AWS IoT Core
+test account with JITR. It answers:
+
+1. Does the whole path stay free of blocking calls, apart from the steps
+   that cannot be split (EVT-4)?
+2. How much RAM and code do the pieces actually use?
+3. Does AWS IoT Core honour smaller TLS records (R-3)?
+4. Does an IDevID-profile certificate register through JITR, and which
+   certificates must the client send for it (ID-6)?
+
+Projects worth comparing at the same time, so we don't rebuild something
+that exists:
+
+| Project | Why compare |
+|---|---|
+| FreeRTOS reference integrations (such as `iot-reference-stm32u5`) | Already joins coreMQTT, corePKCS11 and Mbed TLS on FreeRTOS, but tied to one board and to FreeRTOS. |
+| AWS IoT Device SDK for Embedded C | The same libraries with Linux demos. It isn't a single portable client. |
+| Eclipse Paho Embedded C | A small MQTT client with its own transport hooks. |
+| wolfMQTT with wolfSSL | A complete alternative stack with PKCS#11 support. It needs a commercial licence for closed products. |
+
+## 7. Reference devices
+
+Agreed by the owner (Q-5). Work starts with the first and third, which
+tiny-test-harness can run today. With PKCS#11, the key store below each
+device stays behind the same interface.
+
+| Device | OS | Key store | Why |
+|---|---|---|---|
+| x86-64 PC or container | Linux | SoftHSM2 | Development and CI. tiny-test-harness already provides SoftHSM2 tokens. |
+| Raspberry Pi 4 or 5 with a TPM 2.0 module (such as Infineon OPTIGA SLB 9672) | Linux (aarch64) | TPM 2.0 through tpm2-pkcs11 | A real embedded Linux device with a hardware key store. TCG defines how a TPM holds an IDevID. |
+| QEMU `mps2-an385` (Cortex-M3) | FreeRTOS + FreeRTOS-Plus-TCP | corePKCS11 (software) | FreeRTOS in CI without hardware. Its serial output goes to stdout, so the harness can run it as a DUT process. |
+| STM32U5 board (B-U585I-IOT02A) | FreeRTOS + lwIP or FreeRTOS-Plus-TCP | TF-M or the STSAFE-A110 secure element | Cortex-M33 with TrustZone. It is the board of AWS's FreeRTOS reference integration, so there is working code to compare with. |
+| Alternative: ESP32 module with a built-in ATECC608 (such as ESP32-WROOM-32SE) | ESP-IDF (FreeRTOS) + lwIP | ATECC608, pre-provisioned with a certificate | Cheap and common. Its FreeRTOS and Mbed TLS are Espressif's own versions, which tests our portability. |
+
+## 8. Using tiny-test-harness
+
+The client is a good DUT for the harness, and a fair test of how useful the
+harness is. What the harness already offers:
+
+- **Client and proxy MQTT modes** (harness MQTT-7, MQTT-3, MQTT-6): check
+  what the client publishes, and every packet it sends, including CONNECT,
+  keep-alive and DUP flags.
+- **Fault injection** (harness MQTT-6): withhold a PUBACK or PINGRESP, refuse
+  a CONNECT, or drop the connection, to test CONN-2, CONN-3 and MQTT-6.
+- **TLS recording** (harness TLS-4, TLS-7): check the versions, cipher
+  suites, SNI and ALPN the client offers (TLS-2 to TLS-6, CONN-7), and the
+  certificate it presents (ID-6).
+- **Bad server certificates** (harness TLS-3): wrong host, untrusted CA,
+  expired (TLS-4, TLS-8).
+- **PKCS#11 tokens** (harness TLS-8): SoftHSM2 tokens per test, and a check
+  that the key cannot be extracted (ID-3).
+- **DUT processes and log contracts** (harness LOG-1, LOG-3): run the Linux
+  build, or QEMU, and check its log events (LOG-2).
+
+Gaps we expect to hit, to be reported to the harness project:
+
+- IDevID-profile test certificates: HardwareModuleName and serial number
+  fields (ID-7).
+- Serial logs and hardware control for the real boards (harness LOG-1,
+  DEV-4 to DEV-6).
+- Measuring the DUT's memory use is outside the harness. It comes from the
+  build and the target (MEM-1 to MEM-5).
+
+## 9. Open questions
+
+The working assumptions apply until we have answers.
+
+| ID | Question | Why it matters | Working assumption |
+|---|---|---|---|
+| Q-1 | Who issues the IDevIDs, and how are they registered with the cloud service? | AWS IoT Core needs either the manufacturer's CA registered in the account (just-in-time provisioning) or each certificate registered on its own. This decides CLOUD-5 and the test setup. | **Answered:** AWS IoT Core is one target, with JITR (CLOUD-5). For the client, JITR means connecting with a certificate that JITR can verify. In tests, a test CA of our own imitates the manufacturer's. |
+| Q-2 | Which key stores must the first version support on FreeRTOS? | A real secure element brings its own PKCS#11 library. corePKCS11 keeps the key in flash, which is weaker. | corePKCS11 in QEMU, and one secure element on hardware. If PKCS#11 has a limitation on FreeRTOS we can't work around, the platform's PSA key store, such as TF-M (PoC-1). |
+| Q-3 | Does the device use its IDevID for every connection, or only to obtain an LDevID? | 802.1AR expects an LDevID for everyday use, and an IDevID that never changes lets anyone who sees it track the device. AWS fleet provisioning, EST (RFC 7030) and BRSKI (RFC 8995) follow the LDevID pattern. | **Answered:** the IDevID directly. An LDevID is considered only when a concrete use case or requirement justifies a second identity (ID-8). |
+| Q-4 | On Linux, is the deliverable a library that applications link, or a daemon that other programs send data to? | A daemon needs local IPC, configuration files and service integration. | **Answered:** a modular solution. A library is the default whenever it can be justified. Anything more, such as a daemon, needs its own justification. |
+| Q-5 | Which hardware reference devices? | Determines the PALs, key stores and measurements. | **Answered:** section 7. Start with the devices tiny-test-harness can run: a PC with SoftHSM2, and QEMU. |
+| Q-6 | lwIP or FreeRTOS-Plus-TCP first? | Each needs its own socket PAL. | FreeRTOS-Plus-TCP for QEMU, lwIP for hardware. Both, eventually. |
+| Q-7 | Is MQTT 5.0 needed in the first version? | It adds code and RAM. AWS IoT Core supports it. | No: 3.1.1 first (MQTT-2 is S). |
+| Q-8 | How does an RTOS device know the time before checking certificate dates? | Without it, TLS-4 cannot check expiry. | The firmware's build time as the earliest time, then SNTP. |
+| Q-9 | Must a PKCS#11 PIN be supported, and where is it stored? | A TPM or SoftHSM2 needs a PIN. Many secure elements don't. | The PIN comes from the PAL's configuration and is never logged. |
+| Q-10 | Licence? | Must suit coreMQTT (MIT) and Mbed TLS (Apache-2.0). | Apache-2.0, as in tiny-test-harness. |

@@ -1,0 +1,399 @@
+# High-level architecture
+
+Status: **second draft, for discussion,** after the owner's review on
+2026-12-07. The design builds on the owner's initial sketch: an
+OS-independent core with thin platform interfaces, and coreMQTT and Mbed TLS
+as the libraries. The review made a strict event loop the goal (section 4.2), kept
+the IDevID as the only identity, and asked for a dedicated proof of concept
+of PKCS#11 signing (section 6.2) and of coreMQTT in the event loop (D-14).
+Section 8 lists the decisions. PoC-1, PoC-2 and the spike in
+[requirements.md](requirements.md), section 6, settle the open ones. Terms and requirement IDs are defined in requirements.md.
+
+## 1. Main ideas
+
+1. **The core knows nothing about the OS.** Connection state, sessions,
+   timers and the public API are plain C structs and functions. The core
+   gets time as a number, and reaches the network only through interfaces
+   (PAL-2).
+2. **Reuse proven libraries, and write only the glue.** coreMQTT encodes and
+   decodes MQTT and keeps its packet state. backoffAlgorithm computes
+   reconnect delays. Mbed TLS does TLS. The project writes the connection
+   state machine, the identity layer and the PALs.
+3. **A strict event loop.** All the client's work happens in one loop, in
+   one task. The loop calls `iotc_step()`, which does a bounded amount of
+   work that is due and returns the next deadline. The loop then waits until
+   that deadline, network data or a wake-up. The wait is the only place that
+   blocks, and nothing in the core needs a lock (section 4.2).
+4. **Memory is fixed at build time.** Buffer sizes, queue lengths and
+   subscription counts are build-time settings. The core and coreMQTT never
+   call `malloc()`. Mbed TLS uses its own fixed pool (MEM-3).
+5. **The private key stays in the token.** The client asks the token to
+   sign, through PKCS#11, and never sees the key (ID-3).
+6. **Modular, and a library by default.** The client is a library with
+   optional modules, such as cloud profiles. Anything bigger, such as a
+   Linux daemon, is built on the library only when a need justifies it.
+
+## 2. Overview
+
+```mermaid
+flowchart TB
+    App["Application<br/>(reference app or product code)"]
+
+    subgraph Client["lean-c-iot-client"]
+        API["Public API<br/>include/iotc/"]
+        Core["Core<br/>connection state machine, session,<br/>command queue, timers"]
+        Profiles["Cloud profiles<br/>AWS IoT Core, Azure, generic"]
+        MQTT["coreMQTT<br/>+ backoffAlgorithm"]
+        TLS["TLS transport<br/>Mbed TLS"]
+        ID["Identity<br/>IDevID, PKCS#11 signing"]
+    end
+
+    subgraph PAL["PAL (one per platform)"]
+        Net["Sockets and DNS"]
+        Time["Monotonic clock,<br/>wait and wake-up"]
+        Rand["Random bytes"]
+        Log["Log output"]
+    end
+
+    Token[("Token<br/>secure element, TPM,<br/>TF-M or SoftHSM2")]
+    OS["Linux, or FreeRTOS<br/>with lwIP or FreeRTOS-Plus-TCP"]
+
+    App --> API --> Core
+    Core --> Profiles
+    Core --> MQTT --> TLS --> Net
+    TLS --> ID --> Token
+    Core --> Time
+    TLS --> Rand
+    Core --> Log
+    PAL --> OS
+```
+
+Dependencies only point down. The core includes coreMQTT's headers but not
+Mbed TLS's: it sees the TLS transport only as coreMQTT's
+`TransportInterface_t` and a few connect and close functions.
+
+## 3. Source layout
+
+```
+include/iotc/          public API and build-time settings (iotc_config.h)
+src/core/              state machine, session, command queue
+src/tls/               Mbed TLS transport, trust anchors, time policy
+src/identity/          PKCS#11 identity, the IDevID checks, the signing bridge
+src/profiles/          aws_iot.c, azure_iothub.c, generic.c
+pal/include/           the PAL interface
+pal/linux/             BSD sockets, poll(), eventfd, clock_gettime()
+pal/freertos/          FreeRTOS tasks and notifications
+pal/freertos/net/      lwip.c, plus_tcp.c
+ports/                 board and emulator projects: qemu-mps2, stm32u5, rpi
+apps/reference/        the reference application
+third_party/           coreMQTT, backoffAlgorithm, Mbed TLS, corePKCS11,
+                       c-ares (Linux only)
+                       (pinned git submodules, CODE-3)
+tests/unit/            host unit tests of the core, with a fake PAL
+tests/system/          pytest suites that use tiny-test-harness
+```
+
+## 4. The core
+
+### 4.1 The step function and the platform loop
+
+```c
+/* Public API (sketch) */
+iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal);
+iotc_status_t iotc_connect(iotc_t *c);
+iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, iotc_token_t *t);
+iotc_status_t iotc_subscribe(iotc_t *c, const char *filter, uint8_t qos,
+                             iotc_msg_handler_t h, void *ctx);
+iotc_status_t iotc_disconnect(iotc_t *c);
+
+/* Does what is due at now_ms, returns the next deadline. */
+iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms);
+```
+
+The loop is the same on every platform, and lives in the PAL or the
+application:
+
+```c
+for (;;) {
+    uint32_t next;
+    iotc_step(&client, pal_now_ms(), &next);
+    pal_wait(&pal, next);   /* socket readable, deadline, or wake-up */
+}
+```
+
+Times are 32-bit milliseconds, as coreMQTT uses. They wrap after 49 days, so
+every comparison uses wrap-safe subtraction, and unit tests run the clock
+across the wrap.
+
+### 4.2 Rules of the loop
+
+The owner chose a strict event-loop design, so that the client's behaviour
+is safe and predictable (requirements, section 4.8). It is the goal. If
+measurements show that a rule cannot be met in practice, the rule is
+reconsidered on the basis of the numbers, not quietly broken. The rules:
+
+1. **One owner.** Only the loop's task touches the client's state (EVT-1).
+   Other tasks reach it only through the command queue (section 4.3).
+2. **Only the wait blocks** (EVT-2). Sockets, TLS and the PAL return "would
+   block" instead of waiting. The TLS handshake and the MQTT connection are
+   steps of the state machine (section 4.4), not calls that wait for an
+   answer. CONNECT is sent and CONNACK is read with coreMQTT's serializer
+   functions, not `MQTT_Connect()`, which waits for CONNACK in a loop (D-14).
+3. **Bounded steps** (EVT-3). A step handles at most a set number of
+   received packets and queued commands, then returns. Leftover work makes
+   the next deadline "now", so the loop comes straight back after checking
+   its timers.
+4. **Short callbacks** (EVT-6). The application's callbacks run in the loop.
+   They may call the API, which only queues a command, so a callback never
+   re-enters the core.
+5. **Deterministic** (EVT-7). The core reads time only from `now_ms`, and
+   the outside world only through the PAL. The same inputs give the same
+   behaviour, so unit tests replay any sequence with a fake PAL.
+6. **Observable** (EVT-8). Each step's duration is measured, so the
+   application can feed a watchdog from the loop and see steps that run too
+   long.
+
+**Where a step can still take long** (EVT-4). Some work cannot be split, and
+runs to completion inside one step. These are listed, and their worst case
+is measured on every reference device:
+
+| Work | Why it cannot be split | Expected size | How to reduce it |
+|---|---|---|---|
+| The token's signature (`C_Sign`) | PKCS#11 calls are synchronous. | ms on Linux; tens to hundreds of ms on a secure element | Measure in PoC-1. A secure element is usually faster than signing in software on a Cortex-M. |
+| ECDHE and verifying the server's certificate chain | Mbed TLS does each operation in one call. | Hundreds of ms on a Cortex-M4 | Prefer ECC server certificates (Amazon Root CA 3). Mbed TLS's restartable ECC (`MBEDTLS_ECP_RESTARTABLE`) splits the work, but only for TLS 1.2 without PSA: check in the spike. |
+| Name resolution on Linux | `getaddrinfo()` blocks. | Up to the resolver's timeout | Not a long step: the Linux PAL uses c-ares, driven by the loop (section 7, D-13). |
+
+### 4.3 Calls from other tasks
+
+`iotc_publish()` and the other calls can come from any task (API-2). They
+check their arguments, put a command in a fixed-size queue, and call
+`pal_wake()`. The next step takes commands from the queue. The queue is the
+only shared data, and the PAL provides its critical section: a mutex on
+Linux, `taskENTER_CRITICAL()` on FreeRTOS. If the queue is full, the call
+fails at once (MQTT-5).
+
+When the application calls the API from the client's own task, as the
+reference application does on small devices, the queue costs nothing extra.
+
+### 4.4 Connection state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Resolving: connect()
+    Resolving --> TcpConnecting
+    TcpConnecting --> TlsHandshake
+    TlsHandshake --> MqttConnecting: handshake done
+    MqttConnecting --> Connected: CONNACK accepted
+    Connected --> Disconnecting: disconnect()
+    Disconnecting --> Idle
+    Resolving --> Backoff: failure or time limit
+    TcpConnecting --> Backoff: failure or time limit
+    TlsHandshake --> Backoff: failure or time limit
+    MqttConnecting --> Backoff: refused or time limit
+    Connected --> Backoff: lost, or no PINGRESP
+    Backoff --> Resolving: delay over
+```
+
+Each state has a deadline (CONN-4). Every move into `Backoff` carries a
+reason, which the application receives (CONN-5) and which is logged as an
+event (LOG-2). The delay comes from backoffAlgorithm with full jitter, and
+resets after the connection has stayed up for a set time (CONN-3).
+
+Some failures should not be retried at full speed, because retrying won't
+help: a server certificate that fails verification, or a CONNECT refused as
+not authorised. They use the maximum delay at once, and the application is
+told, so that it can decide what to do.
+
+### 4.5 Session
+
+The core keeps:
+- **Subscriptions:** a fixed table of topic filters, QoS and handlers. After
+  a reconnect with `session present` false, the core subscribes again
+  (MQTT-6).
+- **Outgoing QoS 1 messages:** a fixed number of slots. Each holds the
+  packet ID and a pointer to the application's buffer, which the
+  application keeps until it is told the result (API-4, API-5). coreMQTT's
+  retransmit hooks resend them with DUP set after a reconnect.
+
+## 5. Transport and TLS
+
+The TLS transport implements coreMQTT's `TransportInterface_t` (`send`,
+`recv`) on top of Mbed TLS, and Mbed TLS reads and writes through the PAL
+socket without blocking: `MBEDTLS_ERR_SSL_WANT_READ` and `WANT_WRITE` mean
+"come back after the next wait". The handshake is stepped by the state
+machine, so it does not block the core.
+
+**Configuration** (Mbed TLS build settings, kept in `src/tls/`):
+- TLS 1.2 client, and TLS 1.3 when enabled (TLS-2, TLS-3).
+- ECDHE with AES-GCM or ChaCha20-Poly1305 only (TLS-6). No RSA key
+  exchange, no CBC, no renegotiation, no session tickets.
+- Separate receive and send buffer sizes. The receive buffer must hold a
+  full 16 KiB record unless the server agrees to smaller ones (TLS-9). The
+  send buffer can be much smaller, such as 4 KiB.
+- The server's certificate is not kept after the handshake, to free its
+  memory.
+- Memory comes from `MBEDTLS_MEMORY_BUFFER_ALLOC_C`, a fixed pool whose peak
+  use is measured (MEM-3).
+
+**Time** (TLS-8): the transport asks the PAL for the wall-clock time. If the
+PAL has none yet, the firmware's build time is used as the earliest
+possible time. That catches only certificates that expired before the
+firmware was built. Full date checks start once SNTP or the network
+provides the real time.
+
+## 6. Identity and keys
+
+### 6.1 The identity interface
+
+```c
+/* src/identity (sketch) */
+typedef struct {
+    iotc_status_t (*open)(void *ctx);                    /* read-only session */
+    iotc_status_t (*cert_chain)(void *ctx, const uint8_t **der,
+                                size_t *len, size_t index);
+    iotc_status_t (*key_type)(void *ctx, iotc_key_type_t *type);
+    iotc_status_t (*sign_hash)(void *ctx, const uint8_t *hash, size_t hlen,
+                               uint8_t *sig, size_t *slen);
+    void          (*close)(void *ctx);
+} iotc_identity_t;
+```
+
+The only full implementation is **PKCS#11** (ID-1). It opens a read-only
+session (ID-4), logs in with the PIN if the token needs one (Q-9), finds the
+key and certificates by label or ID (ID-9), and calls `C_Sign` for every
+signature. On Linux, it loads the token's library by path; on FreeRTOS, the
+token's library is linked in. The interface is kept this small so that a PSA
+Crypto key store, such as TF-M on the STM32U5, can be added later without
+touching TLS or the core.
+
+### 6.2 How Mbed TLS signs with a PKCS#11 key
+
+This is the main technical risk (R-1). Mbed TLS 3.0 and later have no
+PKCS#11 support of their own. Mbed TLS 4.0 moved all cryptography into
+TF-PSA-Crypto, and removed the old ways to plug in a key, such as
+`MBEDTLS_PK_RSA_ALT` and `MBEDTLS_PSA_CRYPTO_SE_C`.
+
+| Option | How | For | Against |
+|---|---|---|---|
+| A. Custom `pk` context | Fill in a private Mbed TLS structure with our own sign function, as FreeRTOS's PKCS#11 transport does. | Little code. Works in 3.6. | Uses Mbed TLS internals. Breaks in 4.0. |
+| **B. PSA opaque driver** (proposed) | A small PSA driver whose `sign_hash` calls the identity interface. The TLS layer gets a PSA key ID, wrapped as a `pk` context. | The supported way in both 3.6 and 4.0. Works for any token. | Driver registration needs Mbed TLS's driver-wrapper code generation. More build work. |
+| C. TF-M or a vendor PSA driver | Use the platform's own PSA key store instead of PKCS#11. | No bridge to write on those boards. | Not PKCS#11. The owner keeps it as the fallback if PKCS#11 goes badly in PoC-1, or has a limitation on FreeRTOS we can't work around. |
+
+PoC-1 (requirements, section 6) tries option B on Mbed TLS 3.6 LTS and
+4.0, on Linux with SoftHSM2 and on FreeRTOS with corePKCS11. The choice of
+3.6 or 4.0 for the first release follows from it (D-4).
+
+On FreeRTOS, corePKCS11 is itself built on Mbed TLS. A signature then goes
+from Mbed TLS's TLS layer, through the PSA driver and PKCS#11, back into
+Mbed TLS's cryptography. If corePKCS11 calls the PSA API from inside our PSA
+driver, it re-enters the PSA core, which may not be allowed (R-9). PoC-1
+checks this. A real secure element's PKCS#11 library does not have the
+problem.
+
+### 6.3 The IDevID
+
+The client checks what it needs from the certificate when it opens the
+identity: the key type is one it supports (ID-5), the key in the token
+matches the certificate's public key, and the certificate parses with the
+802.1AR fields (ID-7). It never changes the token (ID-4). If any check
+fails, the client reports it and does not try to connect, since retrying
+won't help.
+
+The IDevID is the only identity, and is found by its label or ID in the
+token (ID-9). The owner decided to add an LDevID only when a concrete need
+justifies a second identity (ID-8, Q-3). Nothing above the identity layer
+depends on which certificate it is, so that change would stay inside this
+layer.
+
+For AWS IoT Core's just-in-time registration (CLOUD-5), the client needs
+nothing special: it presents the IDevID and the chain stored with it (ID-6).
+AWS closes the first connection while it registers the certificate, and the
+normal reconnect brings the device back (CONN-3).
+
+## 7. Platform layer
+
+```c
+/* pal/include/iotc_pal.h (sketch) */
+int      pal_resolve_start(iotc_pal_t *p, const char *host);   /* EVT-5 */
+int      pal_resolve_poll(iotc_pal_t *p, iotc_addr_t *out);   /* or "pending" */
+int      pal_sock_connect(iotc_sock_t *s, const iotc_addr_t *a, uint16_t port);
+int      pal_sock_send(iotc_sock_t *s, const uint8_t *b, size_t n); /* never blocks */
+int      pal_sock_recv(iotc_sock_t *s, uint8_t *b, size_t n);       /* never blocks */
+void     pal_sock_close(iotc_sock_t *s);
+uint32_t pal_now_ms(void);
+void     pal_wait(iotc_pal_t *p, uint32_t deadline_ms);
+void     pal_wake(iotc_pal_t *p);              /* from any task */
+int      pal_random(uint8_t *b, size_t n);
+int      pal_wall_time(int64_t *unix_s);       /* fails if unknown */
+void     pal_log(const iotc_log_event_t *e);
+void     pal_lock(iotc_pal_t *p); void pal_unlock(iotc_pal_t *p);
+```
+
+| Function | Linux | FreeRTOS |
+|---|---|---|
+| Sockets | BSD sockets, `O_NONBLOCK` | lwIP sockets, or FreeRTOS-Plus-TCP with zero timeouts |
+| Name resolution | c-ares, driven by the loop: its sockets are added to the `poll()` set, and its timeout to the loop's deadline. No thread. | The stack's lookup with a callback: lwIP's `dns_gethostbyname()`, or FreeRTOS-Plus-TCP's `FreeRTOS_gethostbyname_a()`. |
+| Wait and wake | `poll()` on the client's socket, c-ares's sockets and an `eventfd` | `ulTaskNotifyTake()` with a timeout. The TCP/IP stack's socket callback and `pal_wake()` both notify the task. |
+| Clock | `clock_gettime(CLOCK_MONOTONIC)` | `xTaskGetTickCount()` converted to ms |
+| Random | `getrandom()` | The board's hardware random number generator |
+| Log | JSON lines on stderr, which the harness reads | Compact events on a UART, or JSON lines in QEMU |
+
+One socket needs no `epoll` or libev: `poll()` is enough on Linux, and is
+smaller. The PAL stays under the 500-line target (PAL-6).
+
+## 8. Design decisions
+
+Decisions marked **decided** were made by the project owner. The others are
+proposals.
+
+| ID | Proposal | Main reason | What could change it |
+|---|---|---|---|
+| D-1 | **Decided:** authenticate with a client certificate through PKCS#11. | Keys stay in hardware, behind one standard interface on every platform. | |
+| D-2 | **Decided:** the device certificate is an IEEE 802.1AR IDevID. | A standard, manufacturer-installed identity that needs no separate provisioning step. | |
+| D-3 | Use coreMQTT for MQTT and backoffAlgorithm for reconnect delays. | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. | The spike finds that its CONNECT handling doesn't fit a non-blocking core (R-2). |
+| D-4 | Use Mbed TLS 3.6 LTS first, and plan for 4.0. | 3.6 is supported and widespread in vendor SDKs. 4.0 is PSA-only, which option B in section 6.2 already follows. | Option B works more easily on 4.0, or 3.6's support period ends. |
+| D-5 | Sign through a PSA opaque driver (section 6.2, option B), proven in a dedicated PoC (PoC-1). | The supported way to use an external key in Mbed TLS 3.6 and 4.0. | PoC-1 goes badly, or PKCS#11 has a limitation on FreeRTOS: then the platform's PSA key store (option C). |
+| D-6 | **Decided:** a strict event loop: one task, driven by deadlines, where only the wait blocks and every step is bounded. Other tasks use a command queue (section 4.2). | Safe and predictable: no locks in the core, the same model on Linux and FreeRTOS, and easy to unit test with a fake clock. | Measurements show a rule cannot be met in practice, such as a step that cannot be split being too long (R-8). Or an application needs to publish faster than one task can serve. |
+| D-7 | All limits are build-time settings, and all memory is fixed. | Predictable memory, which is the project's main quality goal. | A Linux application needs limits it can only know at run time. |
+| D-8 | Cloud-specific behaviour lives in profiles and optional modules, not in the core. | Keeps the core small and the client usable with any MQTT server (CLOUD-1, CLOUD-4). | |
+| D-9 | Use `poll()` on Linux, not `epoll` or libev. | One socket needs nothing more, and it adds no dependency. | The Linux build grows to many connections. |
+| D-10 | Log events with IDs and typed fields, formatted by the PAL. | Small on microcontrollers, and checkable by the harness through a log contract (LOG-2). | |
+| D-11 | **Decided:** use the IDevID directly for every connection. Add an LDevID only when a concrete need justifies it. | No enrollment infrastructure is needed, and nothing requires a second identity today. | A use case or requirement for a separate operational identity, such as privacy or an operator's own CA. |
+| D-12 | **Decided:** a modular solution, delivered as a library by default. | Products link only what they use. Anything bigger must justify itself. | A product needs a shared client for several local programs. |
+| D-13 | Main candidate: c-ares for name resolution in the Linux PAL, driven by the loop. On FreeRTOS, the TCP/IP stack's lookup with a callback. | Keeps DNS in the loop without a thread, and fits devices whose DNS setup is strictly controlled, where the client can be given its servers directly. MIT licence. | The device's DNS setup is not under our control, such as `nsswitch.conf` with mDNS or LDAP, which c-ares does not follow: then `getaddrinfo()` in a helper thread. Or c-ares's size or memory use is too much for small Linux devices, even with the bounded allocator the PAL gives it (MEM-3). |
+| D-14 | **Decided:** send CONNECT and read CONNACK as steps of the state machine, with coreMQTT's serializer functions. PoC-2 proves it is feasible. | `MQTT_Connect()` waits for CONNACK, which breaks EVT-2. | The coreMQTT version we choose offers a non-blocking connect. Or PoC-2 shows the session handling we would have to redo costs more than it is worth. |
+
+## 9. Main risks
+
+| ID | Risk | How to reduce it |
+|---|---|---|
+| R-1 | Signing with a PKCS#11 key in Mbed TLS takes more work than expected, or differs between 3.6 and 4.0. | Try it first, in the spike (section 6.2). |
+| R-2 | coreMQTT's `MQTT_Connect()` waits for CONNACK in a loop, which would block the core. | Decided: CONNECT and CONNACK are steps of the state machine (D-14). The risk left is that the serializer path duplicates session handling that `MQTT_Connect()` does, such as resending unacknowledged messages. PoC-2 checks this, which coreMQTT version (2.3 or 5.x) fits, and whether 5.x keeps MQTT 3.1.1. |
+| R-3 | The cloud service ignores requests for smaller TLS records, so the 16 KiB receive buffer stays. | Test against AWS IoT Core in the spike. MEM-1 already allows 16 KiB. |
+| R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. |
+| R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, corePKCS11 and one secure element. Keep the PKCS#11 calls we use few. |
+| R-6 | Using the IDevID directly for every connection lets anyone who sees the TLS handshake identify the device. With TLS 1.2, the client certificate is sent unencrypted. | Accepted for now (D-11). TLS 1.3 encrypts the client certificate (TLS-3). Revisit if a product has privacy requirements. |
+| R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. |
+| R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. | Check in PoC-1. If it fails, use corePKCS11's cryptography without PSA, or a secure element, or option C. |
+| R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
+
+## 10. Suggested next steps
+
+1. Review this second draft, and the working assumptions that remain open:
+   Q-2 and Q-6 to Q-10 in the requirements.
+2. **PoC-1:** PKCS#11 signing in Mbed TLS (requirements, section 6). First
+   on Linux with SoftHSM2 and tiny-test-harness, on Mbed TLS 3.6 and 4.0,
+   then on FreeRTOS in QEMU with corePKCS11. Decide D-4 and D-5 from it, or
+   fall back to option C.
+3. **PoC-2:** coreMQTT in the strict event loop (requirements, section 6),
+   against Mosquitto through tiny-test-harness. Settle R-2 and the
+   coreMQTT version. It can run in parallel with PoC-1.
+4. **Spike:** the whole path in the event-loop design, against Mosquitto
+   through the harness and against AWS IoT Core with JITR. Settle R-3, and
+   measure the steps that cannot be split (R-8).
+5. Write down what they found, revise the decisions above, and fill in the
+   memory budget with measured numbers.
+6. Build the core, the Linux PAL and the reference application, then the
+   FreeRTOS PAL in QEMU. Order the hardware reference devices when the QEMU
+   build passes the harness suites.
