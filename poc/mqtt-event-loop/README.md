@@ -114,7 +114,7 @@ Everything runs in a container (`Containerfile`: Debian trixie, GCC,
 
 ```sh
 scripts/podman.sh scripts/build.sh            # fetch coreMQTT, build both, Cortex-M4 sizes
-scripts/podman.sh python -m pytest -v tests   # 17 tests, about 23 s
+scripts/podman.sh python -m pytest -v tests   # 18 tests, about 23 s
 ```
 
 `build/mqtt5/poc-mqtt` is the MQTT 5 build, `build/mqtt3/poc-mqtt` the
@@ -139,7 +139,7 @@ the device's client ID. TLS without blocking is the spike's. Tests marked
 | `test_a_message_larger_than_the_buffer_mqtt3` | 3.1.1 | A 1000-byte message to a 256-byte buffer is discarded and the connection stays up, when the whole packet has already arrived. |
 | `test_a_message_larger_than_the_buffer_mqtt5` | MQTT 5 | The broker never sends the 1000-byte message, because CONNECT said 256 bytes is the most the client takes. |
 | `test_a_refused_connect_says_why` | MQTT 5 | The proxy turns CONNACK into "not authorized" (0x87). The client reports the code, backs off and connects. |
-| `test_a_refused_publish_says_why` | MQTT 5 | The proxy turns a PUBACK into "not authorized" with an empty property list. The client reports it to the application, keeps the connection, and does not resend. |
+| `test_a_refused_publish_says_why` (an empty property list, and a reason string) | MQTT 5 | The proxy turns a PUBACK into "not authorized". The client reports it, with the reason string if there is one, to the application, keeps the connection, and does not resend. |
 | `test_a_disconnect_from_the_server_says_why` | MQTT 5 | The proxy sends DISCONNECT "session taken over" (0x8E) with a reason string. The client reports both and reconnects to its session. |
 
 ## Measurements
@@ -190,15 +190,19 @@ x86-64 with MQTT 5, of which 4 KiB is coreMQTT's receive buffer (set to
    properties, `MQTT_Connect()` adds only Maximum Packet Size and keeps the
    right default, but a persistent session needs Session Expiry. Found by
    `test_a_refused_publish_says_why`.
-2. **coreMQTT 5.0.2's property reader has two more bugs.**
-   `MQTT_GetNextPropertyType()` never reads the type from the buffer: it
-   only checks the value the caller passes in, so its documented loop does
-   not work. And for a DISCONNECT from the server, the property buffer's end
-   (`currentIndex`) is left at 0, so every `MQTTPropGet_*` function finds
-   nothing. The client reads the type byte itself, and gives the getters a
+2. **coreMQTT 5.0.2 can't read the properties of most incoming
+   packets.** For a PUBACK, PUBREC, PUBREL, PUBCOMP, SUBACK, UNSUBACK or
+   DISCONNECT, the property buffer's end (`currentIndex`) is left at 0, so
+   `MQTT_GetNextPropertyType()` and every `MQTTPropGet_*` function find
+   nothing: the server's reason strings are lost. The client gives them a
    copy of the buffer with its end set. Found by
-   `test_a_disconnect_from_the_server_says_why`. Findings 1 and 2 are
-   UP-1 to UP-3 in docs/upstream-issues.md, to check upstream and report.
+   `test_a_disconnect_from_the_server_says_why`; the PUBACK case by
+   `test_a_refused_publish_says_why` and `probes/reason_strings.c`.
+   coreMQTT's main branch fixes SUBACK and UNSUBACK, not yet released.
+   This PoC first also reported that `MQTT_GetNextPropertyType()` never
+   reads the type byte; that was a symptom of the same bug, and is
+   withdrawn. Findings 1 and 2 are UP-1 and UP-3 in
+   docs/upstream-issues.md, checked upstream and to be reported.
 3. **Both coreMQTT versions can connect without waiting, through their
    public API.** The replay keeps `MQTT_Connect()` in charge of the session,
    so nothing it does is duplicated. An upgrade keeps working as long as
@@ -207,8 +211,8 @@ x86-64 with MQTT 5, of which 4 KiB is coreMQTT's receive buffer (set to
    fails with `MQTTIllegalState`.
 4. **coreMQTT 5.x is MQTT 5 only, and still waits for CONNACK.** No version
    offers option C, and 3.1.1 needs 2.3.x. Its MQTT 5 support costs 8.4 KB
-   more than 2.3.1 for the same use, and this PoC alone met three bugs: it
-   is new (5.0.0, February 2026).
+   more than 2.3.1 for the same use, and this PoC alone met two bugs: it
+   is new (5.0.0, March 2026).
 5. **With 3.1.1, a packet larger than the buffer is only safe if it has all
    arrived** (MQTT-8). coreMQTT 2.3.1 discards it in one call, reading the
    rest with `recvExact()`. If the rest is not there yet, the read fails and
@@ -260,8 +264,8 @@ x86-64 with MQTT 5, of which 4 KiB is coreMQTT's receive buffer (set to
 
 ## What is left
 
-- Check findings 1 and 2 upstream, and report them if they are new
-  (docs/upstream-issues.md, UP-1 to UP-3).
+- Report findings 1 and 2 to coreMQTT (docs/upstream-issues.md, UP-1,
+  UP-3 and UP-6).
 - The spike: TLS through Mbed TLS in the same transport, with the
   handshake as steps, and c-ares (D-13). Measure the core and PAL against
   what MEM-2 leaves with MQTT 5 (R-11).

@@ -239,21 +239,26 @@ def test_a_refused_connect_says_why(device, proxy):
 
 
 @pytest.mark.parametrize("mqtt_version", ["5"])
-def test_a_refused_publish_says_why(device, proxy, cloud):
-    """MQTT 5: PUBACK carries a reason code. A message the broker refuses
-    ("not authorized", put in by the proxy) is reported to the application,
-    not resent. The PUBACK also has an empty property list, which coreMQTT
-    5.0.2 rejects unless the client asks for problem information."""
+@pytest.mark.parametrize("properties,size", [({}, 6), ({"reason_string": "topic not allowed"}, 26)],
+                         ids=["empty", "reason_string"])
+def test_a_refused_publish_says_why(device, proxy, cloud, properties, size):
+    """MQTT 5: PUBACK carries a reason code, and may carry a reason string. A
+    message the broker refuses ("not authorized", put in by the proxy) is
+    reported to the application, not resent. coreMQTT 5.0.2 rejects a PUBACK
+    with any property list, even an empty one, unless the client asks for
+    problem information (UP-1), and leaves its reason string unreadable
+    (UP-3)."""
     rule = proxy.intercept("PUBACK", sender="server")
     dut = device(publish_every=300)
     held = rule.wait()
     packet_id = held.fields["packet_id"]
     held.replace(Packet("PUBACK", {"packet_id": packet_id, "reason_code": NOT_AUTHORIZED,
-                                   "properties": {}}))
+                                   "properties": properties}))
     sent = proxy.wait_for_packet("PUBACK", sender="server", where={"reason_code": NOT_AUTHORIZED})
-    assert sent.record.attributes["size"] == 6   # ID, reason code, empty property list
+    assert sent.record.attributes["size"] == size   # ID, reason code, property list
     puback = event(dut, "mqtt.puback", packet_id=packet_id)
     assert puback["reason_code"] == NOT_AUTHORIZED
+    assert puback["reason"] == properties.get("reason_string")
     assert event(dut, "app.publish_failed", seq=puback["seq"])["reason_code"] == NOT_AUTHORIZED
     assert not dut.log_events("conn.lost")
 

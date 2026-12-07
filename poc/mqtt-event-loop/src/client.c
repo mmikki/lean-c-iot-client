@@ -316,15 +316,16 @@ static void handle_packet(client_t *c, MQTTPacketInfo_t *packet, MQTTDeserialize
 #if POC_MQTT5
 /* The Reason String property, as a JSON string, or null.
  *
- * Two workarounds for coreMQTT 5.0.2: MQTT_GetNextPropertyType() never reads
- * the type from the buffer (it only checks the value passed in), so the
- * type byte is read here; and for an incoming DISCONNECT the property
- * buffer's end (currentIndex) is left at 0, so the getters would see no
- * properties. Every property must be read or skipped (core_mqtt.h). */
+ * Workaround for coreMQTT 5.0.2 (docs/upstream-issues.md, UP-3): for an
+ * incoming PUBACK, PUBREC, PUBREL, PUBCOMP, SUBACK or DISCONNECT, the
+ * property buffer's end (currentIndex) is left at 0, so the getters would
+ * see no properties. A copy with its end set is read instead. Every property
+ * must be read or skipped (core_mqtt_serializer.h). */
 static const char *reason_string_json(const MQTTPropBuilder_t *props, char *out, size_t size)
 {
     MQTTPropBuilder_t p;
     size_t index = 0;
+    uint8_t type;
 
     if (props == NULL || props->pBuffer == NULL) {
         return "null";
@@ -333,8 +334,8 @@ static const char *reason_string_json(const MQTTPropBuilder_t *props, char *out,
     if (p.currentIndex == 0U) {
         p.currentIndex = p.bufferLength;
     }
-    while (index < p.currentIndex) {
-        if (p.pBuffer[index] == MQTT_REASON_STRING_ID) {
+    while (MQTT_GetNextPropertyType(&p, &index, &type) == MQTTSuccess) {
+        if (type == MQTT_REASON_STRING_ID) {
             const char *text;
             size_t len;
             if (MQTTPropGet_ReasonString(&p, &index, &text, &len) != MQTTSuccess) {

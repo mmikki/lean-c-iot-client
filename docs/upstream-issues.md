@@ -1,28 +1,37 @@
 # Upstream issues
 
 Bugs and shortcomings that the PoCs found in our dependencies. We want those
-dependencies to be of high quality, so each entry is to be checked against
-the project's issue tracker and, if it is not known yet, reported there.
+dependencies to be of high quality, so each entry is checked against the
+project's issue tracker and its latest code, and reported if it is new.
 
 Status values:
 
 - **to check**: not yet compared with the upstream tracker and recent commits.
+- **to report**: checked, not known upstream, and still in the latest code.
 - **known**: already reported or fixed upstream; link it.
 - **reported**: we reported it; link it.
 - **fixed in X**: an upstream release fixes it; remove our workaround when
   we move to that release.
+- **withdrawn**: not a bug after all; kept so the mistake isn't repeated.
 
 Line numbers refer to the version and commit named in each section.
+
+**Checked on 2026-12-07** against each project's issues and pull requests
+and its main branch: coreMQTT `1d2a3ea` (2026-11-24), corePKCS11 `2dca34e`
+(2026-06-29), and the Mbed TLS 4.1.2 and 4.3.0 sources.
 
 ## coreMQTT 5.0.2
 
 Commit `04845c6a8e5f9cf2d232f1c6e80baeb81302e690`
 (https://github.com/FreeRTOS/coreMQTT). Found by PoC-2
-(poc/mqtt-event-loop, findings 1 and 2; architecture R-10).
+(poc/mqtt-event-loop, findings 1 and 2; architecture R-10). 5.0.2 is the
+latest release.
 
 ### UP-1: a missing Request Problem Information is taken as 0, so a valid acknowledgement drops the connection
 
-- **Status:** to check.
+- **Status:** to report. No issue or pull request mentions it, and main
+  has the same code (`core_mqtt_serializer.c:5459`, `core_mqtt.c:4472`,
+  `core_mqtt_serializer.c:899-902`).
 - **Spec:** MQTT 5.0, 3.1.2.11.7: if Request Problem Information is absent,
   its value is 1.
 - **What happens:** when the CONNECT has a property builder that does not
@@ -46,32 +55,47 @@ Commit `04845c6a8e5f9cf2d232f1c6e80baeb81302e690`
   (`poc/mqtt-event-loop/src/client.c`, `client_init()`).
 - **Test:** `test_a_refused_publish_says_why`.
 
-### UP-2: `MQTT_GetNextPropertyType()` never reads the type from the buffer
+### UP-2: withdrawn
 
-- **Status:** to check.
-- **What happens:** `MQTT_GetNextPropertyType()`
-  (`core_mqtt_prop_deserializer.c:386`) checks its parameters and then only
-  validates the value the caller passed in `*property`; it never reads the
-  property identifier at `pBuffer[*currentIndex]`. The loop its
-  documentation shows (get the next type, then call the matching
-  `MQTTPropGet_*`) therefore cannot walk a property list.
-- **Our workaround:** the client reads the identifier byte itself
-  (`reason_string_json()` in `poc/mqtt-event-loop/src/client.c`).
-- **Test:** `test_a_disconnect_from_the_server_says_why`.
+PoC-2 first reported that `MQTT_GetNextPropertyType()` never reads the
+property type from the buffer. That was wrong: it does
+(`core_mqtt_prop_deserializer.c:403`). It returned `MQTTEndOfProperties`
+because the DISCONNECT's property builder had `currentIndex` 0, which is
+UP-3. With `currentIndex` set, a test program walks a property list with it
+as its documentation shows.
 
-### UP-3: a DISCONNECT's properties cannot be read
+### UP-3: the properties of PUBACK, PUBREC, PUBREL, PUBCOMP and DISCONNECT cannot be read
 
-- **Status:** to check.
-- **What happens:** `MQTT_DeserializeDisconnect()` sets the property
-  builder's `pBuffer` and `bufferLength` (`core_mqtt_serializer.c:6034-6035`)
-  but leaves `currentIndex` at 0. The `MQTTPropGet_*` functions treat
-  `currentIndex` as the end of the properties, so every one of them finds
-  nothing: a server's Reason String or Server Reference on DISCONNECT is
-  lost. The acknowledgements set both fields, so this looks like an
-  oversight in the DISCONNECT path only.
+- **Status:** to report. Not reported. Main fixed the same bug for SUBACK
+  and UNSUBACK in `26587aa` ("Set currentIndex when deserializing
+  SUBACK/UNSUBACK properties", 2026-07-01, not yet released), but not for
+  these packets: `decodePubAckProperties()` (main
+  `core_mqtt_serializer.c:3332-3335`) and `MQTT_DeserializeDisconnect()`
+  (main `core_mqtt_serializer.c:6050-6051`).
+- **What happens:** the deserializers set the property builder's `pBuffer`
+  and `bufferLength` but leave `currentIndex` at 0 (5.0.2:
+  `core_mqtt_serializer.c:3323-3324` for the acknowledgements,
+  `6034-6035` for DISCONNECT). The `MQTTPropGet_*` functions and
+  `MQTT_GetNextPropertyType()` treat `currentIndex` as the end of the
+  properties, so they find nothing: a server's Reason String and User
+  Properties on a PUBACK, and its Reason String or Server Reference on a
+  DISCONNECT, are lost. `deserializeConnackProperties()` and
+  `deserializePublishProperties()` set `currentIndex`.
+- **To reproduce:** `poc/mqtt-event-loop/probes/reason_strings.c` gives `MQTT_DeserializeAck()` and
+  `MQTT_DeserializeDisconnect()` a packet with a Reason String, then calls
+  `MQTTPropGet_ReasonString()`. On 5.0.2 it fails for PUBACK, SUBACK and
+  DISCONNECT; on main, for PUBACK and DISCONNECT.
 - **Our workaround:** `reason_string_json()` gives the getters a copy of the
   builder with `currentIndex = bufferLength` when `currentIndex` is 0.
-- **Test:** `test_a_disconnect_from_the_server_says_why`.
+- **Tests:** `test_a_disconnect_from_the_server_says_why`, and
+  `test_a_refused_publish_says_why` with a reason string in the PUBACK.
+
+### UP-6: `MQTT_Status_strerror()` doesn't know two status codes
+
+- **Status:** to report (minor). Also on main.
+- **What happens:** it returns "Invalid MQTT Status code" for
+  `MQTTEndOfProperties` and `MQTTEventCallbackFailed`, both members of
+  `MQTTStatus_t`. That hid UP-3's real status while PoC-2 looked for it.
 
 ### Also worth raising (not bugs)
 
@@ -85,11 +109,14 @@ Commit `04845c6a8e5f9cf2d232f1c6e80baeb81302e690`
 
 Commit `ccc78afee1716436cca832dd3d9388ead2ba05b0`
 (https://github.com/FreeRTOS/corePKCS11), Mbed TLS port, with Mbed TLS
-3.6.8. Found by PoC-1 (poc/pkcs11-signing, finding 11).
+3.6.8. Found by PoC-1 (poc/pkcs11-signing, finding 11). The client no
+longer plans to use corePKCS11 (architecture, D-4), but other FreeRTOS
+users do.
 
 ### UP-4: `C_Initialize` re-initialises Mbed TLS's global PSA mutexes
 
-- **Status:** to check.
+- **Status:** to report. No issue or pull request mentions it, and main
+  has the same code (`core_pkcs11_mbedtls.c:480-482`).
 - **What happens:** for Mbed TLS 3.6.3 and later, `C_Initialize` calls
   `mbedtls_mutex_init()` on `mbedtls_threading_key_slot_mutex`,
   `mbedtls_threading_psa_globaldata_mutex` and
@@ -103,6 +130,10 @@ Commit `ccc78afee1716436cca832dd3d9388ead2ba05b0`
 - **Test:** `test_firmware_connects_with_its_idevid` (fw-3.6) counts the
   leaked mutexes.
 
+**Known:** corePKCS11 does not support Mbed TLS 4
+([corePKCS11#213](https://github.com/FreeRTOS/corePKCS11/issues/213), open
+since January 2026).
+
 PoC-1 finding 10 lists further ways in which this port differs from a
 standard PKCS#11 token (objects found by label alone, an empty
 `C_GetTokenInfo`, `C_Login` accepting any PIN, a strict `CKA_EC_POINT`
@@ -113,7 +144,14 @@ with UP-4.
 
 ### UP-5: no `sign_hash` dispatch for out-of-tree opaque drivers
 
-- **Status:** to check (a feature request, not a bug).
-- **What happens:** Mbed TLS 3.6, 4.1 and 4.3 do not generate the driver wrapper
-  entry points for an opaque driver outside the tree, so PoC-1 carries a
-  small patch (`poc/pkcs11-signing/patches/`). PoC-1, finding 1.
+- **Status:** known, as a documented limitation: TF-PSA-Crypto's
+  `docs/psa-driver-example-and-guide.md` says that for operations without
+  generated dispatch, "developers will have to manually edit the driver
+  dispatch layer". No issue asks for `sign_hash`. A feature request is
+  optional. Related:
+  [TF-PSA-Crypto#763](https://github.com/Mbed-TLS/TF-PSA-Crypto/issues/763),
+  other bugs in the same templates for custom opaque drivers.
+- **What happens:** Mbed TLS 3.6, 4.1 and 4.3 do not generate the driver
+  wrapper's `sign_hash` and key buffer size entry points for an opaque
+  driver outside the tree, so PoC-1 carries a small patch
+  (`poc/pkcs11-signing/patches/`). PoC-1, finding 1.

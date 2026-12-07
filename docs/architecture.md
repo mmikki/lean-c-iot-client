@@ -401,7 +401,7 @@ proposals.
 | R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
 | R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. |
 | R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. Also, corePKCS11 supports only Mbed TLS 2.x and 3.x (PoC-1). | **Answered by PoC-1, on Linux and on FreeRTOS in QEMU:** re-entry from the driver's `sign_hash` works on 3.6 and 4, with and without Mbed TLS's mutexes, and on FreeRTOS mutexes with both corePKCS11 (3.6) and a stub token (4). corePKCS11's `C_Initialize` re-initialises PSA's global mutexes, leaking three per call: initialise it once per boot, before any other PSA use. Rule: `get_builtin_key` and `get_key_buffer_size` must never call PSA or the token, because the core holds its key slot mutex there; in a threaded build that deadlocks. With Mbed TLS 4, corePKCS11 is not an option. |
-| R-10 | coreMQTT 5.x is new (5.0.0 in February 2026). PoC-2 found three bugs in 5.0.2: a missing Request Problem Information is taken as 0, not 1, so an acknowledgement with properties drops the connection; `MQTT_GetNextPropertyType()` never reads the type; and a DISCONNECT's properties cannot be read. | The client works round all three (poc/mqtt-event-loop, findings). Check them upstream and report them if new (upstream-issues.md, UP-1 to UP-3); keep the MQTT 5 tests that found them. |
+| R-10 | coreMQTT 5.x is new (5.0.0 in March 2026). PoC-2 found two bugs in 5.0.2, both still on its main branch: a missing Request Problem Information is taken as 0, not 1, so an acknowledgement with properties drops the connection; and the properties of acknowledgements and DISCONNECT cannot be read. | The client works round both (poc/mqtt-event-loop, findings 1 and 2). Report them (upstream-issues.md, UP-1 and UP-3), and keep the MQTT 5 tests that found them. |
 | R-11 | MQTT 5 makes MEM-2's 24 KiB for the core, coreMQTT and PAL tight: coreMQTT 5.0.2 alone is 13.4 KB on a Cortex-M4, against 5.0 KB for 2.3.1. | Measure the core and PAL in the spike. If they need more than about 10 KB, revisit MEM-2 with the owner. |
 
 ## 10. Next steps
@@ -409,9 +409,8 @@ proposals.
 PoC-1 and PoC-2 are done, and their results are in sections 5, 6 and 8 and
 in [upstream-issues.md](upstream-issues.md). In order:
 
-1. **Check the upstream issues** (UP-1 to UP-5) against each project's
-   tracker, and report the new ones. Small, and it can run alongside the
-   rest.
+1. **Report the upstream issues** UP-1, UP-3, UP-4 and UP-6, which were
+   checked on 2026-12-07 and are new (upstream-issues.md).
 2. **Release the harness's IDevID support** (harness TLS-9). Then add
    setting up a token as a factory would, and use both in the client's
    tests.

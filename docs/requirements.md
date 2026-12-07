@@ -295,7 +295,7 @@ the loop sends CONNECT and reads CONNACK, then `MQTT_Connect()` runs on the
 CONNACK already received and does its own session handling. Nothing waits,
 MQTT-6 works, and the step adds 460 bytes on a Cortex-M4 (360 for 3.1.1).
 coreMQTT 5.x supports only MQTT 5 and still waits for CONNACK. It is 13.4 KB
-against 2.3.1's 5.0 KB, and has three bugs that the client works round.
+against 2.3.1's 5.0 KB, and has two bugs that the client works round.
 Results: [poc/mqtt-event-loop](../poc/mqtt-event-loop/README.md).
 
 `MQTT_Connect()` waits for CONNACK in a loop, which the event loop cannot
