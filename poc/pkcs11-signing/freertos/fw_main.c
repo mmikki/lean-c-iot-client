@@ -4,8 +4,9 @@
  * The tests write a configuration blob (tests/test_freertos.py) that QEMU
  * loads at POC_BLOB_ADDR (board/mps2_m3.ld): magic "PCFG", then TLV entries,
  * each a u16 tag and a u16 length (little-endian) and the value. The blob
- * holds the token's objects, because this board has no secure storage; the
- * token is the PSA stub (src/psa_token.c), linked in.
+ * holds the token's objects, because this board has no secure storage. The
+ * token is linked in: with Mbed TLS 4 the PSA stub (src/psa_token.c), with
+ * Mbed TLS 3.6 corePKCS11 (POC_TOKEN_COREPKCS11, corepkcs11/).
  *
  * main() starts FreeRTOS-Plus-TCP with a static address in QEMU's user
  * network (10.0.2.15; the host is 10.0.2.2). When the network is up, the
@@ -29,7 +30,7 @@
 #include "platform.h"
 
 enum {
-    TAG_KEY = 1,          /* the private scalar: the stub token's key */
+    TAG_KEY = 1,          /* the private key: a scalar (stub), DER (corePKCS11) */
     TAG_CERT = 2,         /* the IDevID, DER */
     TAG_CHAIN = 3,        /* its issuing CA, DER */
     TAG_CLOUD_CA = 4,     /* trust anchors for the broker, PEM */
@@ -39,7 +40,7 @@ enum {
     TAG_CLIENT_ID = 8,
     TAG_SERVER_NAME = 9,
     TAG_SEED = 10,        /* TEST ONLY entropy seed */
-    TAG_MODE = 11,        /* "eager" or "lazy" (psa_token.c) */
+    TAG_MODE = 11,        /* "eager" or "lazy" (psa_token.c only) */
     TAG_COUNT
 };
 
@@ -57,8 +58,13 @@ static uint8_t *cloud_ca;
 
 #define CLIENT_STACK_WORDS 4096u   /* 16 KiB */
 
+#if defined(POC_TOKEN_COREPKCS11)
+void corepkcs11_pal_set_objects(const uint8_t *key, size_t key_len, const uint8_t *cert,
+                                size_t cert_len, const uint8_t *ca, size_t ca_len);
+#else
 int psa_token_set_objects(const uint8_t *scalar, size_t scalar_len, const uint8_t *cert,
                           size_t cert_len, const uint8_t *ca, size_t ca_len, int lazy);
+#endif
 
 static int parse_blob(void)
 {
@@ -139,7 +145,7 @@ static void client_task(void *arg)
     size_t now, peak, allocs;
     uint16_t port;
     uint64_t start;
-    int rc = 1;
+    int rc = 1, leaked;
 
     (void) arg;
     if (blob[TAG_BROKER_IP].len != 4 || blob[TAG_PORT].len != 2) {
@@ -158,8 +164,14 @@ static void client_task(void *arg)
 
     memset(&cfg, 0, sizeof(cfg));
     cfg.module = "builtin";
-    cfg.token = "psa-token";
     cfg.key = "idevid";
+#if defined(POC_TOKEN_COREPKCS11)
+    cfg.token = NULL;   /* corePKCS11 has one slot and no token information */
+    cfg.cert_label = "idevid-cert";
+    cfg.ca_label = "idevid-ca";
+#else
+    cfg.token = "psa-token";
+#endif
     cfg.ca = cloud_ca;
     cfg.ca_len = blob[TAG_CLOUD_CA].len + 1u;
     cfg.tls = tls;
@@ -173,13 +185,15 @@ static void client_task(void *arg)
     FreeRTOS_shutdown(sock, FREERTOS_SHUT_RDWR);
     FreeRTOS_closesocket(sock);
 
+    leaked = fw_platform_finish();
     fw_mem_stats(&now, &peak, &allocs);
     log_event("fw.resources",
               "\"rc\":%d,\"stack_bytes\":%u,\"stack_used_bytes\":%u,"
-              "\"mbedtls_heap_peak\":%u,\"mbedtls_heap_leaked\":%u,\"mbedtls_allocs\":%u",
+              "\"mbedtls_heap_peak\":%u,\"mbedtls_heap_leaked\":%u,\"mbedtls_allocs\":%u,"
+              "\"mutexes_leaked\":%d",
               rc, (unsigned) (CLIENT_STACK_WORDS * 4u),
               (unsigned) ((CLIENT_STACK_WORDS - uxTaskGetStackHighWaterMark(NULL)) * 4u),
-              (unsigned) peak, (unsigned) now, (unsigned) allocs);
+              (unsigned) peak, (unsigned) now, (unsigned) allocs, leaked);
     fw_exit(rc);
 }
 
@@ -231,6 +245,11 @@ int main(void)
     memcpy(cloud_ca, blob[TAG_CLOUD_CA].value, blob[TAG_CLOUD_CA].len);
     cloud_ca[blob[TAG_CLOUD_CA].len] = '\0';
 
+#if defined(POC_TOKEN_COREPKCS11)
+    corepkcs11_pal_set_objects(blob[TAG_KEY].value, blob[TAG_KEY].len,
+                               blob[TAG_CERT].value, blob[TAG_CERT].len,
+                               blob[TAG_CHAIN].value, blob[TAG_CHAIN].len);
+#else
     if (psa_token_set_objects(blob[TAG_KEY].value, blob[TAG_KEY].len,
                               blob[TAG_CERT].value, blob[TAG_CERT].len,
                               blob[TAG_CHAIN].value, blob[TAG_CHAIN].len,
@@ -238,6 +257,7 @@ int main(void)
         log_event("config.error", "\"what\":\"token objects\"");
         fw_exit(2);
     }
+#endif
 
     NVIC_SetPriority(ETHERNET_IRQn, configMAC_INTERRUPT_PRIORITY);
     pxMPS2_FillInterfaceDescriptor(0, &interface);

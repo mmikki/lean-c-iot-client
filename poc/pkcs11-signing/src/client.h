@@ -18,8 +18,10 @@
 typedef struct {
     /* The token and the key in it. */
     const char *module;       /* PKCS#11 module path, or "builtin" */
-    const char *token;        /* token label */
-    const char *key;          /* key and certificate label */
+    const char *token;        /* token label; NULL: the first slot */
+    const char *key;          /* key label, and by default the certificate's */
+    const char *cert_label;   /* NULL: key */
+    const char *ca_label;     /* the issuing CA certificate; NULL: "<key>-ca" */
     const char *pin;          /* NULL if the token needs no login */
 
     /* TLS. */

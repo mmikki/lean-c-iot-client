@@ -6,7 +6,8 @@
  *   random seed in the configuration blob, and a PRNG stretches it.
  *   **TEST ONLY: this is not an entropy source.** A real board uses its
  *   TRNG here (requirements, SEC-2).
- * - Mbed TLS's mutexes and condition variables, on FreeRTOS semaphores.
+ * - Mbed TLS's mutexes (and in Mbed TLS 4 condition variables), on FreeRTOS
+ *   semaphores, with a count of the live ones.
  * - Counting calloc/free for Mbed TLS, to measure its peak heap (MEM-1).
  * - newlib's malloc lock, so that Mbed TLS (newlib malloc) and FreeRTOS's
  *   heap_3 (also newlib malloc) can't corrupt each other's allocations.
@@ -21,8 +22,12 @@
 #include "semphr.h"
 #include "task.h"
 
+#include <mbedtls/build_info.h>
 #include <mbedtls/platform.h>
 #include <mbedtls/threading.h>
+#if MBEDTLS_VERSION_MAJOR < 4
+#include <mbedtls/entropy.h>
+#endif
 
 #include "fw.h"
 #include "log.h"
@@ -60,6 +65,7 @@ static void prng_fill(uint8_t *out, size_t len)
     }
 }
 
+#if MBEDTLS_VERSION_MAJOR >= 4
 int mbedtls_platform_get_entropy(psa_driver_get_entropy_flags_t flags, size_t *estimate_bits,
                                  unsigned char *output, size_t output_size)
 {
@@ -73,6 +79,21 @@ int mbedtls_platform_get_entropy(psa_driver_get_entropy_flags_t flags, size_t *e
     *estimate_bits = 8 * output_size;   /* a lie, acceptable only in tests */
     return 0;
 }
+#else
+/* MBEDTLS_ENTROPY_HARDWARE_ALT */
+int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen)
+{
+    (void) data;
+    if (!prng_seeded) {
+        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+    }
+    taskENTER_CRITICAL();
+    prng_fill(output, len);
+    taskEXIT_CRITICAL();
+    *olen = len;
+    return 0;
+}
+#endif
 
 /* FreeRTOS-Plus-TCP's random numbers, from the same test PRNG. */
 BaseType_t xApplicationGetRandomNumber(uint32_t *number)
@@ -93,15 +114,37 @@ uint32_t ulApplicationGetNextSequenceNumber(uint32_t a, uint16_t b, uint32_t c, 
 
 /* --- Mbed TLS threading ------------------------------------------------- */
 
+static volatile int mutexes_live;
+
+static SemaphoreHandle_t new_mutex(void)
+{
+    SemaphoreHandle_t m = xSemaphoreCreateMutex();
+    if (m != NULL) {
+        taskENTER_CRITICAL();
+        mutexes_live++;
+        taskEXIT_CRITICAL();
+    }
+    return m;
+}
+
+static void delete_mutex(SemaphoreHandle_t m)
+{
+    vSemaphoreDelete(m);
+    taskENTER_CRITICAL();
+    mutexes_live--;
+    taskEXIT_CRITICAL();
+}
+
+#if MBEDTLS_VERSION_MAJOR >= 4
 static int mutex_init(mbedtls_platform_mutex_t *m)
 {
-    *m = xSemaphoreCreateMutex();
+    *m = new_mutex();
     return *m != NULL ? 0 : MBEDTLS_ERR_THREADING_USAGE_ERROR;
 }
 
 static void mutex_destroy(mbedtls_platform_mutex_t *m)
 {
-    vSemaphoreDelete(*m);
+    delete_mutex(*m);
 }
 
 static int mutex_lock(mbedtls_platform_mutex_t *m)
@@ -166,6 +209,37 @@ static int cond_wait(mbedtls_platform_condition_variable_t *c, mbedtls_platform_
     xSemaphoreTake(*m, portMAX_DELAY);
     return 0;
 }
+#else /* Mbed TLS 3.6: mutexes only */
+static void mutex_init(mbedtls_threading_mutex_t *m)
+{
+    m->mutex = new_mutex();
+    m->is_valid = m->mutex != NULL;
+}
+
+static void mutex_free(mbedtls_threading_mutex_t *m)
+{
+    if (m->is_valid) {
+        delete_mutex(m->mutex);
+        m->is_valid = 0;
+    }
+}
+
+static int mutex_lock(mbedtls_threading_mutex_t *m)
+{
+    if (!m->is_valid) {
+        return MBEDTLS_ERR_THREADING_BAD_INPUT_DATA;
+    }
+    return xSemaphoreTake(m->mutex, portMAX_DELAY) == pdTRUE ? 0 : MBEDTLS_ERR_THREADING_MUTEX_ERROR;
+}
+
+static int mutex_unlock(mbedtls_threading_mutex_t *m)
+{
+    if (!m->is_valid) {
+        return MBEDTLS_ERR_THREADING_BAD_INPUT_DATA;
+    }
+    return xSemaphoreGive(m->mutex) == pdTRUE ? 0 : MBEDTLS_ERR_THREADING_MUTEX_ERROR;
+}
+#endif
 
 /* --- Counting allocator for Mbed TLS ------------------------------------- */
 
@@ -237,9 +311,19 @@ void __malloc_unlock(struct _reent *r)
 
 void fw_platform_init(void)
 {
+#if MBEDTLS_VERSION_MAJOR >= 4
     mbedtls_threading_set_alt(mutex_init, mutex_destroy, mutex_lock, mutex_unlock,
                               cond_init, cond_destroy, cond_signal, cond_broadcast, cond_wait);
+#else
+    mbedtls_threading_set_alt(mutex_init, mutex_free, mutex_lock, mutex_unlock);
+#endif
     mbedtls_platform_set_calloc_free(counting_calloc, counting_free);
+}
+
+int fw_platform_finish(void)
+{
+    mbedtls_threading_free_alt();
+    return mutexes_live;
 }
 
 #define SYST_RVR (*(volatile uint32_t *) 0xe000e014)

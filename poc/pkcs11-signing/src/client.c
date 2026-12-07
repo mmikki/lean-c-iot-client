@@ -90,6 +90,22 @@ static size_t mqtt_connect_packet(uint8_t *p, size_t size, const char *client_id
     return rem + 2;
 }
 
+/* The public key from the certificate, for a token without a public key
+ * object. In SubjectPublicKeyInfo the point is the end of the BIT STRING,
+ * so it is the last bytes of the DER. */
+static int public_key_from_certificate(p11_identity_t *id, const mbedtls_x509_crt *crt)
+{
+    uint8_t der[160];
+    size_t bits = mbedtls_pk_get_bitlen(&crt->pk), len = 2 * ((bits + 7) / 8) + 1;
+    int n = mbedtls_pk_write_pubkey_der(&crt->pk, der, sizeof(der));
+
+    if (n < (int) len) {
+        return tls_error("public key from the certificate", n < 0 ? n : -1);
+    }
+    /* mbedtls_pk_write_pubkey_der() writes at the end of the buffer. */
+    return p11_set_public_key(id, der + sizeof(der) - len, len);
+}
+
 int poc_client_run(const poc_client_config_t *cfg)
 {
     p11_identity_t id;
@@ -98,6 +114,7 @@ int poc_client_run(const poc_client_config_t *cfg)
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     mbedtls_svc_key_id_t key_id = mbedtls_svc_key_id_make(0, IOTC_P11_IDEVID_KEY_ID);
+    p11_labels_t labels = { cfg->token, cfg->key, cfg->cert_label, cfg->ca_label };
     uint8_t packet[256], connack[4];
     size_t len;
     uint64_t start;
@@ -114,17 +131,31 @@ int poc_client_run(const poc_client_config_t *cfg)
     log_event("client.started", "\"mbedtls\":\"%s\",\"tls\":\"%s\"",
               MBEDTLS_VERSION_STRING, cfg->tls);
 
+    /* 1. The identity: the key stays in the token. The token comes first:
+     * corePKCS11's C_Initialize re-initialises PSA's global mutexes, which
+     * is safe only before anything else uses PSA (README, "R-9"). */
+    if (p11_open(&id, cfg->module, &labels, cfg->pin) != 0) {
+        goto out;
+    }
     if (psa_crypto_init() != PSA_SUCCESS) {
         log_event("psa.error", "\"step\":\"psa_crypto_init\"");
         goto out;
     }
 
-    /* 1. The identity: the key stays in the token. */
-    if (p11_open(&id, cfg->module, cfg->token, cfg->key, cfg->pin) != 0) {
+    /* 2. The certificate and its issuing CA, both read from the token (ID-6). */
+    ret = mbedtls_x509_crt_parse_der(&own, id.cert, id.cert_len);
+    if (ret == 0 && id.chain_len > 0) {
+        ret = mbedtls_x509_crt_parse_der(&own, id.chain, id.chain_len);
+    }
+    if (ret != 0) {
+        rc = tls_error("parse the certificates", ret);
+        goto out;
+    }
+    if (id.point_len == 0 && public_key_from_certificate(&id, &own) != 0) {
         goto out;
     }
 
-    /* 2. Wrap the built-in PSA key: TLS sees a key ID, never the key. */
+    /* 3. Wrap the built-in PSA key: TLS sees a key ID, never the key. */
 #if MBEDTLS_VERSION_MAJOR >= 4
     ret = mbedtls_pk_wrap_psa(&pk, key_id);
 #else
@@ -132,16 +163,6 @@ int poc_client_run(const poc_client_config_t *cfg)
 #endif
     if (ret != 0) {
         rc = tls_error("wrap the token key", ret);
-        goto out;
-    }
-
-    /* 3. The certificate and its issuing CA, both read from the token (ID-6). */
-    ret = mbedtls_x509_crt_parse_der(&own, id.cert, id.cert_len);
-    if (ret == 0 && id.chain_len > 0) {
-        ret = mbedtls_x509_crt_parse_der(&own, id.chain, id.chain_len);
-    }
-    if (ret != 0) {
-        rc = tls_error("parse the certificates", ret);
         goto out;
     }
     ret = mbedtls_x509_crt_parse(&ca, cfg->ca, cfg->ca_len);

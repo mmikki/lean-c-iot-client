@@ -1,6 +1,6 @@
 /*
  * PoC-1, part 3: TF-PSA-Crypto's configuration for the FreeRTOS firmware.
- * The same changes as on Linux (../config/tf-psa-crypto-user.h), and what a
+ * The same changes as on Linux (../../config/tf-psa-crypto-user.h), and what a
  * board without files, a clock or an OS entropy source needs.
  */
 

@@ -254,7 +254,12 @@ static CK_RV tok_GetAttributeValue(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h, CK_A
     if (n != 1) {
         return CKR_ARGUMENTS_BAD;
     }
-    if ((h == H_CERT || h == H_CA) && a->type == CKA_VALUE) {
+    if (a->type == CKA_CLASS && h >= H_PRIV && h <= H_CA) {
+        static const CK_OBJECT_CLASS classes[] = { CKO_PRIVATE_KEY, CKO_PUBLIC_KEY,
+                                                   CKO_CERTIFICATE, CKO_CERTIFICATE };
+        value = (const uint8_t *) &classes[h - H_PRIV];
+        len = sizeof(CK_OBJECT_CLASS);
+    } else if ((h == H_CERT || h == H_CA) && a->type == CKA_VALUE) {
         value = h == H_CERT ? t.cert : t.ca;
         len = h == H_CERT ? t.cert_len : t.ca_len;
     } else if (h == H_PUB && a->type == CKA_EC_POINT) {

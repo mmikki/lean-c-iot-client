@@ -30,13 +30,25 @@ typedef struct {
     uint64_t sign_us_max;
 } p11_identity_t;
 
-/* Load the PKCS#11 module, open a read-only session on the token with this
- * label, log in with the PIN if the token needs one, and find the private
- * key, certificate and public key with key_label. The issuing CA
- * certificate, if the token has one, has the label "<key_label>-ca".
+/* The objects' labels. Only key is required. */
+typedef struct {
+    const char *token;  /* NULL: the first slot with a token */
+    const char *key;    /* the private key, and by default the other objects */
+    const char *cert;   /* NULL: key */
+    const char *ca;     /* the issuing CA certificate, optional; NULL: "<key>-ca" */
+} p11_labels_t;
+
+/* Load the PKCS#11 module, open a read-only session on the token, log in
+ * with the PIN if the token needs one, and find the private key and the
+ * certificates. The public key comes from the token's public key object
+ * with the key's label; if the token has none, point_len stays 0 and the
+ * caller must give the key from the certificate (p11_set_public_key).
  * Returns 0, or -1 after logging the reason. */
-int p11_open(p11_identity_t *id, const char *module, const char *token_label,
-             const char *key_label, const char *pin);
+int p11_open(p11_identity_t *id, const char *module, const p11_labels_t *labels,
+             const char *pin);
+
+/* The public key, 0x04 || X || Y, when the token has no public key object. */
+int p11_set_public_key(p11_identity_t *id, const uint8_t *point, size_t len);
 
 /* ECDSA over a hash, in the token (CKM_ECDSA). The signature is r || s,
  * which is also PSA's format. Returns 0, or -1. */

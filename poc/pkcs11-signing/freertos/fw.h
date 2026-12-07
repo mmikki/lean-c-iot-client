@@ -10,6 +10,10 @@
 /* Register Mbed TLS's mutexes and the counting allocator. Call first. */
 void fw_platform_init(void);
 
+/* Free Mbed TLS's global mutexes. Returns the mutexes still alive: leaked,
+ * since the client has freed everything else. */
+int fw_platform_finish(void);
+
 /* TEST ONLY: seed the PRNG that stands in for a TRNG. Needs >= 32 bytes. */
 void fw_seed_test_entropy(const uint8_t *seed, size_t len);
 

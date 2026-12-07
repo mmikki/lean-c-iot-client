@@ -1,9 +1,8 @@
 # PoC-1: PKCS#11 signing in Mbed TLS
 
-Status, 2026-12-07: **parts 1, 2 and 4 done on Linux, and R-9 answered on
-Linux. Part 3 done with Mbed TLS 4: the client runs as FreeRTOS firmware in
-QEMU.** Mbed TLS 3.6 with corePKCS11 on FreeRTOS is not done, see "What is
-left".
+Status, 2026-12-07: **all four parts done.** Parts 1, 2 and 4 on Linux;
+part 3 as FreeRTOS firmware in QEMU, with Mbed TLS 4 and a stub token, and
+with Mbed TLS 3.6 and corePKCS11. R-9 is answered on Linux and on FreeRTOS.
 
 The question, from [requirements.md](../../docs/requirements.md), section 6:
 can Mbed TLS sign the TLS handshake with an IDevID key that stays in a
@@ -18,7 +17,7 @@ PKCS#11 token, in Mbed TLS 3.6 and 4.x, and what does it cost?
 |---|---|
 | 1. TLS 1.2 and 1.3 handshake, ECDSA P-256 key in SoftHSM2, key non-extractable | Works. The broker accepts the IDevID, and tiny-test-harness confirms the key was generated in the token and can never leave it. |
 | 2. Mbed TLS 3.6 LTS (3.6.8) and 4.x (4.3.0) | Both work with the same driver code and the same changes to Mbed TLS. P-384 works too (ID-5). |
-| 3. FreeRTOS in QEMU with corePKCS11 | **Done with Mbed TLS 4 and a stub token instead of corePKCS11**, which supports only Mbed TLS 2.x and 3.x (see "Findings"). FreeRTOS 11.3.3 and FreeRTOS-Plus-TCP 4.4.2 on QEMU's Cortex-M3 board connect to the broker with TLS 1.2 and 1.3. The token re-enters the PSA core from `sign_hash` under real FreeRTOS mutexes, as R-9 predicted (sections "R-9" and "Part 3"). |
+| 3. FreeRTOS in QEMU with corePKCS11 | Works on QEMU's Cortex-M3 board with FreeRTOS 11.3.3 and FreeRTOS-Plus-TCP 4.4.2, TLS 1.2 and 1.3: **with Mbed TLS 3.6 and corePKCS11 3.6.4**, and **with Mbed TLS 4 and a stub token**, because corePKCS11 supports only Mbed TLS 2.x and 3.x. Either token re-enters the PSA core from `sign_hash` under FreeRTOS mutexes, as R-9 predicted. corePKCS11 differs from a standard token in six ways, and leaks three mutexes per `C_Initialize` (sections "Part 3" and "Findings"). |
 | 4. Code size and signing time | The bridge is 447 lines and about 3.4 KB of x86-64 code. Signing takes 0.14 to 0.18 ms for P-256 in SoftHSM2, once per handshake. |
 
 ## How it works
@@ -60,8 +59,8 @@ Needs only Podman:
 
 ```sh
 scripts/podman.sh scripts/build.sh               # fetch, patch, build both versions
-scripts/podman.sh scripts/build-freertos.sh      # the FreeRTOS firmware (part 3)
-scripts/podman.sh python -m pytest -v tests      # 39 tests, about 30 s
+scripts/podman.sh scripts/build-freertos.sh      # both FreeRTOS firmwares (part 3)
+scripts/podman.sh python -m pytest -v tests      # 42 tests, about 35 s
 ```
 
 Measurements are appended to `build/measurements.jsonl`.
@@ -119,83 +118,103 @@ builds without mutexes carry on. **Rule for the real driver: those two
 entry points must not call PSA or the token.** This one doesn't: it reads
 the public key and curve once, in `p11_open()`, before TLS starts.
 
-**corePKCS11 has a problem of its own here** (from reading its code, not
-tested): its `C_Initialize` re-initialises Mbed TLS's three global PSA
-mutexes (`core_pkcs11_mbedtls.c`, for Mbed TLS 3.6.3 and later). That is
-safe only if it runs before anything else uses PSA. If another task uses
-PSA at that moment, it is a race, and on FreeRTOS it would also leak the
-old mutexes. So with corePKCS11, `C_Initialize` must come before any other
-PSA use.
+**corePKCS11 has a problem of its own here**: its `C_Initialize`
+re-initialises Mbed TLS's three global PSA mutexes (`core_pkcs11_mbedtls.c`,
+for Mbed TLS 3.6.3 and later). If another task uses PSA at that moment, it
+is a race. And the old mutexes are lost: Mbed TLS created them already, in
+`mbedtls_threading_set_alt()`, so this happens however early `C_Initialize`
+runs. The firmware counts it: **3 FreeRTOS mutexes leaked per
+`C_Initialize`** (section "Part 3"). So with corePKCS11, `C_Initialize`
+must come before any other PSA use, and only once per boot. The client now
+opens the token before it calls `psa_crypto_init()`.
 
-## Part 3: FreeRTOS in QEMU, Mbed TLS 4
+## Part 3: FreeRTOS in QEMU
 
-The firmware (`freertos/`) runs the same client code as Linux
-(`src/client.c`, `src/p11.c`, the driver and the stub token) on QEMU's
-`mps2-an385` board, a Cortex-M3:
+Two firmwares (`freertos/`) run the same client code as Linux
+(`src/client.c`, `src/p11.c` and the driver) on QEMU's `mps2-an385` board,
+a Cortex-M3. Each has a software token linked in, which signs with the same
+Mbed TLS as the client, as in R-9:
+
+| Firmware | Mbed TLS | Token |
+|---|---|---|
+| `build/fw-4` | 4.3.0 | the stub on PSA, `src/psa_token.c` |
+| `build/fw-3.6` | 3.6.8 | corePKCS11 3.6.4, as FreeRTOS's own integrations use it |
 
 - **FreeRTOS 11.3.3 and FreeRTOS-Plus-TCP 4.4.2**, with the board files and
   the LAN9118 network driver from FreeRTOS's QEMU demo. QEMU's user network
   takes the firmware's connection to 10.0.2.2 to the host's 127.0.0.1,
   where the broker listens.
-- **Mbed TLS 4.3.0 with its mutexes** (`MBEDTLS_THREADING_ALT`): mutexes and
-  condition variables on FreeRTOS semaphores (`freertos/fw_platform.c`).
-  No files, no wall clock, no POSIX sockets (`freertos/*-user.h`).
-- **The token** is `src/psa_token.c`, linked in. Its objects come from a
-  configuration blob that the test writes and QEMU loads into RAM: the key,
-  the IDevID and its CA, the broker's address and trust anchors, and an
-  entropy seed. **The entropy is a test stand-in**: QEMU's board has no
-  TRNG, so a PRNG stretches a seed from the test. A real board uses its
-  TRNG (SEC-2).
+- **Mbed TLS with its mutexes** (`MBEDTLS_THREADING_ALT`) on FreeRTOS
+  semaphores (`freertos/fw_platform.c`), and condition variables for Mbed
+  TLS 4. No files, no wall clock, no POSIX sockets
+  (`freertos/mbedtls-*/`).
+- **The token's objects** come from a configuration blob that the test
+  writes and QEMU loads into RAM: the key, the IDevID and its CA, the
+  broker's address and trust anchors, and an entropy seed. corePKCS11 reads
+  them through a read-only RAM store (`freertos/corepkcs11/`), which has
+  no public key object.
+- **The entropy is a test stand-in**: QEMU's board has no TRNG, so a PRNG
+  stretches a seed from the test. A real board uses its TRNG (SEC-2).
 - The firmware writes its JSON log events to UART0, which QEMU sends to its
   stderr, and stops QEMU through semihosting with the client's exit code.
   So tiny-test-harness's `DutProcess` runs QEMU exactly like the Linux
   binary, with the log contract on.
 
-`tests/test_freertos.py`, 5 tests:
+`tests/test_freertos.py`, 8 tests:
 
 | Test | Shows |
 |---|---|
-| `test_firmware_connects_with_its_idevid` (TLS 1.2 and 1.3, token key imported once or in every signature) | Handshake with the signature in the token, inside the driver; CONNACK accepted; the broker's user name is the IDevID's CN; Mbed TLS returns all its heap afterwards. |
-| `test_firmware_rejects_an_untrusted_broker` | With the wrong trust anchor, the firmware stops the handshake (TLS-4). |
+| `test_firmware_connects_with_its_idevid` (TLS 1.2 and 1.3; fw-4 with the token key imported once or in every signature, and fw-3.6) | Handshake with the signature in the token, inside the driver; CONNACK accepted; the broker's user name is the IDevID's CN; Mbed TLS returns all its heap afterwards; the mutexes leaked (0 with fw-4, 3 with fw-3.6). With corePKCS11, the public key comes from the certificate. |
+| `test_firmware_rejects_an_untrusted_broker` (both firmwares) | With the wrong trust anchor, the firmware stops the handshake (TLS-4). |
 
-**R-9 on FreeRTOS.** The token's `psa_sign_hash` runs inside the driver's
-`sign_hash` and succeeds, with Mbed TLS's key slot mutex being a FreeRTOS
-mutex. FreeRTOS mutexes from `xSemaphoreCreateMutex()` are not recursive
+**R-9 on FreeRTOS.** Both tokens' signatures run inside the driver's
+`sign_hash` and succeed, with Mbed TLS's key slot mutex being a FreeRTOS
+mutex. corePKCS11 on Mbed TLS 3.6 signs through `mbedtls_pk_sign()`, which
+with `MBEDTLS_USE_PSA_CRYPTO` imports the key into PSA, calls
+`psa_sign_hash()` and destroys the key: the inner call of R-9, in "lazy"
+mode. FreeRTOS mutexes from `xSemaphoreCreateMutex()` are not recursive
 either, so the `get_builtin_key` rule holds here too. That case was not run
 on the firmware.
 
 ### Firmware measurements
 
-Flash and RAM, from the linker map (`-Os`, Mbed TLS's default configuration
-minus server, DTLS, debug and file code):
+Flash and RAM (data and bss), from the linker maps (`-Os`, Mbed TLS's
+default configuration minus server, DTLS, debug and file code):
 
-| Part | Flash | RAM (static) |
+| Part | fw-4 flash | fw-4 RAM | fw-3.6 flash | fw-3.6 RAM |
+|---|---|---|---|---|
+| Crypto: TF-PSA-Crypto, or 3.6's libmbedcrypto | 132.9 KB | 9.5 KB | 166.3 KB | 9.8 KB |
+| Mbed TLS (TLS) | 32.0 KB | 0.3 KB | 39.8 KB | 0.7 KB |
+| Mbed TLS (X.509) | 10.9 KB | 0 | 7.8 KB | 0 |
+| FreeRTOS-Plus-TCP | 29.6 KB | 4.7 KB | 29.6 KB | 4.7 KB |
+| FreeRTOS kernel | 6.1 KB | 0.3 KB | 6.1 KB | 0.3 KB |
+| The bridge: driver and PKCS#11 layer | 2.3 KB | 0 | 2.3 KB | 0 |
+| The token: stub, or corePKCS11 and its RAM store | 1.4 KB | 4.6 KB | 7.8 KB | 1.9 KB |
+| The client, firmware glue and board | 4.8 KB | 0.7 KB | 4.6 KB | 0.7 KB |
+| String literals of all of the above | 9.1 KB | | 14.1 KB | |
+| newlib and libgcc | 36.0 KB | 2.1 KB | 36.1 KB | 2.1 KB |
+| **Total** | **265 KB** | **22 KB** | **314 KB** | **20 KB** |
+
+The stub token's 4.6 KB of RAM are its object buffers; a real token keeps
+its objects itself. corePKCS11 adds most of 3.6's extra strings: it links
+Mbed TLS's error texts in.
+
+At run time, for one connection:
+
+| | fw-4 | fw-3.6 |
 |---|---|---|
-| TF-PSA-Crypto (PSA core and all default algorithms) | 131.8 KB | 9.2 KB |
-| Mbed TLS (TLS) | 32.0 KB | 0.3 KB |
-| Mbed TLS (X.509) | 10.9 KB | 0 |
-| FreeRTOS-Plus-TCP | 29.6 KB | 4.6 KB |
-| FreeRTOS kernel | 6.1 KB | 0.3 KB |
-| The bridge: driver, PKCS#11 layer and stub token | 3.4 KB | 4.5 KB |
-| The client, firmware glue and board | 3.7 KB | 0.7 KB |
-| String literals of all of the above | 8.9 KB | |
-| newlib and libgcc | 36.1 KB | 2.1 KB |
-| **Total** | **263 KB** | **20 KB** |
+| Mbed TLS heap, peak | 76.5 to 76.8 KB | 61.7 to 61.9 KB |
+| Allocations | about 10,400 | about 10,100 |
+| Mbed TLS heap after the connection | 0 bytes | 0 bytes |
+| Client task stack, used (of 16 KB) | 11.0 to 11.3 KB | 9.4 to 9.7 KB |
+| Mutexes leaked | 0 | 3 |
 
-The 4.5 KB of bridge RAM is the stub token's object buffers; a real token
-keeps its objects itself.
-
-At run time, for one connection (all four TLS and token mode combinations):
-
-| | |
-|---|---|
-| Mbed TLS heap, peak | 76.5 to 76.8 KB, about 10,400 allocations |
-| Mbed TLS heap after the connection | 0 bytes (no leak) |
-| Client task stack, used | 11.0 KB (TLS 1.3) to 11.3 KB (TLS 1.2) of 16 KB |
+The 3.6 heap excludes corePKCS11's sessions, which it allocates with
+FreeRTOS's allocator instead of Mbed TLS's.
 
 **Times in QEMU are not Cortex-M times.** QEMU doesn't model the CPU's
-speed, so the handshake (about 160 ms) and the token's signature (about
-12 ms) only show that nothing waits on a timeout. The reference devices
+speed, so the handshake (about 160 ms) and the token's signature (11 to
+14 ms) only show that nothing waits on a timeout. The reference devices
 (section 7) give the real numbers.
 
 ## Measurements
@@ -231,7 +250,8 @@ measure a minimal one (MEM-2).
    old crypto API (`mbedtls_ctr_drbg_*`, `mbedtls_pk_sign()` with an RNG
    callback, 291 `mbedtls_` calls), and its README says Mbed TLS 2.x or 3.x.
    Mbed TLS 4 removed that API. On FreeRTOS, corePKCS11 as a software token
-   therefore means Mbed TLS 3.6. This affects D-4 and Q-2.
+   therefore means Mbed TLS 3.6, where it works (part 3). This affects D-4
+   and Q-2.
 3. **R-9: re-entry works, with one rule.** A token on the same Mbed TLS
    may call PSA from inside our `sign_hash`, with or without mutexes. The
    driver's `get_builtin_key` and `get_key_buffer_size` must never call
@@ -244,10 +264,11 @@ measure a minimal one (MEM-2).
    delayed ACK. With `TCP_NODELAY` the handshake takes 5 ms, like TLS 1.3.
    The real client should set `TCP_NODELAY`, or gather the handshake's
    writes. lwIP and FreeRTOS-Plus-TCP need the same check.
-5. **The public key comes from the token's public key object.** Some secure
-   elements keep no such object, so the client should be able to take the
-   public key from the certificate instead (`src/p11.c`, comment in
-   `p11_open()`).
+5. **The public key comes from the token's public key object, or else
+   from the certificate.** Some secure elements keep no such object, and
+   corePKCS11 can't give a correct one on Mbed TLS 3.6 (finding 10). The
+   client falls back to the certificate (`src/client.c`), and the
+   fw-3.6 tests use that path.
 6. **Mbed TLS 4 needs `export_public_key`.** `mbedtls_pk_wrap_psa()` reads
    the public key when it wraps the key. 3.6's `mbedtls_pk_setup_opaque()`
    doesn't, but providing it costs nothing.
@@ -266,6 +287,36 @@ measure a minimal one (MEM-2).
 9. **Mbed TLS 4's threading needs condition variables too**, not only
    mutexes. On FreeRTOS they take a counting semaphore and a waiter count:
    about 60 lines (`freertos/fw_platform.c`).
+10. **corePKCS11 is not a standard PKCS#11 token.** Its Mbed TLS port,
+    version 3.6.4:
+    - finds objects by `CKA_LABEL` alone and ignores `CKA_CLASS`, so a key
+      and its certificate can't share a label, the usual convention;
+    - has a `C_GetTokenInfo` that returns `CKR_OK` and fills in nothing,
+      so the token can't be found by its label;
+    - has a `C_Login` that accepts any PIN: no access control;
+    - answers `CKA_EC_POINT` only with a buffer of exactly the point's
+      size, and on Mbed TLS 3.6 with `MBEDTLS_USE_PSA_CRYPTO` it reads the
+      point from where that configuration doesn't keep it (from the code,
+      not tested);
+    - signs ECDSA only for P-256 with 32-byte hashes;
+    - maps a fixed set of AWS labels to storage in its standard PALs.
+
+    `src/p11.c` now copes with all of these except the P-256 limit: it
+    checks each object's class after finding it, reads attributes in two
+    calls (size, then value), takes the first slot when no token label is
+    given, and accepts separate labels for the certificate and the CA
+    certificate. The same code still passes every SoftHSM2 test.
+11. **corePKCS11 leaks 3 mutexes per `C_Initialize`** on Mbed TLS 3.6.3 and
+    later, measured on the firmware (section "R-9"). A FreeRTOS mutex takes
+    about 80 bytes of heap on a Cortex-M3, so a client that calls
+    `C_Finalize` and `C_Initialize` on each reconnection slowly loses
+    memory. The real client should initialise the token once per boot.
+12. **The 3.6 firmware is bigger but uses less RAM at run time**: 314 KB of
+    flash against 265 KB, but a heap peak of 62 KB against 77 KB, and 2 KB
+    less stack. Of the 49 KB more flash, 33 KB is 3.6's crypto library,
+    8 KB its TLS library, 6 KB corePKCS11 over the stub and 5 KB the error
+    texts corePKCS11 links in. Neither firmware is
+    near MEM-2's budget yet (finding 7).
 
 ### tiny-test-harness, as used here
 
@@ -291,11 +342,12 @@ Gaps, to report to the harness project:
 
 ## What is left
 
-- **Part 3 with Mbed TLS 3.6 and corePKCS11.** The firmware runs with
-  Mbed TLS 4 and the stub token. The 3.6 variant needs corePKCS11 as the
-  token, with its `C_Initialize` run before any other PSA use.
 - **A real token on a real board.** The stub keeps its key in RAM. A
   reference device with a secure element (section 7) gives the real
   signing and handshake times, and replaces the test entropy with a TRNG.
+- **Report corePKCS11's mutex re-initialisation upstream** (finding 11),
+  and decide whether a software token on FreeRTOS is wanted at all (D-4,
+  Q-2): the stub shows that a PSA-backed token is small (1.4 KB), and it
+  works with Mbed TLS 4.
 - **A minimal Mbed TLS configuration** for flash and heap: the spike
   (MEM-2).
