@@ -1,6 +1,10 @@
 """What a GNU ld map file kept, per library: flash and static RAM.
 
     python3 size/mapsize.py build/m4-trim/spike-size.map [--json]
+    python3 size/mapsize.py build/fw-trim/spike-fw.map     # the firmware
+
+In the firmware's map, FreeRTOS-Plus-TCP's static RAM is the network
+stack's static part (MEM-6); its dynamic part is logged (fw.network_stack).
 
 Flash is code, constants and initialised data; static RAM is initialised
 and zeroed data. The heap and the stack are not in the map: the tests
@@ -20,6 +24,8 @@ GROUPS = [
     ("libmbedtls.a", "Mbed TLS: TLS"),
     ("libmbedx509.a", "Mbed TLS: X.509"),
     ("libtfpsacrypto.a", "Mbed TLS: TF-PSA-Crypto"),
+    ("libfreertos_tcp.a", "FreeRTOS-Plus-TCP (firmware)"),
+    ("libfreertos.a", "FreeRTOS kernel (firmware)"),
 ]
 OURS = {"core: state machine (client.c, mqtt_conn.c)", "core: TLS transport, identity",
         "core: token bridge (p11.c, driver)", "coreMQTT 5.0.2", "backoffAlgorithm 1.4.2"}
@@ -32,6 +38,8 @@ def group_of(obj: str) -> str:
             return name
     if re.search(r"lib(c|c_nano|g|g_nano|gcc|nosys|m)\.a\(", obj) or "crt" in obj:
         return "C library, start-up"
+    if "fw_main.c.obj" in obj:
+        return "firmware: client_t, task stacks, blob parsing"
     if "main.c.obj" in obj:
         return "client state (client_t, static in main.c)"
     return "stubs (the platform's; not the client)"
@@ -99,6 +107,7 @@ def main() -> None:
         print(json.dumps(sizes))
         return
     order = [name for _, name in GROUPS] + ["client state (client_t, static in main.c)",
+                                            "firmware: client_t, task stacks, blob parsing",
                                             "C library, start-up", "stubs (the platform's; not the client)"]
     print(f"  {'':44} {'flash':>7} {'RAM':>7}")
     for name in order:

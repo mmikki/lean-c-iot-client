@@ -239,6 +239,7 @@ reference devices (section 7) will replace them.
 | MEM-3 | M | P | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, and its peak use is measured. |
 | MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. |
 | MEM-5 | M | P | Stack depth is measured on the RTOS build, and the client's task stack size is documented. |
+| MEM-6 | M | P | The network stack's RAM is budgeted apart from MEM-1, because the integrator configures it and other code shares it, but it is never left out. The client documents what it needs from the stack (sockets, TCP window, MTU, select or poll). The RTOS build measures the smallest stack configuration that passes the system tests, and every report of MEM-1 gives "client plus network stack" beside it. |
 | PERF-1 | S | P | The time from starting to connect to CONNACK is measured on each reference device, split into DNS, TCP, TLS and MQTT. |
 | SEC-1 | M | P | Code that reads data from the network is covered by fuzz tests. coreMQTT and Mbed TLS are already fuzzed. |
 | SEC-2 | M | P | Random numbers for TLS come from a hardware source or the OS, never from a fixed seed. |
@@ -400,7 +401,7 @@ We develop the harness too, so gaps found here are fixed there:
   DEV-4 to DEV-6): postponed until the hardware reference devices are
   chosen and obtained (section 7).
 - **Measuring the DUT's memory use** stays outside the harness. It comes
-  from the build and the target (MEM-1 to MEM-5).
+  from the build and the target (MEM-1 to MEM-6).
 
 ## 9. Open questions
 

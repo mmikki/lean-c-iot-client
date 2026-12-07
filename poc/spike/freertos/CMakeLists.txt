@@ -14,6 +14,12 @@ set(THIRD ${SPIKE}/third_party)
 set(KERNEL ${THIRD}/freertos-kernel)
 set(TCP ${THIRD}/freertos-plus-tcp/source)
 set(SPIKE_CONFIG "trim" CACHE STRING "Mbed TLS configuration: config/<name> here")
+# The network stack's configuration (FreeRTOSIPConfig.h, MEM-6): small, or
+# demo (PoC-1's, from FreeRTOS's demo).
+set(SPIKE_NET "small" CACHE STRING "FreeRTOS-Plus-TCP configuration: small or demo")
+if(SPIKE_NET STREQUAL "demo")
+    add_compile_definitions(SPIKE_NET_DEMO)
+endif()
 set(CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/config/${SPIKE_CONFIG})
 if(NOT EXISTS ${KERNEL} OR NOT EXISTS ${TCP})
     message(FATAL_ERROR "FreeRTOS is missing: run scripts/fetch.sh")
@@ -42,7 +48,7 @@ add_library(freertos STATIC
     ${KERNEL}/tasks.c ${KERNEL}/list.c ${KERNEL}/queue.c
     ${KERNEL}/event_groups.c ${KERNEL}/timers.c
     ${KERNEL}/portable/GCC/ARM_CM3/port.c
-    ${KERNEL}/portable/MemMang/heap_3.c)
+    rtos_heap.c)   # heap_3, counted (MEM-6)
 
 file(GLOB TCP_SOURCES ${TCP}/*.c)
 add_library(freertos_tcp STATIC ${TCP_SOURCES}

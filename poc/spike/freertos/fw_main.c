@@ -29,6 +29,7 @@
 #include "task.h"
 #include "FreeRTOS_IP.h"
 #include "FreeRTOS_Sockets.h"
+#include "NetworkBufferManagement.h"
 #include "CMSDK_CM3.h"
 
 /* FreeRTOS_Sockets.h makes socklen_t a macro; the client's headers use
@@ -212,6 +213,29 @@ static void client_task(void *arg)
     for (uint32_t t = now_ms(); sockets_closing() && now_ms() - t < DRAIN_MS;) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+    {
+        size_t net_now, net_peak, net_allocs;
+        TaskHandle_t ip = FreeRTOS_GetIPTaskHandle();
+        TaskHandle_t emac = xTaskGetHandle("EMAC");   /* the MPS2 driver's receive task */
+        rtos_heap_stats(&net_now, &net_peak, &net_allocs);
+        /* MEM-6: the network stack's dynamic RAM; its static RAM is in the
+         * linker map (size/mapsize.py). */
+        log_event("fw.network_stack",
+                  "\"heap_peak\":%u,\"heap_now\":%u,\"allocs\":%u,"
+                  "\"ip_task_stack_bytes\":%u,\"ip_task_stack_used_bytes\":%u,"
+                  "\"driver_task_stack_bytes\":%u,\"driver_task_stack_used_bytes\":%u,"
+                  "\"buffers\":%u,\"buffers_min_free\":%u,\"tcp_rx\":%u,\"tcp_tx\":%u",
+                  (unsigned) net_peak, (unsigned) net_now, (unsigned) net_allocs,
+                  (unsigned) (ipconfigIP_TASK_STACK_SIZE_WORDS * sizeof(StackType_t)),
+                  (unsigned) ((ipconfigIP_TASK_STACK_SIZE_WORDS - uxTaskGetStackHighWaterMark(ip))
+                              * sizeof(StackType_t)),
+                  (unsigned) (nwRX_TASK_STACK_SIZE * sizeof(StackType_t)),
+                  (unsigned) (emac == NULL ? 0U : (nwRX_TASK_STACK_SIZE - uxTaskGetStackHighWaterMark(emac))
+                              * sizeof(StackType_t)),
+                  (unsigned) ipconfigNUM_NETWORK_BUFFER_DESCRIPTORS,
+                  (unsigned) uxGetMinimumFreeNetworkBuffers(),
+                  (unsigned) ipconfigTCP_RX_BUFFER_LENGTH, (unsigned) ipconfigTCP_TX_BUFFER_LENGTH);
+    }
     h = heap_stats();
     log_event("fw.resources",
               "\"rc\":%d,\"stack_bytes\":%u,\"stack_used_bytes\":%u,\"sizeof_client\":%u,"
@@ -233,8 +257,12 @@ void vApplicationIPNetworkEventHook_Multi(eIPCallbackEvent_t event, struct xNetw
     if (event == eNetworkUp && !started) {
         started = 1;
         log_event("fw.network_up", NULL);
-        if (xTaskCreate(client_task, "client", CLIENT_STACK_WORDS, NULL,
-                        tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
+        /* Static, so FreeRTOS's heap holds only the network stack's
+         * (rtos_heap.c, MEM-6). */
+        static StaticTask_t tcb;
+        static StackType_t stack[CLIENT_STACK_WORDS];
+        if (xTaskCreateStatic(client_task, "client", CLIENT_STACK_WORDS, NULL,
+                              tskIDLE_PRIORITY + 1, stack, &tcb) == NULL) {
             log_event("fw.error", "\"what\":\"client task\"");
             fw_exit(2);
         }
@@ -293,6 +321,17 @@ int main(void)
 }
 
 /* --- FreeRTOS hooks ------------------------------------------------------ */
+
+void vApplicationGetIdleTaskMemory(StaticTask_t **tcb, StackType_t **stack,
+                                   configSTACK_DEPTH_TYPE *words)
+{
+    static StaticTask_t idle_tcb;
+    static StackType_t idle_stack[configMINIMAL_STACK_SIZE];
+
+    *tcb = &idle_tcb;
+    *stack = idle_stack;
+    *words = configMINIMAL_STACK_SIZE;
+}
 
 void vApplicationMallocFailedHook(void)
 {

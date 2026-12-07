@@ -77,15 +77,18 @@ spike's own client running on FreeRTOS in QEMU (Cortex-M3; `freertos/`):
 |---|---|---|---|
 | The client's state (`client_t`), static | 12,544 | 5,384 | also the Cortex-M4 build's figure |
 | Mbed TLS's static data | 624 | 624 | Cortex-M4 build |
-| Mbed TLS's heap, peak | 35,136 | 30,047 | counted by `heap.c` |
-| The client task's stack, used | 2,792 | 2,784 | FreeRTOS's high-water mark, with logging |
-| **Total** | **51,096** | **38,839** | MEM-1: 48 KiB (49,152) |
+| Mbed TLS's heap, peak | 35,136 | 30,049 | counted by `heap.c` |
+| The client task's stack, used | 2,792 | 2,796 | FreeRTOS's high-water mark, with logging |
+| **The client (MEM-1)** | **51,096** | **38,853** | MEM-1: 48 KiB (49,152) |
+| The network stack, FreeRTOS-Plus-TCP (MEM-6) | | 11,917 | static 2,583 (the linker map) and dynamic 9,334 (`rtos_heap.c`) |
+| **The client plus the network stack** | | **50,770** | |
 
 "First" is the client as milestone 2 left it; "now" is with three savings
 (finding 7). A fourth, where the security architecture allows it, would
-save 1.9 KB more (finding 10). The estimate from PoC-1's firmware had been 57,788 bytes: its
-blocking client used 8.4 KB of stack. The network stack's own RAM isn't
-counted (finding 11).
+save 1.9 KB more (finding 10). The estimate from PoC-1's firmware had been
+57,788 bytes: its blocking client used 8.4 KB of stack. The network stack
+is budgeted apart from MEM-1 but reported beside it (MEM-6): about 12 KB
+in its small configuration, against 99 KB in PoC-1's (finding 13).
 
 ## How it works
 
@@ -196,8 +199,8 @@ tiny-test-harness 0.3.0):
 
 ```sh
 scripts/podman.sh scripts/build.sh                 # fetch, patch Mbed TLS, build both configurations
-scripts/podman.sh scripts/build-freertos.sh        # the firmware, both configurations
-scripts/podman.sh python -m pytest -v tests        # 23 tests, about 60 s, default configuration on Linux
+scripts/podman.sh scripts/build-freertos.sh        # the firmware: trim, default, trim-netdemo
+scripts/podman.sh python -m pytest -v tests        # 25 tests, about 70 s, default configuration on Linux
 scripts/podman.sh env SPIKE_BUILD=linux-trim python -m pytest -v tests   # the trimmed one on Linux
 scripts/podman.sh scripts/size.sh                  # code and static RAM on a Cortex-M4
 ```
@@ -208,7 +211,9 @@ FreeRTOS-Plus-TCP V4.4.2 (PoC-1's). It applies
 `patches/tf-psa-crypto-mbedtls-4.1.2.patch`, PoC-1's change to the PSA
 driver dispatch. The clients are `build/linux/spike-client` and
 `build/linux-trim/spike-client`; the firmware is
-`build/fw-trim/spike-fw.axf` and `build/fw-default/spike-fw.axf`.
+`build/fw-trim/spike-fw.axf` and `build/fw-default/spike-fw.axf`, with the
+small network configuration, and `build/fw-trim-netdemo/spike-fw.axf` with
+PoC-1's (finding 13).
 Measurements go to `build/measurements.jsonl`, and the harness's journal to
 `harness.db`.
 
@@ -224,7 +229,7 @@ service:
 Each test's token is made by `pkcs11-tool`. The key is generated in the
 token, and the IDevID (no expiry, HardwareModuleName in subjectAltName) and
 its CA are written next to it. All 18 Linux tests pass with both
-configurations, and the 5 firmware tests with both.
+configurations, and the 7 firmware tests with all three firmwares.
 
 `tests/test_whole_path.py`:
 
@@ -253,7 +258,7 @@ which QEMU's user network reaches at 10.0.2.2:
 
 | Test | Checks |
 |---|---|
-| `test_firmware_runs_the_whole_path` (trim, default; TLS 1.2, 1.3) | The handshake with one signature in the token; the proxy sees the IDevID. CONNACK, SUBACK, a PUBLISH and its PUBACK, and a message from the cloud. After 10 s the firmware stops the client: DISCONNECT reaches the proxy, Mbed TLS returns all its heap, and QEMU exits with 0. Records the RAM. |
+| `test_firmware_runs_the_whole_path` (trim, default, trim-netdemo; TLS 1.2, 1.3) | The handshake with one signature in the token; the proxy sees the IDevID. CONNACK, SUBACK, a PUBLISH and its PUBACK, and a message from the cloud. After 10 s the firmware stops the client: DISCONNECT reaches the proxy, Mbed TLS returns all its heap, and QEMU exits with 0. Records the RAM, the client's and the network stack's. |
 | `test_firmware_refuses_a_broker_it_does_not_trust` | The firmware trusts another CA: the handshake fails on the certificate, the client backs off, and QEMU exits with 1. |
 
 Every Linux test also checks that no step took 50 ms or more. That limit
@@ -337,14 +342,16 @@ PoC-1's stub PKCS#11 token on PSA; 3 runs each, after the savings.
 | | default, TLS 1.2 | default, TLS 1.3 | trim, TLS 1.2 | trim, TLS 1.3 |
 |---|---|---|---|---|
 | `sizeof(client_t)` | 6,960 | 6,960 | 5,384 | 5,384 |
-| Mbed TLS heap before connecting | 41,139 | 41,139 | 23,779 | 23,779 |
-| Mbed TLS heap, peak | 77,172 | 76,900 | 29,944 | 30,047 |
-| Mbed TLS allocations | 10,470 | 10,616 | 5,689 | 5,768 |
-| Client task stack, used | 4,224 | 3,936 | 2,432 | 2,784 |
+| Mbed TLS heap before connecting | 41,140 | 41,139 | 23,781 | 23,781 |
+| Mbed TLS heap, peak | 77,172 | 76,900 | 29,945 | 30,049 |
+| Mbed TLS allocations | 10,469 | 10,615 | 5,690 | 5,769 |
+| Client task stack, used | 4,236 | 3,948 | 2,436 | 2,796 |
 | Handshake steps | 16 | 14 | 16 | 14 |
+| Network stack, dynamic peak (small configuration) | 9,298 | 9,666 | 9,298 | 9,334 |
 
 Each figure is the largest of the three runs; the runs differed by at
-most 2 bytes of heap and 8 bytes of stack. The stub token signs with Mbed
+most 3 bytes of Mbed TLS's heap, none in stack, and once by 332 bytes in
+the network stack's (packets in flight). The stub token signs with Mbed
 TLS's own ECDSA, so its work is in these numbers; a secure element would
 sign outside Mbed TLS's heap. The stack includes logging (newlib's
 `vfprintf`), which a product may leave out. QEMU doesn't run at a real
@@ -527,10 +534,7 @@ a heap of 24,771 before connecting and a peak of 35,031 (TLS 1.2) and
       `FreeRTOS_shutdown()`, which sends FIN once the data is out, and the
       socket is released later, when the peer has closed or after 2 s.
 
-    Plus-TCP's own RAM isn't in MEM-1's count: PoC-1's IP configuration
-    (60 network buffers, 10,000-byte TCP windows) makes the firmware's
-    whole newlib heap 153 KB (trim) and 208 to 212 KB (default), most of it
-    the stack's. A device's IP configuration should be sized with it.
+    Plus-TCP's own RAM is budgeted apart from MEM-1 (MEM-6, finding 13).
 
 12. **PoC-1's firmware clock could go back by a tick.** `poc_now_us()`
     read the tick count and SysTick's counter with interrupts masked. If
@@ -539,6 +543,53 @@ a heap of 24,771 before connecting and a peak of 35,031 (TLS 1.2) and
     4,294,966,489 µs). The spike's copy checks the pending bit
     (`freertos/fw_platform.c`). PoC-1's firmware has the same bug; it only
     affects its measurements.
+
+13. **The network stack needs about 12 KB, if it is configured for the
+    client; FreeRTOS's demo settings take 99 KB** (MEM-6). Measured in the
+    firmware, with TLS 1.3:
+    - **dynamic:** FreeRTOS's heap (`freertos/rtos_heap.c`, heap_3
+      counted). The client and idle tasks have static stacks, the kernel's
+      timers are off, and Mbed TLS uses the C library's allocator, so only
+      Plus-TCP allocates there: the driver's receive task, the network
+      buffers, the sockets, their TCP windows and segment descriptors;
+    - **static:** Plus-TCP's `.bss` and `.data` in the linker map
+      (`size/mapsize.py build/fw-trim/spike-fw.map`), with the IP task's
+      stack, which Plus-TCP allocates statically when FreeRTOS allows it.
+
+    | | Small (`fw-trim`) | PoC-1's (`fw-trim-netdemo`) |
+    |---|---|---|
+    | IP task stack: size / used | 1,280 / 544 | 40,000 / 552 |
+    | Driver's receive task stack: size / used | 640 / 192 | 16,000 / 216 |
+    | Network buffers: descriptors / most in use | 8 / 1 | 60 / 2 |
+    | TCP window each way | 2,920 (2 segments) | 10,000 |
+    | TCP segment descriptors | 16 | 240 |
+    | IPv6 | off | on |
+    | **Static** | **2,583** | **45,475** |
+    | **Dynamic, peak** | **9,334** | **53,972** |
+    | **Network stack** | **11,917** | **99,447** |
+
+    The small configuration (`freertos/FreeRTOSIPConfig.h`, the default;
+    `SPIKE_NET=demo` builds PoC-1's) passes every firmware test, and the
+    handshake took no longer: 143 to 146 ms against 145 to 147 in QEMU. The
+    two tasks' stacks have at least twice what the tests used. It is a floor for one TLS
+    connection, not a recommendation: a smaller TCP window means more round
+    trips for large downloads, and other code on the device adds its own
+    sockets. Also, the MPS2 driver sizes its receive task from
+    `configMINIMAL_STACK_SIZE` (`nwRX_TASK_STACK_SIZE`), which PoC-1 had
+    set to 2,000 words for the idle task: 16 KB that no-one counted.
+
+    What the client needs from the stack, for integrators (MEM-6):
+    - IPv4 and TCP, with `select()` (`ipconfigSUPPORT_SELECT_FUNCTION`) and
+      one socket set;
+    - one TCP socket while connected, and briefly two while a closed one
+      sends its last data (`freertos/sockets.c`);
+    - a TCP window of at least one segment each way. The client takes
+      partial sends, and 2,920 bytes of send room held its largest TLS
+      record (2 KiB of data);
+    - later, DNS with callbacks for name lookup (one UDP socket).
+
+    The C library, the kernel (333 bytes static) and the idle task's stack
+    (1,024 bytes) are counted in neither.
 
 ## What is left
 

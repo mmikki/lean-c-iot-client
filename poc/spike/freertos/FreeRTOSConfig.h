@@ -50,7 +50,7 @@ extern void vAssertCalled( void );
 #define configUSE_TICK_HOOK                 0
 #define configCPU_CLOCK_HZ                  ( ( unsigned long ) 20000000 )
 #define configTICK_RATE_HZ                  ( ( TickType_t ) 1000 )
-#define configMINIMAL_STACK_SIZE            ( ( unsigned short ) 2000 )
+#define configMINIMAL_STACK_SIZE            ( ( unsigned short ) 256 )   /* spike: the idle task; PoC-1 had 2000 */
 #define configTOTAL_HEAP_SIZE               ( ( size_t ) ( 279000 ) )
 #define configMAX_TASK_NAME_LEN             ( 10 )
 #define configUSE_TRACE_FACILITY            0
@@ -59,6 +59,7 @@ extern void vAssertCalled( void );
 #define configMAX_PRIORITIES                ( 10 )
 #define configUSE_COUNTING_SEMAPHORES       1
 #define configSUPPORT_DYNAMIC_ALLOCATION    1
+#define configSUPPORT_STATIC_ALLOCATION     1   /* spike: the client and idle tasks (MEM-6) */
 
 /* Set the following definitions to 1 to include the API function, or zero
  * to exclude the API function. */
@@ -67,6 +68,7 @@ extern void vAssertCalled( void );
 /* lean-c-iot-client PoC-1: catch stack overflows, and measure stack use. */
 #define configCHECK_FOR_STACK_OVERFLOW          2
 #define INCLUDE_uxTaskGetStackHighWaterMark     1
+#define INCLUDE_xTaskGetHandle                  1   /* spike: the driver's task, by name (MEM-6) */
 #define INCLUDE_xTaskGetCurrentTaskHandle       1
 #define configUSE_MUTEXES                       1
 #define configUSE_RECURSIVE_MUTEXES             1

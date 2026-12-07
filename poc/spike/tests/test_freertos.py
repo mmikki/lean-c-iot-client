@@ -31,7 +31,7 @@ from conftest import ROOT, event, make_root, record_measurement
 BLOB_ADDR = 0x20380000   # freertos/board/mps2_m3.ld
 TIMEOUT = float(os.environ.get("SPIKE_QEMU_TIMEOUT", "60"))
 SERIAL = "SN0300"
-CONFIGS = ["trim", "default"]
+CONFIGS = ["trim", "default", "trim-netdemo"]   # fw-trim-netdemo: PoC-1's network configuration (MEM-6)
 VERSION_NAMES = {"1.2": "TLSv1.2", "1.3": "TLSv1.3"}
 
 TAG = {
@@ -113,6 +113,7 @@ def test_firmware_runs_the_whole_path(journal, pki, proxy, cloud, tmp_path, conf
         cloud.publish("poc/in/greeting", b"hello", qos=1)
         assert event(dut, "mqtt.received", topic="poc/in/greeting", timeout=TIMEOUT)["payload"] == "hello"
 
+        network = event(dut, "fw.network_stack", timeout=TIMEOUT)
         resources = event(dut, "fw.resources", timeout=TIMEOUT)
         dut.wait_for_exit(timeout=TIMEOUT, code=0)
     # The firmware sent its DISCONNECT before it closed (sockets.c lingers).
@@ -129,6 +130,13 @@ def test_firmware_runs_the_whole_path(journal, pki, proxy, cloud, tmp_path, conf
                        max_step_us=resources["max_step_us"],
                        max_step_state=resources["max_step_state"],
                        malloc_arena=resources["malloc_arena"],
+                       net_heap_peak=network["heap_peak"], net_allocs=network["allocs"],
+                       net_ip_task_stack_used=network["ip_task_stack_used_bytes"],
+                       net_ip_task_stack=network["ip_task_stack_bytes"],
+                       net_driver_task_stack_used=network["driver_task_stack_used_bytes"],
+                       net_driver_task_stack=network["driver_task_stack_bytes"],
+                       net_buffers=network["buffers"], net_buffers_min_free=network["buffers_min_free"],
+                       net_tcp_rx=network["tcp_rx"], net_tcp_tx=network["tcp_tx"],
                        loop_stats=len(stats))
 
 

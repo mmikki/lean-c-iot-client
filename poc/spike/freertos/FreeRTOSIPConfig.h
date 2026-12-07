@@ -127,7 +127,7 @@ extern void vLoggingPrintf( const char * pcFormatString,
  * as the Win32 simulator only stores a fixed amount of information on the task
  * stack.  FreeRTOS includes optional stack overflow detection, see:
  * http://www.freertos.org/Stacks-and-stack-overflow-checking.html */
-#define ipconfigIP_TASK_STACK_SIZE_WORDS               ( configMINIMAL_STACK_SIZE * 5 )
+/* ipconfigIP_TASK_STACK_SIZE_WORDS: see the end of this file (MEM-6). */
 
 /* If ipconfigUSE_NETWORK_EVENT_HOOK is set to 1 then FreeRTOS+TCP will call the
  * network event hook at the appropriate times.  If ipconfigUSE_NETWORK_EVENT_HOOK
@@ -177,7 +177,7 @@ extern void vLoggingPrintf( const char * pcFormatString,
  * cache then the UDP message is replaced by a ARP message that solicits the
  * required MAC address information.  ipconfigARP_CACHE_ENTRIES defines the maximum
  * number of entries that can exist in the ARP table at any one time. */
-#define ipconfigARP_CACHE_ENTRIES                      6
+/* ipconfigARP_CACHE_ENTRIES: see the end of this file (MEM-6). */
 
 /* ARP requests that do not result in an ARP response will be re-transmitted a
  * maximum of ipconfigMAX_ARP_RETRANSMISSIONS times before the ARP request is
@@ -207,7 +207,7 @@ extern void vLoggingPrintf( const char * pcFormatString,
  * are available to the IP stack.  The total number of network buffers is limited
  * to ensure the total amount of RAM that can be consumed by the IP stack is capped
  * to a pre-determinable value. */
-#define ipconfigNUM_NETWORK_BUFFER_DESCRIPTORS         60
+/* ipconfigNUM_NETWORK_BUFFER_DESCRIPTORS: see the end of this file (MEM-6). */
 
 /* A FreeRTOS queue is used to send events from application tasks to the IP
  * stack.  ipconfigEVENT_QUEUE_LENGTH sets the maximum number of events that can
@@ -290,14 +290,14 @@ extern void vLoggingPrintf( const char * pcFormatString,
  * TCP socket will use up to 2 x 6 descriptors, meaning that it can have 2 x 6
  * outstanding packets (for Rx and Tx).  When using up to 10 TP sockets
  * simultaneously, one could define TCP_WIN_SEG_COUNT as 120. */
-#define ipconfigTCP_WIN_SEG_COUNT                      240
+/* ipconfigTCP_WIN_SEG_COUNT: see the end of this file (MEM-6). */
 
 /* Each TCP socket has a circular buffers for Rx and Tx, which have a fixed
  * maximum size.  Define the size of Rx buffer for TCP sockets. */
-#define ipconfigTCP_RX_BUFFER_LENGTH                   ( 10000 )
+/* ipconfigTCP_RX_BUFFER_LENGTH: see the end of this file (MEM-6). */
 
 /* Define the size of Tx buffer for TCP sockets. */
-#define ipconfigTCP_TX_BUFFER_LENGTH                   ( 10000 )
+/* ipconfigTCP_TX_BUFFER_LENGTH: see the end of this file (MEM-6). */
 
 /* When using call-back handlers, the driver may check if the handler points to
  * real program memory (RAM or flash) or just has a random non-zero value. */
@@ -313,5 +313,36 @@ extern void vLoggingPrintf( const char * pcFormatString,
 #define ipconfigTCP_KEEP_ALIVE_INTERVAL     ( 20 ) /* in seconds */
 
 #define portINLINE                          __inline
+
+/* --- Spike: the network stack's size (requirements, MEM-6) -----------------
+ * SPIKE_NET_DEMO: PoC-1's settings, from FreeRTOS's demo (generous).
+ * Otherwise the smallest that passes the system tests with margin, for one
+ * TLS connection: */
+#if defined(SPIKE_NET_DEMO)
+    #define ipconfigIP_TASK_STACK_SIZE_WORDS          10000   /* PoC-1: 5 x its configMINIMAL_STACK_SIZE */
+    #define nwRX_TASK_STACK_SIZE                      4000    /* the MPS2 driver's: 2 x the same */
+    #define ipconfigARP_CACHE_ENTRIES                 6
+    #define ipconfigNUM_NETWORK_BUFFER_DESCRIPTORS    60
+    #define ipconfigTCP_WIN_SEG_COUNT                 240
+    #define ipconfigTCP_RX_BUFFER_LENGTH              ( 10000 )
+    #define ipconfigTCP_TX_BUFFER_LENGTH              ( 10000 )
+#else
+    /* The IP task used 552 bytes of stack in the tests: about twice that. */
+    #define ipconfigIP_TASK_STACK_SIZE_WORDS          320
+    /* The MPS2 Ethernet driver's receive task (its default: 2 x
+     * configMINIMAL_STACK_SIZE). */
+    #define nwRX_TASK_STACK_SIZE                      160   /* it used 232 bytes in the tests */
+    #define ipconfigARP_CACHE_ENTRIES                 4
+    /* At most 2 of 60 were in use at once in the tests. */
+    #define ipconfigNUM_NETWORK_BUFFER_DESCRIPTORS    8
+    /* Segment descriptors for TCP's sliding windows, for all sockets. */
+    #define ipconfigTCP_WIN_SEG_COUNT                 16
+    /* Two full segments each way: TLS records larger than the window just
+     * take more round trips. */
+    #define ipconfigTCP_RX_BUFFER_LENGTH              ( 2 * 1460 )
+    #define ipconfigTCP_TX_BUFFER_LENGTH              ( 2 * 1460 )
+    /* IPv4 only, as the client. */
+    #define ipconfigUSE_IPv6                          0
+#endif
 
 #endif /* FREERTOS_IP_CONFIG_H */
