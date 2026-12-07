@@ -13,6 +13,7 @@ until they are answered. The project owner reviewed the first draft on
 - AWS IoT Core as one target, with just-in-time registration (CLOUD-5).
 - MQTT 5 as the default, with MQTT 3.1.1 as a build option (MQTT-1,
   MQTT-2, Q-7). Decided after PoC-2.
+- Mbed TLS 4.1 LTS (architecture, D-4). Decided after PoC-1.
 - Dedicated proofs of concept for PKCS#11 signing in Mbed TLS, and for
   coreMQTT in the strict event loop (section 6).
 - The reference devices in section 7, starting with the ones
@@ -148,7 +149,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| TLS-1 | M | B | Use Mbed TLS for TLS. |
+| TLS-1 | M | B | Use Mbed TLS for TLS: the 4.1 LTS (architecture, D-4). |
 | TLS-2 | M | P | Support TLS 1.2. Never offer anything older. |
 | TLS-3 | S | P | Support TLS 1.3. AWS IoT Core supports it through its TLS 1.3 security policies. |
 | TLS-4 | M | P | Always check the server's certificate chain against configured trust anchors, and its name against the host name. Release builds cannot turn this off. |
@@ -173,7 +174,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID-8 | C | R | If a concrete need for a second identity arises, such as an LDevID, it can be added in the same token without changing the rest of the client. Until then, the client uses only the IDevID (Q-3). |
 | ID-9 | M | P | The client finds the key and certificate by the token's label or ID attributes, set in its configuration. |
 | ID-10 | S | P | The client can derive its MQTT client ID from the certificate, for example from the subject serial number, so each device needs no separate setting. |
-| ID-11 | M | P | Work with these tokens: SoftHSM2 on Linux in tests; on Linux devices, a TPM 2.0 through tpm2-pkcs11; on FreeRTOS, at least one secure element's PKCS#11 library, or corePKCS11 (Q-2). |
+| ID-11 | M | P | Work with these tokens: SoftHSM2 on Linux in tests; on Linux devices, a TPM 2.0 through tpm2-pkcs11; on FreeRTOS, at least one secure element's PKCS#11 library, and in QEMU a software token (Q-2). |
 
 ### 4.6 Cloud services
 
@@ -361,7 +362,7 @@ device stays behind the same interface.
 |---|---|---|---|
 | x86-64 PC or container | Linux | SoftHSM2 | Development and CI. tiny-test-harness already provides SoftHSM2 tokens. |
 | Raspberry Pi 4 or 5 with a TPM 2.0 module (such as Infineon OPTIGA SLB 9672) | Linux (aarch64) | TPM 2.0 through tpm2-pkcs11 | A real embedded Linux device with a hardware key store. TCG defines how a TPM holds an IDevID. |
-| QEMU `mps2-an385` (Cortex-M3) | FreeRTOS + FreeRTOS-Plus-TCP | corePKCS11 (software) | FreeRTOS in CI without hardware. Its serial output goes to stdout, so the harness can run it as a DUT process. |
+| QEMU `mps2-an385` (Cortex-M3) | FreeRTOS + FreeRTOS-Plus-TCP | A PKCS#11 software token on PSA (Q-2) | FreeRTOS in CI without hardware. Its serial output goes to stdout, so the harness can run it as a DUT process. |
 | STM32U5 board (B-U585I-IOT02A) | FreeRTOS + lwIP or FreeRTOS-Plus-TCP | TF-M or the STSAFE-A110 secure element | Cortex-M33 with TrustZone. It is the board of AWS's FreeRTOS reference integration, so there is working code to compare with. |
 | Alternative: ESP32 module with a built-in ATECC608 (such as ESP32-WROOM-32SE) | ESP-IDF (FreeRTOS) + lwIP | ATECC608, pre-provisioned with a certificate | Cheap and common. Its FreeRTOS and Mbed TLS are Espressif's own versions, which tests our portability. |
 
@@ -408,7 +409,7 @@ The working assumptions apply until we have answers.
 | ID | Question | Why it matters | Working assumption |
 |---|---|---|---|
 | Q-1 | Who issues the IDevIDs, and how are they registered with the cloud service? | AWS IoT Core needs either the manufacturer's CA registered in the account (just-in-time provisioning) or each certificate registered on its own. This decides CLOUD-5 and the test setup. | **Answered:** AWS IoT Core is one target, with JITR (CLOUD-5). For the client, JITR means connecting with a certificate that JITR can verify. In tests, a test CA of our own imitates the manufacturer's. |
-| Q-2 | Which key stores must the first version support on FreeRTOS? | A real secure element brings its own PKCS#11 library. corePKCS11 keeps the key in flash, which is weaker. | corePKCS11 in QEMU, and one secure element on hardware. If PKCS#11 has a limitation on FreeRTOS we can't work around, the platform's PSA key store, such as TF-M. PoC-1 found that corePKCS11 works only with Mbed TLS 2.x and 3.x, and differs from a standard token: with Mbed TLS 4 (D-4), QEMU needs another software token, such as PoC-1's small PSA-backed stub (1.4 KB). |
+| Q-2 | Which key stores must the first version support on FreeRTOS? | A real secure element brings its own PKCS#11 library. corePKCS11 keeps the key in flash, which is weaker. | In QEMU, a small PKCS#11 software token of our own on PSA, grown from PoC-1's stub (1.4 KB). corePKCS11 is not an option: it works only with Mbed TLS 2.x and 3.x (PoC-1), and the client uses 4.1 (D-4). On hardware, one secure element. If PKCS#11 has a limitation on FreeRTOS we can't work around, the platform's PSA key store, such as TF-M. |
 | Q-3 | Does the device use its IDevID for every connection, or only to obtain an LDevID? | 802.1AR expects an LDevID for everyday use, and an IDevID that never changes lets anyone who sees it track the device. AWS fleet provisioning, EST (RFC 7030) and BRSKI (RFC 8995) follow the LDevID pattern. | **Answered:** the IDevID directly. An LDevID is considered only when a concrete use case or requirement justifies a second identity (ID-8). |
 | Q-4 | On Linux, is the deliverable a library that applications link, or a daemon that other programs send data to? | A daemon needs local IPC, configuration files and service integration. | **Answered:** a modular solution. A library is the default whenever it can be justified. Anything more, such as a daemon, needs its own justification. |
 | Q-5 | Which hardware reference devices? | Determines the PALs, key stores and measurements. | **Answered:** section 7. Start with the devices tiny-test-harness can run: a PC with SoftHSM2, and QEMU. |

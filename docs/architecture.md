@@ -87,7 +87,7 @@ pal/freertos/          FreeRTOS tasks and notifications
 pal/freertos/net/      lwip.c, plus_tcp.c
 ports/                 board and emulator projects: qemu-mps2, stm32u5, rpi
 apps/reference/        the reference application
-third_party/           coreMQTT, backoffAlgorithm, Mbed TLS, corePKCS11,
+third_party/           coreMQTT, backoffAlgorithm, Mbed TLS 4.1 LTS,
                        c-ares (Linux only)
                        (pinned git submodules, CODE-3)
 tests/unit/            host unit tests of the core, with a fake PAL
@@ -308,11 +308,11 @@ with SoftHSM2 and on FreeRTOS in QEMU, with the same driver
 patch to Mbed TLS's dispatch templates, carried until upstream generates
 `sign_hash` for out-of-tree drivers (upstream-issues.md, UP-5).
 
-On FreeRTOS, corePKCS11 is itself built on Mbed TLS. A signature then goes
-from Mbed TLS's TLS layer, through the PSA driver and PKCS#11, back into
-Mbed TLS's cryptography. If corePKCS11 calls the PSA API from inside our PSA
-driver, it re-enters the PSA core. PoC-1 showed that this works, with one
-rule for the driver (R-9). A real secure element's PKCS#11 library does not have the
+A software token on the same Mbed TLS, such as the QEMU build's token
+(Q-2), signs with Mbed TLS's own cryptography. A signature then goes from
+Mbed TLS's TLS layer, through the PSA driver and PKCS#11, back into Mbed
+TLS, re-entering the PSA core. PoC-1 showed that this works, with one rule
+for the driver (R-9). A real secure element's PKCS#11 library does not have the
 problem.
 
 ### 6.3 The IDevID
@@ -376,7 +376,7 @@ proposals.
 | D-1 | **Decided:** authenticate with a client certificate through PKCS#11. | Keys stay in hardware, behind one standard interface on every platform. | |
 | D-2 | **Decided:** the device certificate is an IEEE 802.1AR IDevID. | A standard, manufacturer-installed identity that needs no separate provisioning step. | |
 | D-3 | Use coreMQTT for MQTT, and backoffAlgorithm for reconnect delays: coreMQTT 5.0.x for MQTT 5, the default, and 2.3.x for the MQTT 3.1.1 build (MQTT-1, MQTT-2). | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. coreMQTT 5.x speaks only MQTT 5, so 3.1.1 needs 2.3.x (PoC-2). | coreMQTT 2.x is no longer maintained: then decide whether the 3.1.1 build stays. |
-| D-4 | **Proposed after PoC-1:** use Mbed TLS 4.1 LTS (with TF-PSA-Crypto 1.1) first, and keep a 3.6 build for vendor SDKs that still ship 3.6. | 3.6 LTS is supported only until early 2027, and 4.1 LTS until March 2029. PoC-1's driver works on both 3.6 and 4. Vendor SDKs are moving to 4.x. | A target board's SDK supports only 3.6. With 4, corePKCS11 is not an option (Q-2). PoC-1 rechecked the driver on 4.1.2: it works unchanged, and the patch differs only in the driver list's format (PoC-1, finding 13). |
+| D-4 | **Decided after PoC-1:** use the Mbed TLS 4.1 LTS (with TF-PSA-Crypto 1.1). | 3.6 LTS is supported only until March 2027, and 4.1 LTS until March 2029. PoC-1's driver works on 4.1.2 unchanged (PoC-1, finding 13). Vendor SDKs are moving to 4.x. corePKCS11 needs Mbed TLS 3, so the QEMU build gets its own software token (Q-2). | A target board's SDK supports only Mbed TLS 3.6: then a 3.6 build for that board, which PoC-1 showed the same driver supports. |
 | D-5 | Sign through a PSA opaque driver (section 6.2, option B). **Proven by PoC-1** on Mbed TLS 3.6 and 4, on Linux and FreeRTOS. | The supported way to use an external key in Mbed TLS 3.6 and 4.0. | PoC-1 goes badly, or PKCS#11 has a limitation on FreeRTOS: then the platform's PSA key store (option C). |
 | D-6 | **Decided:** a strict event loop: one task, driven by deadlines, where only the wait blocks and every step is bounded. Other tasks use a command queue (section 4.2). | Safe and predictable: no locks in the core, the same model on Linux and FreeRTOS, and easy to unit test with a fake clock. | Measurements show a rule cannot be met in practice, such as a step that cannot be split being too long (R-8). Or an application needs to publish faster than one task can serve. |
 | D-7 | All limits are build-time settings, and all memory is fixed. | Predictable memory, which is the project's main quality goal. | A Linux application needs limits it can only know at run time. |
@@ -396,7 +396,7 @@ proposals.
 | R-2 | coreMQTT's `MQTT_Connect()` waits for CONNACK in a loop, which would block the core. | **Retired by PoC-2**, with coreMQTT 5.0.2 and 2.3.1: `MQTT_Connect()` still does all its session handling, on a CONNACK the loop has already read, so nothing is duplicated. Resent QoS 1 messages with DUP after a reconnect, and subscribing again after a lost session, work (MQTT-6). With MQTT 5 the client states its maximum packet size, so the broker never sends a larger message (MQTT-8). With 3.1.1, such a message drops the connection if its rest has not arrived yet; the core must skip it itself. |
 | R-3 | The cloud service ignores requests for smaller TLS records, so the 16 KiB receive buffer stays. | Test against AWS IoT Core in the spike. MEM-1 already allows 16 KiB. |
 | R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. |
-| R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, corePKCS11 and one secure element. Keep the PKCS#11 calls we use few. |
+| R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, the QEMU software token and one secure element. Keep the PKCS#11 calls we use few. |
 | R-6 | Using the IDevID directly for every connection lets anyone who sees the TLS handshake identify the device. With TLS 1.2, the client certificate is sent unencrypted. | Accepted for now (D-11). TLS 1.3 encrypts the client certificate (TLS-3). Revisit if a product has privacy requirements. |
 | R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
 | R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. |
@@ -409,17 +409,15 @@ proposals.
 PoC-1 and PoC-2 are done, and their results are in sections 5, 6 and 8 and
 in [upstream-issues.md](upstream-issues.md). In order:
 
-1. **Decide D-4,** the Mbed TLS version, and with it Q-2's software token
-   for QEMU. PoC-1's driver works on the Mbed TLS 4.1 LTS (finding 13).
-2. **Check the upstream issues** (UP-1 to UP-5) against each project's
+1. **Check the upstream issues** (UP-1 to UP-5) against each project's
    tracker, and report the new ones. Small, and it can run alongside the
    rest.
-3. **Release the harness's IDevID support** (harness TLS-9). Then add
+2. **Release the harness's IDevID support** (harness TLS-9). Then add
    setting up a token as a factory would, and use both in the client's
    tests.
-4. **The spike** (requirements, section 6): TLS through Mbed TLS in PoC-2's
-   transport, with the handshake as steps and `TCP_NODELAY`, and c-ares for
-   name resolution (D-13). It answers:
+3. **The spike** (requirements, section 6): TLS through the Mbed TLS 4.1
+   LTS in PoC-2's transport, with the handshake as steps and `TCP_NODELAY`,
+   and c-ares for name resolution (D-13). It answers:
    - whether the whole path stays free of blocking calls, and how long the
      steps that cannot be split take (EVT-4, R-8);
    - the RAM and code of each piece, with a trimmed Mbed TLS configuration
@@ -427,9 +425,10 @@ in [upstream-issues.md](upstream-issues.md). In order:
    - against an AWS IoT Core test account with JITR: smaller TLS records
      (R-3), and which certificates the IDevID chain needs (ID-6). This
      needs a test account from the owner.
-5. **Revise the decisions and the memory budget** from the spike's numbers.
-6. **Build the client:** the core, the Linux PAL and the reference
-   application, then the FreeRTOS PAL in QEMU.
-7. **Choose and order the hardware reference devices** (section 7) when the
+4. **Revise the decisions and the memory budget** from the spike's numbers.
+5. **Build the client:** the core, the Linux PAL and the reference
+   application, then the FreeRTOS PAL in QEMU, with its PKCS#11 software
+   token on PSA (Q-2).
+6. **Choose and order the hardware reference devices** (section 7) when the
    QEMU build passes the harness suites. Then add serial logs and hardware
    control to the harness (requirements, section 8).
