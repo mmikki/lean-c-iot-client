@@ -24,7 +24,6 @@ fetch https://github.com/ThrowTheSwitch/Unity.git v2.7.0 unity   # unit tests (a
 fetch https://github.com/FreeRTOS/coreJSON.git v3.3.1 corejson   # reading JSON (REG-12)
 fetch https://github.com/FreeRTOS/coreMQTT.git v5.0.2 coremqtt   # MQTT 5 (D-3, MQTT-1)
 fetch https://github.com/FreeRTOS/coreMQTT.git v2.3.1 coremqtt3   # MQTT 3.1.1 build (D-3, MQTT-2)
-fetch https://github.com/FreeRTOS/backoffAlgorithm.git v1.4.2 backoff   # reconnect delays (CONN-3)
 fetch https://github.com/Mbed-TLS/mbedtls.git v4.1.2 mbedtls submodules   # TLS (D-4: the 4.1 LTS, with TF-PSA-Crypto)
 
 # PoC-1's change to TF-PSA-Crypto's driver dispatch, so the PKCS#11 driver

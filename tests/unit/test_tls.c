@@ -8,6 +8,7 @@
 
 #include "fixture.h"
 #include "tls_server.h"
+#include "transport.h"
 
 static tls_server_t server;
 static bool server_up;
@@ -100,6 +101,7 @@ static void test_connects_with_tls_1_3(void)
     connect_to(&o);
     assert_connected();
     TEST_ASSERT_EQUAL_INT(MBEDTLS_SSL_VERSION_TLS1_3, mbedtls_ssl_get_version_number(&server.ssl));
+    TEST_ASSERT_EQUAL_HEX16(0x0304, iotc_transport_tls_version(&client.net));   /* REG-10 */
 }
 
 static void test_connects_with_tls_1_2(void)
@@ -109,6 +111,7 @@ static void test_connects_with_tls_1_2(void)
     connect_to(&o);
     assert_connected();
     TEST_ASSERT_EQUAL_INT(MBEDTLS_SSL_VERSION_TLS1_2, mbedtls_ssl_get_version_number(&server.ssl));
+    TEST_ASSERT_EQUAL_HEX16(0x0303, iotc_transport_tls_version(&client.net));
 }
 
 static void test_the_idevid_and_its_ca_are_the_clients_certificate(void)
@@ -322,6 +325,7 @@ static void test_connects_again_after_a_lost_connection(void)
     pal.rx_closed = true;
     run(5);
     TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_EQUAL_HEX16(0, iotc_transport_tls_version(&client.net));   /* no connection */
 
     /* A new connection, to a new server. */
     tls_server_free(&server);

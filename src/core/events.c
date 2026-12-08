@@ -19,7 +19,11 @@ void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_lo
               uint8_t n_fields)
 {
     iotc_log_event_t e;
+    unsigned int module = (unsigned int)id >> 8;
 
+    if (module < IOTC_LOG_MODULE_SLOTS && (int)level > c->log_level[module]) {
+        return;   /* below the module's level at run time (CFG-8) */
+    }
     e.level = level;
     e.id = (uint16_t)id;
     e.fields = fields;

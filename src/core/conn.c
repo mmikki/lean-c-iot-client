@@ -91,7 +91,7 @@ static void count_connected(iotc_t *c)
 static uint32_t next_delay(iotc_t *c, bool stable)
 {
     uint32_t random = 0;
-    uint16_t delay = (uint16_t)c->cfg.backoff.max_ms;
+    uint32_t delay = c->cfg.backoff.max_ms;
 
     /* A refusal counts while the connection after it isn't yet stable: a
      * disconnect that follows one (CONN-9). */
@@ -102,13 +102,16 @@ static uint32_t next_delay(iotc_t *c, bool stable)
         }
     }
     if (stable) {
-        BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
-                                          (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
+        c->backoff_limit = c->cfg.backoff.base_ms;
     }
-    /* Full jitter: a random delay up to a doubling limit. Without a random
-     * number the delay is the longest, so devices never retry in step. */
+    /* Full jitter (CONN-3): a random delay from 0 to a limit that starts at
+     * the base and doubles, up to the maximum; backoffAlgorithm's rule, in
+     * 32 bits, so the maximum may be minutes. Without a random number the
+     * delay is the longest, so devices never retry in step. */
     if (pal_random(c->pal, (uint8_t *)&random, sizeof(random)) == IOTC_OK) {
-        (void)BackoffAlgorithm_GetNextBackoff(&c->backoff, random, &delay);
+        delay = random % (c->backoff_limit + 1U);
+        c->backoff_limit = c->backoff_limit < c->cfg.backoff.max_ms / 2U ? c->backoff_limit * 2U
+                                                                          : c->cfg.backoff.max_ms;
     }
     return delay;
 }
@@ -167,8 +170,7 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
 
     if (why == IOTC_REASON_APP) {
         /* A new start: the next connect tries at once. */
-        BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
-                                          (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
+        c->backoff_limit = c->cfg.backoff.base_ms;
         enter(c, IOTC_IDLE, why, 0);
     } else {
         enter(c, IOTC_BACKOFF, why, delay);
@@ -242,6 +244,14 @@ static void step_disconnecting(iotc_t *c)
 
 void iotc_conn_start(iotc_t *c)
 {
+    /* Settings for the next connection (iotc_module_set_mqtt(), CFG-3). */
+    if (c->next_set) {
+        c->next_set = false;
+        c->cfg.keep_alive_s = c->next_keep_alive_s;
+        c->connect_info.keepAliveSeconds = c->next_keep_alive_s;
+        c->cfg.backoff = c->next_backoff;
+        c->backoff_limit = c->cfg.backoff.base_ms;
+    }
     c->stats.connects++;
     enter(c, IOTC_RESOLVING, IOTC_REASON_NONE, IOTC_RESOLVE_TIMEOUT_MS);
     if (pal_resolve_start(c->pal, c->cfg.host) != 0) {

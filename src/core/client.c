@@ -37,12 +37,11 @@ static iotc_status_t check_config(const iotc_config_t *cfg, const iotc_profile_t
                                    strlen(cfg->client_id) > profile->client_id_max)) {
         return IOTC_E_ARG;
     }
-    /* backoffAlgorithm takes 16-bit delays. */
-    if (cfg->backoff.max_ms > UINT16_MAX || cfg->backoff.base_ms > cfg->backoff.max_ms) {
+    if (cfg->backoff.base_ms > cfg->backoff.max_ms) {
         return IOTC_E_ARG;
     }
     /* Deadlines must stay within 2^31 ms of now (iotc_time.h). */
-    if (cfg->backoff.refused_ms > INT32_MAX || cfg->backoff.stable_ms > INT32_MAX) {
+    if (cfg->backoff.max_ms > INT32_MAX || cfg->backoff.refused_ms > INT32_MAX || cfg->backoff.stable_ms > INT32_MAX) {
         return IOTC_E_ARG;
     }
     return IOTC_OK;
@@ -113,8 +112,10 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     if (c->cfg.backoff.refused_ms == 0U) {
         c->cfg.backoff.refused_ms = IOTC_REFUSED_DELAY_MS;
     }
-    BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
-                                      (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
+    c->backoff_limit = c->cfg.backoff.base_ms;
+    for (size_t i = 0; i < IOTC_LOG_MODULE_SLOTS; i++) {
+        c->log_level[i] = (int8_t)IOTC_LOG_LEVEL;
+    }
 
     /* The log's first event: which contract decodes the rest (LOG-2). */
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {

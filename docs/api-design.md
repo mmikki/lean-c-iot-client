@@ -43,7 +43,6 @@ flowchart TB
 
     subgraph Third["Third-party, pinned"]
         CM["coreMQTT"]
-        BO["backoffAlgorithm"]
         CJ["coreJSON"]
         MB["Mbed TLS 4.1"]
     end
@@ -60,7 +59,6 @@ flowchart TB
     ModIf --> Core
     Core --> Prof
     Core --> CM
-    Core --> BO
     Core --> TLS
     JSON --> CJ
     TLS --> MB
@@ -279,6 +277,14 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
   is open only when every module that closed it has opened it.
 - **Module publishes** pass the gate. They are made in the loop, so they
   don't queue.
+- **For the client's own sections and domains** (step 6a, section 15), in
+  the loop:
+    - `iotc_module_log_level()` sets a log module's level at run time
+      (CFG-8);
+    - `iotc_module_set_mqtt()` sets the keep-alive and the backoff for the
+      next connection;
+    - `iotc_module_conn_info()` gives the MQTT version, the TLS version
+      agreed, and the largest packet the client receives (REG-10).
 
 The core knows nothing of registration. A shadow or a forwarding module
 later uses the same interface.
@@ -1258,6 +1264,42 @@ and domains:
 
 **Sub-steps,** one commit each, every check passing:
 - **6a. The core's side:** the three additions above, with unit tests.
+  **Done** on 2026-12-08:
+    - **In `iotc_module.h`:**
+        - `iotc_module_log_level()` and `iotc_module_get_log_level()`: one
+          byte for each of 8 log modules, checked in `iotc_log()` after the
+          build's level, so a level the build left out logs what it kept.
+          `IOTC_LOG_LEVEL_OFF` logs nothing; module 0 sets them all.
+        - `iotc_module_mqtt_settings()` and `iotc_module_set_mqtt()`: the
+          settings are checked whole, as `iotc_init()` checks them and
+          against the profile's keep-alive limits, and taken when the next
+          connection starts, the backoff then starting again from its
+          base.
+        - `iotc_module_conn_info()`; the transport gains
+          `iotc_transport_tls_version()`, 0 before a handshake.
+    - **The core's own backoff** (decided by the owner on 2026-12-08):
+        - backoffAlgorithm's delays are 16-bit milliseconds, at most 65 s,
+          short of the `mqtt` domain's limit and its own example of
+          300,000 ms.
+        - The core now computes the same full jitter in 32 bits: a random
+          delay up to a limit that starts at the base and doubles, to the
+          maximum.
+        - The maximum may be up to 2^31 ms, as for the other deadlines.
+        - backoffAlgorithm leaves the build and `scripts/fetch.sh`
+          (architecture, D-3).
+    - **Tests:**
+        - 5 in `tests/unit/test_modules.c`: levels by module, off and their
+          limits; settings at the next connection, and checked whole; the
+          connection's information.
+        - `test_connect.c`: a backoff that reaches minutes.
+        - `test_tls.c`: the TLS version agreed, 1.2 and 1.3, and 0 after
+          the connection ends.
+    - **Size** on a Cortex-M4 (MEM-2's configuration, TLS 1.2):
+        - The core and coreMQTT are 27,227 bytes, 48 more than at 4d: the
+          core's own jitter, without backoffAlgorithm's 70.
+        - The new functions aren't linked until the module calls them, in
+          6b.
+        - `iotc_t` grows by 20 bytes, from 4,545 to 4,565.
 - **6b. Registering:**
   - the module's states;
   - the registration's sections, and REG-3's checks at `iotc_reg_init()`;

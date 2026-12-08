@@ -526,6 +526,27 @@ static void test_backoff_delays_grow_to_the_maximum(void)
     TEST_ASSERT_TRUE(longest > cfg.backoff.base_ms);   /* the limit grew */
 }
 
+/* A fleet's backoff after an outage is minutes: past 16 bits of ms. */
+static void test_backoff_delays_reach_minutes(void)
+{
+    uint32_t longest = 0;
+
+    cfg.backoff.max_ms = 3600000U;   /* an hour, the mqtt domain's largest */
+    start();
+    pal.resolve_result = IOTC_PAL_ERROR;
+    pal.next_random = 0xF0;
+    for (int n = 0; n < 16; n++) {
+        uint32_t delay;
+        pal.n_log = 0;
+        (void)settle();
+        delay = log_u32(fake_pal_find_log(&pal, "conn.failed"), "delay_ms");
+        TEST_ASSERT_TRUE(delay <= cfg.backoff.max_ms);
+        longest = delay > longest ? delay : longest;
+        pal.now_ms += delay + 1U;
+    }
+    TEST_ASSERT_TRUE(longest > UINT16_MAX);
+}
+
 /* --- The clock's wrap, and determinism (EVT-7) ------------------------------ */
 
 static void test_time_limits_hold_across_the_clocks_wrap(void)
@@ -612,7 +633,7 @@ static void test_init_refuses_a_configuration_that_cant_work(void)
     cfg.client_id = "";
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_init(&client, &cfg, &pal));
     cfg.client_id = "SX100-000300";
-    cfg.backoff.max_ms = 70000;   /* backoffAlgorithm's delays are 16-bit */
+    cfg.backoff.max_ms = (uint32_t)INT32_MAX + 1U;   /* deadlines stay within 2^31 ms */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_init(&client, &cfg, &pal));
     cfg.backoff.max_ms = 500;     /* below the base */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_init(&client, &cfg, &pal));
@@ -677,6 +698,7 @@ int main(void)
     RUN_TEST(test_a_connack_longer_than_allowed_is_refused);
     RUN_TEST(test_tries_again_after_the_backoff_and_connects);
     RUN_TEST(test_backoff_delays_grow_to_the_maximum);
+    RUN_TEST(test_backoff_delays_reach_minutes);
     RUN_TEST(test_time_limits_hold_across_the_clocks_wrap);
     RUN_TEST(test_the_same_inputs_give_the_same_outputs);
     RUN_TEST(test_init_refuses_a_configuration_that_cant_work);

@@ -51,6 +51,12 @@ iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n)
     return n->failed ? IOTC_HS_FAILED : IOTC_HS_DONE;
 }
 
+uint16_t iotc_transport_tls_version(const NetworkContext_t *n)
+{
+    (void)n;
+    return 0;   /* no TLS */
+}
+
 iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
 {
     (void)n;

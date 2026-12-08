@@ -2,7 +2,7 @@
 # builds it: the root project without the unit tests, with Mbed TLS's trim
 # configuration and a device's changes to it (config/tls13, or config/tls12
 # for MEM-2's configuration). The PAL is stubbed (size_main.c), so only the
-# client, coreMQTT, backoffAlgorithm and Mbed TLS are measured; each is its
+# client, coreMQTT and Mbed TLS are measured; each is its
 # own library, so the linker map tells what each costs (mapsize.py). Run
 # scripts/size.sh.
 cmake_minimum_required(VERSION 3.20)

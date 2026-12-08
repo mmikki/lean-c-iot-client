@@ -12,7 +12,6 @@
 
 #include "iotc.h"
 
-#include "backoff_algorithm.h"
 #include "core_mqtt.h"
 #include "iotc_pal.h"
 
@@ -42,6 +41,9 @@ struct NetworkContext {
     uint32_t skip;              /* bytes coreMQTT 2.3.1 is told it dropped, within one read (mqtt_conn.c) */
 #endif
 };
+
+/* Log modules with a level at run time: IDs 1 to 7 (docs/log-events.md). */
+#define IOTC_LOG_MODULE_SLOTS 8
 
 /* A command from another task, for the loop (API-2). */
 typedef enum {
@@ -128,7 +130,12 @@ struct iotc {
     iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
     iotc_sub_t *resub_next;     /* the next subscription to subscribe again */
     iotc_addr_t address;
-    BackoffAlgorithmContext_t backoff;
+    uint32_t backoff_limit;     /* the next reconnect delay's limit (conn.c) */
+    /* The module interface's settings (iotc_module.h, CFG-8). */
+    int8_t log_level[IOTC_LOG_MODULE_SLOTS];   /* by log module, at run time */
+    bool next_set;              /* settings for the next connection */
+    uint16_t next_keep_alive_s;
+    iotc_backoff_t next_backoff;
 
     /* coreMQTT and the transport under it. */
     struct NetworkContext net;

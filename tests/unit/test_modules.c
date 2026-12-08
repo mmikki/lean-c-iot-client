@@ -5,6 +5,7 @@
 
 #include "fixture.h"
 #include "iotc/iotc_module.h"
+#include "iotc/iotc_profile.h"
 #include "transport.h"
 
 typedef struct {
@@ -273,6 +274,139 @@ static void test_a_modules_publish_without_room_fails_and_gives_its_place_back(v
     TEST_ASSERT_EQUAL_UINT8(IOTC_QOS1_SLOTS - 1U, client.qos1_reserved);
 }
 
+/* --- For the client's own sections and domains (CFG-8, REG-10) ----------------- */
+
+static void test_log_levels_at_run_time_filter_each_module(void)
+{
+    connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_log_level(&client, IOTC_LOG_MODULE_CORE, IOTC_LOG_WARN));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_IDENTITY));
+
+    pal.n_log = 0;
+    lose();
+    TEST_ASSERT_TRUE(fake_pal_find_log(&pal, "conn.failed") >= 0);   /* warn */
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "conn.state"));   /* info */
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_log_level(&client, 0, IOTC_LOG_LEVEL_OFF));   /* every module */
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL_OFF, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_IDENTITY));
+    pal.n_log = 0;
+    reconnect(false);
+    TEST_ASSERT_EQUAL_UINT(0, pal.n_log);
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_log_level(&client, IOTC_LOG_MODULE_CORE, IOTC_LOG_INFO));
+    pal.n_log = 0;
+    lose();
+    TEST_ASSERT_TRUE(fake_pal_find_log(&pal, "conn.state") >= 0);
+}
+
+static void test_log_levels_stay_within_the_build_and_the_known_range(void)
+{
+    connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_log_level(&client, IOTC_LOG_MODULE_CORE, IOTC_LOG_DEBUG));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL < (int)IOTC_LOG_DEBUG ? IOTC_LOG_LEVEL : (int)IOTC_LOG_DEBUG,
+                          iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE));   /* what the build kept */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_log_level(&client, IOTC_LOG_MODULE_SLOTS, IOTC_LOG_INFO));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_log_level(&client, IOTC_LOG_MODULE_CORE, IOTC_LOG_LEVEL_OFF - 1));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_log_level(&client, IOTC_LOG_MODULE_CORE, (int)IOTC_LOG_DEBUG + 1));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_log_level(NULL, IOTC_LOG_MODULE_CORE, IOTC_LOG_INFO));
+}
+
+/* After lose(): the next attempt, by hand, so its CONNECT can be read. */
+static fake_connect_t next_connect(void)
+{
+    fake_connect_t k;
+
+    pal.rx_closed = false;
+    pal.tx_len = 0;
+    sent_pos = 0;
+    pal.now_ms = client.deadline_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
+    TEST_ASSERT_TRUE(fake_broker_read_connect(&pal, &k));
+    return k;
+}
+
+static void test_mqtt_settings_take_effect_at_the_next_connection(void)
+{
+    iotc_mqtt_settings_t s;
+    fake_connect_t k;
+
+    connected();
+    iotc_module_mqtt_settings(&client, &s);   /* iotc_init()'s, after its defaults */
+    TEST_ASSERT_EQUAL_UINT16(60, s.keep_alive_s);
+    TEST_ASSERT_EQUAL_UINT32(1000, s.backoff.base_ms);
+    TEST_ASSERT_EQUAL_UINT32(8000, s.backoff.max_ms);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_BACKOFF_STABLE_MS, s.backoff.stable_ms);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, s.backoff.refused_ms);
+
+    s.keep_alive_s = 300;
+    s.backoff.base_ms = 2000;
+    s.backoff.max_ms = 300000;   /* minutes: past backoffAlgorithm's 16 bits */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_set_mqtt(&client, &s));
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(300, s.keep_alive_s);
+    TEST_ASSERT_EQUAL_UINT16(60, client.mqtt.keepAliveIntervalSec);   /* not on this connection */
+
+    lose();
+    k = next_connect();
+    TEST_ASSERT_EQUAL_UINT16(300, k.keep_alive_s);
+    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(300, client.mqtt.keepAliveIntervalSec);
+
+    pal.n_log = 0;
+    lose();   /* the backoff starts again from the new base */
+    TEST_ASSERT_TRUE(fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "delay_ms")->v.u32 <= 2000U);
+}
+
+static void test_mqtt_settings_are_checked_whole(void)
+{
+    iotc_mqtt_settings_t good;
+    iotc_mqtt_settings_t s;
+
+    cfg.profile = iotc_profile_aws_iot();   /* keep-alive 30 to 1200 s */
+    connected();
+    iotc_module_mqtt_settings(&client, &good);
+    s = good;
+    s.keep_alive_s = 20;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s.keep_alive_s = 1300;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s = good;
+    s.backoff.base_ms = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s = good;
+    s.backoff.base_ms = s.backoff.max_ms + 1U;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s = good;
+    s.backoff.max_ms = (uint32_t)INT32_MAX + 1U;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s = good;
+    s.backoff.stable_ms = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s = good;
+    s.backoff.refused_ms = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, NULL));
+
+    iotc_module_mqtt_settings(&client, &s);   /* nothing was set */
+    TEST_ASSERT_EQUAL_MEMORY(&good, &s, sizeof(s));
+    TEST_ASSERT_FALSE(client.next_set);
+}
+
+static void test_the_connection_info_is_the_builds(void)
+{
+    iotc_conn_info_t info;
+
+    connected();
+    iotc_module_conn_info(&client, &info);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_MQTT_V311 ? 4 : 5, info.mqtt_version);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_BUFFER, info.max_packet);
+    TEST_ASSERT_EQUAL_UINT16(0, info.tls_version);   /* the plain transport; test_tls.c has TLS's */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -288,5 +422,10 @@ int main(void)
     RUN_TEST(test_a_modules_publish_passes_the_gate);
     RUN_TEST(test_a_modules_publish_is_checked_as_the_applications);
     RUN_TEST(test_a_modules_publish_without_room_fails_and_gives_its_place_back);
+    RUN_TEST(test_log_levels_at_run_time_filter_each_module);
+    RUN_TEST(test_log_levels_stay_within_the_build_and_the_known_range);
+    RUN_TEST(test_mqtt_settings_take_effect_at_the_next_connection);
+    RUN_TEST(test_mqtt_settings_are_checked_whole);
+    RUN_TEST(test_the_connection_info_is_the_builds);
     return UNITY_END();
 }

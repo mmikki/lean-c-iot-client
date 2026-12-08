@@ -17,8 +17,7 @@ Section 8 lists the decisions. PoC-1, PoC-2 and the spike in
    gets time as a number, and reaches the network only through interfaces
    (PAL-2).
 2. **Reuse proven libraries, and write only the glue.** coreMQTT encodes and
-   decodes MQTT and keeps its packet state. backoffAlgorithm computes
-   reconnect delays. Mbed TLS does TLS. The project writes the connection
+   decodes MQTT and keeps its packet state. Mbed TLS does TLS. The project writes the connection
    state machine, the identity layer and the PALs.
 3. **A strict event loop.** All the client's work happens in one loop, in
    one task. The loop calls `iotc_step()`, which does a bounded amount of
@@ -45,7 +44,7 @@ flowchart TB
         Core["Core<br/>connection state machine, session,<br/>command queue, timers"]
         Profiles["Cloud profiles<br/>AWS IoT Core, Azure, generic"]
         Reg["Registration and configuration<br/>(optional module)"]
-        MQTT["coreMQTT<br/>+ backoffAlgorithm"]
+        MQTT["coreMQTT"]
         TLS["TLS transport<br/>Mbed TLS"]
         ID["Identity<br/>IDevID, PKCS#11 signing"]
     end
@@ -95,7 +94,7 @@ ports/                 board and emulator projects: qemu-mps2, stm32u5, rpi
 apps/reference/        the reference application
 api/                   the device–cloud contract: asyncapi.yaml, schemas/,
                        check_api.py
-third_party/           Unity, coreJSON, coreMQTT, backoffAlgorithm,
+third_party/           Unity, coreJSON, coreMQTT,
                        Mbed TLS 4.1 LTS, c-ares (Linux only): fetched and
                        pinned by tag by scripts/fetch.sh (CODE-3). Not git
                        submodules: this repository uses SHA-256 object IDs,
@@ -213,8 +212,8 @@ stateDiagram-v2
 
 Each state has a deadline (CONN-4). Every move into `Backoff` carries a
 reason, which the application receives (CONN-5) and which is logged as an
-event (LOG-2). The delay comes from backoffAlgorithm with full jitter, and
-resets after the connection has stayed up for a set time (CONN-3).
+event (LOG-2). The delay is the core's own full jitter, in 32 bits so it can reach
+minutes (D-3), and resets after the connection has stayed up for a set time (CONN-3).
 
 Some failures should not be retried at full speed, because retrying won't
 help: a server certificate that fails verification, or a CONNECT refused as
@@ -438,7 +437,7 @@ proposals.
 |---|---|---|---|
 | D-1 | **Decided:** authenticate with a client certificate through PKCS#11. | Keys stay in hardware, behind one standard interface on every platform. | |
 | D-2 | **Decided:** the device certificate is an IEEE 802.1AR IDevID. | A standard, manufacturer-installed identity that needs no separate provisioning step. | |
-| D-3 | Use coreMQTT for MQTT, and backoffAlgorithm for reconnect delays: coreMQTT 5.0.x for MQTT 5, the default, and 2.3.x for the MQTT 3.1.1 build (MQTT-1, MQTT-2). | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. coreMQTT 5.x speaks only MQTT 5, so 3.1.1 needs 2.3.x (PoC-2). | coreMQTT 2.x is no longer maintained: then decide whether the 3.1.1 build stays. |
+| D-3 | Use coreMQTT for MQTT: 5.0.x for MQTT 5, the default, and 2.3.x for the MQTT 3.1.1 build (MQTT-1, MQTT-2). **Changed by the owner on 2026-12-08:** reconnect delays no longer come from backoffAlgorithm, whose delays are 16-bit milliseconds, at most 65 s, short of the minutes the `mqtt` domain allows. The core computes the same full jitter in 32 bits (api-design.md, section 15, 6a). | Small, no dynamic memory, OS-independent, and formally checked by AWS. MIT licence. coreMQTT 5.x speaks only MQTT 5, so 3.1.1 needs 2.3.x (PoC-2). | coreMQTT 2.x is no longer maintained: then decide whether the 3.1.1 build stays. |
 | D-4 | **Decided after PoC-1:** use the Mbed TLS 4.1 LTS (with TF-PSA-Crypto 1.1). | 3.6 LTS is supported only until March 2027, and 4.1 LTS until March 2029. PoC-1's driver works on 4.1.2 unchanged (PoC-1, finding 13). Vendor SDKs are moving to 4.x. corePKCS11 needs Mbed TLS 3, so the QEMU build gets its own software token (Q-2). | A target board's SDK supports only Mbed TLS 3.6: then a 3.6 build for that board, which PoC-1 showed the same driver supports. |
 | D-5 | Sign through a PSA opaque driver (section 6.2, option B). **Proven by PoC-1** on Mbed TLS 3.6 and 4, on Linux and FreeRTOS. | The supported way to use an external key in Mbed TLS 3.6 and 4.0. | PoC-1 goes badly, or PKCS#11 has a limitation on FreeRTOS: then the platform's PSA key store (option C). |
 | D-6 | **Decided:** a strict event loop: one task, driven by deadlines, where only the wait blocks and every step is bounded. Other tasks use a command queue (section 4.2). | Safe and predictable: no locks in the core, the same model on Linux and FreeRTOS, and easy to unit test with a fake clock. | Measurements show a rule cannot be met in practice, such as a step that cannot be split being too long (R-8). Or an application needs to publish faster than one task can serve. |

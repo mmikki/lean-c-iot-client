@@ -22,7 +22,7 @@ set(IOTC_WARNINGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wstrict-prototypes
 
 set(THIRD ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
-# coreMQTT and backoffAlgorithm, as they are: coreMQTT 5.0.2 for MQTT 5, or
+# coreMQTT, as it is: coreMQTT 5.0.2 for MQTT 5, or
 # 2.3.1 for the 3.1.1 build (D-3, MQTT-2). Our core_mqtt_config.h is on
 # coreMQTT's public include path, because iotc.h includes core_mqtt.h
 # (api-design.md, section 12, decision 1).
@@ -31,8 +31,8 @@ if(IOTC_MQTT_V311)
 else()
     set(COREMQTT_DIR ${THIRD}/coremqtt)
 endif()
-if(NOT EXISTS ${COREMQTT_DIR}/source/core_mqtt.c OR NOT EXISTS ${THIRD}/backoff/source/backoff_algorithm.c)
-    message(FATAL_ERROR "coreMQTT or backoffAlgorithm is missing: run scripts/fetch.sh")
+if(NOT EXISTS ${COREMQTT_DIR}/source/core_mqtt.c)
+    message(FATAL_ERROR "coreMQTT is missing: run scripts/fetch.sh")
 endif()
 file(GLOB COREMQTT_SOURCES ${COREMQTT_DIR}/source/core_mqtt*.c)
 add_library(coremqtt STATIC ${COREMQTT_SOURCES})
@@ -43,8 +43,6 @@ if(IOTC_MQTT_V311)
     # Everything that includes iotc.h must agree: iotc_t differs.
     target_compile_definitions(coremqtt PUBLIC IOTC_MQTT_V311=1)
 endif()
-add_library(backoff STATIC ${THIRD}/backoff/source/backoff_algorithm.c)
-target_include_directories(backoff PUBLIC ${THIRD}/backoff/source/include)
 
 # Mbed TLS 4.1.2 with TF-PSA-Crypto (D-4), patched by scripts/fetch.sh
 # (UP-5). Its settings are src/tls/config/<name>/: trim, the default (D-15),
@@ -99,7 +97,7 @@ add_library(iotc_core STATIC
 target_include_directories(iotc_core
     PUBLIC include pal/include
     PRIVATE src/core)
-target_link_libraries(iotc_core PUBLIC coremqtt backoff)
+target_link_libraries(iotc_core PUBLIC coremqtt)
 target_compile_options(iotc_core PRIVATE ${IOTC_WARNINGS})
 
 # The identity on PKCS#11 (architecture, section 6). The token and the PSA
@@ -152,7 +150,7 @@ target_compile_options(iotc_tls PRIVATE ${IOTC_WARNINGS})
 # core's own tests can take the plain transport and a fake identity.
 add_library(iotc STATIC $<TARGET_OBJECTS:iotc_core> $<TARGET_OBJECTS:iotc_tls> $<TARGET_OBJECTS:iotc_identity>)
 target_include_directories(iotc PUBLIC include pal/include)
-target_link_libraries(iotc PUBLIC coremqtt backoff iotc_crypto)
+target_link_libraries(iotc PUBLIC coremqtt iotc_crypto)
 
 # The log contract's code for PALs (LOG-2, LOG-3): the names, for a PAL that
 # prints them, and the compact record, for one that prints numbers.

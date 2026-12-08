@@ -22,12 +22,11 @@ GROUPS = [
     ("libiotc_p11.a", None, TOKEN),
     ("libiotc_log_compact.a", None, LOG),
     ("libcoremqtt.a", None, "coreMQTT 5.0.2"),
-    ("libbackoff.a", None, "backoffAlgorithm 1.4.2"),
     ("libmbedtls.a", None, "Mbed TLS: TLS"),
     ("libmbedx509.a", None, "Mbed TLS: X.509"),
     ("libtfpsacrypto.a", None, "Mbed TLS: TF-PSA-Crypto"),
 ]
-OURS = {CORE, TLS, TOKEN, LOG, "coreMQTT 5.0.2", "backoffAlgorithm 1.4.2"}
+OURS = {CORE, TLS, TOKEN, LOG, "coreMQTT 5.0.2"}
 MBEDTLS = {"Mbed TLS: TLS", "Mbed TLS: X.509", "Mbed TLS: TF-PSA-Crypto"}
 STATE = "the application's iotc_t (size_main.c)"
 
@@ -110,7 +109,7 @@ def main() -> None:
     for name in dict.fromkeys(order):
         if name in sizes:
             print(f"  {name:44} {sizes[name]['flash']:7} {sizes[name]['ram']:7}")
-    for label, members in (("core, coreMQTT, backoff (MEM-2: 24 KiB)", OURS),
+    for label, members in (("core and coreMQTT (MEM-2: 24 KiB)", OURS),
                            ("Mbed TLS", MBEDTLS),
                            ("all of the client (MEM-2: 96 KiB)", OURS | MBEDTLS | {STATE})):
         flash = sum(sizes[g]["flash"] for g in members if g in sizes)

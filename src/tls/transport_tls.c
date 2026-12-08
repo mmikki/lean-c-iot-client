@@ -307,6 +307,14 @@ int32_t iotc_transport_writev(NetworkContext_t *n, TransportOutVector_t *v, size
     return iotc_transport_flush(n) == 0 ? (int32_t)total : -1;
 }
 
+uint16_t iotc_transport_tls_version(const NetworkContext_t *n)
+{
+    if (!n->open || !tls.ready || !mbedtls_ssl_is_handshake_over(&tls.ssl)) {
+        return 0;
+    }
+    return (uint16_t)mbedtls_ssl_get_version_number(&tls.ssl);
+}
+
 size_t iotc_transport_tx_room(const NetworkContext_t *n)
 {
     return sizeof(n->tx) - n->tx_len;

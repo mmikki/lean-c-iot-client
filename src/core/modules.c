@@ -7,7 +7,9 @@
 
 #include "core.h"
 #include "iotc/iotc_module.h"
+#include "iotc/iotc_profile.h"
 #include "iotc_time.h"
+#include "transport.h"
 
 iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m)
 {
@@ -119,4 +121,66 @@ bool iotc_modules_step(iotc_t *c, uint32_t *deadline)
         }
     }
     return any;
+}
+
+/* --- For the client's own sections and domains (CFG-8, REG-10) --------------------- */
+
+iotc_status_t iotc_module_log_level(iotc_t *c, uint8_t log_module, int level)
+{
+    if (c == NULL || log_module >= IOTC_LOG_MODULE_SLOTS || level < IOTC_LOG_LEVEL_OFF || level > (int)IOTC_LOG_DEBUG) {
+        return IOTC_E_ARG;
+    }
+    if (level > IOTC_LOG_LEVEL) {
+        level = IOTC_LOG_LEVEL;   /* what the build kept (LOG-3) */
+    }
+    for (uint8_t i = 0; i < IOTC_LOG_MODULE_SLOTS; i++) {
+        if (log_module == 0U || i == log_module) {
+            c->log_level[i] = (int8_t)level;
+        }
+    }
+    return IOTC_OK;
+}
+
+int iotc_module_get_log_level(const iotc_t *c, uint8_t log_module)
+{
+    return log_module < IOTC_LOG_MODULE_SLOTS ? c->log_level[log_module] : IOTC_LOG_LEVEL_OFF;
+}
+
+void iotc_module_mqtt_settings(const iotc_t *c, iotc_mqtt_settings_t *out)
+{
+    out->keep_alive_s = c->next_set ? c->next_keep_alive_s : c->cfg.keep_alive_s;
+    out->backoff = c->next_set ? c->next_backoff : c->cfg.backoff;
+}
+
+iotc_status_t iotc_module_set_mqtt(iotc_t *c, const iotc_mqtt_settings_t *s)
+{
+    const iotc_profile_t *p;
+    const iotc_backoff_t *b;
+
+    if (c == NULL || s == NULL) {
+        return IOTC_E_ARG;
+    }
+    p = c->cfg.profile;
+    b = &s->backoff;
+    /* As iotc_init() checks them, after its defaults: none is 0 here, and
+     * deadlines stay within 2^31 ms of now (iotc_time.h). */
+    if (s->keep_alive_s > p->keep_alive_max || s->keep_alive_s < p->keep_alive_min ||
+        (s->keep_alive_s == 0U && p->keep_alive_min != 0U)) {
+        return IOTC_E_ARG;
+    }
+    if (b->base_ms == 0U || b->base_ms > b->max_ms || b->max_ms > INT32_MAX || b->stable_ms == 0U ||
+        b->stable_ms > INT32_MAX || b->refused_ms == 0U || b->refused_ms > INT32_MAX) {
+        return IOTC_E_ARG;
+    }
+    c->next_keep_alive_s = s->keep_alive_s;
+    c->next_backoff = *b;
+    c->next_set = true;
+    return IOTC_OK;
+}
+
+void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out)
+{
+    out->mqtt_version = IOTC_MQTT_V311 ? 4U : 5U;
+    out->tls_version = iotc_transport_tls_version(&c->net);
+    out->max_packet = IOTC_MQTT_BUFFER;
 }
