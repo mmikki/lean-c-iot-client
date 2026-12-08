@@ -1045,3 +1045,58 @@ measures both and brings the numbers to the owner.
    system tests come on top.
 3. Size: build 4a to 4c, measure in 4d, and bring the numbers and the
    options to the owner before deciding anything.
+
+## 14. Step 5: the Linux PAL, the reference application, system tests
+
+Planned on 2026-12-08; the owner's decisions come at the end.
+
+**Scope:** the Linux PAL (architecture, section 7), a reference
+application on it, and the first system tests, against Mosquitto through
+tiny-test-harness 0.4.0 (TEST-2, CLOUD-1). From the spike's `main.c`,
+`resolver.c` and `tests/`. Not registration (step 6), FreeRTOS (step 7), or
+anything that needs AWS IoT Core (postponed).
+
+| File | What | From |
+|---|---|---|
+| `pal/linux/iotc_pal_linux.c`, `.h` | `iotc_pal.h` on Linux: non-blocking BSD sockets with `TCP_NODELAY`; `poll()` on the socket, c-ares's sockets and an `eventfd`; `CLOCK_MONOTONIC` and `CLOCK_REALTIME`; `getrandom()`; `dlopen()` of the token's library; a mutex; the log as JSON lines on stderr, through the contract's names. Under 500 lines (PAL-6). | the spike's `main.c`, `platform.h` |
+| `pal/linux/resolver.c` | Name resolution with c-ares, driven by the loop: no thread (EVT-5, D-13); the DNS servers from the configuration if given | the spike's `resolver.c` |
+| `app/iotc_ref.c` | The reference application: options on the command line, the PIN from a file, never on the command line (LOG-4) | the spike's `main.c` |
+| `tests/system/` | pytest suites with tiny-test-harness: Mosquitto, `MqttProxy` and `TcpProxy` for faults, `pki` and `SoftToken.provision_idevid()` for the IDevID | the spike's `tests/` |
+
+**The reference application** connects with the IDevID, subscribes to
+`c2d/{serial}/cmd`, publishes a small telemetry message every
+`--publish-every` ms to `d2c/{serial}/telemetry` at QoS 1, answers a
+command message with the same payload on `d2c/{serial}/reply`, and stops
+cleanly on SIGTERM: `iotc_disconnect()`, then the loop until idle. Its own
+events (`app.message`, `app.stopped`) are JSON lines like the client's. It
+shows how a product uses the API, and it is what the tests start.
+
+**Sub-steps,** one commit each, every check passing:
+- **5a. The Linux PAL,** with unit tests of its own over loopback (the
+  socket, the wait and the wake, the log's JSON), and c-ares fetched like
+  the other libraries.
+- **5b. The reference application,** run by hand against Mosquitto in the
+  container.
+- **5c. System tests:** connect over TLS 1.2 and 1.3 with the IDevID from a
+  token as a factory leaves it; publish and subscribe both ways; a QoS 1
+  message resent with DUP after a lost PUBACK and a new connection (MQTT-6);
+  a lost PINGRESP; the broker gone and back, with the backoff's delays; a
+  server the device doesn't trust, and a device the cloud doesn't trust
+  (`tls_verify`, `tls_alert`); a refused CONNACK and SUBACK; a name looked
+  up at the device's own DNS server; SIGTERM's DISCONNECT. The MQTT 3.1.1
+  build runs the same suite, less what only MQTT 5 has.
+  `scripts/check.sh` gains a `system` step.
+- **5d. Memory on Linux:** Mbed TLS's pool peak over a TLS 1.2 and a 1.3
+  connection, and the stack used, as a first figure for MEM-1 and
+  `IOTC_TLS_POOL` (section 13, 4d). x86-64's pointers are twice a
+  Cortex-M4's, so the device's own figures come in step 7, in QEMU.
+
+**Decided by the owner on 2026-12-08:**
+1. Name resolution with c-ares, driven by the loop (D-13). On Linux its
+   128 KiB per lookup (UP-7) comes from the C heap.
+2. The system tests' tools go into this repository's `Containerfile`:
+   Mosquitto, c-ares, and tiny-test-harness 0.4.0 with its Python packages
+   in a virtualenv. `scripts/check.sh` gains a `system` step.
+3. The ARM compiler joins the container in step 7, with QEMU. Until then
+   `scripts/size.sh` runs in the spike's image.
+4. The reference application as above.
