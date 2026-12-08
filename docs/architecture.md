@@ -163,6 +163,7 @@ is measured on every reference device:
 |---|---|---|---|
 | The token's signature (`C_Sign`) | PKCS#11 calls are synchronous. | ms on Linux; tens to hundreds of ms on a secure element | Measure in PoC-1. A secure element is usually faster than signing in software on a Cortex-M. |
 | ECDHE and verifying the server's certificate chain | Mbed TLS does each operation in one call. | Hundreds of ms on a Cortex-M4 | Prefer ECC server certificates (Amazon Root CA 3). The spike measured the chain check as the longest step. Mbed TLS 4.1's restartable ECC (`MBEDTLS_ECP_RESTARTABLE`) splits it and the ServerKeyExchange signature, but only for TLS 1.2 with ECDHE-ECDSA; ECDHE and TLS 1.3 are not split. In the spike ECDHE then became the longest step, about four fifths of the chain check, for 4.9 KB more code (spike, finding 14; UP-8). |
+| Reading one TLS record | Mbed TLS reads and decrypts a whole record in one step while its bytes are in the socket (spike, finding 3). | Grows with the record, up to 16 KiB | Smaller records (TLS-9, R-3). |
 | Name resolution on Linux | `getaddrinfo()` blocks. | Up to the resolver's timeout | Not a long step: the Linux PAL uses c-ares, driven by the loop (section 7, D-13). |
 
 ### 4.3 Calls from other tasks
@@ -205,7 +206,16 @@ resets after the connection has stayed up for a set time (CONN-3).
 Some failures should not be retried at full speed, because retrying won't
 help: a server certificate that fails verification, or a CONNECT refused as
 not authorised. They use the maximum delay at once, and the application is
-told, so that it can decide what to do.
+told, so that it can decide what to do. An identity that cannot work, such
+as a certificate chain too large for the TLS send buffer, is refused before
+the first attempt (section 6.3).
+
+The backoff resets only after CONNACK, never after the TLS handshake alone.
+With TLS 1.3 the client's side of the handshake ends before the server
+checks the client's certificate, so a refusal arrives as a fatal alert
+where CONNACK should be; the core reports a fatal alert in `MqttConnecting`
+as a refused certificate. With TLS 1.2 the server's refusal usually reaches
+the device as a reset, like a network fault (spike, finding 2).
 
 ### 4.5 Session
 
@@ -246,17 +256,30 @@ Nagle's algorithm holds them back. The socket PAL sets `TCP_NODELAY`, or the
 transport gathers the handshake's writes (lwIP and FreeRTOS-Plus-TCP need
 the same check).
 
-**Configuration** (Mbed TLS build settings, kept in `src/tls/`):
+**Configuration** (Mbed TLS build settings, kept in `src/tls/`; decided
+in D-15 from the spike's `config/trim`):
 - TLS 1.2 client, and TLS 1.3 when enabled (TLS-2, TLS-3).
-- ECDHE with AES-GCM or ChaCha20-Poly1305 only (TLS-6). No RSA key
-  exchange, no CBC, no renegotiation, no session tickets.
+- By default one cipher suite for each version, on P-256 and SHA-256:
+  ECDHE-ECDSA with AES-128-GCM for TLS 1.2, and `TLS_AES_128_GCM_SHA256`
+  for TLS 1.3 (TLS-6). No RSA, CBC, renegotiation, session tickets, server
+  code or X.509 writing. Other suites, P-384 and RSA (ID-5, TLS-7) are
+  build options, each measured against MEM-2 (R-4, R-14).
 - Separate receive and send buffer sizes. The receive buffer must hold a
   full 16 KiB record unless the server agrees to smaller ones (TLS-9). The
-  send buffer can be much smaller, such as 4 KiB.
-- The server's certificate is not kept after the handshake, to free its
-  memory.
-- Memory comes from `MBEDTLS_MEMORY_BUFFER_ALLOC_C`, a fixed pool whose peak
-  use is measured (MEM-3).
+  send buffer is 2 KiB by default. Mbed TLS doesn't fragment outgoing
+  handshake messages, so the client's Certificate message must fit it:
+  about 2,030 bytes of certificates (R-13). The identity checks that at
+  start (section 6.3). 4 KiB is the build option for larger chains.
+- With TLS 1.2 only, the server's certificate is not kept after the
+  handshake. TLS 1.3 requires keeping it (`MBEDTLS_SSL_KEEP_PEER_CERTIFICATE`;
+  spike, finding 9).
+- PSA copies callers' buffers, the safe default. Turning that off
+  (`MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS`) saves 1.9 KB of heap and 1.2 KB
+  of code, and is a documented option only where PSA calls cross no trust
+  boundary: not with TF-M (owner, 2026-12-07; spike, finding 10).
+- No restartable ECC (D-16).
+- Memory comes from `MBEDTLS_MEMORY_BUFFER_ALLOC_C`, a fixed pool (MEM-3),
+  sized from the measured peak plus the pool's own overhead (R-15).
 
 **Time** (TLS-8): the transport asks the PAL for the wall-clock time. If the
 PAL has none yet, the firmware's build time is used as the earliest
@@ -320,9 +343,16 @@ problem.
 The client checks what it needs from the certificate when it opens the
 identity: the key type is one it supports (ID-5), the key in the token
 matches the certificate's public key, and the certificate parses with the
-802.1AR fields (ID-7). It never changes the token (ID-4). If any check
-fails, the client reports it and does not try to connect, since retrying
-won't help.
+802.1AR fields (ID-7), and the client's Certificate message, the IDevID
+and the CA certificates stored with it, fits the TLS send buffer (ID-12,
+R-13). It never changes the token (ID-4). If any check fails, the client
+reports it and does not try to connect, since retrying won't help.
+
+The certificates are read from the token at their own length, and Mbed TLS
+parses them where they are, without a second copy (spike, finding 8). A
+manufacturer's CA certificate needs a Subject Key Identifier, as RFC 5280
+requires: strict verifiers, such as current OpenSSL with
+`VERIFY_X509_STRICT`, refuse a chain without one (spike, finding 1).
 
 The IDevID is the only identity, and is found by its label or ID in the
 token (ID-9). The owner decided to add an LDevID only when a concrete need
@@ -364,7 +394,21 @@ void     pal_lock(iotc_pal_t *p); void pal_unlock(iotc_pal_t *p);
 | Log | JSON lines on stderr, which the harness reads | Compact events on a UART, or JSON lines in QEMU |
 
 One socket needs no `epoll` or libev: `poll()` is enough on Linux, and is
-smaller. The PAL stays under the 500-line target (PAL-6).
+smaller. The PAL stays under the 500-line target (PAL-6). The spike's
+socket layer for FreeRTOS-Plus-TCP is 1.4 KB of code.
+
+FreeRTOS-Plus-TCP differs from POSIX in three ways the PAL hides (spike,
+finding 11): `FreeRTOS_select()` reports a connecting socket as writable
+before it is connected, so the PAL asks `FreeRTOS_issocketconnected()`;
+there is no `SO_ERROR`; and `FreeRTOS_closesocket()` drops unsent data, so
+the PAL shuts the socket down and releases it once the peer has closed or
+after a time limit, or the last DISCONNECT and close_notify are lost.
+
+The network stack's RAM is the integrator's, budgeted apart (MEM-6). The
+client documents what it needs: IPv4 and TCP, one socket while connected
+(two briefly while a closed one finishes sending), one socket set, and a TCP
+window of at least one segment each way. FreeRTOS-Plus-TCP configured that
+way needs about 12 KB; FreeRTOS's demo settings take 99 KB.
 
 ## 8. Design decisions
 
@@ -387,6 +431,8 @@ proposals.
 | D-12 | **Decided:** a modular solution, delivered as a library by default. | Products link only what they use. Anything bigger must justify itself. | A product needs a shared client for several local programs. |
 | D-13 | Main candidate: c-ares for name resolution in the Linux PAL, driven by the loop. On FreeRTOS, the TCP/IP stack's lookup with a callback. | Keeps DNS in the loop without a thread, and fits devices whose DNS setup is strictly controlled, where the client can be given its servers directly. MIT licence. | The device's DNS setup is not under our control, such as `nsswitch.conf` with mDNS or LDAP, which c-ares does not follow: then `getaddrinfo()` in a helper thread. Or c-ares's size or memory use is too much for small Linux devices, even with the bounded allocator the PAL gives it (MEM-3). The spike: c-ares 1.34.9 in the loop works, and holds 3 to 4 KB, but allocates 128 KiB for the length of each lookup (spike, finding 5; upstream-issues.md, UP-7), which a small bounded pool can't give. |
 | D-14 | **Decided, proven by PoC-2:** send CONNECT and read CONNACK as steps of the state machine. The loop sends CONNECT with coreMQTT's serializer and reads CONNACK, whose length MQTT 5 gives in its header; then `MQTT_Connect()` runs with the transport replaying them, and does its own session handling. Public API only, with coreMQTT 5.0.2 and 2.3.1; 460 bytes on a Cortex-M4 (360 for 3.1.1). | `MQTT_Connect()` waits for CONNACK, which breaks EVT-2. No coreMQTT version, 5.0.2 included, connects without waiting. | A coreMQTT version that connects without waiting, or one whose `MQTT_Connect()` no longer sends one CONNECT and reads one CONNACK (the step detects that). |
+| D-15 | **Decided after the spike:** the default Mbed TLS configuration is the spike's `config/trim`: TLS 1.2 and 1.3, ECDHE-ECDSA on P-256 with AES-128-GCM and SHA-256, a 16 KiB receive and 2 KiB send buffer, and PSA's buffer copies on (section 5). TLS 1.3 off, a 4 KiB send buffer, P-384, RSA and `MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS` are build options, each measured. | It is what meets MEM-1 and MEM-2: 38.9 KB of RAM and 95.2 KB of code, against 324.8 KB with Mbed TLS's defaults (spike, finding 7). | A cloud service that presents an RSA chain (R-14), or devices whose certificates don't fit 2 KiB (R-13). |
+| D-16 | **Decided after the spike:** no restartable ECC (`MBEDTLS_ECP_RESTARTABLE`) in the first version. | In Mbed TLS 4.1 it splits only TLS 1.2's certificate checks: ECDHE, which isn't split, is then the longest step, about a fifth shorter, for 4.9 KB of code, which with TLS 1.3 takes the client over MEM-2 (spike, finding 14). | Mbed TLS splits ECDHE too (UP-8), or a reference device's longest step is too long for its watchdog or timers (R-8) and TLS 1.2 only is acceptable there. The transport change is small: `MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS` as one more "call again". |
 
 ## 9. Main risks
 
@@ -395,16 +441,18 @@ proposals.
 | R-1 | Signing with a PKCS#11 key in Mbed TLS takes more work than expected, or differs between 3.6 and 4.0. | **Mostly retired by PoC-1:** option B works on 3.6.8 and 4.3.0 with the same driver. What remains is an 18-line patch to Mbed TLS's dispatch templates, carried until upstream generates `sign_hash` for out-of-tree drivers. |
 | R-2 | coreMQTT's `MQTT_Connect()` waits for CONNACK in a loop, which would block the core. | **Retired by PoC-2**, with coreMQTT 5.0.2 and 2.3.1: `MQTT_Connect()` still does all its session handling, on a CONNACK the loop has already read, so nothing is duplicated. Resent QoS 1 messages with DUP after a reconnect, and subscribing again after a lost session, work (MQTT-6). With MQTT 5 the client states its maximum packet size, so the broker never sends a larger message (MQTT-8). With 3.1.1, such a message drops the connection if its rest has not arrived yet; the core must skip it itself. |
 | R-3 | The cloud service ignores requests for smaller TLS records, so the 16 KiB receive buffer stays. | Test against AWS IoT Core in the spike. MEM-1 allows 16 KiB, and the spike's client now fits MEM-1 with it (R-12). |
-| R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. The spike: TLS 1.3 costs 11.8 KB of code on a Cortex-M4; with it the client is 95.2 KB, within MEM-2's 96 KiB. Restartable ECC adds 4.9 KB, which only a TLS 1.2-only build has room for (88.3 KB; spike, finding 14). |
+| R-4 | Memory targets (MEM-1, MEM-2) are missed with TLS 1.3 or RSA keys. | Measure each combination on the reference devices, and make TLS 1.3 and RSA build-time options. The spike: TLS 1.3 costs 11.8 KB of code on a Cortex-M4; with it the client is 95.2 KB, within MEM-2's 96 KiB. Restartable ECC adds 4.9 KB, which only a TLS 1.2-only build has room for (88.3 KB; spike, finding 14). With the PAL (about 1.9 KB, from the spike's FreeRTOS socket layer) the client with TLS 1.3 is about 97.1 KB: 1.2 KB from the limit, before the public API, command queue, subscriptions and profiles. The owner decided to measure MEM-2 in MEM-1's configuration, TLS 1.2, and report TLS 1.3 beside it (about 85.3 KB, 13 KB to spare); the C library (14.3 KB) is not counted (Q-11). |
 | R-5 | Each board's PKCS#11 library behaves a little differently. | Test the identity layer against SoftHSM2, tpm2-pkcs11, the QEMU software token and one secure element. Keep the PKCS#11 calls we use few. |
 | R-6 | Using the IDevID directly for every connection lets anyone who sees the TLS handshake identify the device. With TLS 1.2, the client certificate is sent unencrypted. | Accepted for now (D-11). TLS 1.3 encrypts the client certificate (TLS-3). Revisit if a product has privacy requirements. |
 | R-7 | The vendor SDKs on the hardware boards bring their own versions of FreeRTOS, lwIP and Mbed TLS. | Keep the PAL thin, and test with the vendor's versions as well as ours. |
-| R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. The spike found the longest step is verifying the server's certificate chain (2.2 to 3.3 ms on x86-64), not the signature (0.2 ms in SoftHSM2). Restartable ECC splits the chain check with TLS 1.2 only, and ECDHE is then the longest step, about a fifth shorter in QEMU (spike, finding 14). |
+| R-8 | A step that cannot be split, such as a signature or ECDHE, takes long enough on a slow device to delay timers or trip a watchdog. | Measure the worst case on every reference device (EVT-4), and size keep-alive and watchdog times from the numbers. The spike found the longest step is verifying the server's certificate chain (2.2 to 3.3 ms on x86-64), not the signature (0.2 ms in SoftHSM2). Restartable ECC splits the chain check with TLS 1.2 only, and ECDHE is then the longest step, about a fifth shorter in QEMU (spike, finding 14), so it is not used (D-16). In QEMU the steps compare as: the chain check 47 ms, ECDHE 37 ms, a handshake 155 ms of CPU; the devices' own numbers decide. |
 | R-9 | On FreeRTOS with corePKCS11, signing re-enters Mbed TLS's PSA core from inside a PSA driver. Also, corePKCS11 supports only Mbed TLS 2.x and 3.x (PoC-1). | **Answered by PoC-1, on Linux and on FreeRTOS in QEMU:** re-entry from the driver's `sign_hash` works on 3.6 and 4, with and without Mbed TLS's mutexes, and on FreeRTOS mutexes with both corePKCS11 (3.6) and a stub token (4). corePKCS11's `C_Initialize` re-initialises PSA's global mutexes, leaking three per call: initialise it once per boot, before any other PSA use. Rule: `get_builtin_key` and `get_key_buffer_size` must never call PSA or the token, because the core holds its key slot mutex there; in a threaded build that deadlocks. With Mbed TLS 4, corePKCS11 is not an option. |
 | R-10 | coreMQTT 5.x is new (5.0.0 in March 2026). PoC-2 found two bugs in 5.0.2, both still on its main branch: a missing Request Problem Information is taken as 0, not 1, so an acknowledgement with properties drops the connection; and the properties of acknowledgements and DISCONNECT cannot be read. | The client works round both (poc/mqtt-event-loop, findings 1 and 2). Report them (upstream-issues.md, UP-1 and UP-3), and keep the MQTT 5 tests that found them. |
-| R-11 | MQTT 5 makes MEM-2's 24 KiB for the core, coreMQTT and PAL tight: coreMQTT 5.0.2 alone is 13.4 KB on a Cortex-M4, against 5.0 KB for 2.3.1. | Measure the core and PAL in the spike. If they need more than about 10 KB, revisit MEM-2 with the owner. **Retired** by the spike: the core and its PAL glue are 5.9 KB, and with coreMQTT and backoffAlgorithm 19.9 KB, on a Cortex-M4. |
+| R-11 | MQTT 5 makes MEM-2's 24 KiB for the core, coreMQTT and PAL tight: coreMQTT 5.0.2 alone is 13.4 KB on a Cortex-M4, against 5.0 KB for 2.3.1. | Measure the core and PAL in the spike. If they need more than about 10 KB, revisit MEM-2 with the owner. **Retired** by the spike: the core and its PAL glue are 5.9 KB, and with coreMQTT and backoffAlgorithm 19.9 KB, on a Cortex-M4. With the PAL, about 21.8 KB of MEM-2's 24 KiB: 2.8 KB is left for the public API, command queue, subscriptions and profiles, which the spike doesn't have. Re-measure as the core is built. |
 | R-12 | MEM-1's 48 KiB of RAM is missed with 16 KiB TLS records: an estimate from PoC-1's firmware gave about 57.8 KB on a Cortex-M (spike, finding 7). | **Mitigated** by the spike, measured on its own client in QEMU (Cortex-M3, trimmed Mbed TLS, TLS 1.3, 16 KiB records): 38.9 KB, of which Mbed TLS's heap peak is 30.0 KB. That is with the certificate copies sized to the certificates, coreMQTT's buffer at 1 KiB, and a 2 KiB TLS send buffer (R-13). An optional saving of 1.9 KB more, where the security architecture allows it: `MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS`, which stops PSA copying callers' buffers; only where PSA calls cross no trust boundary (not with TF-M), so off by default (owner, 2026-12-07; spike, finding 10). The network stack is budgeted apart and reported beside it (requirements, MEM-6): FreeRTOS-Plus-TCP configured for the client needs about 12 KB (11.9 KB), against 99 KB with FreeRTOS's demo settings, so client plus network stack is about 50.8 KB. Smaller records (R-3) would save 12 KB more. |
 | R-13 | The device's certificates don't fit the TLS send buffer. Mbed TLS doesn't fragment outgoing handshake messages, so the client's Certificate message (the IDevID and its CA) must fit `MBEDTLS_SSL_OUT_CONTENT_LEN`: with the trimmed configuration's 2 KiB (R-12), about 2,030 bytes of certificates. Typical ECC IDevIDs fit; a chain with long names, policies or many extensions may not, and then every handshake fails. | Choose the send buffer from the device's own certificates, and document the limit for integrators. A 4 KiB send buffer holds about 4,080 bytes of certificates and costs about 6.1 KB more heap at the peak; the spike's client would then need about 45.0 KB, still within MEM-1. The spike's client counts the message at start, logs it and the limit, and refuses a chain that doesn't fit by name (`identity.error`), instead of failing every handshake and retrying forever; a test checks the count against Mbed TLS at the exact limit (spike, finding 7). Check the reference devices' certificates. |
+| R-14 | The cloud service presents a server certificate chain signed with RSA, which the default configuration cannot verify: it has no RSA (D-15). AWS IoT Core's endpoints chain to Amazon Root CA 1 (RSA) or Root CA 3 (ECC) (TLS-7). | Find out in milestone 3 which chain AWS IoT Core presents to a client that offers only ECDSA. If RSA is needed, measure RSA verification alone (no RSA keys or signing) against MEM-2. |
+| R-15 | Mbed TLS's fixed pool needs more than its measured peak. The spike counted the bytes Mbed TLS asked for (30.0 KB at the peak), not what `MBEDTLS_MEMORY_BUFFER_ALLOC_C` needs for them: each block's header, and fragmentation over many reconnects. | Measure the smallest pool that passes the system tests and MEM-4's reconnects, in the client build. The memory budget (requirements, section 5) holds 35 KiB for it. |
 
 ## 10. Next steps
 
@@ -439,8 +487,9 @@ milestones are done (`poc/spike/README.md`). In order:
    (smaller TLS records, R-3, and which certificates the IDevID chain
    needs, ID-6), is postponed by the owner on 2026-12-07: it needs a test
    account from the owner.
-4. **Revise the decisions and the memory budget** from the spike's numbers,
-   including whether to offer restartable ECC (spike, finding 14).
+4. ~~**Revise the decisions and the memory budget** from the spike's
+   numbers.~~ Done on 2026-12-08: the owner accepted D-15 and D-16, MEM-2's
+   measurement, Q-11, the memory budget, ID-12, and risks R-14 and R-15.
 5. **Build the client:** the core, the Linux PAL and the reference
    application, then the FreeRTOS PAL in QEMU, with its PKCS#11 software
    token on PSA (Q-2).

@@ -14,6 +14,10 @@ until they are answered. The project owner reviewed the first draft on
 - MQTT 5 as the default, with MQTT 3.1.1 as a build option (MQTT-1,
   MQTT-2, Q-7). Decided after PoC-2.
 - Mbed TLS 4.1 LTS (architecture, D-4). Decided after PoC-1.
+- After the spike, on 2026-12-08: the default Mbed TLS configuration and no
+  restartable ECC (architecture, D-15 and D-16), MEM-2 measured in MEM-1's
+  configuration without the C library (Q-11), the memory budget (section 5),
+  and the certificate fit check (ID-12).
 - Dedicated proofs of concept for PKCS#11 signing in Mbed TLS, and for
   coreMQTT in the strict event loop (section 6).
 - The reference devices in section 7, starting with the ones
@@ -175,6 +179,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID-9 | M | P | The client finds the key and certificate by the token's label or ID attributes, set in its configuration. |
 | ID-10 | S | P | The client can derive its MQTT client ID from the certificate, for example from the subject serial number, so each device needs no separate setting. |
 | ID-11 | M | P | Work with these tokens: SoftHSM2 on Linux in tests; on Linux devices, a TPM 2.0 through tpm2-pkcs11; on FreeRTOS, at least one secure element's PKCS#11 library, and in QEMU a software token (Q-2). |
+| ID-12 | M | R | When it opens the identity, the client checks that its TLS Certificate message, the IDevID and the CA certificates stored with it, fits the TLS send buffer, and refuses by name a chain that doesn't, rather than failing every handshake. The limit is documented for integrators (architecture, R-13). |
 
 ### 4.6 Cloud services
 
@@ -210,7 +215,7 @@ on the basis of the numbers.
 | EVT-1 | M | R | All of the client's work happens in one event loop, in one task or thread. No other task touches the client's state. |
 | EVT-2 | M | R | Only the loop's wait blocks (`pal_wait()`). Every other call, in the core, the TLS transport and the PAL, returns at once, with "would block" if it cannot proceed. |
 | EVT-3 | M | R | Each step does a bounded amount of work, such as a set number of received packets and queued commands, and then returns, so that timers are never starved. |
-| EVT-4 | M | R | Calls that cannot be made non-blocking are listed, with their measured worst-case duration on each reference device. Today these are the token's signature (`C_Sign`) and CPU-heavy cryptography in the TLS handshake (architecture, section 4.2). |
+| EVT-4 | M | R | Calls that cannot be made non-blocking are listed, with their measured worst-case duration on each reference device. Today these are the token's signature (`C_Sign`), CPU-heavy cryptography in the TLS handshake (the server's certificate chain and ECDHE), and reading one TLS record (architecture, section 4.2). |
 | EVT-5 | M | P | Name resolution goes through the PAL without blocking: the PAL starts a lookup, and the loop polls for its result. On Linux, the main candidate is c-ares, driven by the loop, with the DNS servers set by the client's configuration where the device's environment allows it (architecture, D-13). |
 | EVT-6 | M | P | Callbacks to the application run in the loop, must return quickly, and must not block. From a callback, the application may call the public API, which queues the command for the next step. |
 | EVT-7 | M | P | Given the same inputs (times, received bytes, API calls), the core always makes the same outputs and calls. Unit tests drive it with a fake clock and a fake PAL (TEST-1). |
@@ -235,8 +240,8 @@ reference devices (section 7) will replace them.
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
 | MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. |
-| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. |
-| MEM-3 | M | P | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, and its peak use is measured. |
+| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). |
+| MEM-3 | M | R | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, sized from its measured peak and the pool's own overhead (architecture, R-15). |
 | MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. |
 | MEM-5 | M | P | Stack depth is measured on the RTOS build, and the client's task stack size is documented. |
 | MEM-6 | M | P | The network stack's RAM is budgeted apart from MEM-1, because the integrator configures it and other code shares it, but it is never left out. The client documents what it needs from the stack (sockets, TCP window, MTU, select or poll). The RTOS build measures the smallest stack configuration that passes the system tests, and every report of MEM-1 gives "client plus network stack" beside it. |
@@ -250,6 +255,35 @@ reference devices (section 7) will replace them.
 | TEST-1 | M | P | The core is unit tested on the host with no hardware and no network. |
 | TEST-2 | M | P | System tests run with tiny-test-harness against the Linux build, and against the FreeRTOS build in QEMU, in CI. |
 | TEST-3 | S | P | The same system tests run on the hardware reference devices. |
+
+**Memory budget** (decided after the spike, 2026-12-08). The
+spike's own client, with the default Mbed TLS configuration decided in
+architecture D-15, measured on QEMU's Cortex-M3 (RAM, TLS 1.3, 16 KiB
+receive and 2 KiB send buffers) and for a Cortex-M4 at `-Os` (code). Each
+budget leaves room for what the spike doesn't have: the public API, the
+command queue, subscriptions, QoS 1 slots and profiles.
+
+| RAM (MEM-1: 48 KiB, 49,152) | Spike | Budget |
+|---|---|---|
+| The client's state, static (`client_t`: queues and buffers set at build time) | 5,400 | 6 KiB |
+| Mbed TLS's static data | 624 | 1 KiB |
+| Mbed TLS's pool: heap peak 30,049, plus the pool's overhead (R-15) | 30,049 | 35 KiB |
+| The client task's stack, used, with logging (MEM-5) | 2,828 | 4 KiB |
+| **The client** | **38,901** | **46 KiB**, 2 KiB unassigned |
+| Beside it: the network stack, FreeRTOS-Plus-TCP for one connection (MEM-6) | 11,917 | the integrator's |
+
+With smaller TLS records (TLS-9) the receive buffer shrinks from 16 KiB to
+4 KiB, and the client would need about 27 KB, within MEM-1's 32 KiB.
+
+| Code (MEM-2) | Spike | Budget |
+|---|---|---|
+| Core, coreMQTT 5.0.2 and backoffAlgorithm | 19,864 | |
+| PAL, from the spike's FreeRTOS socket layer and platform code (Cortex-M3) | about 1,900 | |
+| **Core, coreMQTT and PAL** | **about 21,800** | **24 KiB**: 2.8 KB left |
+| Mbed TLS, TLS 1.2 only | 63,248 | |
+| **Everything, TLS 1.2** (MEM-2's configuration) | **about 85,300** | **96 KiB**: 13 KB left |
+| Everything, TLS 1.3 too (reported beside it) | about 97,100 | 1.2 KB left |
+| Not counted: the C library (newlib-nano) | 14,264 | Q-11 |
 
 ## 6. How to check the assumption first
 
@@ -330,6 +364,15 @@ offered upstream, or reconsidering EVT-2 for the CONNACK wait, on the
 basis of the numbers (section 4.8).
 
 ### Spike: the whole path
+
+**Status, 2026-12-07:** questions 1 and 2 answered; 3 and 4 wait for
+milestone 3, against AWS IoT Core, which the owner postponed. Nothing
+blocks apart from the listed steps; the longest is the server's chain check,
+and restartable ECC doesn't remove it (architecture, D-16). With a trimmed
+Mbed TLS (architecture, D-15) the client meets MEM-1 (38.9 KB) and MEM-2
+(about 85.3 KB with the PAL; with TLS 1.3, about 97.1 KB, beside it)
+(section 5, memory budget). Results:
+[poc/spike](../poc/spike/README.md).
 
 Once PoC-1 and PoC-2 work: coreMQTT, backoffAlgorithm and Mbed TLS joined by the
 smallest possible code, on Linux, in the event-loop design (section 4.8).
@@ -414,8 +457,9 @@ The working assumptions apply until we have answers.
 | Q-3 | Does the device use its IDevID for every connection, or only to obtain an LDevID? | 802.1AR expects an LDevID for everyday use, and an IDevID that never changes lets anyone who sees it track the device. AWS fleet provisioning, EST (RFC 7030) and BRSKI (RFC 8995) follow the LDevID pattern. | **Answered:** the IDevID directly. An LDevID is considered only when a concrete use case or requirement justifies a second identity (ID-8). |
 | Q-4 | On Linux, is the deliverable a library that applications link, or a daemon that other programs send data to? | A daemon needs local IPC, configuration files and service integration. | **Answered:** a modular solution. A library is the default whenever it can be justified. Anything more, such as a daemon, needs its own justification. |
 | Q-5 | Which hardware reference devices? | Determines the PALs, key stores and measurements. | **Answered:** section 7. Start with the devices tiny-test-harness can run: a PC with SoftHSM2, and QEMU. |
-| Q-6 | lwIP or FreeRTOS-Plus-TCP first? | Each needs its own socket PAL. | FreeRTOS-Plus-TCP for QEMU, lwIP for hardware. Both, eventually. |
+| Q-6 | lwIP or FreeRTOS-Plus-TCP first? | Each needs its own socket PAL. | FreeRTOS-Plus-TCP for QEMU, lwIP for hardware. Both, eventually. The spike ran on FreeRTOS-Plus-TCP in QEMU, with three differences from POSIX for the PAL to hide (architecture, section 7). |
 | Q-7 | Is MQTT 5.0 needed in the first version? | It adds code and RAM. AWS IoT Core supports it. coreMQTT 5.x supports only MQTT 5, so 3.1.1 and 5 mean two coreMQTT versions (PoC-2). | **Answered:** MQTT 5 is the default, and 3.1.1 a build option (MQTT-1, MQTT-2). Popular brokers support MQTT 5, coreMQTT's new releases are MQTT 5 only, and its reason codes help. It costs 8.4 KB more code than 3.1.1 (PoC-2), which presses on MEM-2. |
 | Q-8 | How does an RTOS device know the time before checking certificate dates? | Without it, TLS-4 cannot check expiry. | The firmware's build time as the earliest time, then SNTP. |
 | Q-9 | Must a PKCS#11 PIN be supported, and where is it stored? | A TPM or SoftHSM2 needs a PIN. Many secure elements don't. | The PIN comes from the PAL's configuration and is never logged. |
 | Q-10 | Licence? | Must suit coreMQTT (MIT) and Mbed TLS (Apache-2.0). | Apache-2.0, as in tiny-test-harness. |
+| Q-11 | Does MEM-2's "everything" count the C library? | newlib-nano adds 14.3 KB to the spike's client, mostly `snprintf` and stdio, string functions, `gmtime_r` and `malloc` (spike, finding 9). It depends on the platform, and other code on the device shares it. Counted, the client with TLS 1.2 would be about 99.6 KB, over 96 KiB. | **Answered:** not counted, and reported beside MEM-2. The client avoids `snprintf` and stdio in its own code, so it doesn't pull them in. |
