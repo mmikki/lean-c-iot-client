@@ -674,7 +674,7 @@ a heap of 24,771 before connecting and a peak of 35,031 (TLS 1.2) and
     Worth having only with a TLS 1.2-only build, and only once ECDHE is
     split too (in Mbed TLS) or done elsewhere, in a hardware accelerator or
     the secure element; otherwise its 4.9 KB buy a fifth of the longest
-    step. A decision for the owner (architecture, next steps 4).
+    step. Decided: not in the first version (architecture, D-16).
 
 ## What is left
 

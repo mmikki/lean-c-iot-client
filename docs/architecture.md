@@ -456,43 +456,48 @@ proposals.
 
 ## 10. Next steps
 
-PoC-1 and PoC-2 are done, and their results are in sections 5, 6 and 8 and
-in [upstream-issues.md](upstream-issues.md). The spike's first two
-milestones are done (`poc/spike/README.md`). In order:
+Done: PoC-1 and PoC-2, whose results are in sections 5, 6 and 8 and in
+[upstream-issues.md](upstream-issues.md); the spike's milestones 1 and 2
+(`poc/spike/README.md`), which answered whether the whole path stays free
+of blocking calls (EVT-4, R-8), what each piece costs in RAM and code
+(MEM-1, MEM-2, MEM-6), and whether restartable ECC bounds the longest step
+(it doesn't, D-16); and, on 2026-12-08, the decisions and memory budget
+revised from the spike's numbers (D-15, D-16, Q-11, ID-12, R-14, R-15).
 
-1. **Report the upstream issues** UP-1, UP-3, UP-4 and UP-6, which were
-   checked on 2026-12-07 and are new (upstream-issues.md). Postponed by the
-   owner on 2026-12-07: the drafts wait for the owner's review.
-2. **Release the harness's IDevID support** (harness TLS-9, pull request
-   12). Then add setting up a token as a factory would, and use both in the
-   client's tests.
-3. **The spike** (requirements, section 6). Milestones 1 and 2 are done:
-   TLS through the Mbed TLS 4.1 LTS in PoC-2's transport, with the
-   handshake as steps, and c-ares for name resolution in the loop (D-13).
-   They answered:
-   - whether the whole path stays free of blocking calls, and how long the
-     steps that cannot be split take (EVT-4, R-8). On Linux: yes, and the
-     longest is the server's chain check; the devices still need measuring;
-   - the RAM and code of each piece, with a trimmed Mbed TLS configuration:
-     the code fits MEM-2 (95.2 KB of 96 KiB) and R-11 is retired. The
-     spike's own client runs on FreeRTOS in QEMU, and with three RAM savings
-     it needs 38.9 KB against MEM-1's 48 KiB (R-12), with a limit on the
-     certificates' size (R-13). FreeRTOS-Plus-TCP, budgeted apart
-     (MEM-6), needs about 12 KB more when configured for the client.
-   - whether restartable ECC bounds the longest step (section 4.2): only
-     with TLS 1.2, and then ECDHE, which isn't split, is the longest step,
-     about a fifth shorter, for 4.9 KB of code.
+### 10.1 Planned work
 
-   Left: milestone 3, against an AWS IoT Core test account with JITR
-   (smaller TLS records, R-3, and which certificates the IDevID chain
-   needs, ID-6), is postponed by the owner on 2026-12-07: it needs a test
-   account from the owner.
-4. ~~**Revise the decisions and the memory budget** from the spike's
-   numbers.~~ Done on 2026-12-08: the owner accepted D-15 and D-16, MEM-2's
-   measurement, Q-11, the memory budget, ID-12, and risks R-14 and R-15.
-5. **Build the client:** the core, the Linux PAL and the reference
-   application, then the FreeRTOS PAL in QEMU, with its PKCS#11 software
-   token on PSA (Q-2).
-6. **Choose and order the hardware reference devices** (section 7) when the
+The work queue, in order. Each step needs the one before it.
+
+1. **Release the harness's IDevID support** (harness TLS-9, pull request
+   12): the owner reviews and merges it. Then add setting up a token as a
+   factory would, and use both in the client's tests.
+2. **Build the client on Linux:** the core, the Linux PAL and the reference
+   application, with the default Mbed TLS configuration (D-15). It
+   includes:
+   - the certificate fit check at start (ID-12, R-13);
+   - a fatal alert while waiting for CONNACK reported as a refused
+     certificate, with the alert's description (spike, finding 2);
+   - the smallest Mbed TLS pool that passes the system tests and MEM-4's
+     reconnects (R-15);
+   - MEM-2 measured as the core grows, against the 2.8 KB left (R-11).
+3. **The FreeRTOS PAL in QEMU,** with its PKCS#11 software token on PSA
+   (Q-2), and name lookup in the loop with `FreeRTOS_gethostbyname_a()`
+   (the spike's firmware takes IPv4 addresses only).
+4. **Choose and order the hardware reference devices** (section 7) when the
    QEMU build passes the harness suites. Then add serial logs and hardware
    control to the harness (requirements, section 8).
+5. **Measure on the reference devices:** the longest step (EVT-4, R-8),
+   and that their IDevID and CA certificates fit the 2 KiB send buffer
+   (R-13).
+
+### 10.2 Postponed
+
+Postponed by the owner, who plans when to take each up. None blocks the
+planned work above; each says what the owner needs to do, and what waits
+for it.
+
+| Item | Postponed | What the owner needs to do | What waits for it |
+|---|---|---|---|
+| **Report the upstream issues** UP-1, UP-3, UP-4 and UP-6, checked on 2026-12-07 and new (upstream-issues.md). | 2026-12-07 | Review the drafts and approve posting them. At the same time: check UP-8 (restartable ECC's out-of-date description), whether Mbed TLS issues 9784 and 9817 (interruptible ECDHE in TLS) have moved, and decide whether to ask c-ares about its 128 KiB read buffer (UP-7). | Fixes upstream, so our workarounds can go. D-16 is revisited if ECDHE becomes interruptible. |
+| **Spike milestone 3, against AWS IoT Core** with JITR. | 2026-12-07 | Provide a test account with JITR set up for a test manufacturer's CA (CLOUD-5). | Which certificates the IDevID chain needs (ID-6); smaller TLS records and what they save (R-3, TLS-9, MEM-1's 32 KiB); whether AWS IoT Core presents an RSA chain, which D-15 can't verify (R-14). The client's cloud tests. |
+| **The PSA buffer-copy saving** (spike, finding 10: `MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS`). | Waits for the security architecture | Decide the security architecture: where PSA calls cross a trust boundary. | Turning the saving on where no boundary is crossed. |
