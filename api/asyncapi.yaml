@@ -12,8 +12,10 @@ info:
     **Topics.** Every topic has the device's serial number, the IDevID's
     subject serialNumber, at its second level (REG-2):
     - `d2c/{serial}/...`: the device publishes.
-    - `c2d/{serial}/...`: the device subscribes to `c2d/{serial}/#` on every
-      connection, before it sends anything (REG-4).
+    - `c2d/{serial}/...`: the device subscribes. On every connection, before
+      it sends anything, the registration module subscribes to
+      `c2d/{serial}/register/ack` and `c2d/{serial}/config/+` (REG-4); the
+      application subscribes to its own topics.
 
     **Authorization** is tied to the certificate, never to the client ID or a
     payload: the server allows a device only the topics with its own serial
@@ -125,7 +127,8 @@ operations:
     title: Register
     summary: Say what the device is, and wait until the cloud has stored it.
     description: |
-      On every connection, after the SUBACK for `c2d/{serial}/#` (REG-4).
+      On every connection, after the SUBACKs for `c2d/{serial}/register/ack`
+      and `c2d/{serial}/config/+` (REG-4).
       The device sends again, with backoff, until it has the
       acknowledgement, with the same `req` on one connection (REG-5).
       `stored` makes the device registered for the rest of the connection;

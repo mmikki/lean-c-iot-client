@@ -262,7 +262,7 @@ on the basis of the numbers.
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| REG-4 | M | R | On every connection, the module subscribes to `c2d/{serial}/#`, waits for the SUBACK, and only then publishes the registration to `d2c/{serial}/register` with QoS 0. |
+| REG-4 | M | R | On every connection, the module subscribes to the topics it reads, `c2d/{serial}/register/ack` and `c2d/{serial}/config/+`, waits for both SUBACKs, and only then publishes the registration to `d2c/{serial}/register` with QoS 0. It doesn't subscribe to `c2d/{serial}/#`, which would overlap the application's topics (architecture, D-19). |
 | REG-5 | M | R | The module sends the registration again, with backoff, until the cloud acknowledges it on `c2d/{serial}/register/ack`. It uses one request ID for every resend on a connection: 32 random bits from the PAL's random source, new for each connection. |
 | REG-6 | M | R | An acknowledgement `stored` makes the device registered for the rest of the connection. `refused` is reported to the application with its reason; the module doesn't send again on that connection, and waits a configured long delay before registering on a later one. |
 | REG-7 | M | R | An acknowledgement with another request ID, or a second one for the same request, changes nothing, and is logged. |

@@ -82,6 +82,11 @@ d2c/{serial}/...    device to cloud: the device publishes
 c2d/{serial}/...    cloud to device: the device subscribes to c2d/{serial}/#
 ```
 
+**Changed by the owner on 2026-12-08:** the registration module
+subscribes to the topics it reads, `c2d/{serial}/register/ack` and
+`c2d/{serial}/config/+`, not `c2d/{serial}/#`, which would overlap the
+application's topics (REG-4; architecture, D-19, as technical debt).
+
 - **One rule per direction:** the identity sits at a fixed level, so one
   ACL pattern or policy statement covers every device.
 - **The cloud subscribes broadly:** direction first lets the back end use
@@ -131,8 +136,8 @@ sequenceDiagram
     participant DB as Device database
     D->>B: CONNECT, mutual TLS with the IDevID
     B-->>D: CONNACK
-    D->>B: SUBSCRIBE c2d/{serial}/#
-    B-->>D: SUBACK
+    D->>B: SUBSCRIBE c2d/{serial}/register/ack, c2d/{serial}/config/+
+    B-->>D: SUBACKs
     Note over D: only now publish: the acknowledgement<br/>must not come before the subscription
     D->>B: PUBLISH d2c/{serial}/register (QoS 0)
     B->>C: the registration

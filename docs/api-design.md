@@ -337,7 +337,7 @@ the cloud's reason), `IOTC_REG_EV_CONFIG` (domain, version, result) and
 stateDiagram-v2
     [*] --> Offline
     Offline --> Subscribing: connected
-    Subscribing --> Registering: SUBACK for c2d/{serial}/#
+    Subscribing --> Registering: SUBACKs for register/ack and config/+
     Registering --> Registering: no ack in time, resend with backoff
     Registering --> Registered: ack stored, open the gate
     Registering --> Refused: ack refused
@@ -465,7 +465,7 @@ sequenceDiagram
     Core->>Srv: TCP, TLS with the IDevID, CONNECT
     Srv-->>Core: CONNACK
     Core->>Reg: on_connected()
-    Reg->>Core: iotc_subscribe(c2d/{serial}/#)
+    Reg->>Core: iotc_subscribe(c2d/{serial}/register/ack, c2d/{serial}/config/+)
     Core->>Srv: SUBSCRIBE
     Srv-->>Core: SUBACK
     Core->>Reg: on_event(SUBSCRIBED)
@@ -1223,3 +1223,100 @@ shows how a product uses the API, and it is what the tests start.
 3. The ARM compiler joins the container in step 7, with QEMU. Until then
    `scripts/size.sh` runs in the spike's image.
 4. The reference application as above.
+
+## 15. Step 6: registration and configuration
+
+Planned on 2026-12-08, with the owner's decisions at the end.
+
+**Scope:** the optional module of section 5 (REG-1 to REG-12, CFG-1 to
+CFG-5, CFG-8, CFG-9), on the module interface and the gate from step 3
+and the JSON writer and reader from step 2. It also covers what the core
+needs for the client's own sections and domains, the reference
+application's use of the module, and system tests with a cloud handler,
+the cases in client-plan.md, section 8. Not stored configuration (CFG-6)
+or hashes (CFG-7), and nothing that needs AWS IoT Core.
+
+| File | What |
+|---|---|
+| `include/iotc/iotc_reg.h` | the module's complete type, `struct iotc_reg`, as `iotc_private.h` gives the client's |
+| `src/reg/reg.c` | the states of section 5.2: subscribe, register, resend with backoff, the acknowledgement, the gate, the refused delay, events |
+| `src/reg/sections.c` | the registration: `v`, `req`, `serial`, and the sections `client`, `config`, `platform` (`pal_device_info()`) and the application's |
+| `src/reg/config.c` | received domains: find the handler, check, apply, acknowledge; unknown domains refused |
+| `src/reg/domains.c` | the client's domains: `debug` and `mqtt` (CFG-8) |
+| `docs/log-events.md` | a module `reg` (3) and its events |
+
+**What the core gains,** in `iotc_module.h`, for the client's own sections
+and domains:
+- **Log levels at run time** (`debug`, CFG-8): a level for each log
+  module, checked after the build's own (LOG-3). The core keeps one byte
+  for each module.
+- **MQTT settings for the next connection** (`mqtt`, CFG-3): the
+  keep-alive and the backoff's limits, checked as `iotc_init()` checks
+  them, and taken at the next connection.
+- **The connection's TLS version and the largest packet it can
+  receive,** for the `client` section (REG-10).
+
+**Sub-steps,** one commit each, every check passing:
+- **6a. The core's side:** the three additions above, with unit tests.
+- **6b. Registering:**
+  - the module's states;
+  - the registration's sections, and REG-3's checks at `iotc_reg_init()`;
+  - the request ID: 32 random bits, new for each connection;
+  - resending with backoff until an acknowledgement;
+  - `stored`, `refused` and the refused delay;
+  - an acknowledgement with another request ID, or a second one, changing
+    nothing;
+  - the gate: closed until `stored`, and closed again on every new
+    connection.
+
+  Unit tests, and the schemas' examples as test vectors: the device
+  writes `register.schema.json`'s example byte for byte.
+- **6c. Configuration:**
+  - domains handled only while registered;
+  - each domain checked whole, then applied, now or from the next
+    connection;
+  - a domain no handler owns refused as unknown;
+  - each acknowledgement sent with the version applied, or the reason;
+  - the `config` section reporting each domain's version, `"0"` at
+    start (CFG-5);
+  - the `debug` and `mqtt` domains.
+- **6d. The reference application and system tests:**
+  - **The application:** `iotc-ref --register` adds the module, an
+    application section, and one domain of its own, `telemetry`, with the
+    interval. It publishes only once registered.
+  - **The cloud handler:** a pytest fixture that answers as each test
+    decides, and validates every message both ways against the schemas
+    (`check_api.payload_validator()`).
+  - **The broker:** Mosquitto with the ACL of the AsyncAPI document's
+    `test-broker`, through tiny-test-harness 0.5.0's ACL option (decision
+    3).
+  - **The tests:** the cases in client-plan.md, section 8.
+  - **Size:** the module's own line beside MEM-2 and MEM-1 (REG-1).
+
+**Unit tests:** on the real core, over the fake PAL and the fake broker
+from step 3, rather than the fake client section 9 planned (decision 2).
+They are as deterministic (EVT-7), and need no second implementation of
+`iotc.h` to keep in step.
+
+**Decided by the owner on 2026-12-08:**
+1. **The module's subscriptions:** the module subscribes to exactly what
+   it reads, `c2d/{serial}/register/ack` and `c2d/{serial}/config/+`, and
+   waits for both SUBACKs. REG-4 now says so.
+    - **Why:** a received message goes to the first subscription that
+      matches (section 4.3), so `c2d/{serial}/#` would overlap the
+      application's topics. A server may also send a message once for
+      each matching filter.
+    - **Recorded as technical debt** (architecture, D-19): exact filters
+      don't scale to many modules or topics. The better design is one
+      wildcard subscription, with the modules and the application
+      registering handlers by topic.
+2. **The unit tests:** on the real core, over the fake PAL and the fake
+   broker, instead of a fake client.
+3. **Mosquitto's ACL:** an option in tiny-test-harness first.
+    - `Mosquitto` gains an ACL option, in a pull request there that the
+      owner reviews and merges, then release 0.5.0.
+    - This repository's `Containerfile` then moves to v0.5.0.
+    - 6d waits for the release; 6a to 6c don't need it.
+4. **The reference application:** it registers only with `--register`. The
+   5c tests stay as they are, and it shows a product without the module
+   (REG-1).
