@@ -1,0 +1,58 @@
+/* The connected client fixture shared by the core's tests (fixture.c). */
+#ifndef FIXTURE_H
+#define FIXTURE_H
+
+#include "core.h"
+#include "fake_broker.h"
+#include "fake_pal.h"
+#include "unity.h"
+
+#define MAX_EVENTS 64
+#define MAX_RX 16
+
+typedef struct {
+    void *ctx;
+    char topic[64];
+    char payload[64];
+    uint8_t qos;
+} fixture_rx_t;
+
+extern uint32_t start_ms;           /* the clock at setUp(); the wrap tests move it */
+extern iotc_pal_t pal;
+extern iotc_t client;
+extern iotc_config_t cfg;
+extern iotc_event_t events[MAX_EVENTS];
+extern unsigned int n_events;
+extern size_t sent_pos;             /* how far the tests have read what the client sent */
+extern fixture_rx_t rx[MAX_RX];     /* received messages, copied */
+extern unsigned int n_rx;
+extern bool republish;              /* publish msg again from each IOTC_EV_PUBLISHED */
+extern const uint8_t payload[11];
+extern iotc_msg_t msg;              /* a QoS 0 publish of payload */
+
+void on_message(void *ctx, const iotc_rx_msg_t *m);
+void on_event(void *ctx, const iotc_event_t *e);
+
+/* One step at the fake clock's time; returns the next deadline. */
+uint32_t step(void);
+/* Step until the client has nothing more to do now. */
+uint32_t settle(void);
+/* Connect, with connack() as the broker's answer; CONNECT read, events cleared. */
+void connect_with(void (*connack)(void));
+void plain_connack(void);
+void connected(void);
+
+/* What the client sent, in order. */
+fake_packet_t sent(void);
+bool nothing_more_sent(void);
+fake_publish_t sent_publish(void);
+uint16_t sent_sub(uint8_t type, const char *filter);
+
+const iotc_event_t *last_event(iotc_event_type_t type);
+unsigned int count_events(iotc_event_type_t type);
+
+iotc_sub_t sub_on(const char *filter, uint8_t qos);
+/* Subscribed, with SUBACK granting the subscription's QoS. */
+void subscribed(iotc_sub_t *s);
+
+#endif /* FIXTURE_H */

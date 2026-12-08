@@ -5,16 +5,24 @@
  * the keep-alive's deadlines, the acknowledgements' time limits (CONN-4),
  * and dropping a packet too large for the buffer (MQTT-8).
  *
- * Still to come (3c): sending QoS 1 publishes again and subscribing again
- * after a reconnect, and the refused delay (CONN-9). Until then, a lost
- * connection fails whatever is in flight.
+ * After a lost connection (MQTT-6, step 3c): with a persistent session,
+ * unacknowledged QoS 1 publishes are kept, and sent again when the next
+ * connection resumes the session, or published again as new ones if the
+ * server lost it. With a clean session they fail. Subscriptions are made
+ * again whenever the server has no session.
  */
 #include <string.h>
 
 #include "core.h"
 #include "core_mqtt_config_defaults.h"   /* the keep-alive's times */
+#include "core_mqtt_state.h"             /* MQTT_PublishToResend() */
 #include "iotc_time.h"
 #include "transport.h"
+
+static void publish_info(const iotc_msg_t *m, MQTTPublishInfo_t *info);
+static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd);
+static void resend(iotc_t *c);
+static void resubscribe(iotc_t *c);
 
 /* The client around coreMQTT's context. */
 static iotc_t *client_of(MQTTContext_t *ctx)
@@ -51,7 +59,7 @@ static void emit_sub(iotc_t *c, iotc_cmd_type_t type, iotc_sub_t *s, bool ok, ui
     iotc_event_t e;
 
     memset(&e, 0, sizeof(e));
-    e.type = type == IOTC_CMD_SUBSCRIBE ? IOTC_EV_SUBSCRIBED : IOTC_EV_UNSUBSCRIBED;
+    e.type = type == IOTC_CMD_UNSUBSCRIBE ? IOTC_EV_UNSUBSCRIBED : IOTC_EV_SUBSCRIBED;
     e.u.subscription.sub = s;
     e.u.subscription.ok = ok;
     e.u.subscription.granted_qos = granted;
@@ -131,11 +139,31 @@ static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
     iotc_log(c, IOTC_LOG_WARN, "mqtt.unmatched", f, 1);
 }
 
+/* A refused operation (CONN-9): the application is told, and the next
+ * reconnect, if one follows soon, waits the refused delay. */
+static void refused(iotc_t *c, iotc_operation_t op, const iotc_server_reason_t *server)
+{
+    iotc_event_t e;
+    iotc_log_field_t f[2];
+
+    iotc_conn_refused(c);
+    f[0] = iotc_field_str("operation", op == IOTC_OP_PUBLISH     ? "publish"
+                                       : op == IOTC_OP_SUBSCRIBE ? "subscribe"
+                                                                 : "unsubscribe");
+    f[1] = iotc_field_u32("reason_code", server->code);
+    iotc_log(c, IOTC_LOG_WARN, "mqtt.refused", f, 2);
+    memset(&e, 0, sizeof(e));
+    e.type = IOTC_EV_REFUSED;
+    e.u.refused.operation = op;
+    e.u.refused.server = *server;
+    iotc_emit(c, &e);
+}
+
 static void on_puback(iotc_t *c, uint16_t packet_id, const iotc_server_reason_t *server)
 {
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
         iotc_slot_t *s = &c->slots[i];
-        if (s->used && s->packet_id == packet_id) {
+        if (s->used && !s->send && s->packet_id == packet_id) {
             uint32_t id = s->id;
             bool ok = server->code < 0x80U;
             s->used = false;
@@ -144,23 +172,35 @@ static void on_puback(iotc_t *c, uint16_t packet_id, const iotc_server_reason_t 
                 c->stats.published++;
             }
             emit_published(c, id, ok ? IOTC_PUB_ACKNOWLEDGED : IOTC_PUB_REFUSED, server);
+            if (!ok) {
+                refused(c, IOTC_OP_PUBLISH, server);
+            }
             return;
         }
     }
 }
 
-static void on_sub_ack(iotc_t *c, iotc_cmd_type_t type, uint16_t packet_id, const iotc_server_reason_t *server)
+/* unsub: an UNSUBACK, else a SUBACK. */
+static void on_sub_ack(iotc_t *c, bool unsub, uint16_t packet_id, const iotc_server_reason_t *server)
 {
     for (size_t i = 0; i < IOTC_SUB_IN_FLIGHT; i++) {
         iotc_sub_pending_t *p = &c->sub_pending[i];
-        if (p->sub != NULL && p->type == type && p->packet_id == packet_id) {
+        if (p->sub != NULL && (p->type == IOTC_CMD_UNSUBSCRIBE) == unsub && p->packet_id == packet_id) {
             iotc_sub_t *s = p->sub;
+            iotc_cmd_type_t type = p->type;
             bool ok = server->code < 0x80U;
             p->sub = NULL;
-            if (!ok || type == IOTC_CMD_UNSUBSCRIBE) {
+            if (!ok || unsub) {
                 iotc_subs_remove(c, s);
             }
-            emit_sub(c, type, s, ok, ok && type == IOTC_CMD_SUBSCRIBE ? server->code : 0U, server);
+            /* A subscription made again is the client's own business,
+             * unless the server now refuses it. */
+            if (type != IOTC_CMD_RESUBSCRIBE || !ok) {
+                emit_sub(c, type, s, ok, ok && !unsub ? server->code : 0U, server);
+            }
+            if (!ok) {
+                refused(c, unsub ? IOTC_OP_UNSUBSCRIBE : IOTC_OP_SUBSCRIBE, server);
+            }
             return;
         }
     }
@@ -192,13 +232,20 @@ bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
         on_puback(c, info->packetIdentifier, &server);
         break;
     case MQTT_PACKET_TYPE_SUBACK:
-        on_sub_ack(c, IOTC_CMD_SUBSCRIBE, info->packetIdentifier, &server);
+        on_sub_ack(c, false, info->packetIdentifier, &server);
         break;
     case MQTT_PACKET_TYPE_UNSUBACK:
-        on_sub_ack(c, IOTC_CMD_UNSUBSCRIBE, info->packetIdentifier, &server);
+        on_sub_ack(c, true, info->packetIdentifier, &server);
+        break;
+    case MQTT_PACKET_TYPE_DISCONNECT:
+        /* Kept for IOTC_EV_DISCONNECTED: the step ends the connection. */
+        iotc_conn_server_reason(c, &server);
+        if (!iotc_retry_helps(server.code)) {
+            iotc_conn_refused(c);
+        }
         break;
     default:
-        break;   /* PINGRESP; DISCONNECT is seen from coreMQTT's state */
+        break;   /* PINGRESP */
     }
     return true;
 }
@@ -248,7 +295,8 @@ static bool drop_too_large(iotc_t *c)
 static bool acks_overdue(iotc_t *c)
 {
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
-        if (c->slots[i].used && iotc_time_reached(c->now_ms, c->slots[i].sent_ms + IOTC_ACK_TIMEOUT_MS)) {
+        if (c->slots[i].used && !c->slots[i].send &&
+            iotc_time_reached(c->now_ms, c->slots[i].sent_ms + IOTC_ACK_TIMEOUT_MS)) {
             iotc_conn_fail(c, IOTC_REASON_LOST, "puback_timeout");
             return true;
         }
@@ -329,8 +377,15 @@ void iotc_session_step(iotc_t *c)
     if (n == IOTC_RECV_PER_STEP || iotc_transport_rx_pending(&c->net)) {
         c->more_work = true;
     }
-    if (!acks_overdue(c)) {
-        ping_if_silent(c);
+    if (acks_overdue(c)) {
+        return;
+    }
+    ping_if_silent(c);
+    if (c->state == IOTC_CONNECTED) {
+        resend(c);
+    }
+    if (c->state == IOTC_CONNECTED) {
+        resubscribe(c);
     }
 }
 
@@ -349,7 +404,7 @@ bool iotc_session_deadline(const iotc_t *c, uint32_t *deadline_ms)
         have = true;
     }
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
-        if (c->slots[i].used) {
+        if (c->slots[i].used && !c->slots[i].send) {
             uint32_t t = c->slots[i].sent_ms + IOTC_ACK_TIMEOUT_MS;
             d = have ? iotc_time_earlier(d, t) : t;
             have = true;
@@ -368,9 +423,11 @@ bool iotc_session_deadline(const iotc_t *c, uint32_t *deadline_ms)
 
 void iotc_session_lost(iotc_t *c)
 {
+    bool persistent = !c->cfg.clean_session;
+
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
         iotc_slot_t *s = &c->slots[i];
-        if (s->used) {
+        if (s->used && !persistent) {
             s->used = false;
             qos1_release(c);
             emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
@@ -378,11 +435,130 @@ void iotc_session_lost(iotc_t *c)
     }
     for (size_t i = 0; i < IOTC_SUB_IN_FLIGHT; i++) {
         iotc_sub_pending_t *p = &c->sub_pending[i];
-        if (p->sub != NULL) {
-            iotc_sub_t *s = p->sub;
-            p->sub = NULL;
-            iotc_subs_remove(c, s);
+        iotc_sub_t *s = p->sub;
+        if (s == NULL) {
+            continue;
+        }
+        p->sub = NULL;
+        switch (p->type) {
+        case IOTC_CMD_SUBSCRIBE:
+            iotc_subs_remove(c, s);   /* its result unknown: the application may try again */
             emit_sub(c, p->type, s, false, 0, NULL);
+            break;
+        case IOTC_CMD_UNSUBSCRIBE:
+            /* A clean session is gone, and the subscription with it. A
+             * persistent one may still hold it: still subscribed. */
+            if (!persistent) {
+                iotc_subs_remove(c, s);
+            }
+            emit_sub(c, p->type, s, !persistent, 0, NULL);
+            break;
+        case IOTC_CMD_PUBLISH:
+        case IOTC_CMD_RESUBSCRIBE:
+            break;   /* made again with the others */
+        }
+    }
+    c->resub_next = NULL;
+}
+
+void iotc_session_resume(iotc_t *c, bool session_present)
+{
+    iotc_log_field_t f[3];
+    uint32_t resent = 0;
+    uint32_t republished = 0;
+
+    /* Every kept publish goes again. With the session resumed, coreMQTT
+     * still has the records of those the server hasn't acknowledged: they
+     * go as resends, DUP set, with their packet IDs. The rest, and all of
+     * them on a new session, go as new publishes: at least once (MQTT-5). */
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        c->slots[i].send = c->slots[i].used;
+        c->slots[i].dup = false;
+    }
+    if (session_present) {
+        MQTTStateCursor_t cursor = MQTT_STATE_CURSOR_INITIALIZER;
+        uint16_t packet_id;
+
+        while ((packet_id = MQTT_PublishToResend(&c->mqtt, &cursor)) != MQTT_PACKET_ID_INVALID) {
+            for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+                if (c->slots[i].used && c->slots[i].packet_id == packet_id) {
+                    c->slots[i].dup = true;
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        resent += c->slots[i].send && c->slots[i].dup ? 1U : 0U;
+        republished += c->slots[i].send && !c->slots[i].dup ? 1U : 0U;
+    }
+    /* The server forgot the subscriptions with the session. */
+    c->resub_next = session_present ? NULL : c->subs;
+
+    f[0] = iotc_field_bool("session_present", session_present);
+    f[1] = iotc_field_u32("resend", resent);
+    f[2] = iotc_field_u32("republish", republished);
+    iotc_log(c, IOTC_LOG_INFO, "mqtt.session", f, 3);
+}
+
+/* Send the kept publishes, as room allows. */
+static void resend(iotc_t *c)
+{
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        iotc_slot_t *s = &c->slots[i];
+        MQTTPublishInfo_t info;
+        uint32_t remaining = 0;
+        uint32_t size = 0;
+        MQTTStatus_t status;
+
+        if (!s->used || !s->send) {
+            continue;
+        }
+        publish_info(&s->msg, &info);
+        info.dup = s->dup;
+        if (MQTT_GetPublishPacketSize(&info, NULL, &remaining, &size,
+                                      c->mqtt.connectionProperties.serverMaxPacketSize) != MQTTSuccess) {
+            /* The new server's limit is lower: it can't go. */
+            s->used = false;
+            qos1_release(c);
+            emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
+            continue;
+        }
+        if (size > iotc_transport_tx_room(&c->net)) {
+            return;
+        }
+        if (!s->dup) {
+            s->packet_id = MQTT_GetPacketId(&c->mqtt);
+        }
+        status = MQTT_Publish(&c->mqtt, &info, s->packet_id, NULL);
+        if (status != MQTTSuccess) {
+            if (c->net.failed) {
+                iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+                return;
+            }
+            s->used = false;
+            qos1_release(c);
+            emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
+            continue;
+        }
+        s->send = false;
+        s->sent_ms = c->now_ms;
+    }
+}
+
+/* Subscribe again, one subscription at a time, as places allow. */
+static void resubscribe(iotc_t *c)
+{
+    while (c->resub_next != NULL && c->state == IOTC_CONNECTED) {
+        iotc_cmd_t cmd;
+
+        memset(&cmd, 0, sizeof(cmd));
+        cmd.type = IOTC_CMD_RESUBSCRIBE;
+        cmd.u.sub = c->resub_next;
+        if (!do_sub(c, &cmd)) {
+            return;
+        }
+        if (cmd.u.sub == c->resub_next) {
+            c->resub_next = c->resub_next->next_;
         }
     }
 }
@@ -502,7 +678,7 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     uint32_t remaining = 0;
     uint32_t size = 0;
     MQTTStatus_t status;
-    bool subscribe = cmd->type == IOTC_CMD_SUBSCRIBE;
+    bool subscribe = cmd->type != IOTC_CMD_UNSUBSCRIBE;
 
     memset(&info, 0, sizeof(info));
     info.qos = s->qos == 1U ? MQTTQoS1 : MQTTQoS0;
@@ -513,8 +689,8 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
                        : MQTT_GetUnsubscribePacketSize(&info, 1, NULL, &remaining, &size,
                                                        c->mqtt.connectionProperties.serverMaxPacketSize);
     if (c->state != IOTC_CONNECTED || status != MQTTSuccess || size > IOTC_TX_QUEUE) {
-        if (!subscribe) {
-            iotc_subs_remove(c, s);
+        if (cmd->type != IOTC_CMD_SUBSCRIBE) {
+            iotc_subs_remove(c, s);   /* unsubscribed, or no longer subscribed */
         }
         emit_sub(c, cmd->type, s, false, 0, NULL);
         return true;
@@ -526,8 +702,10 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
         return false;
     }
     pending->packet_id = MQTT_GetPacketId(&c->mqtt);
-    if (subscribe) {
+    if (cmd->type == IOTC_CMD_SUBSCRIBE) {
         iotc_subs_append(c, s);   /* a message may come before SUBACK */
+    }
+    if (subscribe) {
         status = MQTT_Subscribe(&c->mqtt, &info, 1, pending->packet_id, NULL);
     } else {
         status = MQTT_Unsubscribe(&c->mqtt, &info, 1, pending->packet_id, NULL);

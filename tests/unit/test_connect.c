@@ -231,17 +231,18 @@ static void test_reads_a_connack_that_arrives_a_byte_at_a_time(void)
     TEST_ASSERT_EQUAL_UINT32(2048, events[n_events - 1U].u.connected.max_packet);
 }
 
-static void test_leaves_a_packet_right_behind_connack_unread(void)
+static void test_a_packet_right_behind_connack_is_kept_for_the_session(void)
 {
-    static const uint8_t pingresp[] = { 0xD0, 0x00 };
+    iotc_stats_t stats;
 
     to_mqtt_connecting();
     fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
-    fake_pal_server_sends(&pal, pingresp, sizeof(pingresp));
+    fake_broker_publish(&pal, "c2d/x", "{}", 2, 0, 0);   /* in the same read */
     (void)settle();
 
     TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
-    TEST_ASSERT_EQUAL_UINT(pal.rx_len - sizeof(pingresp), pal.rx_pos);
+    iotc_stats(&client, &stats);
+    TEST_ASSERT_EQUAL_UINT32(1, stats.received);   /* read after CONNACK, not lost in it */
 }
 
 static void test_connect_waits_for_a_socket_that_takes_nothing(void)
@@ -592,7 +593,7 @@ int main(void)
     RUN_TEST(test_a_persistent_session_sends_its_expiry_and_reports_it_present);
     RUN_TEST(test_reports_the_servers_maximum_packet_size);
     RUN_TEST(test_reads_a_connack_that_arrives_a_byte_at_a_time);
-    RUN_TEST(test_leaves_a_packet_right_behind_connack_unread);
+    RUN_TEST(test_a_packet_right_behind_connack_is_kept_for_the_session);
     RUN_TEST(test_connect_waits_for_a_socket_that_takes_nothing);
     RUN_TEST(test_says_when_to_step_and_what_to_wait_for);
     RUN_TEST(test_resolving_times_out_at_its_limit_and_not_before);

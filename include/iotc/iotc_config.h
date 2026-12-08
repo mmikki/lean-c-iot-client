@@ -73,6 +73,29 @@
 #define IOTC_BACKOFF_MAX_MS 60000
 #endif
 
+/* After a connection stayed up this long, the backoff starts again from
+ * its base, when iotc_config_t's backoff leaves stable_ms 0 (CONN-3). */
+#ifndef IOTC_BACKOFF_STABLE_MS
+#define IOTC_BACKOFF_STABLE_MS 60000
+#endif
+
+/* The delay after a refusal that retrying won't fix, when iotc_config_t's
+ * backoff leaves refused_ms 0 (CONN-9). */
+#ifndef IOTC_REFUSED_DELAY_MS
+#define IOTC_REFUSED_DELAY_MS 600000
+#endif
+
+/* How long iotc_disconnect() waits for DISCONNECT to go out (CONN-6). */
+#ifndef IOTC_DISCONNECT_TIMEOUT_MS
+#define IOTC_DISCONNECT_TIMEOUT_MS 1000
+#endif
+
+/* The longest Reason String kept from the server's DISCONNECT, for
+ * IOTC_EV_DISCONNECTED (MQTT-1). A longer one is cut. */
+#ifndef IOTC_REASON_STRING_MAX
+#define IOTC_REASON_STRING_MAX 64
+#endif
+
 /* The longest topic name or filter, including the profile's limits (MQTT-10). */
 #ifndef IOTC_TOPIC_MAX
 #define IOTC_TOPIC_MAX 128

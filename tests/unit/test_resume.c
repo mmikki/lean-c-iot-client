@@ -1,0 +1,634 @@
+/* Losing and resuming (api-design.md, section 12, step 3c): the backoff's
+ * reset after a stable connection (CONN-3), refusals and the refused delay
+ * (CONN-9), the server's reasons (MQTT-1), QoS 1 publishes sent again and
+ * subscriptions made again (MQTT-5, MQTT-6), and iotc_disconnect()
+ * (CONN-6). */
+#include <string.h>
+
+#include "fixture.h"
+#include "iotc_time.h"
+
+/* The connection breaks: the server closes it. */
+static void lose(void)
+{
+    pal.rx_closed = true;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+}
+
+/* After the backoff, connect again: the broker answers with session_present,
+ * and its Maximum Packet Size if max_packet isn't 0. */
+static void reconnect_max(bool session_present, uint32_t max_packet)
+{
+    fake_packet_t k;
+
+    pal.rx_closed = false;
+    pal.now_ms = client.deadline_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
+    k = sent();
+    TEST_ASSERT_EQUAL_HEX8(0x10, k.type);   /* CONNECT */
+    fake_broker_connack(&pal, session_present, FAKE_RC_SUCCESS, max_packet);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+static void reconnect(bool session_present)
+{
+    reconnect_max(session_present, 0);
+}
+
+static void persistent(void)
+{
+    cfg.clean_session = false;
+    cfg.session_expiry_s = 3600;
+}
+
+/* The last log of event's field stable. */
+static bool logged_stable(const char *event)
+{
+    int i = -1;
+    int at;
+
+    while ((at = fake_pal_find_log_from(&pal, event, i + 1)) >= 0) {
+        i = at;
+    }
+    TEST_ASSERT_TRUE(i >= 0);
+    return fake_pal_log_field(&pal, i, "stable")->v.b;
+}
+
+/* The random value the fake PAL gives next, as the core reads it. */
+static uint32_t next_random(void)
+{
+    uint8_t b[4];
+    uint32_t v;
+    for (unsigned int i = 0; i < 4U; i++) {
+        b[i] = (uint8_t)(pal.next_random + i);
+    }
+    memcpy(&v, b, sizeof(v));
+    return v;
+}
+
+static uint32_t retry_in(void)
+{
+    return last_event(IOTC_EV_DISCONNECTED)->u.disconnected.retry_in_ms;
+}
+
+/* --- Backoff (CONN-3) ------------------------------------------------------- */
+
+static void test_every_end_reports_the_reason_and_the_delay(void)
+{
+    const iotc_event_t *e;
+
+    connected();
+    lose();
+    e = last_event(IOTC_EV_DISCONNECTED);
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, e->u.disconnected.reason);
+    TEST_ASSERT_EQUAL_UINT32(client.deadline_ms - pal.now_ms, e->u.disconnected.retry_in_ms);
+    TEST_ASSERT_EQUAL_UINT8(0, e->u.disconnected.server.code);
+}
+
+static void test_the_backoff_starts_again_after_a_stable_connection(void)
+{
+    uint32_t v;
+
+    connected();
+    for (int i = 0; i < 4; i++) {   /* the delay's limit grows to the maximum */
+        lose();
+        reconnect(false);
+    }
+    pal.now_ms += client.cfg.backoff.stable_ms;
+    (void)settle();
+    fake_broker_pingresp(&pal);   /* keep-alive's PINGREQs answered */
+    v = next_random();
+    lose();
+    TEST_ASSERT_EQUAL_UINT32(v % (cfg.backoff.base_ms + 1U), retry_in());
+    TEST_ASSERT_TRUE(logged_stable("conn.failed"));
+}
+
+static void test_the_backoff_keeps_growing_without_a_stable_connection(void)
+{
+    uint32_t v;
+
+    connected();
+    for (int i = 0; i < 4; i++) {
+        lose();
+        reconnect(false);
+    }
+    pal.now_ms += 1000U;
+    v = next_random();
+    lose();
+    TEST_ASSERT_EQUAL_UINT32(v % (cfg.backoff.max_ms + 1U), retry_in());
+    TEST_ASSERT_FALSE(logged_stable("conn.failed"));
+}
+
+/* --- Refusals (CONN-9, MQTT-1) --------------------------------------------- */
+
+static void test_a_refused_connect_waits_the_refused_delay(void)
+{
+    const iotc_event_t *e;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    (void)settle();
+    fake_broker_connack(&pal, false, FAKE_RC_NOT_AUTHORIZED, 0);
+    (void)settle();
+
+    e = last_event(IOTC_EV_DISCONNECTED);
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_CONNACK_REFUSED, e->u.disconnected.reason);
+    TEST_ASSERT_EQUAL_UINT8(FAKE_RC_NOT_AUTHORIZED, e->u.disconnected.server.code);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, e->u.disconnected.retry_in_ms);
+    TEST_ASSERT_EQUAL_UINT32(pal.now_ms + IOTC_REFUSED_DELAY_MS, client.deadline_ms);
+}
+
+static void test_a_busy_server_is_retried_with_the_normal_backoff(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    (void)settle();
+    fake_broker_connack(&pal, false, FAKE_RC_SERVER_UNAVAILABLE, 0);
+    (void)settle();
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+}
+
+static void test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits(void)
+{
+    const iotc_event_t *e;
+    fake_publish_t p;
+
+    connected();
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    p = sent_publish();
+    fake_broker_puback(&pal, p.packet_id, 0x87, "not allowed");
+    (void)settle();
+    e = last_event(IOTC_EV_REFUSED);
+    TEST_ASSERT_EQUAL_INT(IOTC_OP_PUBLISH, e->u.refused.operation);
+    TEST_ASSERT_EQUAL_UINT8(0x87, e->u.refused.server.code);
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));   /* the server decides */
+    TEST_ASSERT_EQUAL_STRING("publish", fake_pal_log_str(&pal, fake_pal_find_log(&pal, "mqtt.refused"), "operation"));
+
+    pal.now_ms += 100U;
+    lose();   /* as AWS IoT Core does after a refused publish */
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+}
+
+static void test_a_refusal_long_ago_doesnt_slow_a_later_reconnect(void)
+{
+    fake_publish_t p;
+
+    connected();
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    p = sent_publish();
+    fake_broker_puback(&pal, p.packet_id, 0x87, NULL);
+    (void)settle();
+    pal.now_ms += client.cfg.backoff.stable_ms;
+    (void)settle();
+    fake_broker_pingresp(&pal);
+    lose();
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+}
+
+static void test_a_refused_subscription_is_reported_as_refused(void)
+{
+    iotc_sub_t s = sub_on("c2d/OTHER/#", 0);
+    uint16_t packet_id;
+
+    connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));
+    (void)settle();
+    packet_id = sent_sub(0x80, "c2d/OTHER/#");
+    fake_broker_suback(&pal, packet_id, 0x87, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_OP_SUBSCRIBE, last_event(IOTC_EV_REFUSED)->u.refused.operation);
+    TEST_ASSERT_EQUAL_STRING("subscribe", fake_pal_log_str(&pal, fake_pal_find_log(&pal, "mqtt.refused"), "operation"));
+    lose();
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+}
+
+static void test_the_servers_disconnect_reports_its_reason(void)
+{
+    static const uint8_t disconnect[] = {
+        0xE0, 0x10, 0x87, 0x0E, 0x1F, 0x00, 0x0B, 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'w', 'e', 'd',
+    };
+    const iotc_event_t *e;
+
+    connected();
+    fake_pal_server_sends(&pal, disconnect, sizeof(disconnect));
+    (void)settle();
+    e = last_event(IOTC_EV_DISCONNECTED);
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_SERVER_DISCONNECT, e->u.disconnected.reason);
+    TEST_ASSERT_EQUAL_UINT8(0x87, e->u.disconnected.server.code);
+    TEST_ASSERT_EQUAL_UINT16(11, e->u.disconnected.server.string_len);
+    TEST_ASSERT_EQUAL_MEMORY("not allowed", e->u.disconnected.server.string, 11);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, e->u.disconnected.retry_in_ms);
+    TEST_ASSERT_EQUAL_UINT32(0x87, fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "reason_code")->v.u32);
+}
+
+static void test_a_server_going_down_is_retried_with_the_normal_backoff(void)
+{
+    connected();
+    fake_broker_disconnect(&pal, 0x8B);   /* server shutting down */
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT8(0x8B, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.server.code);
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+}
+
+/* --- Persistent sessions (MQTT-5, MQTT-6) --------------------------------- */
+
+static void test_a_resumed_session_resends_unacknowledged_publishes(void)
+{
+    uint32_t id = 0;
+    fake_publish_t first;
+    fake_publish_t again;
+
+    persistent();
+    connected();
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, &id));
+    (void)settle();
+    first = sent_publish();
+    lose();
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));   /* kept, not failed */
+
+    reconnect(true);
+    again = sent_publish();
+    TEST_ASSERT_TRUE(again.dup);
+    TEST_ASSERT_EQUAL_UINT16(first.packet_id, again.packet_id);
+    TEST_ASSERT_EQUAL_STRING(first.topic, again.topic);
+    TEST_ASSERT_EQUAL_UINT(first.payload_len, again.payload_len);
+
+    fake_broker_puback(&pal, again.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_ACKNOWLEDGED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);
+}
+
+static void test_a_lost_session_publishes_again_and_subscribes_again(void)
+{
+    iotc_sub_t s = sub_on("c2d/SX100-000300/#", 1);
+    fake_publish_t again;
+    uint16_t packet_id;
+    unsigned int subscribed_events;
+
+    persistent();
+    connected();
+    subscribed(&s);
+    subscribed_events = count_events(IOTC_EV_SUBSCRIBED);
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+
+    reconnect(false);   /* the server lost the session */
+    again = sent_publish();
+    TEST_ASSERT_FALSE(again.dup);   /* a new publish: at least once */
+    packet_id = sent_sub(0x80, "c2d/SX100-000300/#");
+    fake_broker_suback(&pal, packet_id, 1, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(subscribed_events, count_events(IOTC_EV_SUBSCRIBED));   /* the client's own business */
+
+    fake_broker_publish(&pal, "c2d/SX100-000300/x", "{}", 2, 0, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(1, n_rx);
+}
+
+static void test_a_resumed_session_keeps_its_subscriptions(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+
+    persistent();
+    connected();
+    subscribed(&s);
+    lose();
+    reconnect(true);
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* nothing to subscribe again */
+}
+
+/* --- Clean sessions ----------------------------------------------------------- */
+
+static void test_a_clean_session_fails_publishes_and_subscribes_again(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+    uint16_t packet_id;
+
+    connected();
+    subscribed(&s);
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+
+    reconnect(false);
+    packet_id = sent_sub(0x80, "c2d/#");
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    fake_broker_suback(&pal, packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+static void test_subscribing_again_goes_as_places_allow(void)
+{
+    iotc_sub_t a = sub_on("c2d/a", 0);
+    iotc_sub_t b = sub_on("c2d/b", 0);
+    iotc_sub_t c = sub_on("c2d/c", 0);
+    uint16_t first;
+
+    connected();
+    subscribed(&a);
+    subscribed(&b);
+    subscribed(&c);
+    lose();
+    reconnect(false);
+    first = sent_sub(0x80, "c2d/a");
+    (void)sent_sub(0x80, "c2d/b");
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* IOTC_SUB_IN_FLIGHT is 2 */
+    fake_broker_suback(&pal, first, 0, NULL);
+    (void)settle();
+    (void)sent_sub(0x80, "c2d/c");
+}
+
+static void test_a_subscription_refused_when_made_again_is_reported(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+    uint16_t packet_id;
+    const iotc_event_t *e;
+
+    connected();
+    subscribed(&s);
+    lose();
+    reconnect(false);
+    packet_id = sent_sub(0x80, "c2d/#");
+    fake_broker_suback(&pal, packet_id, 0x87, NULL);
+    (void)settle();
+    e = last_event(IOTC_EV_SUBSCRIBED);
+    TEST_ASSERT_EQUAL_PTR(&s, e->u.subscription.sub);
+    TEST_ASSERT_FALSE(e->u.subscription.ok);
+    TEST_ASSERT_EQUAL_INT(IOTC_OP_SUBSCRIBE, last_event(IOTC_EV_REFUSED)->u.refused.operation);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));   /* forgotten: may try again */
+}
+
+static void test_unsubscribing_while_subscribing_again_goes_on_with_the_rest(void)
+{
+    iotc_sub_t a = sub_on("c2d/a", 0);
+    iotc_sub_t b = sub_on("c2d/b", 0);
+    iotc_sub_t c = sub_on("c2d/c", 0);
+    uint16_t pa;
+    uint16_t pb;
+
+    connected();
+    subscribed(&a);
+    subscribed(&b);
+    subscribed(&c);
+    lose();
+    reconnect(false);
+    pa = sent_sub(0x80, "c2d/a");
+    pb = sent_sub(0x80, "c2d/b");
+    fake_broker_suback(&pal, pa, 0x87, NULL);   /* a is refused and forgotten */
+    fake_broker_suback(&pal, pb, 0, NULL);
+    (void)settle();
+    (void)sent_sub(0x80, "c2d/c");
+}
+
+static void test_a_subscription_too_large_for_the_new_server_is_dropped(void)
+{
+    iotc_sub_t a = sub_on("c2d/a", 0);
+    iotc_sub_t b = sub_on("c2d/a-filter-longer-than-the-new-servers-limit/#", 0);
+    iotc_sub_t c = sub_on("c2d/c", 0);
+    const iotc_event_t *e;
+
+    connected();
+    subscribed(&a);
+    subscribed(&b);
+    subscribed(&c);
+    lose();
+    reconnect_max(false, 32);
+    (void)sent_sub(0x80, "c2d/a");
+    (void)sent_sub(0x80, "c2d/c");   /* the rest go on */
+    e = last_event(IOTC_EV_SUBSCRIBED);
+    TEST_ASSERT_EQUAL_PTR(&b, e->u.subscription.sub);
+    TEST_ASSERT_FALSE(e->u.subscription.ok);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &b));   /* forgotten: not subscribed */
+}
+
+static void test_a_subscribe_unanswered_when_lost_fails(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+    const iotc_event_t *e;
+
+    connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));
+    (void)settle();
+    (void)sent_sub(0x80, "c2d/#");
+    lose();
+    e = last_event(IOTC_EV_SUBSCRIBED);
+    TEST_ASSERT_EQUAL_PTR(&s, e->u.subscription.sub);
+    TEST_ASSERT_FALSE(e->u.subscription.ok);
+    reconnect(false);
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* not made again */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));
+}
+
+/* Lost before UNSUBACK: ok says whether the subscription is gone. */
+static void unsubscribe_then_lose(iotc_sub_t *s)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_unsubscribe(&client, s));
+    (void)settle();
+    (void)sent_sub(0xA0, s->filter);
+    lose();
+    TEST_ASSERT_EQUAL_PTR(s, last_event(IOTC_EV_UNSUBSCRIBED)->u.subscription.sub);
+}
+
+static void test_an_unanswered_unsubscribe_is_done_when_a_clean_session_is_lost(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+
+    connected();
+    subscribed(&s);
+    unsubscribe_then_lose(&s);
+    TEST_ASSERT_TRUE(last_event(IOTC_EV_UNSUBSCRIBED)->u.subscription.ok);
+    reconnect(false);
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* not made again */
+}
+
+static void test_an_unanswered_unsubscribe_isnt_done_when_a_persistent_session_is_lost(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+
+    persistent();
+    connected();
+    subscribed(&s);
+    unsubscribe_then_lose(&s);
+    TEST_ASSERT_FALSE(last_event(IOTC_EV_UNSUBSCRIBED)->u.subscription.ok);
+    reconnect(true);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_unsubscribe(&client, &s));   /* still subscribed */
+}
+
+/* --- Disconnecting (CONN-6) ------------------------------------------------------ */
+
+static void test_disconnect_sends_disconnect_and_stays_idle(void)
+{
+    fake_packet_t k;
+    const iotc_event_t *e;
+    iotc_stats_t stats;
+
+    connected();
+    pal.now_ms += 1500U;
+    (void)settle();
+    iotc_stats(&client, &stats);
+    TEST_ASSERT_EQUAL_UINT32(1, stats.connected_s);   /* the connection now counts */
+    pal.now_ms += 1000U;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    k = sent();
+    TEST_ASSERT_EQUAL_HEX8(0xE0, k.type);
+    TEST_ASSERT_TRUE(pal.closed);
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
+    e = last_event(IOTC_EV_DISCONNECTED);
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_APP, e->u.disconnected.reason);
+    TEST_ASSERT_EQUAL_UINT32(0, e->u.disconnected.retry_in_ms);
+    TEST_ASSERT_TRUE(fake_pal_find_log(&pal, "conn.closed") >= 0);
+    iotc_stats(&client, &stats);
+    TEST_ASSERT_EQUAL_UINT32(2, stats.connected_s);
+    TEST_ASSERT_EQUAL_UINT32(0, stats.connect_failures);
+
+    pal.now_ms += 600000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));   /* never reconnects by itself */
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));   /* at once */
+}
+
+static void test_disconnect_closes_after_its_limit_if_nothing_goes_out(void)
+{
+    connected();
+    pal.send_blocked = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_DISCONNECTING, iotc_state(&client));
+    pal.now_ms += IOTC_DISCONNECT_TIMEOUT_MS - 1U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_DISCONNECTING, iotc_state(&client));
+    pal.now_ms += 1U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
+    TEST_ASSERT_TRUE(pal.closed);
+}
+
+static void test_disconnect_during_backoff_stops_at_once(void)
+{
+    connected();
+    lose();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
+    pal.now_ms += cfg.backoff.max_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
+}
+
+static void test_a_long_connection_closed_by_the_app_was_stable(void)
+{
+    connected();
+    pal.now_ms += client.cfg.backoff.stable_ms;
+    (void)settle();
+    fake_broker_pingresp(&pal);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    TEST_ASSERT_TRUE(logged_stable("conn.closed"));
+}
+
+static void test_disconnect_while_connecting_isnt_a_failure(void)
+{
+    iotc_stats_t stats;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
+    TEST_ASSERT_TRUE(pal.closed);
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_APP, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
+    iotc_stats(&client, &stats);
+    TEST_ASSERT_EQUAL_UINT32(0, stats.connect_failures);
+}
+
+static void test_disconnect_starts_the_backoff_again(void)
+{
+    connected();
+    for (int i = 0; i < 4; i++) {
+        lose();
+        reconnect(false);
+    }
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    (void)settle();
+    (void)sent();   /* CONNECT */
+    fake_broker_connack(&pal, false, FAKE_RC_SERVER_UNAVAILABLE, 0);
+    (void)settle();
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+}
+
+static void test_disconnect_fails_queued_publishes(void)
+{
+    uint32_t id = 0;
+
+    connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, &id));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_every_end_reports_the_reason_and_the_delay);
+    RUN_TEST(test_the_backoff_starts_again_after_a_stable_connection);
+    RUN_TEST(test_the_backoff_keeps_growing_without_a_stable_connection);
+    RUN_TEST(test_a_refused_connect_waits_the_refused_delay);
+    RUN_TEST(test_a_busy_server_is_retried_with_the_normal_backoff);
+    RUN_TEST(test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits);
+    RUN_TEST(test_a_refusal_long_ago_doesnt_slow_a_later_reconnect);
+    RUN_TEST(test_a_refused_subscription_is_reported_as_refused);
+    RUN_TEST(test_the_servers_disconnect_reports_its_reason);
+    RUN_TEST(test_a_server_going_down_is_retried_with_the_normal_backoff);
+    RUN_TEST(test_a_resumed_session_resends_unacknowledged_publishes);
+    RUN_TEST(test_a_lost_session_publishes_again_and_subscribes_again);
+    RUN_TEST(test_a_resumed_session_keeps_its_subscriptions);
+    RUN_TEST(test_a_clean_session_fails_publishes_and_subscribes_again);
+    RUN_TEST(test_subscribing_again_goes_as_places_allow);
+    RUN_TEST(test_a_subscription_refused_when_made_again_is_reported);
+    RUN_TEST(test_unsubscribing_while_subscribing_again_goes_on_with_the_rest);
+    RUN_TEST(test_a_subscription_too_large_for_the_new_server_is_dropped);
+    RUN_TEST(test_a_subscribe_unanswered_when_lost_fails);
+    RUN_TEST(test_an_unanswered_unsubscribe_is_done_when_a_clean_session_is_lost);
+    RUN_TEST(test_an_unanswered_unsubscribe_isnt_done_when_a_persistent_session_is_lost);
+    RUN_TEST(test_disconnect_sends_disconnect_and_stays_idle);
+    RUN_TEST(test_disconnect_closes_after_its_limit_if_nothing_goes_out);
+    RUN_TEST(test_disconnect_during_backoff_stops_at_once);
+    RUN_TEST(test_a_long_connection_closed_by_the_app_was_stable);
+    RUN_TEST(test_disconnect_while_connecting_isnt_a_failure);
+    RUN_TEST(test_disconnect_starts_the_backoff_again);
+    RUN_TEST(test_disconnect_fails_queued_publishes);
+    return UNITY_END();
+}

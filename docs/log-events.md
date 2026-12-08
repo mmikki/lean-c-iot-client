@@ -41,11 +41,14 @@ On Linux, an event is one JSON line, such as:
 | Event | Level | Fields | When |
 |---|---|---|---|
 | `conn.state` | info | `state`, `reason` | The connection enters a state (CONN-5). `reason` is why: `none` on the way to connected. |
-| `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`: `timeout`, `error`, `start`, `socket`, `send`, `handshake`, `refused`, `pingresp`, `disconnect`, `puback_timeout`, `suback_timeout`, `unsuback_timeout`, or coreMQTT's status name; `error`: the transport's last error, 0 if none; `delay_ms`: the backoff before the next attempt | A connection attempt failed (CONN-3, CONN-4). `conn.state` with `backoff` follows. |
+| `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`: `timeout`, `error`, `start`, `socket`, `send`, `handshake`, `refused`, `pingresp`, `disconnect`, `puback_timeout`, `suback_timeout`, `unsuback_timeout`, or coreMQTT's status name; `error`: the transport's last error, 0 if none; `delay_ms`: the delay before the next attempt, the backoff's or the refused delay; `reason_code`: the server's, from CONNACK or DISCONNECT, 0 if none; `stable`: the connection had lasted the backoff's `stable_ms`, so the backoff started again | A connection attempt, or a connection, failed (CONN-3, CONN-4, CONN-9). `conn.state` with `backoff` follows. |
+| `conn.closed` | info | as `conn.failed`; `detail` is `disconnect` when DISCONNECT went out, `timeout` when it couldn't within `IOTC_DISCONNECT_TIMEOUT_MS`, or `app` when there was no connection yet | The application's `iotc_disconnect()` ended the connection or the attempt (CONN-6). `conn.state` with `idle` follows. |
 | `dns.resolved` | info | `host`, `ms` | The host name resolved. |
 | `tcp.connected` | info | `ms` | The TCP connection is up. |
 | `mqtt.connect_sent` | info | `bytes`, `clean_session` | CONNECT was handed to the transport. |
 | `mqtt.connack` | info, or warn if refused | `status`: coreMQTT's status name; `reason_code`; `session_present`; `ms`; `bytes` | CONNACK was read in full. |
+| `mqtt.session` | info | `session_present`; `resend`: QoS 1 publishes sent again with DUP and their packet IDs; `republish`: those published again as new | Connected: what the session sends again (MQTT-5). Subscriptions are made again when `session_present` is false (MQTT-6). |
+| `mqtt.refused` | warn | `operation`: `publish`, `subscribe` or `unsubscribe`; `reason_code` | The server refused an operation with a reason code of 0x80 or more (CONN-9). The reason string isn't logged: it may name the device's data. |
 | `mqtt.dropped` | warn | `bytes`: the packet's whole length | A packet larger than the receive buffer was dropped (MQTT-8). |
 | `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |
 

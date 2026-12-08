@@ -23,10 +23,16 @@ add_library(fake_broker STATIC fake_broker.c)
 target_link_libraries(fake_broker PUBLIC fake_pal iotc_core)
 target_compile_options(fake_broker PRIVATE ${IOTC_WARNINGS})
 
+# The connected client fixture the core's tests share.
+add_library(fixture STATIC fixture.c)
+target_link_libraries(fixture PUBLIC fake_broker fake_pal iotc_core unity)
+target_include_directories(fixture PUBLIC ${PROJECT_SOURCE_DIR}/src/core)
+target_compile_options(fixture PRIVATE ${IOTC_WARNINGS})
+
 # One executable per test file, named after it.
 function(iotc_unit_test name)
     add_executable(${name} ${name}.c)
-    target_link_libraries(${name} PRIVATE iotc_core iotc_transport_plain fake_broker fake_pal iotc_json unity)
+    target_link_libraries(${name} PRIVATE fixture iotc_core iotc_transport_plain fake_broker fake_pal iotc_json unity)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_BINARY_DIR})
     target_compile_options(${name} PRIVATE ${IOTC_WARNINGS})
     add_test(NAME ${name} COMMAND ${name})
@@ -39,6 +45,7 @@ iotc_unit_test(test_json_writer)
 iotc_unit_test(test_json_reader)
 iotc_unit_test(test_connect)
 iotc_unit_test(test_session)
+iotc_unit_test(test_resume)
 
 # The contract's examples as C test vectors (D-17): regenerated whenever
 # asyncapi.yaml changes.

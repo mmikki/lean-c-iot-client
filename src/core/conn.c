@@ -5,10 +5,17 @@
  * has a time limit (CONN-4), and every failure moves to backoff with a
  * reason (CONN-5).
  *
- * The connected state's work is in session.c. Still to come (3c): the
- * backoff's reset after a stable connection, the refused delay and
- * disconnecting.
+ * The connected state's work is in session.c.
+ *
+ * Every end of an attempt or a connection goes through end(): it counts
+ * the time connected, closes, tells the session, and reports
+ * IOTC_EV_DISCONNECTED with the server's reason and the delay before the
+ * next attempt (CONN-5, MQTT-1). The delay grows with jitter, and starts
+ * again from its base after a stable connection (CONN-3). After a refusal
+ * that retrying won't fix, it is the refused delay (CONN-9).
  */
+#include <string.h>
+
 #include "core.h"
 #include "iotc_time.h"
 #include "transport.h"
@@ -38,32 +45,175 @@ static uint32_t elapsed(const iotc_t *c)
     return c->now_ms - c->entered_ms;
 }
 
-/* The attempt failed: close, and wait before the next (CONN-3). */
-void iotc_conn_fail(iotc_t *c, iotc_reason_t why, const char *detail)
+/* MQTT 5's reason codes after which trying again soon may work: the server
+ * is busy, moving or going down, or the reason is unknown. Any other
+ * failure (0x80 and above) is the device's: not authorized, banned, a bad
+ * client ID or packet, a session taken over by another connection with
+ * the same identity, or too many connections. Retrying at once only costs
+ * the cloud (CONN-9, CLOUD-6). */
+bool iotc_retry_helps(uint8_t code)
+{
+    switch (code) {
+    case 0x80:   /* unspecified error */
+    case 0x88:   /* server unavailable */
+    case 0x89:   /* server busy */
+    case 0x8B:   /* server shutting down */
+    case 0x8D:   /* keep alive timeout */
+    case 0x9C:   /* use another server */
+    case 0x9D:   /* server moved */
+        return true;
+    default:
+        return code < 0x80U;
+    }
+}
+
+void iotc_conn_refused(iotc_t *c)
+{
+    c->refused = true;
+    c->refused_at_ms = c->now_ms;
+}
+
+/* Count the connection that ended into the statistics. */
+static void count_connected(iotc_t *c)
+{
+    c->connected_ms += c->now_ms - c->up_ms;
+    c->stats.connected_s += c->connected_ms / 1000U;
+    c->connected_ms %= 1000U;
+}
+
+/* The delay before the next attempt. */
+static uint32_t next_delay(iotc_t *c, bool stable)
 {
     uint32_t random = 0;
     uint16_t delay = (uint16_t)c->cfg.backoff.max_ms;
-    iotc_log_field_t f[5];
 
+    /* A refusal counts while the connection after it isn't yet stable: a
+     * disconnect that follows one (CONN-9). */
+    if (c->refused) {
+        c->refused = false;
+        if (!iotc_time_reached(c->now_ms, c->refused_at_ms + c->cfg.backoff.stable_ms)) {
+            return c->cfg.backoff.refused_ms;
+        }
+    }
+    if (stable) {
+        BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
+                                          (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
+    }
     /* Full jitter: a random delay up to a doubling limit. Without a random
      * number the delay is the longest, so devices never retry in step. */
     if (pal_random(c->pal, (uint8_t *)&random, sizeof(random)) == IOTC_OK) {
         (void)BackoffAlgorithm_GetNextBackoff(&c->backoff, random, &delay);
     }
-    c->stats.connect_failures++;
+    return delay;
+}
 
+/* The attempt or the connection ended: close, tell the session and the
+ * application, and move to backoff, or to idle when the application asked. */
+static void end(iotc_t *c, iotc_reason_t why, const char *detail)
+{
+    bool was_connected = c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING;
+    bool stable = was_connected && c->now_ms - c->up_ms >= c->cfg.backoff.stable_ms;
+    uint32_t delay = why == IOTC_REASON_APP ? 0U : next_delay(c, stable);
+    iotc_log_field_t f[7];
+    iotc_event_t e;
+
+    if (was_connected) {
+        count_connected(c);
+    } else if (why != IOTC_REASON_APP) {
+        c->stats.connect_failures++;
+    }
     f[0] = iotc_field_str("state", iotc_state_name(c->state));
     f[1] = iotc_field_str("reason", iotc_reason_name(why));
     f[2] = iotc_field_str("detail", detail);
     f[3] = iotc_field_i32("error", c->net.error);
     f[4] = iotc_field_u32("delay_ms", delay);
-    iotc_log(c, IOTC_LOG_WARN, "conn.failed", f, 5);
+    f[5] = iotc_field_u32("reason_code", c->server.code);
+    f[6] = iotc_field_bool("stable", stable);
+    iotc_log(c, why == IOTC_REASON_APP ? IOTC_LOG_INFO : IOTC_LOG_WARN,
+             why == IOTC_REASON_APP ? "conn.closed" : "conn.failed", f, 7);
 
     iotc_mqtt_conn_reset(&c->mqtt, &c->net);
-    iotc_transport_close(&c->net);
+    if (why == IOTC_REASON_APP) {
+        iotc_transport_shutdown(&c->net);
+    } else {
+        iotc_transport_close(&c->net);
+    }
     c->net.discard = 0;
+    c->disconnect_sent = false;
     iotc_session_lost(c);
-    enter(c, IOTC_BACKOFF, why, delay);
+
+    memset(&e, 0, sizeof(e));
+    e.type = IOTC_EV_DISCONNECTED;
+    e.u.disconnected.reason = why;
+    e.u.disconnected.server = c->server;
+    e.u.disconnected.tls_error = c->net.error;
+    e.u.disconnected.retry_in_ms = delay;
+    iotc_emit(c, &e);
+    memset(&c->server, 0, sizeof(c->server));
+
+    if (why == IOTC_REASON_APP) {
+        /* A new start: the next connect tries at once. */
+        BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
+                                          (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
+        enter(c, IOTC_IDLE, why, 0);
+    } else {
+        enter(c, IOTC_BACKOFF, why, delay);
+    }
+}
+
+void iotc_conn_fail(iotc_t *c, iotc_reason_t why, const char *detail)
+{
+    end(c, why, detail);
+}
+
+void iotc_conn_server_reason(iotc_t *c, const iotc_server_reason_t *r)
+{
+    size_t len = r->string_len < sizeof(c->server_string) ? r->string_len : sizeof(c->server_string);
+
+    c->server.code = r->code;
+    c->server.string = NULL;
+    c->server.string_len = 0;
+    if (r->string != NULL && len != 0U) {
+        memcpy(c->server_string, r->string, len);
+        c->server.string = c->server_string;
+        c->server.string_len = (uint16_t)len;
+    }
+}
+
+/* iotc_disconnect(): from a connection, send DISCONNECT first (CONN-6). */
+void iotc_conn_disconnect(iotc_t *c)
+{
+    switch (c->state) {
+    case IOTC_CONNECTED:
+        enter(c, IOTC_DISCONNECTING, IOTC_REASON_APP, IOTC_DISCONNECT_TIMEOUT_MS);
+        c->more_work = true;
+        return;
+    case IOTC_IDLE:
+    case IOTC_DISCONNECTING:
+        return;
+    case IOTC_RESOLVING:
+    case IOTC_TCP_CONNECTING:
+    case IOTC_TLS_HANDSHAKE:
+    case IOTC_MQTT_CONNECTING:
+    case IOTC_BACKOFF:
+        end(c, IOTC_REASON_APP, "app");
+        return;
+    }
+}
+
+static void step_disconnecting(iotc_t *c)
+{
+    if (!c->disconnect_sent && iotc_transport_tx_room(&c->net) >= IOTC_ACK_ROOM) {
+        /* MQTT_Disconnect() sends DISCONNECT with "normal disconnection" and
+         * marks coreMQTT not connected. A failure only means it can't go:
+         * close anyway. */
+        (void)MQTT_Disconnect(&c->mqtt, NULL, NULL);
+        c->disconnect_sent = true;
+    }
+    if ((c->disconnect_sent && !iotc_transport_tx_pending(&c->net)) || c->net.failed ||
+        iotc_time_reached(c->now_ms, c->deadline_ms)) {
+        end(c, IOTC_REASON_APP, c->disconnect_sent ? "disconnect" : "timeout");
+    }
 }
 
 void iotc_conn_start(iotc_t *c)
@@ -173,11 +323,14 @@ static void connected(iotc_t *c, bool session_present)
      * loop after a reconnect may send a needless PINGREQ
      * (docs/upstream-issues.md, UP-9). */
     c->mqtt.lastPacketRxTime = c->now_ms;
+    c->up_ms = c->now_ms;
     enter(c, IOTC_CONNECTED, IOTC_REASON_NONE, 0);
+    iotc_session_resume(c, session_present);
     e.type = IOTC_EV_CONNECTED;
     e.u.connected.session_present = session_present;
     e.u.connected.max_packet = c->mqtt.connectionProperties.serverMaxPacketSize;
     iotc_emit(c, &e);
+    c->more_work = true;   /* what the session has to send again */
 }
 
 static void step_mqtt_connecting(iotc_t *c)
@@ -207,6 +360,11 @@ static void step_mqtt_connecting(iotc_t *c)
     f[4] = iotc_field_u32("bytes", (uint32_t)c->conn.connack_len);
     iotc_log(c, status == MQTTSuccess ? IOTC_LOG_INFO : IOTC_LOG_WARN, "mqtt.connack", f, 5);
     if (status == MQTTServerRefused) {
+        uint8_t code = iotc_mqtt_conn_reason_code(&c->conn);
+        c->server.code = code;
+        if (!iotc_retry_helps(code)) {
+            iotc_conn_refused(c);
+        }
         iotc_conn_fail(c, IOTC_REASON_CONNACK_REFUSED, "refused");
         return;
     }
@@ -265,8 +423,10 @@ void iotc_conn_step(iotc_t *c)
     case IOTC_CONNECTED:
         iotc_session_step(c);
         return;
-    case IOTC_IDLE:
     case IOTC_DISCONNECTING:
+        step_disconnecting(c);
+        return;
+    case IOTC_IDLE:
         return;
     }
 }
@@ -279,12 +439,12 @@ bool iotc_conn_deadline(const iotc_t *c, uint32_t *deadline_ms)
     case IOTC_TLS_HANDSHAKE:
     case IOTC_MQTT_CONNECTING:
     case IOTC_BACKOFF:
+    case IOTC_DISCONNECTING:
         *deadline_ms = c->deadline_ms;
         return true;
     case IOTC_CONNECTED:
         return iotc_session_deadline(c, deadline_ms);
     case IOTC_IDLE:
-    case IOTC_DISCONNECTING:
         break;
     }
     return false;

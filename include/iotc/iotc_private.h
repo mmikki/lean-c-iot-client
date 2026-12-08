@@ -43,7 +43,8 @@ struct NetworkContext {
 typedef enum {
     IOTC_CMD_PUBLISH,
     IOTC_CMD_SUBSCRIBE,
-    IOTC_CMD_UNSUBSCRIBE
+    IOTC_CMD_UNSUBSCRIBE,
+    IOTC_CMD_RESUBSCRIBE        /* the client's own, after a lost session (MQTT-6) */
 } iotc_cmd_type_t;
 
 typedef struct {
@@ -59,6 +60,8 @@ typedef struct {
  * application's (API-5); the slot keeps it to send again. */
 typedef struct {
     bool used;
+    bool send;                  /* to send (again) on this connection */
+    bool dup;                   /* as a resend, with its packet ID (session resumed) */
     uint16_t packet_id;
     uint32_t id;
     uint32_t sent_ms;
@@ -95,7 +98,14 @@ struct iotc {
     uint32_t entered_ms;        /* when the state was entered */
     uint32_t deadline_ms;       /* the state's time limit, or the backoff's end */
     bool more_work;             /* step again without waiting */
-    bool connect_wanted;        /* from iotc_connect(), under the PAL's lock */
+    bool want_connected;        /* iotc_connect() and iotc_disconnect(), under the PAL's lock */
+    bool disconnect_sent;       /* DISCONNECT is queued (CONN-6) */
+    bool refused;               /* a refusal that retrying won't fix (CONN-9) ... */
+    uint32_t refused_at_ms;     /* ... at this time */
+    uint32_t up_ms;             /* when the connection came up: CONNECTED entered */
+    uint32_t connected_ms;      /* connected time not yet counted in stats.connected_s */
+    iotc_server_reason_t server;    /* the server's reason for ending the connection */
+    char server_string[IOTC_REASON_STRING_MAX];
 
     /* Under the PAL's lock: written by any task, read by the loop. */
     iotc_cmd_t queue[IOTC_COMMAND_QUEUE_LEN];
@@ -108,6 +118,7 @@ struct iotc {
     /* The loop's. */
     iotc_slot_t slots[IOTC_QOS1_SLOTS];
     iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
+    iotc_sub_t *resub_next;     /* the next subscription to subscribe again */
     iotc_addr_t address;
     BackoffAlgorithmContext_t backoff;
 

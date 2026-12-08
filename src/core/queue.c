@@ -218,6 +218,9 @@ void iotc_subs_append(iotc_t *c, iotc_sub_t *s)
 void iotc_subs_remove(iotc_t *c, iotc_sub_t *s)
 {
     pal_lock(c->pal);
+    if (c->resub_next == s) {
+        c->resub_next = s->next_;   /* subscribing again goes on after it */
+    }
     for (iotc_sub_t **at = &c->subs; *at != NULL; at = &(*at)->next_) {
         if (*at == s) {
             *at = s->next_;

@@ -38,6 +38,10 @@ static iotc_status_t check_config(const iotc_config_t *cfg)
     if (cfg->backoff.max_ms > UINT16_MAX || cfg->backoff.base_ms > cfg->backoff.max_ms) {
         return IOTC_E_ARG;
     }
+    /* Deadlines must stay within 2^31 ms of now (iotc_time.h). */
+    if (cfg->backoff.refused_ms > INT32_MAX || cfg->backoff.stable_ms > INT32_MAX) {
+        return IOTC_E_ARG;
+    }
     return IOTC_OK;
 }
 
@@ -89,6 +93,12 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
         c->cfg.backoff.base_ms = c->cfg.backoff.max_ms < IOTC_BACKOFF_BASE_MS ? c->cfg.backoff.max_ms
                                                                               : IOTC_BACKOFF_BASE_MS;
     }
+    if (c->cfg.backoff.stable_ms == 0U) {
+        c->cfg.backoff.stable_ms = IOTC_BACKOFF_STABLE_MS;
+    }
+    if (c->cfg.backoff.refused_ms == 0U) {
+        c->cfg.backoff.refused_ms = IOTC_REFUSED_DELAY_MS;
+    }
     BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
                                       (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
 
@@ -125,7 +135,19 @@ iotc_status_t iotc_connect(iotc_t *c)
     /* A request for a state, not a command: it can't fail for a full
      * queue (queue.c). */
     pal_lock(c->pal);
-    c->connect_wanted = true;
+    c->want_connected = true;
+    pal_unlock(c->pal);
+    pal_wake(c->pal);
+    return IOTC_OK;
+}
+
+iotc_status_t iotc_disconnect(iotc_t *c)
+{
+    if (c == NULL) {
+        return IOTC_E_ARG;
+    }
+    pal_lock(c->pal);
+    c->want_connected = false;
     pal_unlock(c->pal);
     pal_wake(c->pal);
     return IOTC_OK;
@@ -133,7 +155,7 @@ iotc_status_t iotc_connect(iotc_t *c)
 
 iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
 {
-    bool connect;
+    bool want;
     uint32_t deadline;
 
     if (c == NULL || next_ms == NULL) {
@@ -145,12 +167,14 @@ iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
     c->stats.steps++;
 
     pal_lock(c->pal);
-    connect = c->connect_wanted;
-    c->connect_wanted = false;
+    want = c->want_connected;
     pal_unlock(c->pal);
-    if (connect && c->state == IOTC_IDLE) {
+    if (want && c->state == IOTC_IDLE) {
         iotc_conn_start(c);
     } else {
+        if (!want) {
+            iotc_conn_disconnect(c);
+        }
         iotc_conn_step(c);
     }
     iotc_session_commands(c);
@@ -191,4 +215,7 @@ iotc_conn_state_t iotc_state(const iotc_t *c)
 void iotc_stats(const iotc_t *c, iotc_stats_t *out)
 {
     *out = c->stats;
+    if (c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING) {
+        out->connected_s += (c->connected_ms + (c->now_ms - c->up_ms)) / 1000U;   /* the connection now */
+    }
 }

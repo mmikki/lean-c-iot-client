@@ -696,6 +696,43 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
   stable connection; QoS 1 resent on a resumed session; subscribing again
   after a lost one; refusals and the refused delay (CONN-9);
   `iotc_disconnect()`; the server's DISCONNECT and reason strings (MQTT-1).
+  **Done** on 2026-12-08:
+  - 28 unit tests in `tests/unit/test_resume.c`, and every check passes.
+    The tests share a connected client fixture, `tests/unit/fixture.c`.
+  - **Every end goes one way:** a failure, the server's DISCONNECT and
+    `iotc_disconnect()` all close, tell the session, emit
+    `IOTC_EV_DISCONNECTED` with the reason, the server's reason code and
+    string, and `retry_in_ms`, and log `conn.failed` or `conn.closed`.
+  - **Refusals** (CONN-9): a refused CONNACK, the server's DISCONNECT, or a
+    refused PUBACK, SUBACK or UNSUBACK sets the refused delay for the next
+    reconnect, if it comes within `stable_ms` of the refusal. Refused
+    operations emit `IOTC_EV_REFUSED`; the connection stays up, as the
+    server decides. Codes where retrying soon may help (0x80, 0x88, 0x89,
+    0x8B, 0x8D, 0x9C, 0x9D) take the normal backoff.
+  - **Backoff:** full jitter between 0 and a doubling limit; it starts
+    again after a connection lasted `stable_ms`, and after
+    `iotc_disconnect()`.
+  - **Persistent sessions:** QoS 1 publishes are kept over a loss. With
+    the session resumed, those the server hasn't acknowledged go again
+    with DUP and their packet IDs, as coreMQTT's records say; the rest,
+    and all of them on a new session, are published again as new: at least
+    once (MQTT-5). Subscriptions are made again when the server has no
+    session (MQTT-6), as places for SUBACKs allow; one the server refuses,
+    or too large for the new server's Maximum Packet Size, is reported
+    and forgotten. A clean session fails what was in flight.
+  - **Unanswered at a loss:** a SUBSCRIBE fails and is forgotten. An
+    UNSUBSCRIBE is done if the session was clean; with a persistent
+    session the server may still hold the subscription, so it fails and
+    the subscription stays.
+  - **`iotc_disconnect()`** sends DISCONNECT and closes within
+    `IOTC_DISCONNECT_TIMEOUT_MS`, 1 s, then stays idle until
+    `iotc_connect()`. During a connection attempt or the backoff, it stops
+    at once.
+  - **Size** on a Cortex-M4: the core 9.5 KB, coreMQTT 15.2 KB,
+    backoffAlgorithm 70 bytes: 24.7 KB. With the spike's PAL, 1.9 KB, that
+    is 26.6 KB, over MEM-2's 24 KiB by 2.0 KB. 3c added 1.8 KB, most of it
+    in the connection's end and the session's resume. The measures in
+    order are below; LOG-3 is next, in 3d.
 - **3d. Modules and profiles:** the module hooks and the gate; the
   profiles' topic checks; the log contract.
 - **3e. MQTT 3.1.1 and size:** the 3.1.1 build (MQTT-2) on coreMQTT 2.3.1,

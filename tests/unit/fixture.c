@@ -1,0 +1,201 @@
+/* The connected client fixture shared by the core's tests: a fake PAL, a
+ * client connected through the fake broker, the events it reports, the
+ * messages it delivers, and helpers to read what it sent. */
+#include "fixture.h"
+
+#include <string.h>
+
+uint32_t start_ms = 1000U;   /* the wrap tests move it */
+iotc_pal_t pal;
+iotc_t client;
+iotc_config_t cfg;
+iotc_event_t events[MAX_EVENTS];
+unsigned int n_events;
+size_t sent_pos;             /* how far the tests have read what the client sent */
+
+fixture_rx_t rx[MAX_RX];
+unsigned int n_rx;
+
+/* Publishes again from the event callback, for the bounded step test. */
+bool republish;
+
+const uint8_t payload[11] = "{\"t\":21.5}";
+iotc_msg_t msg;
+
+void on_message(void *ctx, const iotc_rx_msg_t *m)
+{
+    if (n_rx < MAX_RX) {
+        size_t t = m->topic_len < sizeof(rx[0].topic) - 1U ? m->topic_len : sizeof(rx[0].topic) - 1U;
+        size_t p = m->payload_len < sizeof(rx[0].payload) - 1U ? m->payload_len : sizeof(rx[0].payload) - 1U;
+        rx[n_rx].ctx = ctx;
+        memcpy(rx[n_rx].topic, m->topic, t);
+        rx[n_rx].topic[t] = '\0';
+        memcpy(rx[n_rx].payload, m->payload, p);
+        rx[n_rx].payload[p] = '\0';
+        rx[n_rx].qos = m->qos;
+        n_rx++;
+    }
+}
+
+void on_event(void *ctx, const iotc_event_t *e)
+{
+    (void)ctx;
+    if (n_events < MAX_EVENTS) {
+        events[n_events++] = *e;
+    }
+    if (republish && e->type == IOTC_EV_PUBLISHED) {
+        (void)iotc_publish(&client, &msg, NULL);
+    }
+}
+
+void setUp(void)
+{
+    fake_pal_init(&pal);
+    pal.now_ms = start_ms;
+    pal.resolved.family = 4;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.host = "broker.test";
+    cfg.port = 8883;
+    cfg.client_id = "SX100-000300";
+    cfg.keep_alive_s = 60;
+    cfg.clean_session = true;
+    cfg.backoff.base_ms = 1000;
+    cfg.backoff.max_ms = 8000;
+    cfg.on_event = on_event;
+    n_events = 0;
+    n_rx = 0;
+    republish = false;
+    memset(&msg, 0, sizeof(msg));
+    msg.topic = "d2c/SX100-000300/telemetry";
+    msg.topic_len = (uint16_t)strlen(msg.topic);
+    msg.payload = payload;
+    msg.payload_len = sizeof(payload) - 1U;
+}
+
+void tearDown(void)
+{
+    start_ms = 1000U;   /* if a wrap test failed half-way */
+}
+
+uint32_t step(void)
+{
+    uint32_t next = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_step(&client, pal.now_ms, &next));
+    return next;
+}
+
+uint32_t settle(void)
+{
+    for (int i = 0; i < 50; i++) {
+        uint32_t next = step();
+        if (next != pal.now_ms) {
+            return next;
+        }
+    }
+    TEST_FAIL_MESSAGE("the client never settles");
+    return 0;
+}
+
+/* Connected, with the CONNECT read and the events cleared. */
+void connect_with(void (*connack)(void))
+{
+    fake_packet_t k;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    (void)settle();
+    connack();
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    sent_pos = 0;
+    TEST_ASSERT_TRUE(fake_broker_next(&pal, &sent_pos, &k));   /* CONNECT */
+    n_events = 0;
+}
+
+void plain_connack(void)
+{
+    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
+}
+
+void connected(void)
+{
+    connect_with(plain_connack);
+}
+
+/* The next packet the client sent; fails the test if there is none. */
+fake_packet_t sent(void)
+{
+    fake_packet_t k;
+    memset(&k, 0, sizeof(k));
+    TEST_ASSERT_TRUE_MESSAGE(fake_broker_next(&pal, &sent_pos, &k), "nothing more was sent");
+    return k;
+}
+
+bool nothing_more_sent(void)
+{
+    return sent_pos == pal.tx_len;
+}
+
+fake_publish_t sent_publish(void)
+{
+    fake_packet_t k = sent();
+    fake_publish_t p;
+    TEST_ASSERT_TRUE(fake_broker_parse_publish(&k, &p));
+    return p;
+}
+
+uint16_t sent_sub(uint8_t type, const char *filter)
+{
+    fake_packet_t k = sent();
+    uint16_t packet_id = 0;
+    char f[128];
+    uint8_t options;
+    TEST_ASSERT_EQUAL_HEX8(type, k.type);
+    TEST_ASSERT_TRUE(fake_broker_parse_sub(&k, &packet_id, f, sizeof(f), &options));
+    TEST_ASSERT_EQUAL_STRING(filter, f);
+    return packet_id;
+}
+
+const iotc_event_t *last_event(iotc_event_type_t type)
+{
+    for (unsigned int i = n_events; i > 0U; i--) {
+        if (events[i - 1U].type == type) {
+            return &events[i - 1U];
+        }
+    }
+    TEST_FAIL_MESSAGE("no such event");
+    return NULL;
+}
+
+unsigned int count_events(iotc_event_type_t type)
+{
+    unsigned int n = 0;
+    for (unsigned int i = 0; i < n_events; i++) {
+        n += events[i].type == type ? 1U : 0U;
+    }
+    return n;
+}
+
+iotc_sub_t sub_on(const char *filter, uint8_t qos)
+{
+    iotc_sub_t s;
+    memset(&s, 0, sizeof(s));
+    s.filter = filter;
+    s.qos = qos;
+    s.on_message = on_message;
+    return s;
+}
+
+/* Subscribed, with SUBACK granting qos. */
+void subscribed(iotc_sub_t *s)
+{
+    uint16_t packet_id;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, s));
+    (void)settle();
+    packet_id = sent_sub(0x80, s->filter);
+    fake_broker_suback(&pal, packet_id, s->qos, NULL);
+    (void)settle();
+    TEST_ASSERT_TRUE(last_event(IOTC_EV_SUBSCRIBED)->u.subscription.ok);
+}

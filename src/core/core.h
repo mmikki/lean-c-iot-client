@@ -61,6 +61,16 @@ void iotc_mqtt_conn_reset(MQTTContext_t *ctx, NetworkContext_t *n);
  * flight, and back off. detail goes to the log. */
 void iotc_conn_fail(iotc_t *c, iotc_reason_t why, const char *detail);
 
+/* Whether trying again soon may help after this MQTT 5 reason code. */
+bool iotc_retry_helps(uint8_t code);
+/* A refusal that retrying won't fix: a reconnect soon after waits the
+ * refused delay (CONN-9). */
+void iotc_conn_refused(iotc_t *c);
+/* Keep the server's reason for ending the connection, for the event. */
+void iotc_conn_server_reason(iotc_t *c, const iotc_server_reason_t *r);
+/* iotc_disconnect()'s work, in the loop. */
+void iotc_conn_disconnect(iotc_t *c);
+
 /* From idle or backoff: start resolving. */
 void iotc_conn_start(iotc_t *c);
 /* The state's work for this step. */
@@ -79,8 +89,11 @@ void iotc_session_step(iotc_t *c);
 void iotc_session_commands(iotc_t *c);
 /* The keep-alive's and the acknowledgements' next deadline, if any. */
 bool iotc_session_deadline(const iotc_t *c, uint32_t *deadline_ms);
-/* The connection is gone: fail what is in flight. */
+/* The connection is gone: fail what is in flight, or keep it for a
+ * persistent session. */
 void iotc_session_lost(iotc_t *c);
+/* Connected: send again what the session needs (MQTT-6). */
+void iotc_session_resume(iotc_t *c, bool session_present);
 /* Whether a publish fits the send queue and the server's limit. */
 bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m);
 
