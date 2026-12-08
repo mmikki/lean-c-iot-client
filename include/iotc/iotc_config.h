@@ -128,9 +128,10 @@
 #define IOTC_ID_CA_MAX 3
 #endif
 
-/* Mbed TLS's fixed pool, in bytes (MEM-3, R-15): the spike's measured peak,
- * 30.0 KB with TLS 1.3, and the pool's own overhead. Step 5 sets it from the
- * system tests. */
+/* Mbed TLS's fixed pool, in bytes (MEM-3, R-15). On Linux (scripts/memory.sh)
+ * the peak is 30.2 KB with TLS 1.3, 35.8 KB with the blocks' headers; the
+ * spike measured 30.0 KB. Step 7 sets it from the Cortex-M4's figure, in
+ * QEMU, where a header is half the size. */
 #ifndef IOTC_TLS_POOL
 #define IOTC_TLS_POOL 40960
 #endif

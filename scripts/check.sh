@@ -27,7 +27,7 @@ for s in $steps; do
     case $s in
     api)      step api $run python3 api/check_api.py --asyncapi-schema /opt/asyncapi/3.0.0-without-id.json ;;
     asyncapi) step asyncapi podman run --rm -v "$PWD/api:/api:Z" -w /api "$asyncapi_cli" validate asyncapi.yaml ;;
-    gcc)      step gcc $run sh -c 'for p in gcc gcc311 release; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
+    gcc)      step gcc $run sh -c 'for p in gcc gcc311 release measure; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     clang)    step clang $run sh -c 'for p in clang clang311; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     unit)     step unit $run sh -c 'for p in gcc gcc311; do cmake --preset $p && cmake --build --preset $p && ctest --preset $p || exit 1; done' ;;
     levels)   step levels $run sh -c 'for v in 0 1; do m=coremqtt; [ $v = 1 ] && m=coremqtt3; for l in -1 0 1 2 3; do for f in src/core/*.c; do gcc -std=c99 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -DIOTC_MQTT_V311=$v -DIOTC_LOG_LEVEL=$l -Iinclude -Ipal/include -Isrc/core -Ithird_party/$m/source/include -Ithird_party/$m/source/interface -Isrc/coremqtt -Ithird_party/backoff/source/include -c "$f" -o /dev/null || exit 1; done; done; done' ;;

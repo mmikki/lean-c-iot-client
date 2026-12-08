@@ -1173,6 +1173,46 @@ shows how a product uses the API, and it is what the tests start.
   connection, and the stack used, as a first figure for MEM-1 and
   `IOTC_TLS_POOL` (section 13, 4d). x86-64's pointers are twice a
   Cortex-M4's, so the device's own figures come in step 7, in QEMU.
+  **Done** on 2026-12-08:
+    - **The measurement build:** the `measure` preset (`IOTC_MEASURE`,
+      `src/tls/config/measure`) is the device's configuration with
+      `MBEDTLS_MEMORY_DEBUG`. The setting only counts: the blocks' headers
+      are unchanged, so the pool fills as a product's does.
+    - **What the build reports:** `iotc-ref` paints 128 KiB of stack
+      below `main()`, before `iotc_init()` and again after it. At exit it
+      logs `app.memory`: the pool's peak, its most blocks at once, and the
+      deepest stack use in each part.
+    - **How to run it:** `scripts/memory.sh` builds it and runs
+      `tests/system/test_memory.py` over TLS 1.2 and 1.3, through the MQTT
+      proxy. Each run connects, publishes five messages, answers a
+      command, and stops. The `gcc` step of `scripts/check.sh` builds the
+      preset too.
+    - **The figures**, over five runs (bytes, x86-64, `-Os`):
+
+      | | Pool peak | Blocks | Peak + headers (64 B each) | Stack: `iotc_init()` | Stack: the loop |
+      |---|---|---|---|---|---|
+      | TLS 1.2 | 30,112 | 84 | 35,488 | 5,968 | 4,576 to 5,680 |
+      | TLS 1.3 | 30,240 | 87 | 35,808 | 5,968 | 4,400 to 5,760 |
+
+    - **The pool:**
+        - The peak matches the spike's 30.0 KB. The 16 KiB receive buffer
+          is most of it.
+        - With the headers, it fits the 40,960-byte `IOTC_TLS_POOL` with
+          5.0 KB to spare.
+        - On a Cortex-M4 a header is 32 B, so the same blocks would need
+          about 33.0 KB. That is within 35 KiB, an estimate until step 7
+          measures it.
+        - The server's chain here is a single certificate signed by its
+          root. A cloud service's longer chain, with RSA, will need more.
+          Step 7 measures one.
+    - **The stack:**
+        - `iotc_init()`'s figure includes SoftHSM, which runs on this
+          stack; on a device the token's library is the secure element's
+          driver.
+        - The loop's figure includes the TLS handshake, the token's
+          signature through PKCS#11, c-ares and glibc, so it varies
+          between runs.
+        - `IOTC_TLS_POOL` stays as it is until step 7.
 
 **Decided by the owner on 2026-12-08:**
 1. Name resolution with c-ares, driven by the loop (D-13). On Linux its

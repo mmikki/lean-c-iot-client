@@ -75,6 +75,54 @@ static void app_log(const char *level, const char *event, const char *fields, ..
                   body[0] != '\0' ? "," : "", body);
 }
 
+#ifdef IOTC_REF_MEASURE
+/* --- Measurement (IOTC_MEASURE, api-design.md, section 14, 5d) ------------------------ */
+
+#include <mbedtls/memory_buffer_alloc.h>
+
+#define STACK_PAINT (128U * 1024U)
+#define PAINT_BYTE 0xA5U
+
+static uintptr_t stack_low;   /* the painted area's lowest address */
+
+/* Paint the stack below main()'s frame, so its deepest use shows later as the
+ * first byte that isn't the paint. */
+__attribute__((noinline)) static void stack_paint(void)
+{
+    volatile uint8_t area[STACK_PAINT];
+
+    for (size_t i = 0; i < sizeof(area); i++) {
+        area[i] = PAINT_BYTE;
+    }
+    stack_low = (uintptr_t)&area[0];
+}
+
+/* The stack used below main()'s frame since stack_paint(), at most STACK_PAINT. */
+__attribute__((noinline)) static size_t stack_used(void)
+{
+    const volatile uint8_t *p = (const volatile uint8_t *)stack_low;
+    size_t i = 0;
+
+    while (i < STACK_PAINT && p[i] == PAINT_BYTE) {
+        i++;
+    }
+    return STACK_PAINT - i;
+}
+
+static size_t stack_init;   /* iotc_init()'s: the token's library runs on this stack */
+
+static void log_memory(void)
+{
+    size_t peak = 0;
+    size_t blocks = 0;
+
+    mbedtls_memory_buffer_alloc_max_get(&peak, &blocks);
+    app_log("info", "memory",
+            "\"pool_peak\":%zu,\"pool_blocks\":%zu,\"pool_size\":%u,\"stack_init\":%zu,\"stack\":%zu", peak,
+            blocks, (unsigned int)IOTC_TLS_POOL, stack_init, stack_used());
+}
+#endif
+
 /* s as the inside of a JSON string, without the quotes, cut to fit. */
 static const char *escaped(const uint8_t *s, size_t len)
 {
@@ -313,6 +361,9 @@ int main(int argc, char **argv)
         cfg.identity.pin = pin;
     }
 
+#ifdef IOTC_REF_MEASURE
+    stack_paint();   /* before iotc_init(): opening the identity counts too */
+#endif
     if (iotc_pal_linux_init(&pal, &pc) != IOTC_OK) {
         return 1;
     }
@@ -323,6 +374,10 @@ int main(int argc, char **argv)
 
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
+#ifdef IOTC_REF_MEASURE
+    stack_init = stack_used();
+    stack_paint();   /* again: from here, the loop's own */
+#endif
     if (status != IOTC_OK) {
         app_log("error", "init_failed", "\"status\":\"%s\"", iotc_status_name(status));
         return 1;
@@ -369,6 +424,9 @@ int main(int argc, char **argv)
                 "\"longest_step_us\":%u", (int)iotc_state(&client), st.connects, st.published, st.received,
                 st.longest_step_us);
     }
+#ifdef IOTC_REF_MEASURE
+    log_memory();
+#endif
     iotc_pal_linux_free(&pal);
     for (size_t i = 0; i < cfg.trust.n_anchors; i++) {
         free((void *)(uintptr_t)anchors[i].data);

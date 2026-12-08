@@ -12,6 +12,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(IOTC_BUILD_TESTS "Build the unit tests (TEST-1)" ON)
+option(IOTC_MEASURE "The reference application reports Mbed TLS's pool peak and its stack (5d)" OFF)
 option(IOTC_MQTT_V311 "MQTT 3.1.1 on coreMQTT 2.3.1, not MQTT 5 on 5.0.2 (MQTT-2)" OFF)
 
 # CODE-1: no warnings, with GCC and Clang. Applied to our code only, never
@@ -52,7 +53,14 @@ target_include_directories(backoff PUBLIC ${THIRD}/backoff/source/include)
 if(NOT EXISTS ${THIRD}/mbedtls/tf-psa-crypto/CMakeLists.txt)
     message(FATAL_ERROR "Mbed TLS is missing: run scripts/fetch.sh")
 endif()
-if(IOTC_BUILD_TESTS)
+# measure records the pool's peak, for the reference application's figures
+# (IOTC_MEASURE, api-design.md, section 14, 5d).
+if(IOTC_MEASURE)
+    if(IOTC_BUILD_TESTS)
+        message(FATAL_ERROR "IOTC_MEASURE needs IOTC_BUILD_TESTS=OFF: the unit tests need the test config")
+    endif()
+    set(IOTC_TLS_CONFIG measure)
+elseif(IOTC_BUILD_TESTS)
     set(IOTC_TLS_CONFIG test)
 else()
     set(IOTC_TLS_CONFIG trim)
@@ -190,6 +198,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(iotc-ref app/iotc_ref.c)
     target_link_libraries(iotc-ref PRIVATE iotc iotc_pal_linux)
     target_compile_options(iotc-ref PRIVATE ${IOTC_WARNINGS})
+    if(IOTC_MEASURE)
+        target_compile_definitions(iotc-ref PRIVATE IOTC_REF_MEASURE)
+    endif()
 endif()
 
 if(IOTC_BUILD_TESTS)
