@@ -15,6 +15,9 @@ CORE = "core (src/core, profiles)"
 TLS = "TLS transport, identity, pool"
 TOKEN = "token bridge (p11.c, PSA driver)"
 LOG = "compact log writer (the PAL's)"
+REG = "registration module (src/reg)"
+JSON = "JSON writer and reader (src/json)"
+REG_STATE = "its iotc_reg_t, a section, a domain (size_reg.c)"
 GROUPS = [
     # (archive, object or None for any, group)
     ("libiotc.a", ("transport_tls.c.obj", "identity.c.obj", "pool.c.obj"), TLS),
@@ -25,10 +28,14 @@ GROUPS = [
     ("libmbedtls.a", None, "Mbed TLS: TLS"),
     ("libmbedx509.a", None, "Mbed TLS: X.509"),
     ("libtfpsacrypto.a", None, "Mbed TLS: TF-PSA-Crypto"),
+    ("libiotc_reg.a", None, REG),
+    ("libiotc_json.a", None, JSON),
+    ("libcorejson.a", None, "coreJSON"),
 ]
 OURS = {CORE, TLS, TOKEN, LOG, "coreMQTT 5.0.2"}
 MBEDTLS = {"Mbed TLS: TLS", "Mbed TLS: X.509", "Mbed TLS: TF-PSA-Crypto"}
 STATE = "the application's iotc_t (size_main.c)"
+REGISTRATION = {REG, JSON, "coreJSON", REG_STATE}
 
 
 def group_of(obj: str) -> str:
@@ -38,6 +45,8 @@ def group_of(obj: str) -> str:
             return name
     if re.search(r"lib(c|c_nano|g|g_nano|gcc|nosys|m)\.a\(", obj) or "crt" in obj:
         return "C library, start-up"
+    if "size_reg.c.obj" in obj:
+        return REG_STATE
     if "size_main.c.obj" in obj:
         return STATE
     return "other"
@@ -104,17 +113,20 @@ def main() -> None:
     if "--json" in sys.argv:
         print(json.dumps(sizes))
         return
-    order = [name for _, _, name in GROUPS] + [STATE, "C library, start-up", "other"]
-    print(f"  {'':44} {'flash':>7} {'RAM':>7}")
+    order = [name for _, _, name in GROUPS] + [STATE, REG_STATE, "C library, start-up", "other"]
+    print(f"  {'':50} {'flash':>7} {'RAM':>7}")
     for name in dict.fromkeys(order):
         if name in sizes:
-            print(f"  {name:44} {sizes[name]['flash']:7} {sizes[name]['ram']:7}")
+            print(f"  {name:50} {sizes[name]['flash']:7} {sizes[name]['ram']:7}")
     for label, members in (("core and coreMQTT (MEM-2: 24 KiB)", OURS),
                            ("Mbed TLS", MBEDTLS),
-                           ("all of the client (MEM-2: 96 KiB)", OURS | MBEDTLS | {STATE})):
+                           ("all of the client (MEM-2: 96 KiB)", OURS | MBEDTLS | {STATE}),
+                           ("registration module, beside MEM-2 (REG-1)", REGISTRATION)):
+        if label.startswith("registration") and not REGISTRATION & sizes.keys():
+            continue
         flash = sum(sizes[g]["flash"] for g in members if g in sizes)
         ram = sum(sizes[g]["ram"] for g in members if g in sizes)
-        print(f"  {label:44} {flash:7} {ram:7}")
+        print(f"  {label:50} {flash:7} {ram:7}")
 
 
 if __name__ == "__main__":

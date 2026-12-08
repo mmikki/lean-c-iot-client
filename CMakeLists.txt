@@ -207,7 +207,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     # The reference application (api-design.md, section 14).
     add_executable(iotc-ref app/iotc_ref.c)
-    target_link_libraries(iotc-ref PRIVATE iotc iotc_pal_linux)
+    target_link_libraries(iotc-ref PRIVATE iotc_reg iotc iotc_pal_linux)
     target_compile_options(iotc-ref PRIVATE ${IOTC_WARNINGS})
     if(IOTC_MEASURE)
         target_compile_definitions(iotc-ref PRIVATE IOTC_REF_MEASURE)

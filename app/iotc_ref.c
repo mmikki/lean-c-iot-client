@@ -9,7 +9,8 @@
  *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
- *            [--model NAME]
+ *            [--model NAME] [--register] [--reg-ack-timeout MS]
+ *            [--telemetry-serial SERIAL]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
@@ -18,6 +19,18 @@
  *   its payload on d2c/{serial}/reply, at QoS 1;
  * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
  *   exits 0, waiting at most 3 s.
+ *
+ * With --register, the registration module too (REG-1; api-design.md,
+ * section 15, 6d): an application section, "app": {"version": ...}, and a
+ * configuration domain of its own, "telemetry", with "enabled" and
+ * "interval_s". Each connection registers first, and until the cloud has
+ * stored the registration, each telemetry publish fails at once with
+ * IOTC_E_GATED (REG-8), which the application logs. Without --register, a
+ * product without the module. --reg-ack-timeout sets the first wait for
+ * the cloud's acknowledgement (10 s by default).
+ *
+ * --telemetry-serial publishes telemetry under another serial number than
+ * the device's own, for the tests of a server that refuses it.
  *
  * Trust anchors are DER files. The PIN comes from a file, never the command
  * line (LOG-4). Everything on stderr is a JSON line: the client's log events
@@ -33,12 +46,14 @@
 #include <string.h>
 
 #include "iotc/iotc.h"
+#include "iotc/iotc_reg.h"
 #include "iotc_pal_linux.h"
 
 #define MAX_ANCHORS 4
 #define SLOTS 8                 /* messages the client holds at once (API-5) */
 #define PAYLOAD_MAX 256
 #define STOP_MS 3000U
+#define APP_VERSION "1.0.0"     /* the application's own, for its section */
 
 static iotc_pal_t pal;
 static iotc_t client;
@@ -58,6 +73,10 @@ static char cmd_topic[96];
 static iotc_sub_t cmd_sub;
 static uint8_t qos = 1;
 static uint32_t seq;
+static uint32_t every;          /* ms between telemetry publishes; 0: none */
+static uint32_t every_default;  /* --publish-every, the telemetry domain's default */
+static iotc_reg_t reg;
+static uint32_t reg_ack_timeout_ms;    /* 0: the module's default */
 
 /* --- The application's log lines ----------------------------------------------- */
 
@@ -227,6 +246,105 @@ static void on_event(void *ctx, const iotc_event_t *e)
     }
 }
 
+/* --- Registration and its domain (--register) --------------------------------------- */
+
+static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
+{
+    (void)ctx;
+    iotc_json_str(w, "version", APP_VERSION);
+    return IOTC_OK;
+}
+
+static iotc_status_t only_known(void *ctx, const char *key, size_t key_len, const iotc_json_t *value,
+                                iotc_json_type_t type)
+{
+    (void)ctx;
+    (void)value;
+    (void)type;
+    if ((key_len == 7U && memcmp(key, "enabled", 7U) == 0) || (key_len == 10U && memcmp(key, "interval_s", 10U) == 0)) {
+        return IOTC_OK;
+    }
+    return IOTC_E_FORMAT;
+}
+
+/* The telemetry domain: the whole of its settings, so what it leaves out is
+ * the default, publishing at --publish-every. */
+static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char **reason)
+{
+    bool enabled = true;
+    uint32_t interval_s = 0;
+    iotc_status_t e = iotc_json_get_bool(settings, "enabled", &enabled);
+    iotc_status_t i = iotc_json_get_u32(settings, "interval_s", &interval_s);
+
+    if (iotc_json_each(settings, only_known, NULL) != IOTC_OK) {
+        *reason = "unknown setting";
+        return false;
+    }
+    if ((e != IOTC_OK && e != IOTC_E_NOT_FOUND) || (i != IOTC_OK && i != IOTC_E_NOT_FOUND) ||
+        (i == IOTC_OK && (interval_s < 1U || interval_s > 86400U))) {
+        *reason = "interval_s is 1 to 86400, enabled true or false";
+        return false;
+    }
+    *ms = !enabled ? 0U : i == IOTC_OK ? interval_s * 1000U : every_default;
+    return true;
+}
+
+static iotc_status_t telemetry_check(void *ctx, const iotc_json_t *settings, iotc_cfg_when_t *when,
+                                     const char **reason)
+{
+    uint32_t ms;
+
+    (void)ctx;
+    *when = IOTC_CFG_NOW;
+    return telemetry_read(settings, &ms, reason) ? IOTC_OK : IOTC_E_FORMAT;
+}
+
+static void telemetry_apply(void *ctx, const iotc_json_t *settings)
+{
+    const char *reason;
+
+    (void)ctx;
+    (void)telemetry_read(settings, &every, &reason);
+}
+
+static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
+{
+    (void)ctx;
+    switch (e->type) {
+    case IOTC_REG_EV_REGISTERED:
+        app_log("info", "registered", "");
+        break;
+    case IOTC_REG_EV_REFUSED:
+        app_log("warn", "registration_refused", "\"reason\":\"%s\"",
+                escaped((const uint8_t *)e->reason, strlen(e->reason)));
+        break;
+    case IOTC_REG_EV_CONFIG:
+        app_log(e->result == IOTC_CFG_REFUSED ? "warn" : "info", "config",
+                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u", e->domain, e->version,
+                (int)e->result, every);
+        break;
+    case IOTC_REG_EV_UNREGISTERED:
+        app_log("info", "unregistered", "");
+        break;
+    }
+}
+
+static iotc_status_t start_registration(void)
+{
+    static const iotc_reg_section_t sections[] = { { "app", write_app_section, NULL } };
+    static const iotc_cfg_domain_t domains[] = { { "telemetry", telemetry_check, telemetry_apply, NULL } };
+    iotc_reg_config_t rc;
+
+    memset(&rc, 0, sizeof(rc));
+    rc.sections = sections;
+    rc.n_sections = 1;
+    rc.domains = domains;
+    rc.n_domains = 1;
+    rc.on_event = on_reg_event;
+    rc.ack_timeout_ms = reg_ack_timeout_ms;
+    return iotc_reg_init(&reg, &client, &rc);
+}
+
 /* --- Configuration --------------------------------------------------------------------- */
 
 static void on_signal(int sig)
@@ -283,7 +401,9 @@ int main(int argc, char **argv)
         { "backoff-base", required_argument, NULL, 'b' }, { "backoff-max", required_argument, NULL, 'B' },
         { "backoff-refused", required_argument, NULL, 'R' }, { "dns-server", required_argument, NULL, 'd' },
         { "dns-timeout", required_argument, NULL, 'o' }, { "dns-tries", required_argument, NULL, 'T' },
-        { "model", required_argument, NULL, 'M' }, { NULL, 0, NULL, 0 },
+        { "model", required_argument, NULL, 'M' }, { "register", no_argument, NULL, 'r' },
+        { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
+        { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     iotc_pal_linux_config_t pc;
@@ -291,8 +411,10 @@ int main(int argc, char **argv)
     struct sigaction sa;
     const char *pin_file = NULL;
     char pin[128] = "";
-    uint32_t every = 0, next = 0, next_publish = 0, stop_by = 0;
+    uint32_t next = 0, next_publish = 0, stop_by = 0;
     bool stopping = false;
+    bool registering = false;
+    const char *telemetry_serial = NULL;
     iotc_status_t status;
     int opt;
 
@@ -339,6 +461,9 @@ int main(int argc, char **argv)
         case 'o': pc.dns_timeout_ms = number(optarg); break;
         case 'T': pc.dns_tries = number(optarg); break;
         case 'M': pc.model = optarg; break;
+        case 'r': registering = true; break;
+        case 'A': reg_ack_timeout_ms = number(optarg); break;
+        case 'S': telemetry_serial = optarg; break;
         default: return config_error("unknown option: see app/iotc_ref.c");
         }
     }
@@ -378,11 +503,16 @@ int main(int argc, char **argv)
     stack_init = stack_used();
     stack_paint();   /* again: from here, the loop's own */
 #endif
+    if (status == IOTC_OK && registering) {
+        status = start_registration();   /* after iotc_init(), before the first step */
+    }
     if (status != IOTC_OK) {
         app_log("error", "init_failed", "\"status\":\"%s\"", iotc_status_name(status));
         return 1;
     }
-    (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry", iotc_serial(&client));
+    every_default = every;
+    (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry",
+                   telemetry_serial != NULL ? telemetry_serial : iotc_serial(&client));
     (void)snprintf(reply_topic, sizeof(reply_topic), "d2c/%s/reply", iotc_serial(&client));
     (void)snprintf(cmd_topic, sizeof(cmd_topic), "c2d/%s/cmd", iotc_serial(&client));
     cmd_sub.filter = cmd_topic;

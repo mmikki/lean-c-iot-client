@@ -9,7 +9,7 @@
 # at another path that Ubuntu hosts' AppArmor profile for
 # /usr/sbin/mosquitto doesn't confine (tiny-test-harness,
 # docs/using-in-your-project.md). For the system tests (tests/system),
-# tiny-test-harness 0.4.0 in a virtualenv on PATH, from its release tag,
+# tiny-test-harness 0.5.0 in a virtualenv on PATH, from its release tag,
 # with python-pkcs11 for its SoftToken; pytest, paho-mqtt, trustme and h11
 # come from Debian. Run everything through scripts/podman.sh, which mounts
 # the repository at /work.
@@ -26,7 +26,7 @@ RUN apt-get update \
 
 RUN python3 -m venv --system-site-packages /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check \
-       "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@v0.4.0" "python-pkcs11>=0.10"
+       "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@v0.5.0" "python-pkcs11>=0.10"
 ENV PATH=/opt/venv/bin:$PATH
 
 # AsyncAPI's own JSON Schema for 3.0.0, pinned, for check_api.py

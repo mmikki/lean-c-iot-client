@@ -1,7 +1,7 @@
 """Fixtures for the system tests (docs/api-design.md, section 14, 5c): the
 reference application, iotc-ref, as the device under test, with its IDevID
 in a SoftHSM token as a factory leaves it, against Mosquitto, through
-tiny-test-harness 0.4.0.
+tiny-test-harness 0.5.0.
 
     device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto)
                                                                ^
@@ -14,6 +14,13 @@ tiny-test-harness 0.4.0.
 - `link` leads to the MQTT proxy when the test asks for `mqtt_proxy`, which
   ends TLS and sees each packet; otherwise straight to the broker, which
   then checks the device's chain itself.
+- The broker has the access rules of the AsyncAPI document's `test-broker`
+  (client-plan.md, section 8): a device writes only `d2c/{serial}/#` and
+  reads only `c2d/{serial}/#`, its user name being its certificate's
+  common name. The cloud may use every topic.
+- `handler` plays the cloud's side of registration and configuration
+  (api/asyncapi.yaml), and checks every message, both ways, against the
+  contract's schemas.
 
 IOTC_REF names the binary (build/gcc/iotc-ref by default), and
 IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build.
@@ -32,11 +39,13 @@ from __future__ import annotations
 
 import os
 import ssl
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import trustme
+from jsonschema import Draft7Validator
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
 
@@ -49,6 +58,8 @@ from tiny_test_harness.pki import CertificateAuthority
 from dns_server import DnsServer  # pytest puts this directory on sys.path
 
 ROOT = Path(__file__).parents[2]
+sys.path.insert(0, str(ROOT / "api"))
+from check_api import payload_validator  # noqa: E402  the contract's own schemas
 IOTC_REF = Path(os.environ.get("IOTC_REF", ROOT / "build/gcc/iotc-ref"))
 V311 = os.environ.get("IOTC_MQTT_V311") == "1"
 SERIAL = "SN-0001"
@@ -60,6 +71,12 @@ BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS = 200, 800, 500
 TELEMETRY = f"d2c/{SERIAL}/telemetry"
 REPLY = f"d2c/{SERIAL}/reply"
 COMMAND = f"c2d/{SERIAL}/cmd"
+REGISTER = f"d2c/{SERIAL}/register"
+REGISTER_ACK = f"c2d/{SERIAL}/register/ack"
+
+# The AsyncAPI document's test-broker (client-plan.md, section 8), and the
+# cloud's own rule.
+ACL = ["pattern write d2c/%u/#", "pattern read c2d/%u/#", "user cloud", "topic readwrite #"]
 
 
 def pytest_report_header() -> str:
@@ -115,7 +132,7 @@ def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trust
     trusted = server_ca.cert_pem.bytes() + (manufacturer.root.cert_pem if broker_trusts_device else b"")
     (workdir / "clients-ca.pem").write_bytes(trusted)
     with Mosquitto(journal, workdir, certfile=workdir / "cert.pem", keyfile=workdir / "key.pem",
-                   cafile=workdir / "clients-ca.pem") as broker:  # fmt: skip
+                   cafile=workdir / "clients-ca.pem", acl=ACL) as broker:  # fmt: skip
         broker.start()
         yield broker
 
@@ -178,6 +195,64 @@ def dns(journal) -> DnsServer:
     """The device's own DNS server, which knows broker.test."""
     with DnsServer(journal, {"broker.test": "127.0.0.1"}) as server:
         yield server
+
+
+class CloudHandler:
+    """The cloud's side of registration and configuration, played by the
+    test: it reads what the device sends, and answers as the test decides.
+    Every message both ways is checked against its schema, so a test can't
+    pass on a message the contract doesn't allow; `valid=False` sends one
+    on purpose."""
+
+    def __init__(self, cloud: MqttClient):
+        self.cloud = cloud
+        self.schemas: dict[str, Draft7Validator] = {}
+
+    def check(self, schema: str, payload: dict) -> dict:
+        if schema not in self.schemas:
+            self.schemas[schema] = payload_validator(schema)
+        errors = [e.message for e in self.schemas[schema].iter_errors(payload)]
+        assert not errors, f"{schema}: {errors} in {payload}"
+        return payload
+
+    def registration(self, timeout: float = 10) -> dict:
+        """The device's next registration."""
+        return self.check("register.schema.json", self.cloud.wait_for_publish(REGISTER, timeout).json())
+
+    def ack(self, req: str, result: str = "stored", reason: str | None = None, *, valid: bool = True) -> None:
+        payload: dict = {"v": 1, "req": req, "result": result}
+        payload.update({"reason": reason} if reason is not None else {"time": "2026-12-08T10:00:00Z"})
+        if valid:
+            self.check("register-ack.schema.json", payload)
+        self.cloud.publish(REGISTER_ACK, payload, qos=0)
+
+    def register(self, timeout: float = 10) -> dict:
+        """Wait for a registration, and store it."""
+        registration = self.registration(timeout)
+        self.ack(registration["req"])
+        return registration
+
+    def configure(self, domain: str, version: str, settings: dict | bytes, *, valid: bool = True) -> None:
+        """Send a domain. bytes go as they are."""
+        if isinstance(settings, bytes):
+            self.cloud.publish(f"c2d/{SERIAL}/config/{domain}", settings, qos=0)
+            return
+        payload = {"v": 1, "version": version, "settings": settings}
+        if valid:
+            self.check("config-domain.schema.json", payload)
+            if domain in ("debug", "mqtt"):
+                self.check(f"domains/{domain}.schema.json", settings)
+        self.cloud.publish(f"c2d/{SERIAL}/config/{domain}", payload, qos=0)
+
+    def config_ack(self, domain: str, timeout: float = 10) -> dict:
+        """The device's next acknowledgement of a domain."""
+        message = self.cloud.wait_for_publish(f"d2c/{SERIAL}/config/{domain}/ack", timeout)
+        return self.check("config-ack.schema.json", message.json())
+
+
+@pytest.fixture
+def handler(cloud) -> CloudHandler:
+    return CloudHandler(cloud)
 
 
 class Device(DutProcess):

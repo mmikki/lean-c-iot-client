@@ -1450,6 +1450,75 @@ and domains:
     3).
   - **The tests:** the cases in client-plan.md, section 8.
   - **Size:** the module's own line beside MEM-2 and MEM-1 (REG-1).
+  **Done** on 2026-12-08:
+    - **`app/iotc_ref.c`:** `--register` adds the module, with an `app`
+      section, `{"version": "1.0.0"}`, and a domain of its own,
+      `telemetry`: `enabled` and `interval_s` (1 to 86400), the whole of
+      its settings, so what it leaves out goes back to
+      `--publish-every`. Before the registration is stored, each
+      telemetry publish fails at once with `IOTC_E_GATED` and is logged
+      as `app.not_published`. The module's events are logged as
+      `app.registered`, `app.registration_refused`, `app.config` and
+      `app.unregistered`.
+        - `--reg-ack-timeout` shortens the wait for the acknowledgement,
+          for tests.
+        - `--telemetry-serial` publishes under another device's serial
+          number, to test the broker's access rules.
+    - **The broker** has the AsyncAPI document's `test-broker` rules,
+      through tiny-test-harness 0.5.0's `acl` option (MQTT-13 there). The
+      `Containerfile` and `conftest.py` move to v0.5.0. The 5c tests pass
+      under the rules unchanged.
+    - **The cloud handler** (`conftest.py`, `handler`) reads the
+      registrations and acknowledgements, answers as the test says, and
+      checks every message both ways against the contract's schemas;
+      `valid=False` sends a wrong one on purpose.
+    - **Tests:** 9 in `tests/system/test_registration.py`, the cases of
+      client-plan.md, section 8, in both builds:
+        - registration, then the `telemetry`, `debug` and `mqtt` domains
+          and their acknowledgements;
+        - resends with the same request ID, each wait within the
+          backoff's limits;
+        - an acknowledgement of another request, and a second one,
+          ignored;
+        - publishes gated until each connection's acknowledgement, with
+          the new registration reporting the applied version;
+        - domains refused whole, and an unknown domain;
+        - a domain larger than `max_packet`: with MQTT 5 Mosquitto drops
+          it itself, from the CONNECT's Maximum Packet Size, so only the
+          3.1.1 build sees and logs it (`mqtt.dropped`). Neither answers,
+          and the next domain is taken;
+        - a refused registration: none more on that connection, and the
+          next connection's waits the refused delay;
+        - a publish to another device's topic: with MQTT 5 the PUBACK
+          refuses it (0x87); with 3.1.1 the broker drops it unseen.
+    - **Found, for the owner: QoS 1 resends pass the gate.** A QoS 1
+      message published while registered, and not acknowledged when the
+      connection drops, is sent again as soon as the session resumes,
+      before the new registration is stored (MQTT itself: a session
+      resends what it holds). The gate holds only new publishes (REG-8).
+      The gated-reconnect test uses QoS 0 for now. Either REG-8 says that
+      a message the device published while registered may arrive before
+      the next acknowledgement, or the core holds resends until the
+      module opens the gate.
+    - **Size,** on a Cortex-M4 at `-Os` with TLS 1.2, as in 4d
+      (`scripts/size.sh tls12+reg`, which `tests/size/size_reg.c` gives
+      an application section and a domain):
+        - **The module's line: 10,017 bytes of flash and 1,900 of RAM.**
+          The module 6,313; the JSON writer and reader 1,036; coreJSON
+          2,361; the application's use 307. The RAM is the module's
+          `iotc_reg_t`, its 512-byte buffer among it (section 5.3).
+        - **The core grows by 392 bytes when the module is linked:** the
+          module calls (`iotc_module_subscribed()`,
+          `iotc_module_check_mqtt()` and the rest) and the transport's
+          TLS version. A product without the module doesn't link them;
+          MEM-2's core line is unchanged without it (27,219).
+        - The C library grows by 738 bytes (`strchr`, `memmove`), not
+          counted (Q-11).
+        - **With the module, the whole client is about 100.4 KB,** over
+          MEM-2's 96 KiB, which doesn't count it (REG-1).
+        - The container has no Arm compiler: the numbers come from it
+          with `gcc-arm-none-eabi` and `libnewlib-arm-none-eabi` added,
+          as the spike's has.
 
 **Unit tests:** on the real core, over the fake PAL and the fake broker
 from step 3, rather than the fake client section 9 planned (decision 2).

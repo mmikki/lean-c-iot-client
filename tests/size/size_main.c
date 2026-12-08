@@ -15,6 +15,9 @@
 #include "iotc/iotc.h"
 #include "iotc/iotc_module.h"
 #include "iotc_log_compact.h"
+#ifdef IOTC_SIZE_REG
+#include "size_reg.h"
+#endif
 
 struct iotc_pal {
     int unused;
@@ -112,6 +115,9 @@ int main(void)
     if (iotc_init(&client, &cfg, &pal) != IOTC_OK) {
         return 1;
     }
+#ifdef IOTC_SIZE_REG
+    size_reg_init(&client);
+#endif
     (void)iotc_attach(&client, &mod);
     iotc_module_gate(&client, &mod, false);
     (void)iotc_connect(&client);
