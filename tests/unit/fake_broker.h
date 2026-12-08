@@ -1,6 +1,6 @@
 /*
- * A broker's side of MQTT 5 for unit tests, on the fake PAL's socket: it
- * writes the packets a broker sends into the socket's receive side, and
+ * A broker's side of MQTT 5, or of MQTT 3.1.1 in the IOTC_MQTT_V311 build,
+ * for unit tests, on the fake PAL's socket: it writes the packets a broker sends into the socket's receive side, and
  * reads what the client sent from its send side. coreMQTT has serializers
  * for a client's packets only, so the broker's are written here, byte by
  * byte from the MQTT 5 specification, which also keeps the tests
@@ -18,6 +18,14 @@ enum {
     FAKE_RC_SERVER_UNAVAILABLE = 0x88
 };
 
+/* What differs in the IOTC_MQTT_V311 build: the protocol version; the
+ * empty property list's byte, in a PUBLISH; a refused SUBSCRIBE's code;
+ * and the largest packet the server takes without saying. */
+#define FAKE_VERSION (IOTC_MQTT_V311 ? 4U : 5U)
+#define FAKE_PROPS_LEN (IOTC_MQTT_V311 ? 0U : 1U)
+#define FAKE_SUBACK_REFUSED(code) (IOTC_MQTT_V311 ? 0x80U : (code))
+#define FAKE_NO_MAX_PACKET 268435460U
+
 /* Encode a CONNACK into buf, with the server's Maximum Packet Size if
  * max_packet isn't 0. Returns its length. */
 size_t fake_broker_connack_bytes(uint8_t *buf, size_t cap, bool session_present, uint8_t reason_code,
@@ -28,14 +36,18 @@ void fake_broker_connack(iotc_pal_t *p, bool session_present, uint8_t reason_cod
 /* A CONNACK with the server's Receive Maximum (MQTT 5, 3.2.2.3.3). */
 void fake_broker_connack_receive_max(iotc_pal_t *p, uint16_t receive_max);
 
-/* The broker's other packets. reason may be NULL: no Reason String. */
+/* The broker's other packets. reason may be NULL: no Reason String. In
+ * MQTT 3.1.1 there is none, PUBACK and UNSUBACK have no reason code, and
+ * SUBACK's failure is 0x80; reason codes are given as MQTT 5's throughout. */
 void fake_broker_puback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, const char *reason);
 void fake_broker_suback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, const char *reason);
 void fake_broker_unsuback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code);
 void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
                          uint16_t packet_id);
 void fake_broker_pingresp(iotc_pal_t *p);
+#if !IOTC_MQTT_V311   /* a server's DISCONNECT is MQTT 5's */
 void fake_broker_disconnect(iotc_pal_t *p, uint8_t reason_code);
+#endif
 /* A PUBLISH's length on the wire, as fake_broker_publish() writes it. */
 size_t fake_broker_publish_len(const char *topic, size_t len, uint8_t qos);
 

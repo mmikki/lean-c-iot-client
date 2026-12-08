@@ -101,6 +101,13 @@
 #define IOTC_TOPIC_MAX 128
 #endif
 
+/* 1: MQTT 3.1.1 on coreMQTT 2.3.1; 0: MQTT 5 on coreMQTT 5.0.2, the default
+ * (MQTT-1, MQTT-2). The build sets it (CMake's IOTC_MQTT_V311): everything
+ * that includes iotc.h must agree. */
+#ifndef IOTC_MQTT_V311
+#define IOTC_MQTT_V311 0
+#endif
+
 /* The most detailed log level built in (LOG-3): -1 none, 0 errors, 1 warnings,
  * 2 info, 3 debug, as iotc_log_level_t. Events above it are left out of
  * the build. MEM-2 is measured with every event (decided by the owner on

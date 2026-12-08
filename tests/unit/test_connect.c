@@ -151,11 +151,13 @@ static void test_connects_through_every_state_in_order(void)
 
     TEST_ASSERT_TRUE(fake_broker_read_connect(&pal, &connect));
     TEST_ASSERT_EQUAL_UINT(pal.tx_len, connect.len);   /* CONNECT, and nothing else */
-    TEST_ASSERT_EQUAL_UINT8(5, connect.version);
+    TEST_ASSERT_EQUAL_UINT8(FAKE_VERSION, connect.version);
     TEST_ASSERT_TRUE(connect.clean_start);
     TEST_ASSERT_EQUAL_UINT16(60, connect.keep_alive_s);
     TEST_ASSERT_EQUAL_STRING("SX100-000300", connect.client_id);
+#if !IOTC_MQTT_V311
     TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_BUFFER, connect.max_packet);   /* MQTT-8 */
+#endif
     TEST_ASSERT_TRUE(connect.request_problem_info);
     TEST_ASSERT_FALSE(connect.has_session_expiry);
 
@@ -199,12 +201,17 @@ static void test_a_persistent_session_sends_its_expiry_and_reports_it_present(vo
 
     TEST_ASSERT_TRUE(fake_broker_read_connect(&pal, &connect));
     TEST_ASSERT_FALSE(connect.clean_start);
+#if IOTC_MQTT_V311
+    TEST_ASSERT_FALSE(connect.has_session_expiry);   /* the server keeps it as long as it will */
+#else
     TEST_ASSERT_TRUE(connect.has_session_expiry);
     TEST_ASSERT_EQUAL_UINT32(3600, connect.session_expiry_s);
+#endif
     TEST_ASSERT_EQUAL_INT(IOTC_EV_CONNECTED, events[n_events - 1U].type);
     TEST_ASSERT_TRUE(events[n_events - 1U].u.connected.session_present);
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void test_reports_the_servers_maximum_packet_size(void)
 {
     to_mqtt_connecting();
@@ -214,6 +221,7 @@ static void test_reports_the_servers_maximum_packet_size(void)
     TEST_ASSERT_EQUAL_INT(IOTC_EV_CONNECTED, events[n_events - 1U].type);
     TEST_ASSERT_EQUAL_UINT32(2048, events[n_events - 1U].u.connected.max_packet);
 }
+#endif
 
 static void test_reads_a_connack_that_arrives_a_byte_at_a_time(void)
 {
@@ -228,7 +236,8 @@ static void test_reads_a_connack_that_arrives_a_byte_at_a_time(void)
         (void)settle();
     }
     TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
-    TEST_ASSERT_EQUAL_UINT32(2048, events[n_events - 1U].u.connected.max_packet);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_V311 ? FAKE_NO_MAX_PACKET : 2048U,
+                             events[n_events - 1U].u.connected.max_packet);
 }
 
 static void test_a_packet_right_behind_connack_is_kept_for_the_session(void)
@@ -382,6 +391,25 @@ static void test_a_refused_connect_reports_its_reason_code(void)
     iotc_stats(&client, &stats);
     TEST_ASSERT_EQUAL_UINT32(1, stats.connect_failures);
 }
+
+#if IOTC_MQTT_V311
+/* MQTT 3.1.1's return codes are 0 to 5: another is no refusal, and the
+ * log has it as MQTT 5's "unspecified error". */
+static void test_an_unknown_return_code_is_a_bad_response(void)
+{
+    static const uint8_t connack[] = { 0x20, 0x02, 0x00, 0x06 };
+    int i;
+
+    to_mqtt_connecting();
+    fake_pal_server_sends(&pal, connack, sizeof(connack));
+    (void)settle();
+
+    i = fake_pal_find_log(&pal, "mqtt.connack");
+    TEST_ASSERT_EQUAL_UINT32(0x80, log_u32(i, "reason_code"));
+    TEST_ASSERT_EQUAL_STRING("MQTTBadResponse", fake_pal_log_str(&pal, i, "status"));
+    TEST_ASSERT_TRUE(pal.closed);
+}
+#endif
 
 static void test_a_connection_closed_before_connack_is_lost(void)
 {
@@ -591,7 +619,9 @@ int main(void)
     RUN_TEST(test_connects_through_every_state_in_order);
     RUN_TEST(test_logs_each_state_and_the_connack);
     RUN_TEST(test_a_persistent_session_sends_its_expiry_and_reports_it_present);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_reports_the_servers_maximum_packet_size);
+#endif
     RUN_TEST(test_reads_a_connack_that_arrives_a_byte_at_a_time);
     RUN_TEST(test_a_packet_right_behind_connack_is_kept_for_the_session);
     RUN_TEST(test_connect_waits_for_a_socket_that_takes_nothing);
@@ -602,6 +632,9 @@ int main(void)
     RUN_TEST(test_a_refused_tcp_connection_fails_at_once);
     RUN_TEST(test_connack_times_out_at_its_limit);
     RUN_TEST(test_a_refused_connect_reports_its_reason_code);
+#if IOTC_MQTT_V311
+    RUN_TEST(test_an_unknown_return_code_is_a_bad_response);
+#endif
     RUN_TEST(test_a_connection_closed_before_connack_is_lost);
     RUN_TEST(test_another_packet_instead_of_connack_is_refused);
     RUN_TEST(test_a_session_present_on_a_clean_start_is_refused);

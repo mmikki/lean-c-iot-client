@@ -45,7 +45,10 @@ runs:
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
 | `cppcheck`, `tidy` | Static analysis |
 
-Each step's output is in `build/check-<step>.log`.
+The builds, the unit tests, `levels` and the static analysis run twice:
+for MQTT 5, the default (presets `gcc` and `clang`), and for the MQTT 3.1.1
+build on coreMQTT 2.3.1 (presets `gcc311` and `clang311`; CMake's
+`IOTC_MQTT_V311`). Each step's output is in `build/check-<step>.log`.
 
 A device built for a UART logs numbers only. To read its log:
 

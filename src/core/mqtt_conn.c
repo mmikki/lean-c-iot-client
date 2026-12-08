@@ -6,9 +6,11 @@
  * MQTT 3.1.1's CONNACK is always four bytes; MQTT 5's carries properties,
  * so its length is read from its header.
  */
+#include <stddef.h>
 #include <string.h>
 
 #include "core.h"
+#include "mqtt_api.h"
 #include "transport.h"
 
 /* --- coreMQTT's transport: the replay mode, or the transport --------------- */
@@ -47,6 +49,24 @@ int32_t iotc_mqtt_recv(NetworkContext_t *n, void *buf, size_t len)
     iotc_replay_t *r = n->replay;
     size_t take;
 
+#if IOTC_MQTT_V311
+    /* coreMQTT 2.3.1 drops a packet too large for its buffer itself: it
+     * reads the rest into the buffer's start, all in one call, and ends the
+     * connection if it hasn't all arrived. Its reads there are answered at
+     * once instead, and the transport drops the bytes as they arrive. Its
+     * other reads go to the buffer's start only when it is empty. */
+    iotc_t *c = (iotc_t *)((char *)n - offsetof(iotc_t, net));
+
+    if (r == NULL && n->skip == 0U && (uint8_t *)buf == c->buffer && c->mqtt.index != 0U &&
+        iotc_session_drop_too_large(c)) {
+        n->skip = n->discard;
+    }
+    if (n->skip != 0U) {
+        take = len < n->skip ? len : n->skip;
+        n->skip -= (uint32_t)take;
+        return (int32_t)take;
+    }
+#endif
     if (r == NULL) {
         return recv_live(n, buf, len);
     }
@@ -85,31 +105,45 @@ int32_t iotc_mqtt_send(NetworkContext_t *n, const void *buf, size_t len)
 
 /* --- The steps ------------------------------------------------------------------ */
 
-MQTTStatus_t iotc_mqtt_conn_start(iotc_mqtt_conn_t *c, MQTTContext_t *ctx, NetworkContext_t *n,
-                                  const MQTTConnectInfo_t *info, const MQTTPropBuilder_t *props)
+MQTTStatus_t iotc_mqtt_conn_start(iotc_t *c)
 {
+    MQTTContext_t *ctx = &c->mqtt;
+#if IOTC_MQTT_V311
+    size_t remaining = 0;
+    size_t size = 0;
+#else
     uint32_t remaining = 0;
     uint32_t size = 0;
+#endif
     MQTTStatus_t status;
     TransportOutVector_t v;
 
-    memset(c, 0, sizeof(*c));
-    status = MQTT_GetConnectPacketSize(info, NULL, props, NULL, &remaining, &size);
+    memset(&c->conn, 0, sizeof(c->conn));
+#if IOTC_MQTT_V311
+    status = MQTT_GetConnectPacketSize(&c->connect_info, NULL, &remaining, &size);
+#else
+    status = MQTT_GetConnectPacketSize(&c->connect_info, NULL, &c->connect_props, NULL, &remaining, &size);
+#endif
     if (status == MQTTSuccess && size > ctx->networkBuffer.size) {
         status = MQTTNoMemory;
     }
     if (status == MQTTSuccess) {
-        status = MQTT_SerializeConnect(info, NULL, props, NULL, remaining, &ctx->networkBuffer);
+#if IOTC_MQTT_V311
+        status = MQTT_SerializeConnect(&c->connect_info, NULL, remaining, &ctx->networkBuffer);
+#else
+        status = MQTT_SerializeConnect(&c->connect_info, NULL, &c->connect_props, NULL, remaining,
+                                       &ctx->networkBuffer);
+#endif
     }
     if (status != MQTTSuccess) {
         return status;
     }
     v.iov_base = ctx->networkBuffer.pBuffer;
     v.iov_len = size;
-    if (iotc_transport_writev(n, &v, 1) != (int32_t)size) {
+    if (iotc_transport_writev(&c->net, &v, 1) != (int32_t)size) {
         return MQTTSendFailed;
     }
-    c->connect_len = size;
+    c->conn.connect_len = size;
     return MQTTSuccess;
 }
 
@@ -181,22 +215,35 @@ MQTTStatus_t iotc_mqtt_conn_read(iotc_mqtt_conn_t *c, NetworkContext_t *n)
 
 uint8_t iotc_mqtt_conn_reason_code(const iotc_mqtt_conn_t *c)
 {
+#if IOTC_MQTT_V311
+    /* As MQTT 5 names the same refusals. */
+    static const uint8_t as_v5[] = { 0x00, 0x84, 0x85, 0x88, 0x86, 0x87 };
+
+    if (c->connack_len >= 4U) {
+        return c->connack[3] < sizeof(as_v5) ? as_v5[c->connack[3]] : 0x80U;
+    }
+    return 0xFFU;
+#else
     return c->connack_len >= 4U ? c->connack[3] : 0xFFU;
+#endif
 }
 
-MQTTStatus_t iotc_mqtt_conn_finish(const iotc_mqtt_conn_t *c, MQTTContext_t *ctx, NetworkContext_t *n,
-                                   const MQTTConnectInfo_t *info, MQTTPropBuilder_t *props,
-                                   bool *session_present)
+MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
 {
     iotc_replay_t replay;
     MQTTStatus_t status;
+    NetworkContext_t *n = &c->net;
 
-    replay.rx = c->connack;
-    replay.rx_len = c->connack_len;
+    replay.rx = c->conn.connack;
+    replay.rx_len = c->conn.connack_len;
     replay.rx_pos = 0;
-    replay.tx_discard = c->connect_len;
+    replay.tx_discard = c->conn.connect_len;
     n->replay = &replay;
-    status = MQTT_Connect(ctx, info, NULL, 0U, session_present, props, NULL);
+#if IOTC_MQTT_V311
+    status = MQTT_Connect(&c->mqtt, &c->connect_info, NULL, 0U, session_present);
+#else
+    status = MQTT_Connect(&c->mqtt, &c->connect_info, NULL, 0U, session_present, &c->connect_props, NULL);
+#endif
     n->replay = NULL;
     if (status == MQTTSuccess && (replay.tx_discard != 0U || replay.rx_pos != replay.rx_len)) {
         status = MQTTIllegalState;   /* coreMQTT's CONNECT differed from ours */
@@ -216,6 +263,6 @@ void iotc_mqtt_conn_reset(MQTTContext_t *ctx, NetworkContext_t *n)
     memset(&discard, 0, sizeof(discard));
     discard.tx_discard = SIZE_MAX;
     n->replay = &discard;
-    (void)MQTT_Disconnect(ctx, NULL, NULL);
+    (void)iotc_mqttv_disconnect(ctx);
     n->replay = NULL;
 }

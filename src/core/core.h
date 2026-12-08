@@ -28,16 +28,14 @@ int32_t iotc_mqtt_recv(NetworkContext_t *n, void *buf, size_t len);
 int32_t iotc_mqtt_send(NetworkContext_t *n, const void *buf, size_t len);
 int32_t iotc_mqtt_writev(NetworkContext_t *n, TransportOutVector_t *v, size_t count);
 
-MQTTStatus_t iotc_mqtt_conn_start(iotc_mqtt_conn_t *c, MQTTContext_t *ctx, NetworkContext_t *n,
-                                  const MQTTConnectInfo_t *info, const MQTTPropBuilder_t *props);
+MQTTStatus_t iotc_mqtt_conn_start(iotc_t *c);
 /* MQTTSuccess when all of CONNACK is in, MQTTNeedMoreBytes if not yet, or
  * MQTTRecvFailed or MQTTBadResponse. */
 MQTTStatus_t iotc_mqtt_conn_read(iotc_mqtt_conn_t *c, NetworkContext_t *n);
 /* MQTT_Connect()'s status: MQTTSuccess, MQTTServerRefused, or another. */
-MQTTStatus_t iotc_mqtt_conn_finish(const iotc_mqtt_conn_t *c, MQTTContext_t *ctx, NetworkContext_t *n,
-                                   const MQTTConnectInfo_t *info, MQTTPropBuilder_t *props,
-                                   bool *session_present);
-/* The CONNACK's reason code, or 0xFF if none was read. */
+MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present);
+/* The CONNACK's reason code, or 0xFF if none was read. MQTT 3.1.1's return
+ * codes are given as MQTT 5's: 1 to 5 as 0x84, 0x85, 0x88, 0x86, 0x87. */
 uint8_t iotc_mqtt_conn_reason_code(const iotc_mqtt_conn_t *c);
 /* Put coreMQTT back to "not connected" without sending anything, after the
  * connection is lost: coreMQTT 5 refuses MQTT_Connect() otherwise. */
@@ -82,9 +80,17 @@ bool iotc_conn_deadline(const iotc_t *c, uint32_t *deadline_ms);
 
 /* --- The session: session.c ------------------------------------------------ */
 
+/* coreMQTT's callback, MQTTEventCallback_t, which differs by version. */
+#if IOTC_MQTT_V311
+void iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info);
+#else
 bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info,
                             MQTTSuccessFailReasonCode_t *ack_reason, MQTTPropBuilder_t *ack_props,
                             MQTTPropBuilder_t *props);
+#endif
+/* coreMQTT's buffer holds the start of a packet too large for it: drop the
+ * rest as it arrives (MQTT-8). false if the buffer holds no such start. */
+bool iotc_session_drop_too_large(iotc_t *c);
 /* The connected state's step: read and handle what arrived. */
 void iotc_session_step(iotc_t *c);
 /* The queued commands, in every state: when not connected, they fail. */

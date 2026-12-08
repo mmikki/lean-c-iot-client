@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "core.h"
+#include "mqtt_api.h"
 #include "core_mqtt_config_defaults.h"   /* the keep-alive's times */
 #include "core_mqtt_state.h"             /* MQTT_PublishToResend() */
 #include "iotc_time.h"
@@ -62,6 +63,21 @@ static void emit_sub(iotc_t *c, iotc_cmd_type_t type, iotc_sub_t *s, bool ok, ui
 
 /* --- What arrives ---------------------------------------------------------------- */
 
+#if IOTC_MQTT_V311
+/* MQTT 3.1.1 has reason codes only in SUBACK, the same values as MQTT 5's,
+ * and no Reason String. */
+static void server_reason(const MQTTPacketInfo_t *packet, iotc_server_reason_t *out)
+{
+    uint8_t *codes = NULL;
+    size_t n = 0;
+
+    memset(out, 0, sizeof(*out));
+    if ((packet->type & 0xF0U) == MQTT_PACKET_TYPE_SUBACK &&
+        MQTT_GetSubAckStatusCodes(packet, &codes, &n) == MQTTSuccess && n > 0U) {
+        out->code = codes[0];
+    }
+}
+#else
 /* The server's reason code and Reason String (MQTT-1).
  *
  * Workaround for coreMQTT 5.0.2 (docs/upstream-issues.md, UP-3): for an
@@ -102,6 +118,8 @@ static void server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuil
         }
     }
 }
+
+#endif
 
 /* To the first subscription whose filter matches (api-design.md, 4.3). */
 static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
@@ -203,10 +221,52 @@ static void on_sub_ack(iotc_t *c, bool unsub, uint16_t packet_id, const iotc_ser
     }
 }
 
+/* An acknowledgement or DISCONNECT, with the server's reason. */
+static void on_ack(iotc_t *c, uint8_t type, uint16_t packet_id, const iotc_server_reason_t *server)
+{
+    switch (type) {
+    case MQTT_PACKET_TYPE_PUBACK:
+        on_puback(c, packet_id, server);
+        break;
+    case MQTT_PACKET_TYPE_SUBACK:
+        on_sub_ack(c, false, packet_id, server);
+        break;
+    case MQTT_PACKET_TYPE_UNSUBACK:
+        on_sub_ack(c, true, packet_id, server);
+        break;
+    case MQTT_PACKET_TYPE_DISCONNECT:
+        /* Kept for IOTC_EV_DISCONNECTED: the step ends the connection. */
+        iotc_conn_server_reason(c, server);
+        if (!iotc_retry_helps(server->code)) {
+            iotc_conn_refused(c);
+        }
+        break;
+    default:
+        break;   /* PINGRESP */
+    }
+}
+
 /* coreMQTT's callback, inside MQTT_ProcessLoop(). The application's
  * callbacks it leads to may only queue commands, never call coreMQTT.
  * Its parameters are MQTTEventCallback_t's, so they can't be const. */
 // cppcheck-suppress-begin constParameterPointer
+#if IOTC_MQTT_V311
+void iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info)
+{
+    iotc_t *c = client_of(ctx);
+    iotc_server_reason_t server;
+    uint8_t type = packet->type & 0xF0U;
+
+    if (type == MQTT_PACKET_TYPE_PUBLISH) {
+        if (info->pPublishInfo != NULL) {
+            on_publish(c, info->pPublishInfo);
+        }
+        return;
+    }
+    server_reason(packet, &server);
+    on_ack(c, type, info->packetIdentifier, &server);
+}
+#else
 bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info,
                             MQTTSuccessFailReasonCode_t *ack_reason, MQTTPropBuilder_t *ack_props,
                             MQTTPropBuilder_t *props)
@@ -224,34 +284,16 @@ bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
         return true;
     }
     server_reason(info, props, &server);
-    switch (type) {
-    case MQTT_PACKET_TYPE_PUBACK:
-        on_puback(c, info->packetIdentifier, &server);
-        break;
-    case MQTT_PACKET_TYPE_SUBACK:
-        on_sub_ack(c, false, info->packetIdentifier, &server);
-        break;
-    case MQTT_PACKET_TYPE_UNSUBACK:
-        on_sub_ack(c, true, info->packetIdentifier, &server);
-        break;
-    case MQTT_PACKET_TYPE_DISCONNECT:
-        /* Kept for IOTC_EV_DISCONNECTED: the step ends the connection. */
-        iotc_conn_server_reason(c, &server);
-        if (!iotc_retry_helps(server.code)) {
-            iotc_conn_refused(c);
-        }
-        break;
-    default:
-        break;   /* PINGRESP */
-    }
+    on_ack(c, type, info->packetIdentifier, &server);
     return true;
 }
+#endif
 // cppcheck-suppress-end constParameterPointer
 
-/* MQTT_ProcessLoop() failed to read: if the packet in coreMQTT's buffer is
- * larger than the buffer, drop it and go on (MQTT-8). coreMQTT 5.0.2 would
- * end the connection. */
-static bool drop_too_large(iotc_t *c)
+/* coreMQTT 5.0.2 fails to read a packet larger than its buffer, and 2.3.1
+ * tries to drop it in one call (mqtt_conn.c): either way the core drops it
+ * and goes on (MQTT-8). */
+bool iotc_session_drop_too_large(iotc_t *c)
 {
     const uint8_t *b = c->buffer;
     size_t have = c->mqtt.index;
@@ -355,9 +397,11 @@ void iotc_session_step(iotc_t *c)
             break;
         }
         status = MQTT_ProcessLoop(&c->mqtt);
-        if (status == MQTTRecvFailed && !c->net.failed && drop_too_large(c)) {
+#if !IOTC_MQTT_V311
+        if (status == MQTTRecvFailed && !c->net.failed && iotc_session_drop_too_large(c)) {
             continue;
         }
+#endif
         if (status == MQTTKeepAliveTimeout) {
             iotc_conn_fail(c, IOTC_REASON_PING_TIMEOUT, IOTC_DETAIL_PINGRESP);
             return;
@@ -370,7 +414,9 @@ void iotc_session_step(iotc_t *c)
             iotc_conn_fail(c, IOTC_REASON_SERVER_DISCONNECT, IOTC_DETAIL_DISCONNECT);
             return;
         }
-        if (status == MQTTNeedMoreBytes || c->net.rx_bytes == before) {
+        /* coreMQTT 2.3.1 handles one packet a call, and may leave whole
+         * ones in its buffer; 5.0.2 handles all it read. */
+        if (status == MQTTNeedMoreBytes || (c->net.rx_bytes == before && c->mqtt.index == 0U)) {
             break;   /* all that has arrived is read */
         }
     }
@@ -511,7 +557,6 @@ static void resend(iotc_t *c)
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
         iotc_slot_t *s = &c->slots[i];
         MQTTPublishInfo_t info;
-        uint32_t remaining = 0;
         uint32_t size = 0;
         MQTTStatus_t status;
 
@@ -520,8 +565,7 @@ static void resend(iotc_t *c)
         }
         publish_info(&s->msg, &info);
         info.dup = s->dup;
-        if (MQTT_GetPublishPacketSize(&info, NULL, &remaining, &size,
-                                      c->mqtt.connectionProperties.serverMaxPacketSize) != MQTTSuccess) {
+        if (iotc_mqttv_publish_size(&info, iotc_mqttv_server_max_packet(&c->mqtt), &size) != MQTTSuccess) {
             /* The new server's limit is lower: it can't go. */
             s->used = false;
             iotc_publish_untake(c, 1U);
@@ -534,7 +578,7 @@ static void resend(iotc_t *c)
         if (!s->dup) {
             s->packet_id = MQTT_GetPacketId(&c->mqtt);
         }
-        status = MQTT_Publish(&c->mqtt, &info, s->packet_id, NULL);
+        status = iotc_mqttv_publish(&c->mqtt, &info, s->packet_id);
         if (status != MQTTSuccess) {
             if (c->net.failed) {
                 iotc_conn_fail_mqtt(c, status);
@@ -584,15 +628,18 @@ static void publish_info(const iotc_msg_t *m, MQTTPublishInfo_t *info)
 bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m)
 {
     MQTTPublishInfo_t info;
-    uint32_t remaining = 0;
     uint32_t size = 0;
     uint32_t max = IOTC_TX_QUEUE;
 
-    if (c->state == IOTC_CONNECTED && c->mqtt.connectionProperties.serverMaxPacketSize < max) {
-        max = c->mqtt.connectionProperties.serverMaxPacketSize;
+#if IOTC_MQTT_V311
+    (void)c;   /* the server's limit is MQTT's */
+#else
+    if (c->state == IOTC_CONNECTED && iotc_mqttv_server_max_packet(&c->mqtt) < max) {
+        max = iotc_mqttv_server_max_packet(&c->mqtt);
     }
+#endif
     publish_info(m, &info);
-    return MQTT_GetPublishPacketSize(&info, NULL, &remaining, &size, max) == MQTTSuccess;
+    return iotc_mqttv_publish_size(&info, max, &size) == MQTTSuccess;
 }
 
 /* After coreMQTT failed to send: if the transport failed, so did the
@@ -619,7 +666,6 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
 {
     const iotc_msg_t *m = &cmd->u.msg;
     MQTTPublishInfo_t info;
-    uint32_t remaining = 0;
     uint32_t size = 0;
     iotc_slot_t *slot = NULL;
     uint16_t packet_id = 0;
@@ -627,8 +673,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
 
     publish_info(m, &info);
     if (c->state != IOTC_CONNECTED ||
-        MQTT_GetPublishPacketSize(&info, NULL, &remaining, &size,
-                                  c->mqtt.connectionProperties.serverMaxPacketSize) != MQTTSuccess ||
+        iotc_mqttv_publish_size(&info, iotc_mqttv_server_max_packet(&c->mqtt), &size) != MQTTSuccess ||
         size > IOTC_TX_QUEUE) {
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
@@ -642,7 +687,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
     if (m->qos == 1U) {
         /* The server's Receive Maximum (MQTT 5) may allow fewer than the
          * slots. A slot is always free: the reservation saw to it. */
-        if (in_flight(c) >= c->mqtt.connectionProperties.serverReceiveMax) {
+        if (in_flight(c) >= iotc_mqttv_server_receive_max(&c->mqtt)) {
             return false;
         }
         for (size_t i = 0; i < IOTC_QOS1_SLOTS && slot == NULL; i++) {
@@ -653,7 +698,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         }
         packet_id = MQTT_GetPacketId(&c->mqtt);
     }
-    status = MQTT_Publish(&c->mqtt, &info, packet_id, NULL);
+    status = iotc_mqttv_publish(&c->mqtt, &info, packet_id);
     if (status != MQTTSuccess) {
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
@@ -680,7 +725,6 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     iotc_sub_t *s = cmd->u.sub;
     iotc_sub_pending_t *pending = NULL;
     MQTTSubscribeInfo_t info;
-    uint32_t remaining = 0;
     uint32_t size = 0;
     MQTTStatus_t status;
     bool subscribe = cmd->type != IOTC_CMD_UNSUBSCRIBE;
@@ -689,10 +733,7 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     info.qos = s->qos == 1U ? MQTTQoS1 : MQTTQoS0;
     info.pTopicFilter = s->filter;
     info.topicFilterLength = strlen(s->filter);
-    status = subscribe ? MQTT_GetSubscribePacketSize(&info, 1, NULL, &remaining, &size,
-                                                     c->mqtt.connectionProperties.serverMaxPacketSize)
-                       : MQTT_GetUnsubscribePacketSize(&info, 1, NULL, &remaining, &size,
-                                                       c->mqtt.connectionProperties.serverMaxPacketSize);
+    status = iotc_mqttv_sub_size(&info, subscribe, iotc_mqttv_server_max_packet(&c->mqtt), &size);
     if (c->state != IOTC_CONNECTED || status != MQTTSuccess || size > IOTC_TX_QUEUE) {
         if (cmd->type != IOTC_CMD_SUBSCRIBE) {
             iotc_subs_remove(c, s);   /* unsubscribed, or no longer subscribed */
@@ -710,11 +751,7 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     if (cmd->type == IOTC_CMD_SUBSCRIBE) {
         iotc_subs_append(c, s);   /* a message may come before SUBACK */
     }
-    if (subscribe) {
-        status = MQTT_Subscribe(&c->mqtt, &info, 1, pending->packet_id, NULL);
-    } else {
-        status = MQTT_Unsubscribe(&c->mqtt, &info, 1, pending->packet_id, NULL);
-    }
+    status = iotc_mqttv_subscribe(&c->mqtt, &info, subscribe, pending->packet_id);
     if (status != MQTTSuccess) {
         iotc_subs_remove(c, s);
         emit_sub(c, cmd->type, s, false, 0, NULL);

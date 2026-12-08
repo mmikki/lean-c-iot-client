@@ -37,6 +37,9 @@ struct NetworkContext {
     /* Kept by coreMQTT's recv (src/core/session.c). */
     uint32_t rx_bytes;          /* bytes given to coreMQTT, wrapping */
     uint32_t discard;           /* bytes of a too large packet still to drop (MQTT-8) */
+#if IOTC_MQTT_V311
+    uint32_t skip;              /* bytes coreMQTT 2.3.1 is told it dropped, within one read (mqtt_conn.c) */
+#endif
 };
 
 /* A command from another task, for the loop (API-2). */
@@ -130,8 +133,10 @@ struct iotc {
     struct NetworkContext net;
     MQTTContext_t mqtt;
     MQTTConnectInfo_t connect_info;
+#if !IOTC_MQTT_V311
     MQTTPropBuilder_t connect_props;
     uint8_t connect_props_buf[16];  /* maximum packet size, problem information, session expiry */
+#endif
     iotc_mqtt_conn_t conn;
     uint8_t buffer[IOTC_MQTT_BUFFER];
     MQTTPubAckInfo_t outgoing[IOTC_QOS1_SLOTS];

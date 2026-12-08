@@ -125,6 +125,7 @@ static void test_a_busy_server_is_retried_with_the_normal_backoff(void)
     TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits(void)
 {
     const iotc_event_t *e;
@@ -165,6 +166,7 @@ static void test_a_refusal_long_ago_doesnt_slow_a_later_reconnect(void)
     lose();
     TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
 }
+#endif
 
 static void test_a_refused_subscription_is_reported_as_refused(void)
 {
@@ -183,6 +185,7 @@ static void test_a_refused_subscription_is_reported_as_refused(void)
     TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void test_the_servers_disconnect_reports_its_reason(void)
 {
     static const uint8_t disconnect[] = {
@@ -210,6 +213,7 @@ static void test_a_server_going_down_is_retried_with_the_normal_backoff(void)
     TEST_ASSERT_EQUAL_UINT8(0x8B, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.server.code);
     TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
 }
+#endif
 
 /* --- Persistent sessions (MQTT-5, MQTT-6) --------------------------------- */
 
@@ -371,6 +375,7 @@ static void test_unsubscribing_while_subscribing_again_goes_on_with_the_rest(voi
     (void)sent_sub(0x80, "c2d/c");
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void test_a_subscription_too_large_for_the_new_server_is_dropped(void)
 {
     iotc_sub_t a = sub_on("c2d/a", 0);
@@ -391,6 +396,7 @@ static void test_a_subscription_too_large_for_the_new_server_is_dropped(void)
     TEST_ASSERT_FALSE(e->u.subscription.ok);
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &b));   /* forgotten: not subscribed */
 }
+#endif
 
 static void test_a_subscribe_unanswered_when_lost_fails(void)
 {
@@ -633,11 +639,15 @@ int main(void)
     RUN_TEST(test_the_backoff_keeps_growing_without_a_stable_connection);
     RUN_TEST(test_a_refused_connect_waits_the_refused_delay);
     RUN_TEST(test_a_busy_server_is_retried_with_the_normal_backoff);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits);
     RUN_TEST(test_a_refusal_long_ago_doesnt_slow_a_later_reconnect);
+#endif
     RUN_TEST(test_a_refused_subscription_is_reported_as_refused);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_the_servers_disconnect_reports_its_reason);
     RUN_TEST(test_a_server_going_down_is_retried_with_the_normal_backoff);
+#endif
     RUN_TEST(test_a_resumed_session_resends_unacknowledged_publishes);
     RUN_TEST(test_a_lost_session_publishes_again_and_subscribes_again);
     RUN_TEST(test_a_resumed_session_keeps_its_subscriptions);
@@ -645,7 +655,9 @@ int main(void)
     RUN_TEST(test_subscribing_again_goes_as_places_allow);
     RUN_TEST(test_a_subscription_refused_when_made_again_is_reported);
     RUN_TEST(test_unsubscribing_while_subscribing_again_goes_on_with_the_rest);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_a_subscription_too_large_for_the_new_server_is_dropped);
+#endif
     RUN_TEST(test_a_subscribe_unanswered_when_lost_fails);
     RUN_TEST(test_an_unanswered_unsubscribe_is_done_when_a_clean_session_is_lost);
     RUN_TEST(test_an_unanswered_unsubscribe_isnt_done_when_a_persistent_session_is_lost);

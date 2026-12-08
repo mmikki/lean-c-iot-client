@@ -12,6 +12,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(IOTC_BUILD_TESTS "Build the unit tests (TEST-1)" ON)
+option(IOTC_MQTT_V311 "MQTT 3.1.1 on coreMQTT 2.3.1, not MQTT 5 on 5.0.2 (MQTT-2)" OFF)
 
 # CODE-1: no warnings, with GCC and Clang. Applied to our code only, never
 # to third_party/.
@@ -20,17 +21,27 @@ set(IOTC_WARNINGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wstrict-prototypes
 
 set(THIRD ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
-# coreMQTT and backoffAlgorithm, as they are. Our core_mqtt_config.h is on
+# coreMQTT and backoffAlgorithm, as they are: coreMQTT 5.0.2 for MQTT 5, or
+# 2.3.1 for the 3.1.1 build (D-3, MQTT-2). Our core_mqtt_config.h is on
 # coreMQTT's public include path, because iotc.h includes core_mqtt.h
 # (api-design.md, section 12, decision 1).
-if(NOT EXISTS ${THIRD}/coremqtt/source/core_mqtt.c OR NOT EXISTS ${THIRD}/backoff/source/backoff_algorithm.c)
+if(IOTC_MQTT_V311)
+    set(COREMQTT_DIR ${THIRD}/coremqtt3)
+else()
+    set(COREMQTT_DIR ${THIRD}/coremqtt)
+endif()
+if(NOT EXISTS ${COREMQTT_DIR}/source/core_mqtt.c OR NOT EXISTS ${THIRD}/backoff/source/backoff_algorithm.c)
     message(FATAL_ERROR "coreMQTT or backoffAlgorithm is missing: run scripts/fetch.sh")
 endif()
-file(GLOB COREMQTT_SOURCES ${THIRD}/coremqtt/source/core_mqtt*.c)
+file(GLOB COREMQTT_SOURCES ${COREMQTT_DIR}/source/core_mqtt*.c)
 add_library(coremqtt STATIC ${COREMQTT_SOURCES})
 target_include_directories(coremqtt PUBLIC
-    ${THIRD}/coremqtt/source/include ${THIRD}/coremqtt/source/interface
+    ${COREMQTT_DIR}/source/include ${COREMQTT_DIR}/source/interface
     ${CMAKE_CURRENT_SOURCE_DIR}/src/coremqtt)
+if(IOTC_MQTT_V311)
+    # Everything that includes iotc.h must agree: iotc_t differs.
+    target_compile_definitions(coremqtt PUBLIC IOTC_MQTT_V311=1)
+endif()
 add_library(backoff STATIC ${THIRD}/backoff/source/backoff_algorithm.c)
 target_include_directories(backoff PUBLIC ${THIRD}/backoff/source/include)
 

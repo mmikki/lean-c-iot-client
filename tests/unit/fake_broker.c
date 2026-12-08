@@ -2,9 +2,39 @@
 
 #include <string.h>
 
+/* MQTT 5, or MQTT 3.1.1 in the IOTC_MQTT_V311 build: 3.1.1's packets are 5's
+ * without properties, reason codes or Reason Strings, except as below. */
+#define V5 (!IOTC_MQTT_V311)
+
+#if IOTC_MQTT_V311
+/* A CONNACK return code for MQTT 5's reason code (MQTT 3.1.1, 3.2.2.3). */
+static uint8_t connack_v311(uint8_t reason_code)
+{
+    switch (reason_code) {
+    case 0x00: return 0;
+    case 0x84: return 1;   /* unacceptable protocol version */
+    case 0x85: return 2;   /* identifier rejected */
+    case 0x86: return 4;   /* bad user name or password */
+    case 0x87: return 5;   /* not authorized */
+    default: return 3;     /* server unavailable */
+    }
+}
+#endif
+
 size_t fake_broker_connack_bytes(uint8_t *buf, size_t cap, bool session_present, uint8_t reason_code,
                                  uint32_t max_packet)
 {
+#if IOTC_MQTT_V311
+    (void)max_packet;   /* MQTT 5's */
+    if (cap < 4U) {
+        return 0;
+    }
+    buf[0] = 0x20;                              /* CONNACK */
+    buf[1] = 2;                                 /* remaining length */
+    buf[2] = session_present ? 0x01U : 0x00U;   /* acknowledge flags */
+    buf[3] = connack_v311(reason_code);
+    return 4;
+#else
     uint8_t props[5];
     size_t n_props = 0;
     size_t n = 0;
@@ -26,6 +56,7 @@ size_t fake_broker_connack_bytes(uint8_t *buf, size_t cap, bool session_present,
     buf[n++] = (uint8_t)n_props;                  /* property length */
     memcpy(&buf[n], props, n_props);
     return n + n_props;
+#endif
 }
 
 void fake_broker_connack(iotc_pal_t *p, bool session_present, uint8_t reason_code, uint32_t max_packet)
@@ -145,7 +176,7 @@ bool fake_broker_read_connect(const iotc_pal_t *p, fake_connect_t *out)
     if ((flags & 0xFDU) != 0U) {
         return false;   /* a will, a user name or a password: not sent yet */
     }
-    if (!u16(b, end, &pos, &out->keep_alive_s) || !properties(b, end, &pos, out) ||
+    if (!u16(b, end, &pos, &out->keep_alive_s) || (V5 && !properties(b, end, &pos, out)) ||
         !u16(b, end, &pos, &id_len) || pos + id_len != end || id_len >= sizeof(out->client_id)) {
         return false;
     }
@@ -192,8 +223,14 @@ static size_t reason_props(uint8_t *b, const char *reason)
 
 void fake_broker_connack_receive_max(iotc_pal_t *p, uint16_t receive_max)
 {
+    if (!V5) {
+        fake_broker_connack(p, false, 0, 0);
+        return;
+    }
+    {
     const uint8_t body[] = { 0x00, 0x00, 0x03, 0x21, (uint8_t)(receive_max >> 8), (uint8_t)receive_max };
     send_packet(p, 0x20, body, sizeof(body));
+    }
 }
 
 void fake_broker_puback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, const char *reason)
@@ -203,7 +240,7 @@ void fake_broker_puback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, 
 
     body[n++] = (uint8_t)(packet_id >> 8);
     body[n++] = (uint8_t)packet_id;
-    if (reason_code != 0U || reason != NULL) {   /* else the short form (MQTT 5, 3.4.2.1) */
+    if (V5 && (reason_code != 0U || reason != NULL)) {   /* else the short form (MQTT 5, 3.4.2.1) */
         body[n++] = reason_code;
         n += reason_props(&body[n], reason);
     }
@@ -217,20 +254,22 @@ void fake_broker_suback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, 
 
     body[n++] = (uint8_t)(packet_id >> 8);
     body[n++] = (uint8_t)packet_id;
-    n += reason_props(&body[n], reason);
-    body[n++] = reason_code;
+    if (V5) {
+        n += reason_props(&body[n], reason);
+    }
+    body[n++] = V5 || reason_code < 0x80U ? reason_code : 0x80U;
     send_packet(p, 0x90, body, n);
 }
 
 void fake_broker_unsuback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code)
 {
     const uint8_t body[] = { (uint8_t)(packet_id >> 8), (uint8_t)packet_id, 0x00, reason_code };
-    send_packet(p, 0xB0, body, sizeof(body));
+    send_packet(p, 0xB0, body, V5 ? sizeof(body) : 2U);
 }
 
 size_t fake_broker_publish_len(const char *topic, size_t len, uint8_t qos)
 {
-    size_t body = 2U + strlen(topic) + (qos > 0U ? 2U : 0U) + 1U + len;
+    size_t body = 2U + strlen(topic) + (qos > 0U ? 2U : 0U) + (V5 ? 1U : 0U) + len;
     size_t header = 2U;
 
     for (size_t rest = body / 128U; rest != 0U; rest /= 128U) {
@@ -254,7 +293,9 @@ void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, 
         body[n++] = (uint8_t)(packet_id >> 8);
         body[n++] = (uint8_t)packet_id;
     }
-    body[n++] = 0;   /* no properties */
+    if (V5) {
+        body[n++] = 0;   /* no properties */
+    }
     if (len > sizeof(body) - n) {
         len = sizeof(body) - n;
     }
@@ -267,11 +308,13 @@ void fake_broker_pingresp(iotc_pal_t *p)
     send_packet(p, 0xD0, NULL, 0);
 }
 
+#if !IOTC_MQTT_V311
 void fake_broker_disconnect(iotc_pal_t *p, uint8_t reason_code)
 {
     const uint8_t body[] = { reason_code, 0x00 };
     send_packet(p, 0xE0, body, sizeof(body));
 }
+#endif
 
 /* --- What the client sent ------------------------------------------------------ */
 
@@ -295,6 +338,10 @@ bool fake_broker_next(const iotc_pal_t *p, size_t *pos, fake_packet_t *out)
 static bool skip_props(const uint8_t *b, size_t end, size_t *pos)
 {
     uint32_t len;
+
+    if (!V5) {
+        return true;
+    }
     if (!varint(b, end, pos, &len) || *pos + len > end) {
         return false;
     }

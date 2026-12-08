@@ -14,12 +14,20 @@ typedef struct {
     const char *name;
 } named_t;
 
-static void names_are(uint8_t key, const named_t *t, size_t n)
+/* all: t has all the vocabulary's names, so there is none after them. */
+static void names_are_(uint8_t key, const named_t *t, size_t n, bool all)
 {
     for (size_t i = 0; i < n; i++) {
         TEST_ASSERT_EQUAL_STRING(t[i].name, iotc_log_value_name(key, t[i].value));
     }
-    TEST_ASSERT_NULL(iotc_log_value_name(key, t[n - 1U].value + 1U));   /* no more */
+    if (all) {
+        TEST_ASSERT_NULL(iotc_log_value_name(key, t[n - 1U].value + 1U));
+    }
+}
+
+static void names_are(uint8_t key, const named_t *t, size_t n)
+{
+    names_are_(key, t, n, true);
 }
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -68,12 +76,15 @@ static void test_coremqtt_statuses_are_named_as_its_enum(void)
         STATUS(MQTTSuccess), STATUS(MQTTBadParameter), STATUS(MQTTNoMemory), STATUS(MQTTSendFailed),
         STATUS(MQTTRecvFailed), STATUS(MQTTBadResponse), STATUS(MQTTServerRefused),
         STATUS(MQTTNoDataAvailable), STATUS(MQTTIllegalState), STATUS(MQTTStateCollision),
-        STATUS(MQTTKeepAliveTimeout), STATUS(MQTTNeedMoreBytes), STATUS(MQTTEndOfProperties),
-        STATUS(MQTTStatusConnected), STATUS(MQTTStatusNotConnected), STATUS(MQTTStatusDisconnectPending),
-        STATUS(MQTTPublishStoreFailed), STATUS(MQTTPublishRetrieveFailed), STATUS(MQTTEventCallbackFailed),
+        STATUS(MQTTKeepAliveTimeout), STATUS(MQTTNeedMoreBytes),
+#if !IOTC_MQTT_V311   /* coreMQTT 2.3.1 has the first 12, numbered the same */
+        STATUS(MQTTEndOfProperties), STATUS(MQTTStatusConnected), STATUS(MQTTStatusNotConnected),
+        STATUS(MQTTStatusDisconnectPending), STATUS(MQTTPublishStoreFailed),
+        STATUS(MQTTPublishRetrieveFailed), STATUS(MQTTEventCallbackFailed),
+#endif
     };
 
-    names_are(IOTC_KEY_STATUS, statuses, COUNT(statuses));
+    names_are_(IOTC_KEY_STATUS, statuses, COUNT(statuses), !IOTC_MQTT_V311);
 }
 
 static void test_every_number_and_name_is_its_own(void)

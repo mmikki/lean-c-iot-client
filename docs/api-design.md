@@ -811,6 +811,40 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
       measure.
 - **3e. MQTT 3.1.1 and size:** the 3.1.1 build (MQTT-2) on coreMQTT 2.3.1,
   with the unit tests run for both; the code measured against MEM-2.
+  **Done** on 2026-12-08:
+    - **One core for both:** CMake's `IOTC_MQTT_V311` picks coreMQTT 2.3.1,
+      fetched beside 5.0.2, and sets the macro. coreMQTT's calls that
+      differ, by properties and the server's limits, are in
+      `src/core/mqtt_api.h`; CONNECT and coreMQTT's callback have a version
+      each. With 3.1.1 there are no properties: `session_expiry_s` isn't
+      sent, and the server's limit is MQTT's own, 268,435,460 bytes, the
+      number coreMQTT 5.0.2 gives when CONNACK sets none.
+    - **Reason codes as MQTT 5's,** so events and logs read the same from
+      either build: CONNACK's return codes 1 to 5 are 0x84, 0x85, 0x88,
+      0x86 and 0x87, any other 0x80, and SUBACK's failure is 0x80.
+      PUBACK and UNSUBACK carry none, and there is no server DISCONNECT
+      and no Reason String.
+    - **Two differences in coreMQTT 2.3.1's reading:**
+        - It handles one packet a call, where 5.0.2 handles all it read,
+          so the step goes on while coreMQTT's buffer holds bytes. The
+          same rule holds for 5.0.2.
+        - It drops a packet too large for its buffer itself, but in one
+          call, and ends the connection if the rest hasn't arrived
+          (R-2). The core's recv answers those reads at once, and the
+          transport drops the bytes as they arrive, as with 5.0.2
+          (MQTT-8).
+    - **Tests:** the fake broker speaks 3.1.1 in that build. 136 unit
+      tests run for MQTT 5 and 127 for 3.1.1: 10 check what only MQTT 5
+      has (the server's limits, refused publishes, a server's DISCONNECT)
+      and one what only 3.1.1 has (an unknown return code); a few others
+      expect each version's own bytes or codes.
+      `scripts/check.sh` runs the builds, the tests, every log level and
+      the static analysis for both.
+    - **Size** on a Cortex-M4 at `-Os`, as in 3d: the MQTT 5 build is
+      unchanged, 25.3 KB with the spike's PAL. The 3.1.1 build: the core
+      7.7 KB, coreMQTT 2.3.1 5.6 KB, backoffAlgorithm and the compact
+      writer 0.7 KB; with the spike's PAL, 15.9 KB, 8.7 KB within MEM-2.
+      With link-time optimisation, 14.6 KB.
 
 **Tests** are named after the behaviour they check, and cover CONN-1 to
 CONN-6 and CONN-9, MQTT-1 and MQTT-3 to MQTT-10, API-2 to API-5, EVT-3 and

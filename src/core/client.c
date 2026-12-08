@@ -47,6 +47,7 @@ static iotc_status_t check_config(const iotc_config_t *cfg, const iotc_profile_t
     return IOTC_OK;
 }
 
+#if !IOTC_MQTT_V311
 /* MQTT 5's CONNECT properties. */
 static MQTTStatus_t connect_properties(iotc_t *c)
 {
@@ -71,6 +72,7 @@ static MQTTStatus_t connect_properties(iotc_t *c)
     }
     return status;
 }
+#endif
 
 iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
 {
@@ -122,9 +124,14 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     buffer.pBuffer = c->buffer;
     buffer.size = sizeof(c->buffer);
     if (MQTT_Init(&c->mqtt, &transport, step_time, iotc_session_on_packet, &buffer) != MQTTSuccess ||
+#if IOTC_MQTT_V311   /* MQTT 3.1.1 has no properties to send */
+        MQTT_InitStatefulQoS(&c->mqtt, c->outgoing, IOTC_QOS1_SLOTS, c->incoming, IOTC_QOS1_SLOTS) !=
+            MQTTSuccess) {
+#else
         MQTT_InitStatefulQoS(&c->mqtt, c->outgoing, IOTC_QOS1_SLOTS, c->incoming, IOTC_QOS1_SLOTS,
                              NULL, 0) != MQTTSuccess ||
         connect_properties(c) != MQTTSuccess) {
+#endif
         return IOTC_E_INTERNAL;
     }
     c->connect_info.cleanSession = cfg->clean_session;

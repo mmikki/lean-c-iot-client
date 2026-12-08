@@ -58,6 +58,7 @@ static void test_a_qos1_publish_is_acknowledged_by_its_puback(void)
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_ACKNOWLEDGED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void test_a_refused_publish_reports_the_servers_code_and_reason(void)
 {
     const iotc_event_t *e;
@@ -77,6 +78,7 @@ static void test_a_refused_publish_reports_the_servers_code_and_reason(void)
     TEST_ASSERT_EQUAL_UINT16(11, e->u.published.server.string_len);
     TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));   /* the refused delay comes in 3c */
 }
+#endif
 
 static void test_publish_ids_count_up_per_call(void)
 {
@@ -126,6 +128,7 @@ static void test_publish_checks_its_arguments_at_once(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_publish(&client, &m, NULL));
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void max_packet_512(void)
 {
     fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 512);
@@ -143,6 +146,7 @@ static void test_a_publish_larger_than_the_servers_limit_fails_at_once(void)
     m.payload_len = 400;
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &m, NULL));
 }
+#endif
 
 /* --- The queue and the slots: full fails at once (API-2, MQTT-5) ------------- */
 
@@ -181,6 +185,7 @@ static void test_qos1_publishes_beyond_the_slots_fail_at_once(void)
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void receive_max_1(void)
 {
     fake_broker_connack_receive_max(&pal, 1);
@@ -202,6 +207,7 @@ static void test_the_servers_receive_maximum_holds_publishes_back(void)
     p = sent_publish();
     TEST_ASSERT_EQUAL_UINT8(1, p.qos);
 }
+#endif
 
 static void test_a_publish_waits_for_room_to_send(void)
 {
@@ -302,8 +308,8 @@ static void test_a_refused_subscription_is_reported_and_forgotten(void)
 
     e = last_event(IOTC_EV_SUBSCRIBED);
     TEST_ASSERT_FALSE(e->u.subscription.ok);
-    TEST_ASSERT_EQUAL_UINT8(0x87, e->u.subscription.server.code);
-    TEST_ASSERT_EQUAL_UINT16(14, e->u.subscription.server.string_len);
+    TEST_ASSERT_EQUAL_UINT8(FAKE_SUBACK_REFUSED(0x87), e->u.subscription.server.code);
+    TEST_ASSERT_EQUAL_UINT16(IOTC_MQTT_V311 ? 0 : 14, e->u.subscription.server.string_len);
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));   /* not subscribed: may try again */
 }
 
@@ -563,6 +569,7 @@ static void test_a_lost_connection_fails_what_is_in_flight_and_queued(void)
     TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);   /* every QoS 1 place is free again */
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void test_the_servers_disconnect_ends_the_connection(void)
 {
     connected();
@@ -571,6 +578,7 @@ static void test_the_servers_disconnect_ends_the_connection(void)
     TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
     TEST_ASSERT_EQUAL_INT(IOTC_REASON_SERVER_DISCONNECT, last_event(IOTC_EV_STATE)->u.state.reason);
 }
+#endif
 
 /* --- Too large to receive (MQTT-8) ---------------------------------------------- */
 
@@ -641,8 +649,8 @@ static void test_a_step_reads_a_bounded_amount(void)
 static void test_reading_waits_while_there_is_no_room_to_answer(void)
 {
     /* A publish that leaves 10 bytes in the send queue: its header is 3
-     * bytes, the topic 2 + 26, the properties 1. */
-    static uint8_t big[IOTC_TX_QUEUE - 10 - 32];
+     * bytes, the topic 2 + 26, the properties 1 in MQTT 5. */
+    static uint8_t big[IOTC_TX_QUEUE - 10 - 31 - FAKE_PROPS_LEN];
     iotc_sub_t s = sub_on("c2d/#", 1);
     iotc_msg_t m = msg;
 
@@ -666,7 +674,7 @@ static void test_reading_waits_while_there_is_no_room_to_answer(void)
 static void test_reads_no_more_than_the_room_to_answer_allows(void)
 {
     /* 20 bytes of room: ten QoS 1 messages need 40 bytes of PUBACKs. */
-    static uint8_t big[IOTC_TX_QUEUE - 20 - 32];
+    static uint8_t big[IOTC_TX_QUEUE - 20 - 31 - FAKE_PROPS_LEN];
     iotc_sub_t s = sub_on("c2d/#", 1);
     iotc_msg_t m = msg;
     unsigned int pubacks = 0;
@@ -713,13 +721,19 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_a_qos0_publish_is_sent_and_reported_sent);
     RUN_TEST(test_a_qos1_publish_is_acknowledged_by_its_puback);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_a_refused_publish_reports_the_servers_code_and_reason);
+#endif
     RUN_TEST(test_publish_ids_count_up_per_call);
     RUN_TEST(test_publish_checks_its_arguments_at_once);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_a_publish_larger_than_the_servers_limit_fails_at_once);
+#endif
     RUN_TEST(test_a_full_queue_fails_at_once);
     RUN_TEST(test_qos1_publishes_beyond_the_slots_fail_at_once);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_the_servers_receive_maximum_holds_publishes_back);
+#endif
     RUN_TEST(test_a_publish_waits_for_room_to_send);
     RUN_TEST(test_a_subscription_receives_its_messages);
     RUN_TEST(test_a_message_goes_to_the_first_matching_subscription_only);
@@ -736,7 +750,9 @@ int main(void)
     RUN_TEST(test_a_missing_puback_counts_while_the_socket_is_blocked);
     RUN_TEST(test_a_missing_suback_loses_the_connection_and_fails_the_subscription);
     RUN_TEST(test_a_lost_connection_fails_what_is_in_flight_and_queued);
+#if !IOTC_MQTT_V311
     RUN_TEST(test_the_servers_disconnect_ends_the_connection);
+#endif
     RUN_TEST(test_a_message_too_large_is_dropped_and_the_next_one_received);
     RUN_TEST(test_a_message_too_large_is_dropped_when_it_arrives_in_pieces);
     RUN_TEST(test_a_step_reads_a_bounded_amount);

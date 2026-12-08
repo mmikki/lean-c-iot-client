@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "core.h"
+#include "mqtt_api.h"
 #include "iotc_time.h"
 #include "transport.h"
 
@@ -225,7 +226,7 @@ static void step_disconnecting(iotc_t *c)
         /* MQTT_Disconnect() sends DISCONNECT with "normal disconnection" and
          * marks coreMQTT not connected. A failure only means it can't go:
          * close anyway. */
-        (void)MQTT_Disconnect(&c->mqtt, NULL, NULL);
+        (void)iotc_mqttv_disconnect(&c->mqtt);
         c->disconnect_sent = true;
     }
     if ((c->disconnect_sent && !iotc_transport_tx_pending(&c->net)) || c->net.failed ||
@@ -303,8 +304,7 @@ static void step_tcp_connecting(iotc_t *c)
 
 static void send_connect(iotc_t *c)
 {
-    MQTTStatus_t status = iotc_mqtt_conn_start(&c->conn, &c->mqtt, &c->net, &c->connect_info,
-                                               &c->connect_props);
+    MQTTStatus_t status = iotc_mqtt_conn_start(c);
 
     if (status != MQTTSuccess) {
         iotc_conn_fail_mqtt(c, status);
@@ -360,7 +360,7 @@ static void connected(iotc_t *c, bool session_present)
     memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_CONNECTED;
     e.u.connected.session_present = session_present;
-    e.u.connected.max_packet = c->mqtt.connectionProperties.serverMaxPacketSize;
+    e.u.connected.max_packet = iotc_mqttv_server_max_packet(&c->mqtt);
     iotc_emit(c, &e);
     c->more_work = true;   /* what the session has to send again */
 }
@@ -382,8 +382,7 @@ static void step_mqtt_connecting(iotc_t *c)
         iotc_conn_fail_mqtt(c, status);
         return;
     }
-    status = iotc_mqtt_conn_finish(&c->conn, &c->mqtt, &c->net, &c->connect_info, &c->connect_props,
-                                   &session_present);
+    status = iotc_mqtt_conn_finish(c, &session_present);
     if (IOTC_LOG_ON(status == MQTTSuccess ? IOTC_LOG_INFO : IOTC_LOG_WARN)) {
         const iotc_log_field_t f[5] = {
             IOTC_F_NAME(IOTC_KEY_STATUS, (uint32_t)status),

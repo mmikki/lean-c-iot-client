@@ -9,14 +9,19 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
     { "name": "gcc", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc" } },
-    { "name": "clang", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang" } }
+    { "name": "clang", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang" } },
+    { "name": "gcc311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "IOTC_MQTT_V311": "ON" } },
+    { "name": "clang311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_MQTT_V311": "ON" } }
   ],
   "buildPresets": [
     { "name": "gcc", "configurePreset": "gcc" },
-    { "name": "clang", "configurePreset": "clang" }
+    { "name": "clang", "configurePreset": "clang" },
+    { "name": "gcc311", "configurePreset": "gcc311" },
+    { "name": "clang311", "configurePreset": "clang311" }
   ],
   "testPresets": [
     { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },
-    { "name": "clang", "configurePreset": "clang", "output": { "outputOnFailure": true } }
+    { "name": "clang", "configurePreset": "clang", "output": { "outputOnFailure": true } },
+    { "name": "gcc311", "configurePreset": "gcc311", "output": { "outputOnFailure": true } }
   ]
 }

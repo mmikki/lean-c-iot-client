@@ -1,8 +1,7 @@
 # Log events
 
-**Status:** draft of version 1, growing with step 3 of the implementation
-([api-design.md](api-design.md), section 12). It becomes version 1, and
-stable, when step 3 is done.
+**Status:** version 1, stable since step 3 of the implementation was done
+on 2026-12-08 ([api-design.md](api-design.md), section 12).
 
 The client reports what it does as **log events** (LOG-1, LOG-2): an event
 ID, a level and typed fields. This document is the contract: the system
@@ -148,7 +147,15 @@ says how.
 10 `MQTTKeepAliveTimeout`, 11 `MQTTNeedMoreBytes`, 12 `MQTTEndOfProperties`,
 13 `MQTTStatusConnected`, 14 `MQTTStatusNotConnected`,
 15 `MQTTStatusDisconnectPending`, 16 `MQTTPublishStoreFailed`,
-17 `MQTTPublishRetrieveFailed`, 18 `MQTTEventCallbackFailed`.
+17 `MQTTPublishRetrieveFailed`, 18 `MQTTEventCallbackFailed`. The MQTT
+3.1.1 build's coreMQTT 2.3.1 has the first twelve, 0 to 11, numbered the
+same.
+
+**Reason codes in the MQTT 3.1.1 build** are MQTT 5's for the same
+refusal, so a log reads the same from either build: CONNACK's return codes
+1 to 5 are 0x84, 0x85, 0x88, 0x86 and 0x87, and any other 0x80; a refused
+SUBSCRIBE is 0x80, MQTT 3.1.1's only failure. PUBACK and UNSUBACK carry
+none, and a server can't send DISCONNECT.
 
 The unit tests (`tests/unit/test_log.c`) check every vocabulary against
 the enum it names, and the compact record against the decoder's sample

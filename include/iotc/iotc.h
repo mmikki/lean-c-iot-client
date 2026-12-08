@@ -70,7 +70,7 @@ typedef struct {
     iotc_trust_t trust;
     uint16_t keep_alive_s;              /* CONN-2; the mqtt domain can change it (CFG-8) */
     bool clean_session;                 /* MQTT-7 */
-    uint32_t session_expiry_s;          /* MQTT 5 */
+    uint32_t session_expiry_s;          /* MQTT 5; with 3.1.1 the server decides */
     iotc_backoff_t backoff;
     const iotc_will_t *will;            /* or NULL */
     iotc_event_fn on_event;             /* section 4.4 */
@@ -228,7 +228,9 @@ typedef enum {
     IOTC_OP_UNSUBSCRIBE
 } iotc_operation_t;
 
-/* The server's reason, from MQTT 5 (MQTT-1). Empty with MQTT 3.1.1. */
+/* The server's reason, from MQTT 5 (MQTT-1). With MQTT 3.1.1, only a
+ * refused CONNECT's or SUBSCRIBE's code, as MQTT 5's: 0x80 for any refused
+ * SUBSCRIBE. */
 typedef struct {
     uint8_t code;
     const char *string;     /* valid during the callback; may be NULL */
@@ -239,6 +241,7 @@ struct iotc_event {
     iotc_event_type_t type;
     union {
         struct { iotc_conn_state_t state; iotc_reason_t reason; } state;
+        /* max_packet: the server's limit; with MQTT 3.1.1, MQTT's own. */
         struct { bool session_present; uint32_t max_packet; } connected;
         struct {
             iotc_reason_t reason;
