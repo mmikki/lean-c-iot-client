@@ -34,7 +34,44 @@ struct NetworkContext {
     uint8_t tx[IOTC_TX_QUEUE];  /* whole MQTT packets, waiting for the socket */
     size_t tx_len;
     iotc_replay_t *replay;      /* set only while MQTT_Connect() runs */
+    /* Kept by coreMQTT's recv (src/core/session.c). */
+    uint32_t rx_bytes;          /* bytes given to coreMQTT, wrapping */
+    uint32_t discard;           /* bytes of a too large packet still to drop (MQTT-8) */
 };
+
+/* A command from another task, for the loop (API-2). */
+typedef enum {
+    IOTC_CMD_PUBLISH,
+    IOTC_CMD_SUBSCRIBE,
+    IOTC_CMD_UNSUBSCRIBE
+} iotc_cmd_type_t;
+
+typedef struct {
+    iotc_cmd_type_t type;
+    uint32_t id;                /* a publish's, for its event */
+    union {
+        iotc_msg_t msg;
+        iotc_sub_t *sub;
+    } u;
+} iotc_cmd_t;
+
+/* A QoS 1 publish, from MQTT_Publish() to its PUBACK. The message stays the
+ * application's (API-5); the slot keeps it to send again. */
+typedef struct {
+    bool used;
+    uint16_t packet_id;
+    uint32_t id;
+    uint32_t sent_ms;
+    iotc_msg_t msg;
+} iotc_slot_t;
+
+/* A SUBSCRIBE or UNSUBSCRIBE waiting for its acknowledgement. */
+typedef struct {
+    iotc_sub_t *sub;            /* NULL: free */
+    iotc_cmd_type_t type;
+    uint16_t packet_id;
+    uint32_t sent_ms;
+} iotc_sub_pending_t;
 
 /* MQTT 5's CONNACK, with the server's properties. A longer one is refused. */
 #define IOTC_CONNACK_MAX 128
@@ -59,6 +96,18 @@ struct iotc {
     uint32_t deadline_ms;       /* the state's time limit, or the backoff's end */
     bool more_work;             /* step again without waiting */
     bool connect_wanted;        /* from iotc_connect(), under the PAL's lock */
+
+    /* Under the PAL's lock: written by any task, read by the loop. */
+    iotc_cmd_t queue[IOTC_COMMAND_QUEUE_LEN];
+    uint8_t queue_head;         /* the oldest */
+    uint8_t queue_len;
+    uint8_t qos1_reserved;      /* QoS 1 publishes queued or in a slot (MQTT-5) */
+    uint32_t next_id;           /* the last publish id given */
+    iotc_sub_t *subs;           /* subscribed or subscribing, in order */
+
+    /* The loop's. */
+    iotc_slot_t slots[IOTC_QOS1_SLOTS];
+    iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
     iotc_addr_t address;
     BackoffAlgorithmContext_t backoff;
 

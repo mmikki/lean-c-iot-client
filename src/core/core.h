@@ -43,7 +43,23 @@ uint8_t iotc_mqtt_conn_reason_code(const iotc_mqtt_conn_t *c);
  * connection is lost: coreMQTT 5 refuses MQTT_Connect() otherwise. */
 void iotc_mqtt_conn_reset(MQTTContext_t *ctx, NetworkContext_t *n);
 
+/* --- Reading, bounded by the room to send (mqtt_conn.c, session.c) --------
+ *
+ * One MQTT_ProcessLoop() handles every packet in what it reads, and answers
+ * each QoS 1 PUBLISH with a 4-byte PUBACK, which must fit the send queue
+ * (transport.h). A QoS 1 PUBLISH is at least 8 bytes, so a read of 2 * k
+ * bytes needs at most k bytes of PUBACKs. coreMQTT's recv reads at most
+ * 2 * (room - IOTC_ACK_ROOM) bytes, which keeps IOTC_ACK_ROOM for a
+ * PINGREQ and the rounding; MQTT_ProcessLoop() runs only with at least
+ * IOTC_READ_ROOM free. */
+#define IOTC_ACK_ROOM 8U
+#define IOTC_READ_ROOM 16U   /* 2 * IOTC_ACK_ROOM */
+
 /* --- The connection's states: conn.c -------------------------------------- */
+
+/* A connection attempt or the connection failed: close, fail what is in
+ * flight, and back off. detail goes to the log. */
+void iotc_conn_fail(iotc_t *c, iotc_reason_t why, const char *detail);
 
 /* From idle or backoff: start resolving. */
 void iotc_conn_start(iotc_t *c);
@@ -51,6 +67,32 @@ void iotc_conn_start(iotc_t *c);
 void iotc_conn_step(iotc_t *c);
 /* The state's deadline, if it has one. */
 bool iotc_conn_deadline(const iotc_t *c, uint32_t *deadline_ms);
+
+/* --- The session: session.c ------------------------------------------------ */
+
+bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info,
+                            MQTTSuccessFailReasonCode_t *ack_reason, MQTTPropBuilder_t *ack_props,
+                            MQTTPropBuilder_t *props);
+/* The connected state's step: read and handle what arrived. */
+void iotc_session_step(iotc_t *c);
+/* The queued commands, in every state: when not connected, they fail. */
+void iotc_session_commands(iotc_t *c);
+/* The keep-alive's and the acknowledgements' next deadline, if any. */
+bool iotc_session_deadline(const iotc_t *c, uint32_t *deadline_ms);
+/* The connection is gone: fail what is in flight. */
+void iotc_session_lost(iotc_t *c);
+/* Whether a publish fits the send queue and the server's limit. */
+bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m);
+
+/* --- The command queue and the subscription list: queue.c ------------------- */
+
+bool iotc_topic_name_ok(const char *t, size_t len);
+bool iotc_topic_filter_ok(const char *f, size_t len);
+/* The oldest command, left in the queue, or false if there is none. */
+bool iotc_queue_peek(iotc_t *c, iotc_cmd_t *out);
+void iotc_queue_pop(iotc_t *c);
+void iotc_subs_append(iotc_t *c, iotc_sub_t *s);
+void iotc_subs_remove(iotc_t *c, iotc_sub_t *s);
 
 /* --- Events and logs: events.c -------------------------------------------- */
 

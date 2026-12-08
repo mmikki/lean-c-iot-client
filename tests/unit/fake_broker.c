@@ -153,3 +153,213 @@ bool fake_broker_read_connect(const iotc_pal_t *p, fake_connect_t *out)
     out->client_id[id_len] = '\0';
     return true;
 }
+
+/* --- The broker's other packets ---------------------------------------------- */
+
+/* A packet: the first byte, then the remaining length, then body. */
+static void send_packet(iotc_pal_t *p, uint8_t first, const uint8_t *body, size_t len)
+{
+    uint8_t header[5];
+    size_t n = 0;
+    size_t rest = len;
+
+    header[n++] = first;
+    do {
+        uint8_t b = (uint8_t)(rest % 128U);
+        rest /= 128U;
+        header[n++] = rest != 0U ? (uint8_t)(b | 0x80U) : b;
+    } while (rest != 0U);
+    fake_pal_server_sends(p, header, n);
+    fake_pal_server_sends(p, body, len);
+}
+
+/* Properties with an optional Reason String: their length, then them. */
+static size_t reason_props(uint8_t *b, const char *reason)
+{
+    size_t len = reason != NULL ? strlen(reason) : 0U;
+
+    if (reason == NULL) {
+        b[0] = 0;
+        return 1;
+    }
+    b[0] = (uint8_t)(3U + len);   /* short strings only */
+    b[1] = 0x1F;
+    b[2] = (uint8_t)(len >> 8);
+    b[3] = (uint8_t)len;
+    memcpy(&b[4], reason, len);
+    return 4U + len;
+}
+
+void fake_broker_connack_receive_max(iotc_pal_t *p, uint16_t receive_max)
+{
+    const uint8_t body[] = { 0x00, 0x00, 0x03, 0x21, (uint8_t)(receive_max >> 8), (uint8_t)receive_max };
+    send_packet(p, 0x20, body, sizeof(body));
+}
+
+void fake_broker_puback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, const char *reason)
+{
+    uint8_t body[128];
+    size_t n = 0;
+
+    body[n++] = (uint8_t)(packet_id >> 8);
+    body[n++] = (uint8_t)packet_id;
+    if (reason_code != 0U || reason != NULL) {   /* else the short form (MQTT 5, 3.4.2.1) */
+        body[n++] = reason_code;
+        n += reason_props(&body[n], reason);
+    }
+    send_packet(p, 0x40, body, n);
+}
+
+void fake_broker_suback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, const char *reason)
+{
+    uint8_t body[128];
+    size_t n = 0;
+
+    body[n++] = (uint8_t)(packet_id >> 8);
+    body[n++] = (uint8_t)packet_id;
+    n += reason_props(&body[n], reason);
+    body[n++] = reason_code;
+    send_packet(p, 0x90, body, n);
+}
+
+void fake_broker_unsuback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code)
+{
+    const uint8_t body[] = { (uint8_t)(packet_id >> 8), (uint8_t)packet_id, 0x00, reason_code };
+    send_packet(p, 0xB0, body, sizeof(body));
+}
+
+size_t fake_broker_publish_len(const char *topic, size_t len, uint8_t qos)
+{
+    size_t body = 2U + strlen(topic) + (qos > 0U ? 2U : 0U) + 1U + len;
+    size_t header = 2U;
+
+    for (size_t rest = body / 128U; rest != 0U; rest /= 128U) {
+        header++;
+    }
+    return header + body;
+}
+
+void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                         uint16_t packet_id)
+{
+    static uint8_t body[FAKE_PAL_BUF];
+    size_t topic_len = strlen(topic);
+    size_t n = 0;
+
+    body[n++] = (uint8_t)(topic_len >> 8);
+    body[n++] = (uint8_t)topic_len;
+    memcpy(&body[n], topic, topic_len);
+    n += topic_len;
+    if (qos > 0U) {
+        body[n++] = (uint8_t)(packet_id >> 8);
+        body[n++] = (uint8_t)packet_id;
+    }
+    body[n++] = 0;   /* no properties */
+    if (len > sizeof(body) - n) {
+        len = sizeof(body) - n;
+    }
+    memcpy(&body[n], payload, len);
+    send_packet(p, (uint8_t)(0x30U | (uint8_t)(qos << 1)), body, n + len);
+}
+
+void fake_broker_pingresp(iotc_pal_t *p)
+{
+    send_packet(p, 0xD0, NULL, 0);
+}
+
+void fake_broker_disconnect(iotc_pal_t *p, uint8_t reason_code)
+{
+    const uint8_t body[] = { reason_code, 0x00 };
+    send_packet(p, 0xE0, body, sizeof(body));
+}
+
+/* --- What the client sent ------------------------------------------------------ */
+
+bool fake_broker_next(const iotc_pal_t *p, size_t *pos, fake_packet_t *out)
+{
+    size_t at = *pos + 1U;
+    uint32_t remaining;
+
+    if (*pos + 2U > p->tx_len || !varint(p->tx, p->tx_len, &at, &remaining) || at + remaining > p->tx_len) {
+        return false;
+    }
+    out->type = (uint8_t)(p->tx[*pos] & 0xF0U);
+    out->flags = (uint8_t)(p->tx[*pos] & 0x0FU);
+    out->body = &p->tx[at];
+    out->len = remaining;
+    *pos = at + remaining;
+    return true;
+}
+
+/* Skip a property list. */
+static bool skip_props(const uint8_t *b, size_t end, size_t *pos)
+{
+    uint32_t len;
+    if (!varint(b, end, pos, &len) || *pos + len > end) {
+        return false;
+    }
+    *pos += len;
+    return true;
+}
+
+bool fake_broker_parse_publish(const fake_packet_t *k, fake_publish_t *out)
+{
+    size_t pos = 0;
+    uint16_t topic_len;
+
+    memset(out, 0, sizeof(*out));
+    if (k->type != 0x30U) {
+        return false;
+    }
+    out->qos = (uint8_t)((k->flags >> 1) & 3U);
+    out->retain = (k->flags & 1U) != 0U;
+    out->dup = (k->flags & 8U) != 0U;
+    if (!u16(k->body, k->len, &pos, &topic_len) || pos + topic_len > k->len || topic_len >= sizeof(out->topic)) {
+        return false;
+    }
+    memcpy(out->topic, &k->body[pos], topic_len);
+    pos += topic_len;
+    if (out->qos > 0U && !u16(k->body, k->len, &pos, &out->packet_id)) {
+        return false;
+    }
+    if (!skip_props(k->body, k->len, &pos)) {
+        return false;
+    }
+    out->payload = &k->body[pos];
+    out->payload_len = k->len - pos;
+    return true;
+}
+
+bool fake_broker_parse_sub(const fake_packet_t *k, uint16_t *packet_id, char *filter, size_t cap,
+                           uint8_t *options)
+{
+    size_t pos = 0;
+    uint16_t len;
+
+    if ((k->type != 0x80U && k->type != 0xA0U) || k->flags != 2U) {
+        return false;
+    }
+    if (!u16(k->body, k->len, &pos, packet_id) || !skip_props(k->body, k->len, &pos) ||
+        !u16(k->body, k->len, &pos, &len) || pos + len > k->len || len >= cap) {
+        return false;
+    }
+    memcpy(filter, &k->body[pos], len);
+    filter[len] = '\0';
+    pos += len;
+    *options = 0;
+    if (k->type == 0x80U) {
+        if (pos + 1U != k->len) {
+            return false;
+        }
+        *options = k->body[pos];
+    } else if (pos != k->len) {
+        return false;
+    }
+    return true;
+}
+
+bool fake_broker_parse_puback(const fake_packet_t *k, uint16_t *packet_id)
+{
+    size_t pos = 0;
+    return k->type == 0x40U && u16(k->body, k->len, &pos, packet_id);
+}

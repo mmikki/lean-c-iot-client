@@ -11,6 +11,9 @@ void fake_pal_init(iotc_pal_t *p)
 
 void fake_pal_server_sends(iotc_pal_t *p, const void *data, size_t len)
 {
+    if (len == 0U) {
+        return;
+    }
     if (len > sizeof(p->rx) - p->rx_len) {
         len = sizeof(p->rx) - p->rx_len;
     }
@@ -117,6 +120,9 @@ int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)
     }
     if (len > left) {
         len = left;
+    }
+    if (p->recv_room != 0U && len > p->recv_room) {
+        len = p->recv_room;
     }
     memcpy(buf, p->rx + p->rx_pos, len);
     p->rx_pos += len;

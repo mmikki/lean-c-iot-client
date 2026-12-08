@@ -659,7 +659,39 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
 - **3b. Messages:** the command queue, failing at once when full;
   publishing at QoS 0 and 1 with result events; subscribing and
   unsubscribing; keep-alive; messages too large dropped and reported
-  (MQTT-8); packets per step bounded (EVT-3).
+  (MQTT-8); packets per step bounded (EVT-3). **Done** on 2026-12-08:
+  - 32 unit tests in `tests/unit/test_session.c`, and every check passes.
+  - **Reads are bounded by the room to send.** One `MQTT_ProcessLoop()`
+    handles every packet it reads, and answers each QoS 1 PUBLISH with a
+    PUBACK. coreMQTT's recv reads at most twice the free send room, so
+    the PUBACKs always fit (`src/core/core.h`).
+  - **Too large messages:** coreMQTT 5.0.2 ends the connection on a packet
+    larger than its buffer. The core drops the packet itself, reports
+    `IOTC_EV_DROPPED`, and stays connected.
+  - **Keep-alive** (decided by the owner on 2026-12-08): coreMQTT pings
+    after 30 s without sending or receiving, whatever the keep-alive says,
+    because `PACKET_TX_TIMEOUT_MS` and `PACKET_RX_TIMEOUT_MS` are fixed at
+    build time. They are set to the keep-alive's maximum, so coreMQTT pings
+    when nothing was sent for `keep_alive_s`. The core adds the other rule
+    with the keep-alive known at run time: it pings when nothing was
+    received for `keep_alive_s`. A device that only publishes QoS 0 then
+    finds a connection that died silently within the keep-alive and
+    PINGRESP's 5 s, and a device talking both ways never pings.
+  - **UP-9:** after a reconnect, coreMQTT may send a needless PINGREQ at
+    once; the core works around it (docs/upstream-issues.md).
+  - **Acknowledgements' time limit:** `IOTC_ACK_TIMEOUT_MS`, 30 s. A missing
+    PUBACK, SUBACK or UNSUBACK ends the connection (CONN-4).
+  - **Until 3c:** publishing, subscribing and unsubscribing need a
+    connection (`IOTC_E_STATE`), and a lost connection fails whatever is in
+    flight or queued.
+  - **Size** on a Cortex-M4: the core 7.7 KB (6.2 KB code, 1.5 KB constant
+    data, most of it log text), coreMQTT 15.2 KB with publish, subscribe and
+    unsubscribe used, backoffAlgorithm 70 bytes: 22.9 KB. With the spike's
+    PAL, 1.9 KB, that is 24.8 KB, over MEM-2's 24 KiB by about 0.2 KB,
+    before 3c and 3d. The plan's next measure is to remove log text at build
+    time (LOG-3), in 3d. `iotc_t` is 4.0 KB of RAM, of which 2 KB is the
+    send queue and 1 KB the receive buffer.
+
 - **3c. Losing and resuming:** backoff with jitter, reset only after a
   stable connection; QoS 1 resent on a resumed session; subscribing again
   after a lost one; refusals and the refused delay (CONN-9);

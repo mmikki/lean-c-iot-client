@@ -31,4 +31,14 @@
 #define MQTT_RECV_POLLING_TIMEOUT_MS 0U
 #define MQTT_MAX_CONNACK_RECEIVE_RETRY_COUNT 0U
 
+/* coreMQTT sends PINGREQ when nothing was sent for the keep-alive or
+ * PACKET_TX_TIMEOUT_MS, whichever is shorter, or when nothing was received
+ * for PACKET_RX_TIMEOUT_MS. Its defaults, 30 s each, would ping every 30 s
+ * whatever keep_alive_s says. Set to keep-alive's own maximum, the
+ * keep-alive alone decides (CONN-2, CFG-8). The core pings itself when
+ * nothing was received for the keep-alive, which it knows only at run time
+ * (src/core/session.c; owner's decision, 2026-12-08). */
+#define PACKET_TX_TIMEOUT_MS 65535000U
+#define PACKET_RX_TIMEOUT_MS 65535000U
+
 #endif /* CORE_MQTT_CONFIG_H */

@@ -38,6 +38,7 @@ iotc_unit_test(test_fake_pal)
 iotc_unit_test(test_json_writer)
 iotc_unit_test(test_json_reader)
 iotc_unit_test(test_connect)
+iotc_unit_test(test_session)
 
 # The contract's examples as C test vectors (D-17): regenerated whenever
 # asyncapi.yaml changes.

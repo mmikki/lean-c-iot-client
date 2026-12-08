@@ -42,7 +42,9 @@ add_library(iotc_core STATIC
     src/core/client.c
     src/core/conn.c
     src/core/events.c
-    src/core/mqtt_conn.c)
+    src/core/mqtt_conn.c
+    src/core/queue.c
+    src/core/session.c)
 target_include_directories(iotc_core
     PUBLIC include pal/include
     PRIVATE src/core)

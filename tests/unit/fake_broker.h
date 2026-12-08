@@ -25,6 +25,48 @@ size_t fake_broker_connack_bytes(uint8_t *buf, size_t cap, bool session_present,
 /* The broker sends a CONNACK. */
 void fake_broker_connack(iotc_pal_t *p, bool session_present, uint8_t reason_code, uint32_t max_packet);
 
+/* A CONNACK with the server's Receive Maximum (MQTT 5, 3.2.2.3.3). */
+void fake_broker_connack_receive_max(iotc_pal_t *p, uint16_t receive_max);
+
+/* The broker's other packets. reason may be NULL: no Reason String. */
+void fake_broker_puback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, const char *reason);
+void fake_broker_suback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, const char *reason);
+void fake_broker_unsuback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code);
+void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                         uint16_t packet_id);
+void fake_broker_pingresp(iotc_pal_t *p);
+void fake_broker_disconnect(iotc_pal_t *p, uint8_t reason_code);
+/* A PUBLISH's length on the wire, as fake_broker_publish() writes it. */
+size_t fake_broker_publish_len(const char *topic, size_t len, uint8_t qos);
+
+/* A packet the client sent. */
+typedef struct {
+    uint8_t type;           /* the high four bits: 0x30 PUBLISH, 0x82 is 0x80 SUBSCRIBE, ... */
+    uint8_t flags;          /* the low four bits */
+    const uint8_t *body;    /* after the fixed header */
+    size_t len;
+} fake_packet_t;
+
+/* The next packet the client sent, from *pos on, which moves past it. */
+bool fake_broker_next(const iotc_pal_t *p, size_t *pos, fake_packet_t *out);
+
+typedef struct {
+    uint8_t qos;
+    bool retain;
+    bool dup;
+    char topic[256];
+    uint16_t packet_id;
+    const uint8_t *payload;
+    size_t payload_len;
+} fake_publish_t;
+
+bool fake_broker_parse_publish(const fake_packet_t *k, fake_publish_t *out);
+/* SUBSCRIBE or UNSUBSCRIBE with one filter; options is 0 for UNSUBSCRIBE. */
+bool fake_broker_parse_sub(const fake_packet_t *k, uint16_t *packet_id, char *filter, size_t cap,
+                           uint8_t *options);
+/* The packet ID of a PUBACK. */
+bool fake_broker_parse_puback(const fake_packet_t *k, uint16_t *packet_id);
+
 /* The client's CONNECT, as the broker reads it. */
 typedef struct {
     uint8_t version;

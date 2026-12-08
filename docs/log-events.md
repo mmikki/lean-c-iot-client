@@ -41,10 +41,12 @@ On Linux, an event is one JSON line, such as:
 | Event | Level | Fields | When |
 |---|---|---|---|
 | `conn.state` | info | `state`, `reason` | The connection enters a state (CONN-5). `reason` is why: `none` on the way to connected. |
-| `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`: `timeout`, `error`, `start`, `socket`, `send`, `handshake`, `refused`, or coreMQTT's status name; `error`: the transport's last error, 0 if none; `delay_ms`: the backoff before the next attempt | A connection attempt failed (CONN-3, CONN-4). `conn.state` with `backoff` follows. |
+| `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`: `timeout`, `error`, `start`, `socket`, `send`, `handshake`, `refused`, `pingresp`, `disconnect`, `puback_timeout`, `suback_timeout`, `unsuback_timeout`, or coreMQTT's status name; `error`: the transport's last error, 0 if none; `delay_ms`: the backoff before the next attempt | A connection attempt failed (CONN-3, CONN-4). `conn.state` with `backoff` follows. |
 | `dns.resolved` | info | `host`, `ms` | The host name resolved. |
 | `tcp.connected` | info | `ms` | The TCP connection is up. |
 | `mqtt.connect_sent` | info | `bytes`, `clean_session` | CONNECT was handed to the transport. |
 | `mqtt.connack` | info, or warn if refused | `status`: coreMQTT's status name; `reason_code`; `session_present`; `ms`; `bytes` | CONNACK was read in full. |
+| `mqtt.dropped` | warn | `bytes`: the packet's whole length | A packet larger than the receive buffer was dropped (MQTT-8). |
+| `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |
 
 `ms` is the time spent in the state the event ends.

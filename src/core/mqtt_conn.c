@@ -13,13 +13,42 @@
 
 /* --- coreMQTT's transport: the replay mode, or the transport --------------- */
 
+/* Connected: drop the rest of a packet too large for the buffer (MQTT-8),
+ * then read no more than the send queue can answer (core.h). */
+static int32_t recv_live(NetworkContext_t *n, uint8_t *buf, size_t len)
+{
+    size_t room = iotc_transport_tx_room(n);
+    size_t cap = room > IOTC_ACK_ROOM ? 2U * (room - IOTC_ACK_ROOM) : 0U;
+    int32_t got;
+
+    while (n->discard != 0U && len != 0U) {
+        got = iotc_transport_recv(n, buf, len < n->discard ? len : n->discard);
+        if (got <= 0) {
+            return got;
+        }
+        n->discard -= (uint32_t)got;
+        n->rx_bytes += (uint32_t)got;
+    }
+    if (len > cap) {
+        len = cap;
+    }
+    if (len == 0U || n->discard != 0U) {
+        return 0;
+    }
+    got = iotc_transport_recv(n, buf, len);
+    if (got > 0) {
+        n->rx_bytes += (uint32_t)got;
+    }
+    return got;
+}
+
 int32_t iotc_mqtt_recv(NetworkContext_t *n, void *buf, size_t len)
 {
     iotc_replay_t *r = n->replay;
     size_t take;
 
     if (r == NULL) {
-        return iotc_transport_recv(n, buf, len);
+        return recv_live(n, buf, len);
     }
     /* MQTT_Connect() reads only the CONNACK already received. */
     take = r->rx_len - r->rx_pos < len ? r->rx_len - r->rx_pos : len;

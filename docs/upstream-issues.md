@@ -99,6 +99,19 @@ as its documentation shows.
   `MQTTEndOfProperties` and `MQTTEventCallbackFailed`, both members of
   `MQTTStatus_t`. That hid UP-3's real status while PoC-2 looked for it.
 
+### UP-9: a reconnect sends a needless PINGREQ at once
+
+- **Status:** to check (minor). Found by the core's unit tests (step 3b),
+  `core_mqtt.c` lines 1476 and 2522.
+- **What happens:** `lastPacketRxTime` is set only when
+  `MQTT_ProcessLoop()` handles a packet, never by `MQTT_Connect()`. After a
+  reconnect it still holds the last packet of the previous connection, or 0
+  on the first. If that is `PACKET_RX_TIMEOUT_MS` (30 s by default) or more
+  before now, the first `MQTT_ProcessLoop()` after CONNACK sends a PINGREQ
+  although the server has just answered.
+- **Our workaround:** the core sets `lastPacketRxTime` to the step's time
+  when the connection is up (`src/core/conn.c`).
+
 ### Also worth raising (not bugs)
 
 - coreMQTT 5.x's `MQTT_Connect()`, like 2.x's, waits for CONNACK, so an

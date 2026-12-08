@@ -10,7 +10,8 @@
 #include IOTC_CONFIG_FILE
 #endif
 
-/* Commands from other tasks waiting for the loop (API-2). */
+/* Publishes, subscribes and unsubscribes from other tasks waiting for the
+ * loop (API-2). A call fails at once with IOTC_E_FULL when it is full. */
 #ifndef IOTC_COMMAND_QUEUE_LEN
 #define IOTC_COMMAND_QUEUE_LEN 8
 #endif
@@ -24,6 +25,23 @@
  * Reported to the cloud as client.max_packet (REG-10). */
 #ifndef IOTC_MQTT_BUFFER
 #define IOTC_MQTT_BUFFER 1024
+#endif
+
+/* SUBSCRIBEs and UNSUBSCRIBEs waiting for their acknowledgement. */
+#ifndef IOTC_SUB_IN_FLIGHT
+#define IOTC_SUB_IN_FLIGHT 2
+#endif
+
+/* How long a PUBACK, SUBACK or UNSUBACK may take; then the connection is
+ * taken as lost (CONN-4). */
+#ifndef IOTC_ACK_TIMEOUT_MS
+#define IOTC_ACK_TIMEOUT_MS 30000
+#endif
+
+/* Reads from the socket in one step, each at most IOTC_MQTT_BUFFER bytes
+ * (EVT-3). */
+#ifndef IOTC_RECV_PER_STEP
+#define IOTC_RECV_PER_STEP 4
 #endif
 
 /* Plaintext waiting for the socket, as whole MQTT packets: the largest

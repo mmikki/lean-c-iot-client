@@ -24,20 +24,6 @@ static uint32_t step_time(void)
     return step_now_ms;
 }
 
-/* coreMQTT's callback for received packets: the session's work, in 3b. */
-static bool on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info,
-                      MQTTSuccessFailReasonCode_t *reason, MQTTPropBuilder_t *send_props,
-                      MQTTPropBuilder_t *get_props)
-{
-    (void)ctx;
-    (void)packet;
-    (void)info;
-    (void)reason;
-    (void)send_props;
-    (void)get_props;
-    return true;
-}
-
 static iotc_status_t check_config(const iotc_config_t *cfg)
 {
     if (cfg->host == NULL || cfg->host[0] == '\0' || cfg->port == 0U) {
@@ -114,7 +100,7 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     transport.pNetworkContext = &c->net;
     buffer.pBuffer = c->buffer;
     buffer.size = sizeof(c->buffer);
-    if (MQTT_Init(&c->mqtt, &transport, step_time, on_packet, &buffer) != MQTTSuccess ||
+    if (MQTT_Init(&c->mqtt, &transport, step_time, iotc_session_on_packet, &buffer) != MQTTSuccess ||
         MQTT_InitStatefulQoS(&c->mqtt, c->outgoing, IOTC_QOS1_SLOTS, c->incoming, IOTC_QOS1_SLOTS,
                              NULL, 0) != MQTTSuccess ||
         connect_properties(c) != MQTTSuccess) {
@@ -136,7 +122,8 @@ iotc_status_t iotc_connect(iotc_t *c)
     if (c == NULL) {
         return IOTC_E_ARG;
     }
-    /* The command queue comes in 3b; until then, one flag. */
+    /* A request for a state, not a command: it can't fail for a full
+     * queue (queue.c). */
     pal_lock(c->pal);
     c->connect_wanted = true;
     pal_unlock(c->pal);
@@ -166,6 +153,7 @@ iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
     } else {
         iotc_conn_step(c);
     }
+    iotc_session_commands(c);
 
     if (c->more_work) {
         *next_ms = now_ms;

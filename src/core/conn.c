@@ -5,8 +5,9 @@
  * has a time limit (CONN-4), and every failure moves to backoff with a
  * reason (CONN-5).
  *
- * Still to come: the connected state's work (3b); the backoff's reset after
- * a stable connection, the refused delay and disconnecting (3c).
+ * The connected state's work is in session.c. Still to come (3c): the
+ * backoff's reset after a stable connection, the refused delay and
+ * disconnecting.
  */
 #include "core.h"
 #include "iotc_time.h"
@@ -38,7 +39,7 @@ static uint32_t elapsed(const iotc_t *c)
 }
 
 /* The attempt failed: close, and wait before the next (CONN-3). */
-static void fail(iotc_t *c, iotc_reason_t why, const char *detail)
+void iotc_conn_fail(iotc_t *c, iotc_reason_t why, const char *detail)
 {
     uint32_t random = 0;
     uint16_t delay = (uint16_t)c->cfg.backoff.max_ms;
@@ -60,6 +61,8 @@ static void fail(iotc_t *c, iotc_reason_t why, const char *detail)
 
     iotc_mqtt_conn_reset(&c->mqtt, &c->net);
     iotc_transport_close(&c->net);
+    c->net.discard = 0;
+    iotc_session_lost(c);
     enter(c, IOTC_BACKOFF, why, delay);
 }
 
@@ -68,7 +71,7 @@ void iotc_conn_start(iotc_t *c)
     c->stats.connects++;
     enter(c, IOTC_RESOLVING, IOTC_REASON_NONE, IOTC_RESOLVE_TIMEOUT_MS);
     if (pal_resolve_start(c->pal, c->cfg.host) != 0) {
-        fail(c, IOTC_REASON_RESOLVE, "start");
+        iotc_conn_fail(c, IOTC_REASON_RESOLVE, "start");
         return;
     }
     c->more_work = true;   /* the platform may know the address already */
@@ -81,12 +84,12 @@ static void step_resolving(iotc_t *c)
 
     if (r == IOTC_PAL_PENDING) {
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            fail(c, IOTC_REASON_RESOLVE, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_RESOLVE, "timeout");
         }
         return;
     }
     if (r != 0) {
-        fail(c, IOTC_REASON_RESOLVE, "error");
+        iotc_conn_fail(c, IOTC_REASON_RESOLVE, "error");
         return;
     }
     f[0] = iotc_field_str("host", c->cfg.host);
@@ -95,7 +98,7 @@ static void step_resolving(iotc_t *c)
 
     enter(c, IOTC_TCP_CONNECTING, IOTC_REASON_NONE, IOTC_TCP_TIMEOUT_MS);
     if (iotc_transport_connect(&c->net, &c->address, c->cfg.port) != 0) {
-        fail(c, IOTC_REASON_TCP, "socket");
+        iotc_conn_fail(c, IOTC_REASON_TCP, "socket");
         return;
     }
     c->more_work = true;   /* a connection to a local address may be done at once */
@@ -108,12 +111,12 @@ static void step_tcp_connecting(iotc_t *c)
 
     if (r == IOTC_PAL_PENDING) {
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            fail(c, IOTC_REASON_TCP, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_TCP, "timeout");
         }
         return;
     }
     if (r != 0) {
-        fail(c, IOTC_REASON_TCP, "error");
+        iotc_conn_fail(c, IOTC_REASON_TCP, "error");
         return;
     }
     f[0] = iotc_field_u32("ms", elapsed(c));
@@ -129,7 +132,7 @@ static void send_connect(iotc_t *c)
     iotc_log_field_t f[2];
 
     if (status != MQTTSuccess) {
-        fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
         return;
     }
     f[0] = iotc_field_u32("bytes", (uint32_t)c->conn.connect_len);
@@ -147,14 +150,14 @@ static void step_tls_handshake(iotc_t *c)
         send_connect(c);
         return;
     case IOTC_HS_FAILED:
-        fail(c, IOTC_REASON_TLS, "handshake");
+        iotc_conn_fail(c, IOTC_REASON_TLS, "handshake");
         return;
     case IOTC_HS_AGAIN:
     case IOTC_HS_WAIT:
         /* The limit holds either way: a server that trickles data must not
          * keep the handshake going. */
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            fail(c, IOTC_REASON_TLS, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_TLS, "timeout");
         } else {
             c->more_work = hs == IOTC_HS_AGAIN;
         }
@@ -166,6 +169,10 @@ static void connected(iotc_t *c, bool session_present)
 {
     iotc_event_t e;
 
+    /* coreMQTT sets this only in MQTT_ProcessLoop(): without it, the first
+     * loop after a reconnect may send a needless PINGREQ
+     * (docs/upstream-issues.md, UP-9). */
+    c->mqtt.lastPacketRxTime = c->now_ms;
     enter(c, IOTC_CONNECTED, IOTC_REASON_NONE, 0);
     e.type = IOTC_EV_CONNECTED;
     e.u.connected.session_present = session_present;
@@ -181,14 +188,14 @@ static void step_mqtt_connecting(iotc_t *c)
 
     if (status == MQTTNeedMoreBytes) {
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            fail(c, IOTC_REASON_CONNACK_TIMEOUT, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_CONNACK_TIMEOUT, "timeout");
         } else if (iotc_transport_rx_pending(&c->net)) {
             c->more_work = true;
         }
         return;
     }
     if (status != MQTTSuccess) {
-        fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
         return;
     }
     status = iotc_mqtt_conn_finish(&c->conn, &c->mqtt, &c->net, &c->connect_info, &c->connect_props,
@@ -200,11 +207,11 @@ static void step_mqtt_connecting(iotc_t *c)
     f[4] = iotc_field_u32("bytes", (uint32_t)c->conn.connack_len);
     iotc_log(c, status == MQTTSuccess ? IOTC_LOG_INFO : IOTC_LOG_WARN, "mqtt.connack", f, 5);
     if (status == MQTTServerRefused) {
-        fail(c, IOTC_REASON_CONNACK_REFUSED, "refused");
+        iotc_conn_fail(c, IOTC_REASON_CONNACK_REFUSED, "refused");
         return;
     }
     if (status != MQTTSuccess) {
-        fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
         return;
     }
     connected(c, session_present);
@@ -219,7 +226,7 @@ static bool flush(iotc_t *c)
     case IOTC_CONNECTED:
     case IOTC_DISCONNECTING:
         if (iotc_transport_tx_pending(&c->net) && iotc_transport_flush(&c->net) != 0) {
-            fail(c, IOTC_REASON_LOST, "send");
+            iotc_conn_fail(c, IOTC_REASON_LOST, "send");
             return false;
         }
         break;
@@ -255,8 +262,10 @@ void iotc_conn_step(iotc_t *c)
             iotc_conn_start(c);
         }
         return;
-    case IOTC_IDLE:
     case IOTC_CONNECTED:
+        iotc_session_step(c);
+        return;
+    case IOTC_IDLE:
     case IOTC_DISCONNECTING:
         return;
     }
@@ -272,8 +281,9 @@ bool iotc_conn_deadline(const iotc_t *c, uint32_t *deadline_ms)
     case IOTC_BACKOFF:
         *deadline_ms = c->deadline_ms;
         return true;
-    case IOTC_IDLE:
     case IOTC_CONNECTED:
+        return iotc_session_deadline(c, deadline_ms);
+    case IOTC_IDLE:
     case IOTC_DISCONNECTING:
         break;
     }
