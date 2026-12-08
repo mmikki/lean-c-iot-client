@@ -7,8 +7,6 @@
 
 #include "reg_private.h"
 
-const char *const iotc_reg_own_domains[IOTC_REG_OWN_DOMAINS] = { "debug", "mqtt" };
-
 static const char *const reserved[IOTC_REG_OWN_MEMBERS] = { "v", "req", "serial", "client", "platform", "config" };
 
 bool iotc_reg_name_ok(const char *name)
@@ -60,12 +58,11 @@ static void write_client(const iotc_reg_t *r, iotc_json_writer_t *w)
 }
 
 /* Each domain's version (CFG-4): the client's, then the application's. */
-static void write_config(const iotc_reg_t *r, iotc_json_writer_t *w)
+static void write_config(iotc_reg_t *r, iotc_json_writer_t *w)
 {
     for (size_t i = 0; i < IOTC_REG_OWN_DOMAINS + r->cfg.n_domains; i++) {
-        const char *name =
-            i < IOTC_REG_OWN_DOMAINS ? iotc_reg_own_domains[i] : r->cfg.domains[i - IOTC_REG_OWN_DOMAINS].name;
-        iotc_json_str(w, name, r->version[i]);
+        void *ctx;
+        iotc_json_str(w, iotc_reg_domain(r, i, &ctx)->name, r->version[i]);
     }
 }
 

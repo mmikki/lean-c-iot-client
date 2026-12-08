@@ -116,8 +116,10 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x0301 | `reg.state` | info | `reg_state` | The module enters a state (api-design.md, section 5.2). |
 | 0x0302 | `reg.sent` | info | `req`: the request ID; `attempt`: 1 for the first, then each resend; `bytes`: the registration's | A registration was handed to the transport (REG-4, REG-5). |
 | 0x0303 | `reg.ack` | info, or warn if refused | `result`; `attempt`: the registrations sent with the request ID; `ms`: since the first | The acknowledgement of this connection's request (REG-6). The cloud's reason isn't logged: the application has it, in `IOTC_REG_EV_REFUSED`. |
-| 0x0304 | `reg.ignored` | warn | `why`: `other_request`, `repeated`, `invalid` or `not_registered` | An acknowledgement that changes nothing (REG-7), or a configuration domain before the registration was stored. |
+| 0x0304 | `reg.ignored` | warn | `why`: `other_request`, `repeated`, `invalid`, `not_registered`, `acks_full` or `too_large` | An acknowledgement that changes nothing (REG-7); a configuration domain before the registration was stored, or without a name or a version to answer with (`invalid`); or a domain's acknowledgement that couldn't wait (`acks_full`) or go (`too_large`): the cloud sends the domain again. |
 | 0x0305 | `reg.failed` | error | `why`; `section`, when one is to blame: a section's name, or `topic` | `iotc_reg_init()` refused its configuration (`config`), or a topic or the registration doesn't fit (`too_large`, REG-3); or, on a connection, the registration couldn't be written (`too_large`, `section`: REG-11), there were no random bytes for its request ID (`random`), or the server refused a subscription of the module's (`subscribe_refused`), which the module treats as a refusal. |
+
+| 0x0306 | `cfg.handled` | info, or warn if refused | `domain`; `cfg_result` | A configuration domain was handled (CFG-1, CFG-2): applied, applied from the next connection, or refused. Its acknowledgement follows. The settings and the reason aren't logged: the application has them, in `IOTC_REG_EV_CONFIG`. |
 
 ## Field keys
 
@@ -151,6 +153,8 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 26 | `result` | a registration result |
 | 27 | `why` | a registration reason |
 | 28 | `section` | string |
+| 29 | `domain` | string |
+| 30 | `cfg_result` | a configuration result |
 
 ## Vocabularies
 
@@ -198,7 +202,11 @@ acknowledgement of this connection's; 2 `invalid`: not one as the contract
 has it; 3 `too_large`; 4 `section`: a section's function failed;
 5 `random`: the PAL gave no random bytes; 6 `subscribe_refused`;
 7 `not_registered`: a configuration domain before the registration was
-stored; 8 `config`: `iotc_reg_init()`'s configuration.
+stored; 8 `config`: `iotc_reg_init()`'s configuration; 9 `acks_full`: a
+domain's acknowledgement found its queue (`IOTC_REG_ACK_QUEUE`) full.
+
+**Configuration results**, as `iotc_cfg_result_t`: 0 `applied`,
+1 `applied_next_connection`, 2 `refused`.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,

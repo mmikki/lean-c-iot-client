@@ -119,7 +119,7 @@ static void test_configuration_domains_are_read(void)
     read_vector(&vectors_configDebug[0]);
     assert_str("version", "7");
     assert_str("settings.level.default", "info");
-    assert_str("settings.level.tls", "debug");
+    assert_str("settings.level.reg", "debug");
 
     read_vector(&vectors_configMqtt[0]);
     assert_str("version", "3");

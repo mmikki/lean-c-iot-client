@@ -41,19 +41,29 @@ static iotc_status_t write_big(iotc_json_writer_t *w, void *ctx)
     return IOTC_OK;
 }
 
+/* The application's telemetry domain: refuses with refuse_with if set,
+ * and counts what it applies. */
+static const char *refuse_with;
+static unsigned int applied;
+static uint32_t interval_s;
+
 static iotc_status_t check_ok(void *ctx, const iotc_json_t *settings, iotc_cfg_when_t *when, const char **reason)
 {
     (void)ctx;
     (void)settings;
-    (void)reason;
     *when = IOTC_CFG_NOW;
+    if (refuse_with != NULL) {
+        *reason = refuse_with;
+        return IOTC_E_FORMAT;
+    }
     return IOTC_OK;
 }
 
 static void apply_nothing(void *ctx, const iotc_json_t *settings)
 {
     (void)ctx;
-    (void)settings;
+    applied++;
+    (void)iotc_json_get_u32(settings, "interval_s", &interval_s);
 }
 
 static iotc_reg_section_t sections[2] = {
@@ -66,12 +76,27 @@ static iotc_cfg_domain_t domains[IOTC_REG_DOMAINS_MAX + 1] = {
 
 static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 {
+    bool kept = n_reg_events < sizeof(reg_events) / sizeof(reg_events[0]);
+
     (void)ctx;
-    if (n_reg_events < sizeof(reg_events) / sizeof(reg_events[0])) {
+    if (kept) {
         reg_events[n_reg_events++] = *e;
     }
     if (e->type == IOTC_REG_EV_REFUSED) {
         snprintf(refused_reason, sizeof(refused_reason), "%s", e->reason);
+    }
+    if (kept && e->type == IOTC_REG_EV_CONFIG) {
+        /* Valid only during the call: kept for the test. */
+        static char domain[IOTC_REG_NAME_MAX + 1];
+        static char version[IOTC_REG_VERSION_MAX + 1];
+        static char reason[IOTC_REG_REASON_MAX + 1];
+
+        snprintf(domain, sizeof(domain), "%s", e->domain);
+        snprintf(version, sizeof(version), "%s", e->version);
+        snprintf(reason, sizeof(reason), "%s", e->reason != NULL ? e->reason : "");
+        reg_events[n_reg_events - 1U].domain = domain;
+        reg_events[n_reg_events - 1U].version = version;
+        reg_events[n_reg_events - 1U].reason = reason;
     }
 }
 
@@ -102,6 +127,9 @@ static void reg_defaults(void)
     refused_reason[0] = '\0';
     section_calls = 0;
     section_status = IOTC_OK;
+    refuse_with = NULL;
+    applied = 0;
+    interval_s = 0;
     iotc_transport_plain_tls_version = 0x0304U;
     cfg.backoff.refused_ms = REFUSED_MS;
     cfg.keep_alive_s = 3600;   /* no PINGREQ within any test's time */
@@ -608,6 +636,215 @@ static void test_no_random_bytes_no_registration_until_there_are(void)
     (void)registration();
 }
 
+/* --- Configuration (CFG-1 to CFG-5, CFG-8) --------------------------------------- */
+
+static void send_domain(const char *domain, const char *json)
+{
+    char topic[96];
+
+    snprintf(topic, sizeof(topic), "c2d/" SERIAL "/config/%s", domain);
+    fake_broker_publish(&pal, topic, json, strlen(json), 0, 0);
+}
+
+/* The acknowledgement that went next, for domain, is expected. */
+static void acked(const char *domain, const char *expected)
+{
+    char topic[96];
+    fake_publish_t p = sent_publish();
+
+    snprintf(topic, sizeof(topic), "d2c/" SERIAL "/config/%s/ack", domain);
+    TEST_ASSERT_EQUAL_STRING(topic, p.topic);
+    TEST_ASSERT_EQUAL_UINT8(0, p.qos);
+    TEST_ASSERT_EQUAL_size_t_MESSAGE(strlen(expected), p.payload_len, expected);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(expected, p.payload, p.payload_len, expected);
+}
+
+static void handle(const char *domain, const char *json)
+{
+    send_domain(domain, json);
+    (void)settle();
+}
+
+static const iotc_reg_event_t *last_config(void)
+{
+    for (unsigned int i = n_reg_events; i > 0U; i--) {
+        if (reg_events[i - 1U].type == IOTC_REG_EV_CONFIG) {
+            return &reg_events[i - 1U];
+        }
+    }
+    TEST_FAIL_MESSAGE("no configuration event");
+    return NULL;
+}
+
+static void test_the_debug_domain_sets_log_levels_now(void)
+{
+    registered();
+    handle("debug", vectors_configDebug[0].json);   /* default info, reg debug */
+    acked("debug", vectors_configAck[0].json);       /* version 7, applied */
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_INFO, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_INFO, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_IDENTITY));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_DEBUG, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_REG));
+    TEST_ASSERT_EQUAL_INT(IOTC_CFG_APPLIED, last_config()->result);
+    TEST_ASSERT_EQUAL_STRING("debug", last_config()->domain);
+    TEST_ASSERT_EQUAL_STRING("7", last_config()->version);
+
+    /* The whole of the levels: what it leaves out goes back to the build's. */
+    handle("debug", "{\"v\":1,\"version\":\"8\",\"settings\":{\"level\":{\"core\":\"off\"}}}");
+    acked("debug", "{\"v\":1,\"version\":\"8\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL_OFF, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_REG));
+}
+
+static void test_a_debug_domain_with_any_part_wrong_is_refused_whole(void)
+{
+    static const char *const bad[][2] = {
+        { "{\"level\":{\"default\":\"warn\",\"tls\":\"debug\"}}", "unknown log module" },
+        { "{\"level\":{\"default\":\"warn\",\"core\":\"loud\"}}", "not a log level" },
+        { "{\"level\":{\"default\":\"warn\",\"core\":3}}", "not a log level" },
+        { "{\"level\":{\"default\":\"warn\"},\"trace\":true}", "unknown setting" },
+    };
+
+    registered();
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        char json[160];
+        char expected[160];
+        snprintf(json, sizeof(json), "{\"v\":1,\"version\":\"9\",\"settings\":%s}", bad[k][0]);
+        snprintf(expected, sizeof(expected), "{\"v\":1,\"version\":\"9\",\"result\":\"refused\",\"reason\":\"%s\"}",
+                 bad[k][1]);
+        handle("debug", json);
+        acked("debug", expected);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE), json);
+        TEST_ASSERT_EQUAL_STRING(bad[k][1], last_config()->reason);
+    }
+}
+
+static void test_the_mqtt_domain_applies_from_the_next_connection(void)
+{
+    iotc_mqtt_settings_t s;
+
+    registered();
+    handle("mqtt", vectors_configMqtt[0].json);       /* keep_alive_s 300 */
+    acked("mqtt", vectors_configAck[1].json);         /* version 3, applied_next_connection */
+    TEST_ASSERT_EQUAL_UINT16(3600, client.cfg.keep_alive_s);   /* this connection's, unchanged */
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(300, s.keep_alive_s);
+    TEST_ASSERT_EQUAL_UINT32(cfg.backoff.base_ms, s.backoff.base_ms);   /* left out: the default */
+    TEST_ASSERT_EQUAL_UINT32(REFUSED_MS, s.backoff.refused_ms);
+
+    handle("mqtt", "{\"v\":1,\"version\":\"4\",\"settings\":{\"backoff\":{\"base_ms\":2000,\"max_ms\":600000}}}");
+    acked("mqtt", "{\"v\":1,\"version\":\"4\",\"result\":\"applied_next_connection\"}");
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(3600, s.keep_alive_s);   /* left out this time: the default again */
+    TEST_ASSERT_EQUAL_UINT32(2000, s.backoff.base_ms);
+    TEST_ASSERT_EQUAL_UINT32(600000, s.backoff.max_ms);
+
+    lose();
+    reconnect(false);
+    TEST_ASSERT_EQUAL_UINT32(600000, client.cfg.backoff.max_ms);
+}
+
+static void test_an_mqtt_domain_out_of_its_limits_is_refused_whole(void)
+{
+    static const char *const bad[][2] = {
+        { "{\"keep_alive_s\":10}", "out of range" },
+        { "{\"keep_alive_s\":300,\"backoff\":{\"base_ms\":50}}", "out of range" },
+        { "{\"keep_alive_s\":\"300\"}", "out of range" },
+        { "{\"backoff\":{\"base_ms\":60000,\"max_ms\":1000}}", "base_ms over max_ms" },
+        { "{\"backoff\":{\"stable_ms\":1000}}", "unknown setting" },
+        { "{\"will\":true}", "unknown setting" },
+    };
+    iotc_mqtt_settings_t before;
+    iotc_mqtt_settings_t after;
+
+    registered();
+    iotc_module_mqtt_settings(&client, &before);
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        char json[160];
+        char expected[160];
+        snprintf(json, sizeof(json), "{\"v\":1,\"version\":\"5\",\"settings\":%s}", bad[k][0]);
+        snprintf(expected, sizeof(expected), "{\"v\":1,\"version\":\"5\",\"result\":\"refused\",\"reason\":\"%s\"}",
+                 bad[k][1]);
+        handle("mqtt", json);
+        acked("mqtt", expected);
+        iotc_module_mqtt_settings(&client, &after);
+        TEST_ASSERT_EQUAL_UINT16_MESSAGE(before.keep_alive_s, after.keep_alive_s, json);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.backoff.base_ms, after.backoff.base_ms, json);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.backoff.max_ms, after.backoff.max_ms, json);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.backoff.refused_ms, after.backoff.refused_ms, json);
+    }
+}
+
+static void test_a_domain_no_handler_owns_is_refused_as_unknown(void)
+{
+    registered();
+    handle("lights", "{\"v\":1,\"version\":\"2\",\"settings\":{\"on\":true}}");
+    acked("lights", vectors_configAck[2].json);   /* version 2, refused, unknown domain */
+    TEST_ASSERT_EQUAL_INT(IOTC_CFG_REFUSED, last_config()->result);
+}
+
+static void test_the_applications_domain_and_its_version_in_the_next_registration(void)
+{
+    fake_publish_t p;
+
+    registered();
+    handle("telemetry", vectors_configDomain[0].json);   /* version 12, interval_s 60 */
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_UINT(1, applied);
+    TEST_ASSERT_EQUAL_UINT32(60, interval_s);
+
+    refuse_with = "interval too short";
+    handle("telemetry", "{\"v\":1,\"version\":\"13\",\"settings\":{\"interval_s\":1}}");
+    acked("telemetry", "{\"v\":1,\"version\":\"13\",\"result\":\"refused\",\"reason\":\"interval too short\"}");
+    TEST_ASSERT_EQUAL_UINT(1, applied);   /* refused: nothing applied */
+
+    lose();
+    reconnect(false);
+    subacks();
+    p = registration();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)p.payload, "\"config\":{\"debug\":\"0\",\"mqtt\":\"0\",\"telemetry\":\"12\"}"));
+}
+
+static void test_a_message_that_isnt_a_domain_is_ignored_or_refused(void)
+{
+    registered();
+    pal.n_log = 0;
+    handle("debug", "{\"v\":1,\"settings\":{}}");   /* no version: nothing to answer with */
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_STRING("invalid", fake_pal_log_str(&pal, last_log("reg.ignored"), "why"));
+    handle("debug", "{\"v\":1,\"version\":\"a b\",\"settings\":{}}");
+    TEST_ASSERT_TRUE(nothing_more_sent());
+
+    handle("debug", "{\"v\":2,\"version\":\"7\",\"settings\":{}}");
+    acked("debug", "{\"v\":1,\"version\":\"7\",\"result\":\"refused\",\"reason\":\"not a configuration domain\"}");
+    handle("debug", "{\"v\":1,\"version\":\"7\",\"settings\":3}");
+    acked("debug", "{\"v\":1,\"version\":\"7\",\"result\":\"refused\",\"reason\":\"not a configuration domain\"}");
+}
+
+static void test_acknowledgements_wait_for_room_and_their_queue_has_a_limit(void)
+{
+    static const char json[] = "{\"v\":1,\"version\":\"1\",\"settings\":{}}";
+
+    registered();
+    pal.n_log = 0;
+    for (unsigned int i = 0; i < IOTC_REG_ACK_QUEUE + 1U; i++) {
+        send_domain("telemetry", json);   /* all in one read */
+    }
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(IOTC_REG_ACK_QUEUE + 1U, applied);
+#if IOTC_MQTT_V311
+    /* coreMQTT 2.3.1 handles one packet for each read: each
+     * acknowledgement goes in the step its domain came in. */
+    acked("telemetry", "{\"v\":1,\"version\":\"1\",\"result\":\"applied\"}");
+#else
+    /* coreMQTT 5 handles them all in one read: one finds no room. */
+    TEST_ASSERT_EQUAL_STRING("acks_full", fake_pal_log_str(&pal, last_log("reg.ignored"), "why"));
+#endif
+    for (unsigned int i = 0; i < IOTC_REG_ACK_QUEUE; i++) {
+        acked("telemetry", "{\"v\":1,\"version\":\"1\",\"result\":\"applied\"}");
+    }
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
 static void test_the_state_is_logged(void)
 {
     registered();
@@ -637,6 +874,14 @@ int main(void)
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
     RUN_TEST(test_configuration_before_the_acknowledgement_is_dropped_and_logged);
     RUN_TEST(test_no_random_bytes_no_registration_until_there_are);
+    RUN_TEST(test_the_debug_domain_sets_log_levels_now);
+    RUN_TEST(test_a_debug_domain_with_any_part_wrong_is_refused_whole);
+    RUN_TEST(test_the_mqtt_domain_applies_from_the_next_connection);
+    RUN_TEST(test_an_mqtt_domain_out_of_its_limits_is_refused_whole);
+    RUN_TEST(test_a_domain_no_handler_owns_is_refused_as_unknown);
+    RUN_TEST(test_the_applications_domain_and_its_version_in_the_next_registration);
+    RUN_TEST(test_a_message_that_isnt_a_domain_is_ignored_or_refused);
+    RUN_TEST(test_acknowledgements_wait_for_room_and_their_queue_has_a_limit);
     RUN_TEST(test_the_state_is_logged);
     return UNITY_END();
 }

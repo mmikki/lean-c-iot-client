@@ -67,7 +67,7 @@ typedef enum {
 /* Check that buf holds one valid JSON object. IOTC_E_FORMAT if not. */
 iotc_status_t iotc_json_parse(iotc_json_t *j, const char *buf, size_t len);
 
-/* Find a value by a dotted path, such as "settings.level.tls".
+/* Find a value by a dotted path, such as "settings.level.reg".
  * IOTC_E_NOT_FOUND if absent, IOTC_E_FORMAT if of another type. */
 iotc_status_t iotc_json_get_str(const iotc_json_t *j, const char *path,
                                 const char **value, size_t *len);

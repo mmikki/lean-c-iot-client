@@ -176,7 +176,7 @@ void iotc_module_mqtt_settings(const iotc_t *c, iotc_mqtt_settings_t *out)
     out->backoff = c->next_set ? c->next_backoff : c->cfg.backoff;
 }
 
-iotc_status_t iotc_module_set_mqtt(iotc_t *c, const iotc_mqtt_settings_t *s)
+iotc_status_t iotc_module_check_mqtt(const iotc_t *c, const iotc_mqtt_settings_t *s)
 {
     const iotc_profile_t *p;
     const iotc_backoff_t *b;
@@ -196,8 +196,18 @@ iotc_status_t iotc_module_set_mqtt(iotc_t *c, const iotc_mqtt_settings_t *s)
         b->stable_ms > INT32_MAX || b->refused_ms == 0U || b->refused_ms > INT32_MAX) {
         return IOTC_E_ARG;
     }
+    return IOTC_OK;
+}
+
+iotc_status_t iotc_module_set_mqtt(iotc_t *c, const iotc_mqtt_settings_t *s)
+{
+    iotc_status_t status = iotc_module_check_mqtt(c, s);
+
+    if (status != IOTC_OK) {
+        return status;
+    }
     c->next_keep_alive_s = s->keep_alive_s;
-    c->next_backoff = *b;
+    c->next_backoff = s->backoff;
     c->next_set = true;
     return IOTC_OK;
 }

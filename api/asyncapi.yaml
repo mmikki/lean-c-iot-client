@@ -243,8 +243,8 @@ components:
                 settings:
                   $ref: './schemas/domains/debug.schema.json'
       examples:
-        - name: tls-debug
-          payload: { v: 1, version: '7', settings: { level: { default: info, tls: debug } } }
+        - name: reg-debug
+          payload: { v: 1, version: '7', settings: { level: { default: info, reg: debug } } }
 
     configMqtt:
       name: configMqtt

@@ -52,7 +52,7 @@ static void failed(iotc_reg_t *r, iotc_reg_why_t why, const char *section)
     }
 }
 
-static void ignored(iotc_reg_t *r, iotc_reg_why_t why)
+void iotc_reg_ignored(iotc_reg_t *r, iotc_reg_why_t why)
 {
     if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
         const iotc_log_field_t f[1] = {
@@ -231,21 +231,21 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
         iotc_json_get_u32(&j, "v", &v) != IOTC_OK || v != 1U ||
         iotc_json_get_str(&j, "req", &req, &req_len) != IOTC_OK ||
         iotc_json_get_str(&j, "result", &result, &result_len) != IOTC_OK) {
-        ignored(r, IOTC_REG_WHY_INVALID);
+        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
         return;
     }
     stored = str_is(result, result_len, "stored");
     if ((!stored && !str_is(result, result_len, "refused")) ||
         (!stored && iotc_json_get_str(&j, "reason", &reason, &reason_len) != IOTC_OK)) {
-        ignored(r, IOTC_REG_WHY_INVALID);
+        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
         return;
     }
     if (!r->req_known || r->attempt == 0U || !str_is(req, req_len, r->req)) {
-        ignored(r, IOTC_REG_WHY_OTHER_REQUEST);
+        iotc_reg_ignored(r, IOTC_REG_WHY_OTHER_REQUEST);
         return;
     }
     if (r->state != IOTC_REG_REGISTERING) {
-        ignored(r, IOTC_REG_WHY_REPEATED);
+        iotc_reg_ignored(r, IOTC_REG_WHY_REPEATED);
         return;
     }
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
@@ -266,17 +266,10 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
     }
 }
 
-/* c2d/{serial}/config/{domain}: handled only while registered (section
- * 5.2); the cloud sends a domain again until it is acknowledged. */
+/* c2d/{serial}/config/{domain} (config.c). */
 static void on_config(void *ctx, const iotc_rx_msg_t *m)
 {
-    iotc_reg_t *r = ctx;
-
-    (void)m;
-    if (r->state != IOTC_REG_REGISTERED) {
-        ignored(r, IOTC_REG_WHY_NOT_REGISTERED);
-    }
-    /* Domains themselves come with 6c (api-design.md, section 15). */
+    iotc_reg_on_config(ctx, m);
 }
 
 /* --- The hooks ------------------------------------------------------------------------ */
@@ -302,6 +295,7 @@ static void on_disconnected(iotc_module_t *m)
     iotc_module_gate(r->c, m, false);   /* every connection starts unregistered (REG-8) */
     r->subscribe = false;
     r->req_known = false;
+    r->n_acks = 0;   /* for a connection that is gone */
     enter(r, IOTC_REG_OFFLINE);
     if (was_registered) {
         emit(r, IOTC_REG_EV_UNREGISTERED, NULL);
@@ -371,39 +365,56 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
             deadline = r->send_ms;
         }
     }
+    if (r->state == IOTC_REG_REGISTERED && r->n_acks != 0U) {
+        if ((int32_t)(now - r->ack_ms) >= 0) {
+            iotc_reg_send_acks(r, now);
+        }
+        if (r->n_acks != 0U && (int32_t)(r->ack_ms - deadline) < 0) {
+            deadline = r->ack_ms;
+        }
+    }
     return deadline;
 }
 
 /* --- Starting (REG-3) ------------------------------------------------------------------- */
 
-/* "c2d/" or "d2c/", the serial, and the rest; false if it doesn't fit. */
-static bool topic(char *buf, const char *dir, const char *serial, const char *rest)
+/* "c2d/" or "d2c/", the serial, and the rest, into buf of cap bytes;
+ * false if it doesn't fit. */
+static bool topic(char *buf, size_t cap, const char *dir, const char *serial, const char *rest)
 {
-    size_t a = strlen(serial);
-    size_t b = strlen(rest);
+    const char *parts[3] = { dir, serial, rest };
+    size_t len = 0;
 
-    if (4U + a + b + 1U > IOTC_REG_TOPIC_LEN) {
-        return false;
+    for (size_t p = 0; p < 3U; p++) {
+        for (const char *ch = parts[p]; *ch != '\0'; ch++) {
+            if (len + 1U >= cap) {
+                return false;
+            }
+            buf[len++] = *ch;
+        }
     }
-    memcpy(buf, dir, 4U);
-    memcpy(buf + 4U, serial, a);
-    memcpy(buf + 4U + a, rest, b);
-    buf[4U + a + b] = '\0';
+    buf[len] = '\0';
     return true;
 }
 
 static bool topics_ok(iotc_reg_t *r)
 {
+    /* A configuration acknowledgement's topic, with the longest domain
+     * name, IOTC_REG_NAME_MAX (32) characters. */
+    static const char longest[] = "/config/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ack";
+    char ack[IOTC_SERIAL_MAX + sizeof(longest) + 4U];
     const char *serial = iotc_serial(r->c);
 
-    if (!topic(r->topic_register, "d2c/", serial, "/register") ||
-        !topic(r->topic_ack, "c2d/", serial, "/register/ack") ||
-        !topic(r->topic_config, "c2d/", serial, "/config/+")) {
+    if (!topic(r->topic_register, sizeof(r->topic_register), "d2c/", serial, "/register") ||
+        !topic(r->topic_ack, sizeof(r->topic_ack), "c2d/", serial, "/register/ack") ||
+        !topic(r->topic_config, sizeof(r->topic_config), "c2d/", serial, "/config/+") ||
+        !topic(ack, sizeof(ack), "d2c/", serial, longest)) {
         return false;
     }
     return iotc_module_topic_ok(r->c, r->topic_register, strlen(r->topic_register), false) &&
            iotc_module_topic_ok(r->c, r->topic_ack, strlen(r->topic_ack), true) &&
-           iotc_module_topic_ok(r->c, r->topic_config, strlen(r->topic_config), true);
+           iotc_module_topic_ok(r->c, r->topic_config, strlen(r->topic_config), true) &&
+           iotc_module_topic_ok(r->c, ack, strlen(ack), false);
 }
 
 /* The application's sections and domains: names as the contract has
@@ -436,7 +447,7 @@ static const char *config_error(const iotc_reg_config_t *cfg)
             return d->name != NULL ? d->name : "";
         }
         for (size_t k = 0; k < IOTC_REG_OWN_DOMAINS + i; k++) {
-            const char *other = k < IOTC_REG_OWN_DOMAINS ? iotc_reg_own_domains[k]
+            const char *other = k < IOTC_REG_OWN_DOMAINS ? iotc_reg_own_domains[k].name
                                                          : cfg->domains[k - IOTC_REG_OWN_DOMAINS].name;
             if (strcmp(other, d->name) == 0) {
                 return d->name;
@@ -475,6 +486,7 @@ iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *c
     for (size_t i = 0; i < IOTC_REG_DOMAINS_ALL; i++) {
         r->version[i][0] = '0';   /* none yet: the built-in defaults (CFG-5) */
     }
+    iotc_module_mqtt_settings(c, &r->builtin);   /* the mqtt domain's defaults */
 
     /* The topics, within the profile's limits (MQTT-10), and an
      * acknowledgement within the receive buffer. */

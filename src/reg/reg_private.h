@@ -6,9 +6,13 @@
 
 #include "iotc/iotc_reg.h"
 
-/* The client's own domains (CFG-8), first in the config section. */
+/* The client's own domains (CFG-8), debug and mqtt, first in the config
+ * section. Their handlers take the module as their ctx. */
 #define IOTC_REG_OWN_DOMAINS 2
-extern const char *const iotc_reg_own_domains[IOTC_REG_OWN_DOMAINS];
+extern const iotc_cfg_domain_t iotc_reg_own_domains[IOTC_REG_OWN_DOMAINS];
+
+/* The domain at index i: the client's, then the application's. */
+const iotc_cfg_domain_t *iotc_reg_domain(iotc_reg_t *r, size_t i, void **ctx);
 
 /* A section's or a domain's name: ^[a-z][a-z0-9_]{0,31}$
  * (register.schema.json, common.schema.json). */
@@ -24,5 +28,14 @@ bool iotc_reg_reserved(const char *name);
  * IOTC_E_TOO_LARGE if it doesn't fit, or a section's own failure; then
  * *section names the section. */
 iotc_status_t iotc_reg_write(iotc_reg_t *r, size_t *len, const char **section);
+
+/* config.c: a domain on c2d/{serial}/config/{domain}, inside the
+ * client's read (CFG-1, CFG-2); and the acknowledgements, sent from the
+ * module's step. */
+void iotc_reg_on_config(iotc_reg_t *r, const iotc_rx_msg_t *m);
+void iotc_reg_send_acks(iotc_reg_t *r, uint32_t now);
+
+/* A log event from the module (iotc_module.h's iotc_log()), in reg.c. */
+void iotc_reg_ignored(iotc_reg_t *r, iotc_reg_why_t why);
 
 #endif /* IOTC_REG_PRIVATE_H */

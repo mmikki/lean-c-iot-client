@@ -41,7 +41,8 @@
     X(IOTC_LOG_REG_SENT, 0x0302, "reg.sent") \
     X(IOTC_LOG_REG_ACK, 0x0303, "reg.ack") \
     X(IOTC_LOG_REG_IGNORED, 0x0304, "reg.ignored") \
-    X(IOTC_LOG_REG_FAILED, 0x0305, "reg.failed")
+    X(IOTC_LOG_REG_FAILED, 0x0305, "reg.failed") \
+    X(IOTC_LOG_CFG_HANDLED, 0x0306, "cfg.handled")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -54,7 +55,8 @@
     X(IOTC_VOCAB_ID_CHECK, 6, "id_check") \
     X(IOTC_VOCAB_REG_STATE, 7, "reg_state") \
     X(IOTC_VOCAB_REG_RESULT, 8, "reg_result") \
-    X(IOTC_VOCAB_REG_WHY, 9, "reg_why")
+    X(IOTC_VOCAB_REG_WHY, 9, "reg_why") \
+    X(IOTC_VOCAB_CFG_RESULT, 10, "cfg_result")
 
 /* Field keys, shared by every module. */
 #define IOTC_LOG_KEYS(X) \
@@ -85,13 +87,16 @@
     X(IOTC_KEY_ATTEMPT, 25, "attempt", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_RESULT, 26, "result", IOTC_VOCAB_REG_RESULT) \
     X(IOTC_KEY_WHY, 27, "why", IOTC_VOCAB_REG_WHY) \
-    X(IOTC_KEY_SECTION, 28, "section", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_SECTION, 28, "section", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_DOMAIN, 29, "domain", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_CFG_RESULT, 30, "cfg_result", IOTC_VOCAB_CFG_RESULT)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
  * DETAIL and ID_CHECK iotc_detail_t and iotc_id_check_t below;
  * MQTT_STATUS follows coreMQTT 5.0.2's MQTTStatus_t; REG_STATE
- * iotc_reg_state_t, and REG_WHY iotc_reg_why_t below. The unit tests check
+ * iotc_reg_state_t, CFG_RESULT iotc_cfg_result_t, and REG_WHY
+ * iotc_reg_why_t below. The unit tests check
  * them against the enums. */
 #define IOTC_LOG_VALUES(X) \
     X(IOTC_VOCAB_STATE, 0, "idle") \
@@ -181,7 +186,11 @@
     X(IOTC_VOCAB_REG_WHY, 5, "random") \
     X(IOTC_VOCAB_REG_WHY, 6, "subscribe_refused") \
     X(IOTC_VOCAB_REG_WHY, 7, "not_registered") \
-    X(IOTC_VOCAB_REG_WHY, 8, "config")
+    X(IOTC_VOCAB_REG_WHY, 8, "config") \
+    X(IOTC_VOCAB_REG_WHY, 9, "acks_full") \
+    X(IOTC_VOCAB_CFG_RESULT, 0, "applied") \
+    X(IOTC_VOCAB_CFG_RESULT, 1, "applied_next_connection") \
+    X(IOTC_VOCAB_CFG_RESULT, 2, "refused")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;
@@ -238,7 +247,8 @@ typedef enum {
     IOTC_REG_WHY_RANDOM,            /* no random bytes for the request ID */
     IOTC_REG_WHY_SUBSCRIBE_REFUSED, /* the server refused a subscription of the module's */
     IOTC_REG_WHY_NOT_REGISTERED,    /* a configuration domain before the acknowledgement */
-    IOTC_REG_WHY_CONFIG             /* iotc_reg_init()'s configuration */
+    IOTC_REG_WHY_CONFIG,            /* iotc_reg_init()'s configuration */
+    IOTC_REG_WHY_ACKS_FULL          /* a domain's acknowledgement found no room to wait */
 } iotc_reg_why_t;
 
 #endif /* IOTC_LOG_IDS_H */

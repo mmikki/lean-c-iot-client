@@ -295,7 +295,7 @@ acknowledges with the version it applied, or a refusal and its reason, on
 acknowledgement.
 
 ```json
-{ "v": 1, "version": 7, "level": { "default": "info", "tls": "debug" } }
+{ "v": 1, "version": 7, "level": { "default": "info", "reg": "debug" } }
 ```
 
 ```json

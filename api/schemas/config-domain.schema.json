@@ -15,6 +15,6 @@
   },
   "additionalProperties": false,
   "examples": [
-    { "v": 1, "version": "7", "settings": { "level": { "default": "info", "tls": "debug" } } }
+    { "v": 1, "version": "7", "settings": { "level": { "default": "info", "reg": "debug" } } }
   ]
 }

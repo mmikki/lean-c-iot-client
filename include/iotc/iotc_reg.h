@@ -85,6 +85,17 @@ typedef struct {
 #define IOTC_REG_REASON_MAX 128
 /* The client's own domains, debug and mqtt (CFG-8), and the application's. */
 #define IOTC_REG_DOMAINS_ALL (2 + IOTC_REG_DOMAINS_MAX)
+/* A section's or a domain's name, at most (common.schema.json). */
+#define IOTC_REG_NAME_MAX 32
+
+/* A configuration domain's acknowledgement, waiting to be sent: the
+ * domain arrives inside the client's read, where nothing can be sent. */
+typedef struct {
+    char domain[IOTC_REG_NAME_MAX + 1];
+    char version[IOTC_REG_VERSION_MAX + 1];     /* the version received */
+    iotc_cfg_result_t result;
+    const char *reason;                         /* refused: static */
+} iotc_reg_ack_t;
 
 /* Resending (REG-5): the first wait for an acknowledgement, when the
  * configuration gives none, and the longest wait it doubles to. */
@@ -130,7 +141,15 @@ typedef struct iotc_reg {
     /* Each domain's version, for the config section (CFG-4): "0" at
      * start (CFG-5). The client's two first. */
     char version[IOTC_REG_DOMAINS_ALL][IOTC_REG_VERSION_MAX + 1];
+    /* The mqtt domain's defaults, for settings it leaves out: iotc_init()'s. */
+    iotc_mqtt_settings_t builtin;
+    /* Acknowledgements to send, oldest first (CFG-1). */
+    iotc_reg_ack_t acks[IOTC_REG_ACK_QUEUE];
+    uint8_t n_acks;
+    uint32_t ack_ms;                /* when to try sending them */
 
+    /* The registration, and then, once it is stored, each configuration
+     * acknowledgement in turn. */
     char payload[IOTC_REG_PAYLOAD_MAX];
 } iotc_reg_t;
 

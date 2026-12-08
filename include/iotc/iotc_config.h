@@ -145,8 +145,8 @@
 #ifndef IOTC_REG_PAYLOAD_MAX
 #define IOTC_REG_PAYLOAD_MAX 512
 #endif
-#ifndef IOTC_REG_ACK_MAX
-#define IOTC_REG_ACK_MAX 128
+#ifndef IOTC_REG_ACK_QUEUE
+#define IOTC_REG_ACK_QUEUE 4        /* configuration acknowledgements waiting to be sent */
 #endif
 #ifndef IOTC_REG_DOMAINS_MAX
 #define IOTC_REG_DOMAINS_MAX 4      /* the application's, beside debug and mqtt */

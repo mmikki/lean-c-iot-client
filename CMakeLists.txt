@@ -187,7 +187,7 @@ target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 
 # The registration and configuration module (REG-1): optional, on the
 # public API and the module interface only (api-design.md, section 5).
-add_library(iotc_reg STATIC src/reg/reg.c src/reg/sections.c)
+add_library(iotc_reg STATIC src/reg/reg.c src/reg/sections.c src/reg/config.c src/reg/domains.c)
 target_include_directories(iotc_reg PUBLIC include pal/include)
 target_link_libraries(iotc_reg PUBLIC iotc_json coremqtt)
 target_compile_options(iotc_reg PRIVATE ${IOTC_WARNINGS})

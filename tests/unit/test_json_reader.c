@@ -29,7 +29,7 @@ static void test_only_a_valid_object_parses(void)
 
 static void test_values_are_found_by_dotted_path_in_place(void)
 {
-    static const char text[] = "{\"v\":1,\"settings\":{\"level\":{\"tls\":\"debug\"},\"on\":true}}";
+    static const char text[] = "{\"v\":1,\"settings\":{\"level\":{\"reg\":\"debug\"},\"on\":true}}";
     const char *s;
     size_t n;
     uint32_t u;
@@ -37,7 +37,7 @@ static void test_values_are_found_by_dotted_path_in_place(void)
     iotc_json_t settings;
 
     TEST_ASSERT_EQUAL_INT(IOTC_OK, parse(text));
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&j, "settings.level.tls", &s, &n));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&j, "settings.level.reg", &s, &n));
     TEST_ASSERT_EQUAL_size_t(5, n);
     TEST_ASSERT_EQUAL_MEMORY("debug", s, 5);
     TEST_ASSERT_TRUE(s > text && s < text + sizeof(text));   /* not a copy */
@@ -46,7 +46,7 @@ static void test_values_are_found_by_dotted_path_in_place(void)
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_bool(&j, "settings.on", &b));
     TEST_ASSERT_TRUE(b);
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_obj(&j, "settings", &settings));
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&settings, "level.tls", &s, &n));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&settings, "level.reg", &s, &n));
 }
 
 static void test_missing_and_mistyped_values_are_told_apart(void)

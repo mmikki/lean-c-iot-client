@@ -82,12 +82,18 @@ static void test_the_registrations_names_are_its_enums(void)
         { IOTC_REG_WHY_SECTION, "section" }, { IOTC_REG_WHY_RANDOM, "random" },
         { IOTC_REG_WHY_SUBSCRIBE_REFUSED, "subscribe_refused" },
         { IOTC_REG_WHY_NOT_REGISTERED, "not_registered" }, { IOTC_REG_WHY_CONFIG, "config" },
+        { IOTC_REG_WHY_ACKS_FULL, "acks_full" },
+    };
+    static const named_t cfg_results[] = {
+        { IOTC_CFG_APPLIED, "applied" }, { IOTC_CFG_APPLIED_NEXT_CONNECTION, "applied_next_connection" },
+        { IOTC_CFG_REFUSED, "refused" },
     };
     static const named_t results[] = { { 0, "stored" }, { 1, "refused" } };
 
     names_are(IOTC_KEY_REG_STATE, states, COUNT(states));
     names_are(IOTC_KEY_WHY, whys, COUNT(whys));
     names_are(IOTC_KEY_RESULT, results, COUNT(results));
+    names_are(IOTC_KEY_CFG_RESULT, cfg_results, COUNT(cfg_results));
 }
 
 /* coreMQTT's own names: its MQTT_Status_strerror() misses two. */

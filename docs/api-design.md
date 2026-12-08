@@ -374,11 +374,18 @@ which sends domains only after storing the registration, sends it again.
 
 ### 5.3 Its memory
 
-All fixed by build settings: one registration buffer
-(`IOTC_REG_PAYLOAD_MAX`, 512 bytes by default), one acknowledgement buffer
-for configuration acknowledgements (128 bytes), and for each domain its
-version (`IOTC_REG_DOMAINS_MAX` of 4, 65 bytes each). About 1 KB, measured
-as its own line beside MEM-1 and MEM-2 (REG-1).
+All fixed by build settings:
+- one registration buffer (`IOTC_REG_PAYLOAD_MAX`, 512 bytes by default),
+  which also writes each configuration acknowledgement once the
+  registration is stored (step 6c: no buffer of their own);
+- for each domain, the client's two and `IOTC_REG_DOMAINS_MAX` of the
+  application's (4), its version, 65 bytes each;
+- the acknowledgements waiting to be sent, `IOTC_REG_ACK_QUEUE` of them
+  (4), about 104 bytes each, as a domain arrives inside the client's read,
+  where nothing can be sent;
+- its topics, 3 of 82 bytes, and the cloud's reason for a refusal.
+
+About 1.8 KB, measured as its own line beside MEM-1 and MEM-2 (REG-1).
 
 ## 6. JSON: `iotc_json.h`
 
@@ -402,7 +409,7 @@ corrupt the message, and needs no checks of its own.
 
 **Reading** (REG-12): a thin layer on coreJSON, which validates the
 message once, then finds values in place by a dotted path, such as
-`settings.level.tls`. No copies, no allocation.
+`settings.level.reg`. No copies, no allocation.
 
 ```c
 typedef struct { const char *buf; size_t len; } iotc_json_t;
@@ -1394,6 +1401,43 @@ and domains:
   - the `config` section reporting each domain's version, `"0"` at
     start (CFG-5);
   - the `debug` and `mqtt` domains.
+  **Done** on 2026-12-08:
+    - **`src/reg/config.c`:** a domain is handled only while registered.
+      Its name is the topic's last level, and its version must be one as
+      the contract has it; without either, there is nothing to answer
+      with, so it is dropped and logged.
+        - Otherwise the handler that owns the name checks the whole of
+          `settings`, then applies it. The version is kept for the next
+          registration's `config` section (CFG-4), and the application
+          hears of it as `IOTC_REG_EV_CONFIG`.
+        - A domain no handler owns is refused as "unknown domain"; one
+          that isn't a domain, as "not a configuration domain".
+    - **Acknowledgements wait.** A domain arrives inside the client's
+      read, where nothing can be sent, and its payload is valid only
+      there. So it is checked and applied at once, and its
+      acknowledgement waits in a queue of `IOTC_REG_ACK_QUEUE` (4) for the
+      module's step.
+        - One that finds the queue full is logged, and the cloud sends
+          the domain again (CFG-1).
+        - They are written in the registration's buffer, free once it is
+          stored, so `IOTC_REG_ACK_MAX`'s 128 bytes are gone (section 5.3).
+    - **`src/reg/domains.c`:** the client's two domains (CFG-8). Each is
+      the whole of its settings: what it leaves out goes back to the
+      default.
+        - `debug`: a level for `default` and for each module of the log
+          contract. Any other name refuses the domain (decided by the
+          owner on 2026-12-08). The contract's example, which named a
+          `tls` module the contract doesn't have, now names `reg`.
+        - `mqtt`: the keep-alive and the backoff, within the schema's
+          limits and the profile's, from the next connection (CFG-3). The
+          core gains `iotc_module_check_mqtt()`, `iotc_module_set_mqtt()`'s
+          checks alone, for `check()`.
+    - **The log contract** gains `cfg.handled`, and `acks_full` among
+      `reg.ignored`'s reasons.
+    - **Tests:** 8 more in `tests/unit/test_reg.c`, 29 in all. The
+      contract's `debug` and `mqtt` examples are acknowledged with its
+      `configAck` examples, byte for byte, and its unknown-domain example
+      as an unknown domain.
 - **6d. The reference application and system tests:**
   - **The application:** `iotc-ref --register` adds the module, an
     application section, and one domain of its own, `telemetry`, with the

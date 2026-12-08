@@ -104,6 +104,8 @@ void iotc_module_mqtt_settings(const iotc_t *c, iotc_mqtt_settings_t *out);
  * nothing set, if any is wrong. Taken when the next connection starts;
  * the backoff then starts again from its base. */
 iotc_status_t iotc_module_set_mqtt(iotc_t *c, const iotc_mqtt_settings_t *s);
+/* The same checks, setting nothing: for a domain's check() (CFG-2). */
+iotc_status_t iotc_module_check_mqtt(const iotc_t *c, const iotc_mqtt_settings_t *s);
 
 /* The connection, for the registration's client section (REG-10). */
 typedef struct {

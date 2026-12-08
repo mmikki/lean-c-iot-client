@@ -1,0 +1,187 @@
+/*
+ * Configuration domains (CFG-1 to CFG-5): a domain arrives on
+ * c2d/{serial}/config/{domain} while registered; its handler checks it
+ * whole, then applies it, now or from the next connection; a domain no
+ * handler owns is refused as unknown. Each is acknowledged on
+ * d2c/{serial}/config/{domain}/ack, QoS 0: the cloud sends it again until
+ * it has the acknowledgement.
+ *
+ * A domain arrives inside the client's read, where nothing can be sent, and
+ * its payload is valid only there: it is handled at once, and its
+ * acknowledgement waits for the module's step.
+ */
+#include <string.h>
+
+#include "reg_private.h"
+
+/* After a full send queue. */
+#define REG_RETRY_MS 100U
+
+static const char *const result_names[] = { "applied", "applied_next_connection", "refused" };
+
+/* common.schema.json, domainVersion: ^[A-Za-z0-9._:+=-]{1,64}$ */
+static bool version_ok(const char *s, size_t len)
+{
+    if (len == 0U || len > IOTC_REG_VERSION_MAX) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        char ch = s[i];
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+              strchr("._:+=-", ch) != NULL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Logged, told to the application, and its acknowledgement queued. */
+static void handled(iotc_reg_t *r, const char *domain, const char *version, iotc_cfg_result_t result,
+                    const char *reason)
+{
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[2] = {
+            IOTC_F_STR(IOTC_KEY_DOMAIN, domain),
+            IOTC_F_NAME(IOTC_KEY_CFG_RESULT, (uint32_t)result),
+        };
+
+        iotc_log(r->c, result == IOTC_CFG_REFUSED ? IOTC_LOG_WARN : IOTC_LOG_INFO, IOTC_LOG_CFG_HANDLED, f, 2);
+    }
+    if (r->cfg.on_event != NULL) {
+        iotc_reg_event_t e;
+
+        memset(&e, 0, sizeof(e));
+        e.type = IOTC_REG_EV_CONFIG;
+        e.domain = domain;
+        e.version = version;
+        e.result = result;
+        e.reason = reason;
+        r->cfg.on_event(r->cfg.event_ctx, &e);
+    }
+    if (r->n_acks == IOTC_REG_ACK_QUEUE) {
+        iotc_reg_ignored(r, IOTC_REG_WHY_ACKS_FULL);   /* the cloud sends the domain again */
+        return;
+    }
+    iotc_reg_ack_t *a = &r->acks[r->n_acks++];
+    memcpy(a->domain, domain, strlen(domain) + 1U);
+    memcpy(a->version, version, strlen(version) + 1U);
+    a->result = result;
+    a->reason = reason;
+    if (r->n_acks == 1U) {
+        r->ack_ms = iotc_module_now(r->c);
+    }
+}
+
+void iotc_reg_on_config(iotc_reg_t *r, const iotc_rx_msg_t *m)
+{
+    char domain[IOTC_REG_NAME_MAX + 1];
+    char version[IOTC_REG_VERSION_MAX + 1];
+    size_t prefix = strlen(r->topic_config) - 1U;   /* c2d/{serial}/config/ */
+    size_t name_len = m->topic_len - prefix;
+    iotc_json_t j;
+    iotc_json_t settings;
+    uint32_t v = 0;
+    const char *s;
+    size_t len;
+    iotc_cfg_when_t when = IOTC_CFG_NOW;
+    const char *reason = NULL;
+
+    if (r->state != IOTC_REG_REGISTERED) {
+        iotc_reg_ignored(r, IOTC_REG_WHY_NOT_REGISTERED);   /* section 5.2 */
+        return;
+    }
+    /* The domain's name, which the acknowledgement's topic repeats, and the
+     * version, which it reports: without them, nothing can be answered. */
+    if (name_len > IOTC_REG_NAME_MAX) {
+        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
+        return;
+    }
+    memcpy(domain, m->topic + prefix, name_len);
+    domain[name_len] = '\0';
+    if (!iotc_reg_name_ok(domain) || iotc_json_parse(&j, (const char *)m->payload, m->payload_len) != IOTC_OK ||
+        iotc_json_get_str(&j, "version", &s, &len) != IOTC_OK || !version_ok(s, len)) {
+        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
+        return;
+    }
+    memcpy(version, s, len);
+    version[len] = '\0';
+
+    if (iotc_json_get_u32(&j, "v", &v) != IOTC_OK || v != 1U || iotc_json_get_obj(&j, "settings", &settings) != IOTC_OK) {
+        handled(r, domain, version, IOTC_CFG_REFUSED, "not a configuration domain");
+        return;
+    }
+    for (size_t i = 0; i < IOTC_REG_OWN_DOMAINS + r->cfg.n_domains; i++) {
+        void *ctx;
+        const iotc_cfg_domain_t *d = iotc_reg_domain(r, i, &ctx);
+
+        if (strcmp(d->name, domain) != 0) {
+            continue;
+        }
+        /* Checked whole, then applied (CFG-2). */
+        if (d->check(ctx, &settings, &when, &reason) != IOTC_OK) {
+            handled(r, domain, version, IOTC_CFG_REFUSED, reason != NULL ? reason : "refused");
+            return;
+        }
+        d->apply(ctx, &settings);
+        memcpy(r->version[i], version, len + 1U);   /* for the next registration (CFG-4) */
+        handled(r, domain, version, when == IOTC_CFG_NOW ? IOTC_CFG_APPLIED : IOTC_CFG_APPLIED_NEXT_CONNECTION, NULL);
+        return;
+    }
+    handled(r, domain, version, IOTC_CFG_REFUSED, "unknown domain");
+}
+
+/* d2c/{serial}/config/{domain}/ack */
+static size_t ack_topic(const iotc_reg_t *r, const char *domain, char *buf)
+{
+    const char *serial = iotc_serial(r->c);
+    size_t a = strlen(serial);
+    size_t b = strlen(domain);
+
+    memcpy(buf, "d2c/", 4U);
+    memcpy(buf + 4U, serial, a);
+    memcpy(buf + 4U + a, "/config/", 8U);
+    memcpy(buf + 12U + a, domain, b);
+    memcpy(buf + 12U + a + b, "/ack", 4U);
+    buf[16U + a + b] = '\0';
+    return 16U + a + b;
+}
+
+void iotc_reg_send_acks(iotc_reg_t *r, uint32_t now)
+{
+    while (r->n_acks != 0U) {
+        const iotc_reg_ack_t *a = &r->acks[0];
+        char topic[IOTC_SERIAL_MAX + IOTC_REG_NAME_MAX + sizeof("d2c//config//ack")];
+        iotc_json_writer_t w;
+        iotc_msg_t msg;
+        size_t len = 0;
+        iotc_status_t status;
+
+        /* The registration's buffer: free once it is stored. */
+        iotc_json_begin(&w, r->payload, sizeof(r->payload));
+        iotc_json_u32(&w, "v", 1U);
+        iotc_json_str(&w, "version", a->version);
+        iotc_json_str(&w, "result", result_names[a->result]);
+        if (a->result == IOTC_CFG_REFUSED) {
+            size_t n = strlen(a->reason);
+            iotc_json_strn(&w, "reason", a->reason, n > IOTC_REG_REASON_MAX ? IOTC_REG_REASON_MAX : n);
+        }
+        status = iotc_json_finish(&w, &len);
+        if (status == IOTC_OK) {
+            memset(&msg, 0, sizeof(msg));
+            msg.topic = topic;
+            msg.topic_len = (uint16_t)ack_topic(r, a->domain, topic);
+            msg.payload = (const uint8_t *)r->payload;
+            msg.payload_len = len;
+            status = iotc_module_publish(r->c, &r->m, &msg, NULL);
+            if (status == IOTC_E_FULL) {
+                r->ack_ms = now + REG_RETRY_MS;   /* no room now */
+                return;
+            }
+        }
+        if (status != IOTC_OK) {
+            iotc_reg_ignored(r, IOTC_REG_WHY_TOO_LARGE);   /* can't go: the cloud sends the domain again */
+        }
+        r->n_acks--;
+        memmove(&r->acks[0], &r->acks[1], r->n_acks * sizeof(r->acks[0]));
+    }
+}
