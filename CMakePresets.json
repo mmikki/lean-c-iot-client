@@ -19,7 +19,7 @@
     { "name": "clang", "configurePreset": "clang" },
     { "name": "gcc311", "configurePreset": "gcc311" },
     { "name": "clang311", "configurePreset": "clang311" },
-    { "name": "release", "configurePreset": "release", "targets": ["iotc_core", "iotc_tls"] }
+    { "name": "release", "configurePreset": "release", "targets": ["iotc"] }
   ],
   "testPresets": [
     { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },

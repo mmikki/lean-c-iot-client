@@ -31,7 +31,7 @@ for s in $steps; do
     levels)   step levels $run sh -c 'for v in 0 1; do m=coremqtt; [ $v = 1 ] && m=coremqtt3; for l in -1 0 1 2 3; do for f in src/core/*.c; do gcc -std=c99 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -DIOTC_MQTT_V311=$v -DIOTC_LOG_LEVEL=$l -Iinclude -Ipal/include -Isrc/core -Ithird_party/$m/source/include -Ithird_party/$m/source/interface -Isrc/coremqtt -Ithird_party/backoff/source/include -c "$f" -o /dev/null || exit 1; done; done; done' ;;
     decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl' ;;
     cppcheck) step cppcheck $run sh -c 'for p in gcc gcc311; do cmake --preset $p >/dev/null && python3 -c "import json,sys; json.dump([e for e in json.load(open(sys.argv[1])) if \"/third_party/\" not in e[\"file\"] and \"/build/\" not in e[\"file\"]], open(sys.argv[2], \"w\"))" build/$p/compile_commands.json build/$p/ours.json && cppcheck --project=build/$p/ours.json --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 -q --suppress="*:*third_party/*" --suppress=normalCheckLevelMaxBranches --suppress="constParameterPointer:*tests/unit/fake_pal.c" || exit 1; done' ;;
-    tidy)     step tidy $run sh -c 'for p in clang clang311; do cmake --preset $p >/dev/null && find src tests pal -name "*.c" | xargs clang-tidy -p build/$p --quiet || exit 1; done' ;;
+    tidy)     step tidy $run sh -c 'for p in clang clang311; do cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done' ;;
     *) echo "unknown step $s" >&2; exit 2 ;;
     esac
 done

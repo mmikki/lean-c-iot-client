@@ -65,10 +65,13 @@ set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(TF_PSA_CRYPTO_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
-set(MBEDTLS_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/src/tls/config/${IOTC_TLS_CONFIG}/mbedtls-user.h
-    CACHE FILEPATH "" FORCE)
-set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/src/tls/config/${IOTC_TLS_CONFIG}/tf-psa-crypto-user.h
-    CACHE FILEPATH "" FORCE)
+# A build for a device may give a directory of its own, which includes
+# trim's files and changes them (tests/size does).
+if(NOT DEFINED IOTC_TLS_CONFIG_DIR)
+    set(IOTC_TLS_CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/tls/config/${IOTC_TLS_CONFIG})
+endif()
+set(MBEDTLS_USER_CONFIG_FILE ${IOTC_TLS_CONFIG_DIR}/mbedtls-user.h CACHE FILEPATH "" FORCE)
+set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${IOTC_TLS_CONFIG_DIR}/tf-psa-crypto-user.h CACHE FILEPATH "" FORCE)
 add_subdirectory(${THIRD}/mbedtls ${CMAKE_CURRENT_BINARY_DIR}/mbedtls EXCLUDE_FROM_ALL)
 
 # The core. Built up step by step (docs/api-design.md, sections 10 and 12).
@@ -93,7 +96,7 @@ target_compile_options(iotc_core PRIVATE ${IOTC_WARNINGS})
 
 # The identity on PKCS#11 (architecture, section 6). The token and the PSA
 # driver over it are iotc_p11: TF-PSA-Crypto calls back into the driver, so
-# it is linked whole, wherever TF-PSA-Crypto is. PKCS#11's header is
+# it is linked wherever TF-PSA-Crypto is. PKCS#11's header is
 # p11-kit's on Linux. iotc_identity: the checks at iotc_init(), and Mbed
 # TLS's pool (MEM-3).
 find_package(PkgConfig REQUIRED)
@@ -103,8 +106,11 @@ target_include_directories(iotc_p11 PUBLIC include PRIVATE src/identity)
 target_include_directories(iotc_p11 SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
 target_link_libraries(iotc_p11 PUBLIC tfpsacrypto PRIVATE iotc_core)   # iotc_core: its headers
 target_compile_options(iotc_p11 PRIVATE ${IOTC_WARNINGS})
+# TF-PSA-Crypto's dispatch calls the driver: the two libraries need each
+# other, and CMake repeats them on the link line for that.
+target_link_libraries(tfpsacrypto PUBLIC iotc_p11)
 add_library(iotc_crypto INTERFACE)
-target_link_libraries(iotc_crypto INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,iotc_p11>" mbedtls mbedx509 tfpsacrypto)
+target_link_libraries(iotc_crypto INTERFACE mbedtls mbedx509 tfpsacrypto)
 
 add_library(iotc_identity STATIC src/identity/identity.c src/tls/pool.c)
 target_include_directories(iotc_identity PRIVATE src/core src/identity src/tls)
@@ -129,6 +135,16 @@ target_include_directories(iotc_tls PRIVATE src/core src/tls)
 target_link_libraries(iotc_tls PUBLIC iotc_identity)
 target_compile_definitions(iotc_tls PRIVATE IOTC_BUILD_TIME=${IOTC_BUILD_TIME})
 target_compile_options(iotc_tls PRIVATE ${IOTC_WARNINGS})
+
+# The client, as a product links it: one archive of the core, the TLS
+# transport and the identity. The core calls the other two
+# (src/core/transport.h, src/core/identity.h) and they call it, so as
+# separate archives they would need an order no linker line can keep; in
+# one, the linker finds them all. The unit tests link the parts, so the
+# core's own tests can take the plain transport and a fake identity.
+add_library(iotc STATIC $<TARGET_OBJECTS:iotc_core> $<TARGET_OBJECTS:iotc_tls> $<TARGET_OBJECTS:iotc_identity>)
+target_include_directories(iotc PUBLIC include pal/include)
+target_link_libraries(iotc PUBLIC coremqtt backoff iotc_crypto)
 
 # The log contract's code for PALs (LOG-2, LOG-3): the names, for a PAL that
 # prints them, and the compact record, for one that prints numbers.

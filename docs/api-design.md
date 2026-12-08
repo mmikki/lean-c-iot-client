@@ -995,6 +995,39 @@ postponed): smaller records (TLS-9, R-3) and an RSA server chain (R-14).
     - **For step 5, on FreeRTOS:** PSA's entropy and `mbedtls_ms_time()`
       come from the platform there; on Linux Mbed TLS's own are used.
 - **4d. Size:** MEM-2 and the whole client measured on a Cortex-M4.
+  **Measured** on 2026-12-08, for the owner's decision (decision 3):
+    - **How:** `scripts/size.sh` builds `tests/size` with GCC 14.2 for a
+      Cortex-M4 at `-Os`, in the spike's container, which has the
+      compiler: the root project as a device builds it, Mbed TLS with
+      `trim` and a device's entropy and millisecond clock
+      (`tests/size/config/tls13`), or without TLS 1.3, MEM-2's
+      configuration (`tls12`). The PAL is stubs; the spike's FreeRTOS PAL,
+      about 1.9 KB, is added by hand, as before. The AWS profile, a module,
+      publish, subscribe and the compact log writer are used.
+    - **Bytes of flash, TLS 1.2:** the core 8,073; the TLS transport,
+      identity and pool 2,203; the token bridge 1,479; the compact writer
+      626; coreMQTT 14,728; backoffAlgorithm 70: **27,179**. With the PAL,
+      **about 29,100, over MEM-2's 24 KiB by about 4.5 KB** (estimated
+      28.5). Mbed TLS 62,079: **everything about 91,200, 7.1 KB within 96
+      KiB.**
+    - **With TLS 1.3 too:** Mbed TLS 73,821, everything **about 102,900,
+      4.6 KB over 96 KiB** (estimated 102), reported beside MEM-2.
+    - **Link-time optimisation** of our code (Mbed TLS as it is) saves
+      6.0 KB: ours about 21,100, with the PAL about 23,000, 1.5 KB within
+      MEM-2.
+    - **RAM, static:** the client's `iotc_t` 4,545, Mbed TLS's pool 40,960
+      (`IOTC_TLS_POOL`; MEM-1's budget has 35 KiB for it, from the spike's
+      measured peak), and 0.9 KB more. The pool is sized from a measured
+      peak in step 5, on the device (R-15).
+    - **The build** gained what a device needs: `iotc`, one archive of the
+      core, the TLS transport and the identity, which call each other, for
+      products (the release preset builds it); TF-PSA-Crypto linking the
+      PSA driver it calls, in place of a whole-archive link, which CMake
+      has no way to do for a bare-metal toolchain; and
+      `IOTC_TLS_CONFIG_DIR` for a device's own Mbed TLS settings.
+    - **Decided by the owner on 2026-12-08:** the 4.5 KB over MEM-2 is
+      accepted for now, and looked at again in step 5 with the real PAL.
+      The whole client's 96 KiB holds, with 7.1 KB to spare.
 
 **Size, estimated:** the spike's TLS transport, identity and token bridge
 were 3.2 KB, which MEM-2 counts as part of the core. With them the core,
