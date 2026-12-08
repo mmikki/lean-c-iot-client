@@ -140,6 +140,7 @@ int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)
     if (p->recv_room != 0U && len > p->recv_room) {
         len = p->recv_room;
     }
+    p->now_ms += p->recv_cost_ms;
     memcpy(buf, p->rx + p->rx_pos, len);
     p->rx_pos += len;
     return (int)len;

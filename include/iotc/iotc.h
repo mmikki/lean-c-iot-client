@@ -144,13 +144,14 @@ typedef enum {
 
 /* Counters (LOG-5) and the loop's timing (EVT-8). */
 typedef struct {
-    uint32_t connects;
-    uint32_t connect_failures;
+    uint32_t connects;              /* attempts, from a lookup on */
+    uint32_t connect_failures;      /* attempts that never reached CONNECTED */
     uint32_t published;
     uint32_t received;
     uint32_t dropped;               /* too large to receive (MQTT-8) */
     uint32_t connected_s;           /* total time connected, the connection now included */
     uint32_t steps;
+    uint32_t last_step_us;          /* iotc_step()'s time, to the PAL clock's ms */
     uint32_t longest_step_us;
 } iotc_stats_t;
 

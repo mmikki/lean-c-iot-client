@@ -40,6 +40,7 @@ struct iotc_pal {
     size_t rx_len, rx_pos;
     bool rx_closed;
     size_t recv_room;           /* 0: unlimited; else the most one recv returns */
+    uint32_t recv_cost_ms;      /* how far each recv that returns bytes moves the clock */
     uint8_t tx[FAKE_PAL_BUF];
     size_t tx_len;
     size_t send_room;           /* 0: unlimited */

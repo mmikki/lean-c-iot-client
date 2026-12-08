@@ -1,0 +1,376 @@
+/*
+ * The reference application (docs/api-design.md, section 14): the client
+ * on the Linux PAL, as a product uses it, and what the system tests start
+ * (tests/system).
+ *
+ *   iotc-ref --host NAME --port N --ca FILE.der [--ca FILE.der ...]
+ *            --module LIB.so --token LABEL --key LABEL [--pin-file FILE]
+ *            [--client-id ID] [--profile generic|aws] [--keep-alive S, 60]
+ *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
+ *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
+ *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
+ *            [--model NAME]
+ *
+ * With the IDevID's serialNumber as {serial}, it:
+ * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
+ *   while connected, at --qos (1 by default);
+ * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
+ *   its payload on d2c/{serial}/reply, at QoS 1;
+ * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
+ *   exits 0, waiting at most 3 s.
+ *
+ * Trust anchors are DER files. The PIN comes from a file, never the command
+ * line (LOG-4). Everything on stderr is a JSON line: the client's log events
+ * (docs/log-events.md) and the application's own, "app.*", which
+ * tiny-test-harness reads as the device's structured log. Exits 2 when the
+ * configuration is wrong, and 1 when iotc_init() refuses it.
+ */
+#include <getopt.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "iotc/iotc.h"
+#include "iotc_pal_linux.h"
+
+#define MAX_ANCHORS 4
+#define SLOTS 8                 /* messages the client holds at once (API-5) */
+#define PAYLOAD_MAX 256
+#define STOP_MS 3000U
+
+static iotc_pal_t pal;
+static iotc_t client;
+static volatile sig_atomic_t stop_asked;
+
+/* A message's buffers, the application's until its IOTC_EV_PUBLISHED. */
+typedef struct {
+    bool busy;
+    uint32_t id;
+    uint8_t payload[PAYLOAD_MAX];
+} slot_t;
+
+static slot_t slots[SLOTS];
+static char telemetry_topic[96];
+static char reply_topic[96];
+static char cmd_topic[96];
+static iotc_sub_t cmd_sub;
+static uint8_t qos = 1;
+static uint32_t seq;
+
+/* --- The application's log lines ----------------------------------------------- */
+
+/* One JSON line on stderr: {"level":...,"module":"app","event":"app.<name>", then fields,
+ * already JSON. */
+static void app_log(const char *level, const char *event, const char *fields, ...)
+{
+    char body[384];
+    va_list ap;
+
+    va_start(ap, fields);
+    (void)vsnprintf(body, sizeof(body), fields, ap);
+    va_end(ap);
+    (void)fprintf(stderr, "{\"level\":\"%s\",\"module\":\"app\",\"event\":\"app.%s\"%s%s}\n", level, event,
+                  body[0] != '\0' ? "," : "", body);
+}
+
+/* s as the inside of a JSON string, without the quotes, cut to fit. */
+static const char *escaped(const uint8_t *s, size_t len)
+{
+    static char out[160];
+    size_t n = 0;
+
+    for (size_t i = 0; i < len && n + 7U < sizeof(out); i++) {
+        if (s[i] == '"' || s[i] == '\\') {
+            out[n++] = '\\';
+            out[n++] = (char)s[i];
+        } else if (s[i] < 0x20U || s[i] >= 0x7FU) {
+            n += (size_t)snprintf(&out[n], sizeof(out) - n, "\\u%04x", s[i]);
+        } else {
+            out[n++] = (char)s[i];
+        }
+    }
+    out[n] = '\0';
+    return out;
+}
+
+/* --- Publishing ----------------------------------------------------------------------- */
+
+static slot_t *free_slot(void)
+{
+    for (int i = 0; i < SLOTS; i++) {
+        if (!slots[i].busy) {
+            return &slots[i];
+        }
+    }
+    return NULL;
+}
+
+/* Publish payload on topic from a slot of its own. */
+static void publish(const char *topic, const uint8_t *payload, size_t len, uint8_t q)
+{
+    slot_t *s = free_slot();
+    iotc_msg_t m;
+    iotc_status_t status;
+
+    if (s == NULL || len > sizeof(s->payload)) {
+        app_log("warn", "not_published", "\"topic\":\"%s\",\"why\":\"%s\"", topic,
+                s == NULL ? "no free slot" : "too large");
+        return;
+    }
+    memcpy(s->payload, payload, len);
+    m.topic = topic;
+    m.topic_len = (uint16_t)strlen(topic);
+    m.payload = s->payload;
+    m.payload_len = len;
+    m.qos = q;
+    m.retain = false;
+    status = iotc_publish(&client, &m, &s->id);
+    if (status != IOTC_OK) {
+        app_log("warn", "not_published", "\"topic\":\"%s\",\"why\":\"%s\"", topic, iotc_status_name(status));
+        return;
+    }
+    s->busy = true;
+}
+
+static void on_command(void *ctx, const iotc_rx_msg_t *m)
+{
+    (void)ctx;
+    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"dup\":%s",
+            escaped(m->topic, m->topic_len), m->payload_len, m->qos, m->dup ? "true" : "false");
+    publish(reply_topic, m->payload, m->payload_len, 1);
+}
+
+static void on_event(void *ctx, const iotc_event_t *e)
+{
+    (void)ctx;
+    switch (e->type) {
+    case IOTC_EV_CONNECTED: {
+        /* Subscribing is only for a connection. A subscription the client
+         * already holds, from an earlier one, it makes again itself on a new
+         * session (MQTT-6): then the call says IOTC_E_STATE. */
+        iotc_status_t status = iotc_subscribe(&client, &cmd_sub);
+
+        if (status != IOTC_OK && status != IOTC_E_STATE) {
+            app_log("warn", "not_subscribed", "\"filter\":\"%s\",\"why\":\"%s\"", cmd_sub.filter,
+                    iotc_status_name(status));
+        }
+        break;
+    }
+    case IOTC_EV_PUBLISHED:
+        for (int i = 0; i < SLOTS; i++) {
+            if (slots[i].busy && slots[i].id == e->u.published.id) {
+                slots[i].busy = false;   /* the buffer is ours again */
+            }
+        }
+        app_log(e->u.published.result <= IOTC_PUB_ACKNOWLEDGED ? "info" : "warn", "published",
+                "\"id\":%u,\"result\":%d,\"reason_code\":%u", e->u.published.id, (int)e->u.published.result,
+                e->u.published.server.code);
+        break;
+    case IOTC_EV_SUBSCRIBED:
+        app_log(e->u.subscription.ok ? "info" : "warn", "subscribed",
+                "\"filter\":\"%s\",\"ok\":%s,\"granted_qos\":%u,\"reason_code\":%u", e->u.subscription.sub->filter,
+                e->u.subscription.ok ? "true" : "false", e->u.subscription.granted_qos,
+                e->u.subscription.server.code);
+        break;
+    default:
+        break;   /* the client's own log events say the rest */
+    }
+}
+
+/* --- Configuration --------------------------------------------------------------------- */
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    stop_asked = 1;
+    pal_wake(&pal);   /* async-signal-safe: an eventfd write */
+}
+
+static bool read_file(const char *path, uint8_t **buf, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    long size;
+
+    *buf = NULL;
+    if (f == NULL) {
+        return false;
+    }
+    if (fseek(f, 0, SEEK_END) == 0 && (size = ftell(f)) > 0 && fseek(f, 0, SEEK_SET) == 0) {
+        *buf = malloc((size_t)size + 1U);
+        if (*buf != NULL && fread(*buf, 1, (size_t)size, f) == (size_t)size) {
+            (*buf)[size] = 0;
+            *len = (size_t)size;
+        } else {
+            free(*buf);
+            *buf = NULL;
+        }
+    }
+    (void)fclose(f);
+    return *buf != NULL;
+}
+
+static int config_error(const char *message)
+{
+    app_log("error", "config_error", "\"message\":\"%s\"", message);
+    return 2;
+}
+
+static uint32_t number(const char *s)
+{
+    return (uint32_t)strtoul(s, NULL, 10);
+}
+
+int main(int argc, char **argv)
+{
+    static const struct option options[] = {
+        { "host", required_argument, NULL, 'h' }, { "port", required_argument, NULL, 'p' },
+        { "ca", required_argument, NULL, 'a' }, { "module", required_argument, NULL, 'm' },
+        { "token", required_argument, NULL, 't' }, { "key", required_argument, NULL, 'k' },
+        { "pin-file", required_argument, NULL, 'f' }, { "client-id", required_argument, NULL, 'i' },
+        { "profile", required_argument, NULL, 'P' }, { "keep-alive", required_argument, NULL, 'K' },
+        { "clean", no_argument, NULL, 'c' }, { "session-expiry", required_argument, NULL, 'x' },
+        { "publish-every", required_argument, NULL, 'e' }, { "qos", required_argument, NULL, 'q' },
+        { "backoff-base", required_argument, NULL, 'b' }, { "backoff-max", required_argument, NULL, 'B' },
+        { "backoff-refused", required_argument, NULL, 'R' }, { "dns-server", required_argument, NULL, 'd' },
+        { "dns-timeout", required_argument, NULL, 'o' }, { "dns-tries", required_argument, NULL, 'T' },
+        { "model", required_argument, NULL, 'M' }, { NULL, 0, NULL, 0 },
+    };
+    static iotc_blob_t anchors[MAX_ANCHORS];
+    iotc_pal_linux_config_t pc;
+    iotc_config_t cfg;
+    struct sigaction sa;
+    const char *pin_file = NULL;
+    char pin[128] = "";
+    uint32_t every = 0, next = 0, next_publish = 0, stop_by = 0;
+    bool stopping = false;
+    iotc_status_t status;
+    int opt;
+
+    memset(&pc, 0, sizeof(pc));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.keep_alive_s = 60;   /* 0 turns keep-alive off */
+    cfg.trust.anchors = anchors;
+    cfg.on_event = on_event;
+    while ((opt = getopt_long(argc, argv, "", options, NULL)) != -1) {
+        switch (opt) {
+        case 'h': cfg.host = optarg; break;
+        case 'p': cfg.port = (uint16_t)number(optarg); break;
+        case 'a': {
+            uint8_t *der;
+            size_t len = 0;
+
+            if (cfg.trust.n_anchors == MAX_ANCHORS || !read_file(optarg, &der, &len)) {
+                return config_error("can't read a --ca file, or too many");
+            }
+            anchors[cfg.trust.n_anchors].data = der;
+            anchors[cfg.trust.n_anchors++].len = len;
+            break;
+        }
+        case 'm': cfg.identity.module_path = optarg; break;
+        case 't': cfg.identity.token_label = optarg; break;
+        case 'k': cfg.identity.key_label = optarg; break;
+        case 'f': pin_file = optarg; break;
+        case 'i': cfg.client_id = optarg; break;
+        case 'P':
+            if (strcmp(optarg, "aws") != 0 && strcmp(optarg, "generic") != 0) {
+                return config_error("--profile: generic or aws");
+            }
+            cfg.profile = strcmp(optarg, "aws") == 0 ? iotc_profile_aws_iot() : iotc_profile_generic();
+            break;
+        case 'K': cfg.keep_alive_s = (uint16_t)number(optarg); break;
+        case 'c': cfg.clean_session = true; break;
+        case 'x': cfg.session_expiry_s = number(optarg); break;
+        case 'e': every = number(optarg); break;
+        case 'q': qos = (uint8_t)number(optarg); break;
+        case 'b': cfg.backoff.base_ms = number(optarg); break;
+        case 'B': cfg.backoff.max_ms = number(optarg); break;
+        case 'R': cfg.backoff.refused_ms = number(optarg); break;
+        case 'd': pc.dns_servers = optarg; break;
+        case 'o': pc.dns_timeout_ms = number(optarg); break;
+        case 'T': pc.dns_tries = number(optarg); break;
+        case 'M': pc.model = optarg; break;
+        default: return config_error("unknown option: see app/iotc_ref.c");
+        }
+    }
+    if (cfg.host == NULL || cfg.port == 0U || cfg.trust.n_anchors == 0U || cfg.identity.module_path == NULL ||
+        cfg.identity.key_label == NULL || qos > 1U) {
+        return config_error("--host, --port, --ca, --module and --key are needed; --qos is 0 or 1");
+    }
+    if (pin_file != NULL) {
+        FILE *f = fopen(pin_file, "r");
+        size_t n = f != NULL ? fread(pin, 1, sizeof(pin) - 1U, f) : 0U;
+
+        if (f == NULL) {
+            return config_error("can't read the --pin-file");
+        }
+        (void)fclose(f);
+        while (n > 0U && (pin[n - 1U] == '\n' || pin[n - 1U] == '\r')) {
+            n--;
+        }
+        pin[n] = '\0';
+        cfg.identity.pin = pin;
+    }
+
+    if (iotc_pal_linux_init(&pal, &pc) != IOTC_OK) {
+        return 1;
+    }
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_signal;   /* no SA_RESTART: the wait returns at once */
+    (void)sigaction(SIGTERM, &sa, NULL);
+    (void)sigaction(SIGINT, &sa, NULL);
+
+    status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
+    memset(pin, 0, sizeof(pin));               /* the token has it now */
+    if (status != IOTC_OK) {
+        app_log("error", "init_failed", "\"status\":\"%s\"", iotc_status_name(status));
+        return 1;
+    }
+    (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry", iotc_serial(&client));
+    (void)snprintf(reply_topic, sizeof(reply_topic), "d2c/%s/reply", iotc_serial(&client));
+    (void)snprintf(cmd_topic, sizeof(cmd_topic), "c2d/%s/cmd", iotc_serial(&client));
+    cmd_sub.filter = cmd_topic;
+    cmd_sub.qos = 1;
+    cmd_sub.on_message = on_command;
+    app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%zu", iotc_serial(&client), sizeof(client));
+    (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
+
+    for (;;) {
+        uint32_t now = pal_now_ms(&pal);
+
+        if (stop_asked != 0 && !stopping) {
+            stopping = true;
+            stop_by = now + STOP_MS;
+            (void)iotc_disconnect(&client);
+        }
+        if (stopping && (iotc_state(&client) == IOTC_IDLE || (int32_t)(now - stop_by) >= 0)) {
+            break;
+        }
+        if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(now - next_publish) >= 0) {
+            char body[32];
+            int len = snprintf(body, sizeof(body), "{\"seq\":%u}", seq++);
+
+            publish(telemetry_topic, (const uint8_t *)body, (size_t)len, qos);
+            next_publish = now + every;
+        }
+        (void)iotc_step(&client, now, &next);
+        if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(next_publish - next) < 0) {
+            next = next_publish;
+        }
+        pal_wait(&pal, next, iotc_wait_for(&client));
+    }
+    {
+        iotc_stats_t st;
+
+        iotc_stats(&client, &st);
+        app_log("info", "stopped", "\"state\":%d,\"connects\":%u,\"published\":%u,\"received\":%u,"
+                "\"longest_step_us\":%u", (int)iotc_state(&client), st.connects, st.published, st.received,
+                st.longest_step_us);
+    }
+    iotc_pal_linux_free(&pal);
+    for (size_t i = 0; i < cfg.trust.n_anchors; i++) {
+        free((void *)(uintptr_t)anchors[i].data);
+    }
+    return 0;
+}

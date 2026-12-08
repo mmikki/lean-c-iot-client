@@ -198,10 +198,13 @@ iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
 {
     bool want;
     uint32_t deadline;
+    uint32_t started;
+    uint32_t took_us;
 
     if (c == NULL || next_ms == NULL) {
         return IOTC_E_ARG;
     }
+    started = pal_now_ms(c->pal);   /* now_ms may be the application's, taken earlier */
     step_now_ms = now_ms;
     c->now_ms = now_ms;
     c->more_work = false;
@@ -228,6 +231,14 @@ iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
         *next_ms = now_ms;
     } else if (iotc_conn_deadline(c, &deadline)) {
         *next_ms = iotc_time_earlier(deadline, *next_ms);
+    }
+
+    /* EVT-8: to the PAL clock's millisecond, the most uint32_t holds. */
+    took_us = pal_now_ms(c->pal) - started;
+    took_us = took_us > UINT32_MAX / 1000U ? UINT32_MAX : took_us * 1000U;
+    c->stats.last_step_us = took_us;
+    if (took_us > c->stats.longest_step_us) {
+        c->stats.longest_step_us = took_us;
     }
     return IOTC_OK;
 }

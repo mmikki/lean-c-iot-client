@@ -1097,7 +1097,36 @@ shows how a product uses the API, and it is what the tests start.
       `localhost` through c-ares, random bytes, the wall clock, the token's
       library, the log line, and the device's model.
 - **5b. The reference application,** run by hand against Mosquitto in the
-  container.
+  container. **Done** on 2026-12-08:
+    - **`app/iotc_ref.c`,** 301 lines of code, builds as `iotc-ref` on
+      Linux. Its events are `app.started`, `app.subscribed`,
+      `app.published`, `app.command`, `app.not_published`,
+      `app.not_subscribed`, `app.config_error`, `app.init_failed` and
+      `app.stopped`, each a JSON line on stderr. It holds eight messages'
+      payloads, each freed on its `IOTC_EV_PUBLISHED` (API-5). It exits 0
+      after SIGTERM or SIGINT, 2 for a wrong configuration, and 1 when
+      `iotc_init()` refuses it. Keep-alive is 60 s unless `--keep-alive`
+      says otherwise: the generic profile takes 0 as off.
+    - **It subscribes on `IOTC_EV_CONNECTED`.** `iotc_subscribe()` is
+      refused before a connection (`IOTC_E_STATE`). The first draft
+      called it before `iotc_connect()`, ignored the status, and never
+      subscribed. A subscription the client already holds it makes again
+      itself on a new session (MQTT-6); the call then says
+      `IOTC_E_STATE`.
+    - **EVT-8 was missing from step 3.** `longest_step_us` was declared
+      but never set. `iotc_step()` now times itself with `pal_now_ms()`,
+      to the millisecond, into `longest_step_us` and a new
+      `last_step_us`. A test makes the fake PAL's clock move on each
+      `recv`. The counters' comments now say that `connects` counts
+      attempts.
+    - **Mosquitto** is in the `Containerfile`, also as `mosquitto-test`,
+      the name tiny-test-harness starts.
+    - **The run by hand:** the TLS handshake with the IDevID from a
+      SoftHSM token, CONNACK after 42 ms, and SUBACK granting QoS 1. Six
+      telemetry messages were acknowledged, and a command came back on
+      `d2c/{serial}/reply`. SIGTERM sent DISCONNECT, and the process
+      exited 0. The longest step took 6 ms (the handshake). With no
+      broker, the backoff's delays grew as configured.
 - **5c. System tests:** connect over TLS 1.2 and 1.3 with the IDevID from a
   token as a factory leaves it; publish and subscribe both ways; a QoS 1
   message resent with DUP after a lost PUBACK and a new connection (MQTT-6);

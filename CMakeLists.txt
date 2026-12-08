@@ -185,6 +185,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Linux's own interfaces: eventfd, getrandom, SOCK_NONBLOCK; C99 hides them.
     target_compile_definitions(iotc_pal_linux PUBLIC _GNU_SOURCE)
     target_compile_options(iotc_pal_linux PRIVATE ${IOTC_WARNINGS})
+
+    # The reference application (api-design.md, section 14).
+    add_executable(iotc-ref app/iotc_ref.c)
+    target_link_libraries(iotc-ref PRIVATE iotc iotc_pal_linux)
+    target_compile_options(iotc-ref PRIVATE ${IOTC_WARNINGS})
 endif()
 
 if(IOTC_BUILD_TESTS)

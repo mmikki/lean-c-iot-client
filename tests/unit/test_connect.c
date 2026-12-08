@@ -167,6 +167,27 @@ static void test_connects_through_every_state_in_order(void)
     TEST_ASSERT_EQUAL_UINT32(0, stats.connect_failures);
 }
 
+static void test_reports_how_long_a_step_took(void)
+{
+    iotc_stats_t stats;
+
+    to_mqtt_connecting();
+    iotc_stats(&client, &stats);
+    TEST_ASSERT_EQUAL_UINT32(0, stats.longest_step_us);   /* the fake clock stood still */
+
+    pal.recv_cost_ms = 7;   /* the step reading CONNACK takes 7 ms */
+    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
+    (void)step();
+    pal.recv_cost_ms = 0;
+    (void)settle();
+
+    iotc_stats(&client, &stats);
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    TEST_ASSERT_EQUAL_UINT32(0, stats.last_step_us);
+    TEST_ASSERT_TRUE(stats.longest_step_us >= 7000U);   /* CONNACK may come in more than one recv */
+    TEST_ASSERT_EQUAL_UINT32(0, stats.longest_step_us % 1000U);
+}
+
 static void test_logs_each_state_and_the_connack(void)
 {
     int i;
@@ -631,6 +652,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_connects_through_every_state_in_order);
+    RUN_TEST(test_reports_how_long_a_step_took);
     RUN_TEST(test_logs_each_state_and_the_connack);
     RUN_TEST(test_a_persistent_session_sends_its_expiry_and_reports_it_present);
 #if !IOTC_MQTT_V311
