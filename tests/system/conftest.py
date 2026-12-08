@@ -1,0 +1,213 @@
+"""Fixtures for the system tests (docs/api-design.md, section 14, 5c): the
+reference application, iotc-ref, as the device under test, with its IDevID
+in a SoftHSM token as a factory leaves it, against Mosquitto, through
+tiny-test-harness 0.4.0.
+
+    device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto)
+                                                               ^
+                                                    cloud (MqttClient)
+
+- The manufacturer's PKI (`tiny_test_harness.pki`) issues the IDevID. The
+  broker, and the MQTT proxy when a test uses it, trust only its root.
+- The server CA (trustme) issues the broker's and the proxy's certificates,
+  for localhost and broker.test. The device trusts only its root, as DER.
+- `link` leads to the MQTT proxy when the test asks for `mqtt_proxy`, which
+  ends TLS and sees each packet; otherwise straight to the broker, which
+  then checks the device's chain itself.
+
+IOTC_REF names the binary (build/gcc/iotc-ref by default), and
+IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build.
+
+Limits of this setup:
+- A test of the device's own PINGRESP timeout needs a keep-alive of 5 s or
+  more. Mosquitto closes a client that has been silent for 1.5 times the
+  keep-alive, and coreMQTT waits MQTT_PINGRESP_TIMEOUT_MS, 5 s, after its
+  PINGREQ. With less, the broker ends the connection first, and the device
+  sees it as lost, not as a ping timeout.
+- A lost PUBACK is tested with a dropped connection after it, as
+  IOTC_ACK_TIMEOUT_MS, 30 s, is too long for a test.
+"""
+
+from __future__ import annotations
+
+import os
+import ssl
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import trustme
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
+
+from tiny_test_harness import DutProcess, Record, TcpProxy
+from tiny_test_harness.mqtt import Mosquitto, MqttClient
+from tiny_test_harness.mqtt_proxy import MqttProxy
+from tiny_test_harness.pkcs11 import SoftToken
+from tiny_test_harness.pki import CertificateAuthority
+
+from dns_server import DnsServer  # pytest puts this directory on sys.path
+
+ROOT = Path(__file__).parents[2]
+IOTC_REF = Path(os.environ.get("IOTC_REF", ROOT / "build/gcc/iotc-ref"))
+V311 = os.environ.get("IOTC_MQTT_V311") == "1"
+SERIAL = "SN-0001"
+SERVER_NAMES = ("localhost", "broker.test")
+
+# The device's reconnect delays, short for tests (CONN-3, CONN-9).
+BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS = 200, 800, 500
+
+TELEMETRY = f"d2c/{SERIAL}/telemetry"
+REPLY = f"d2c/{SERIAL}/reply"
+COMMAND = f"c2d/{SERIAL}/cmd"
+
+
+def pytest_report_header() -> str:
+    return f"device: {IOTC_REF} (MQTT {'3.1.1' if V311 else '5'})"
+
+
+@pytest.fixture(scope="session")
+def manufacturer() -> SimpleNamespace:
+    root = CertificateAuthority("Test Manufacturer Root CA")
+    return SimpleNamespace(root=root, idevid_ca=CertificateAuthority("Test Manufacturer IDevID CA", issuer=root))
+
+
+@pytest.fixture(scope="session")
+def server_ca() -> trustme.CA:
+    return trustme.CA()
+
+
+@pytest.fixture(scope="session")
+def other_ca() -> trustme.CA:
+    return trustme.CA()
+
+
+@pytest.fixture
+def token(journal, tmp_path, manufacturer) -> SoftToken:
+    token = SoftToken(journal, tmp_path / "token")
+    token.provision_idevid(manufacturer.idevid_ca, SERIAL)
+    return token
+
+
+@pytest.fixture
+def broker_cert(request, server_ca, other_ca) -> trustme.LeafCert:
+    """The broker's certificate: valid, or with
+    @pytest.mark.parametrize("broker_cert", ["untrusted"], indirect=True) one
+    from a CA the device doesn't trust."""
+    kind = getattr(request, "param", "valid")
+    return {"valid": server_ca, "untrusted": other_ca}[kind].issue_cert(*SERVER_NAMES)
+
+
+@pytest.fixture
+def broker_trusts_device(request) -> bool:
+    """False, with indirect parametrisation: the broker doesn't trust the
+    manufacturer's root."""
+    return getattr(request, "param", True)
+
+
+@pytest.fixture
+def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trusts_device) -> Mosquitto:
+    workdir = tmp_path / "broker"
+    workdir.mkdir()
+    broker_cert.cert_chain_pems[0].write_to_path(workdir / "cert.pem")
+    broker_cert.private_key_pem.write_to_path(workdir / "key.pem")
+    # The cloud's and the MQTT proxy's certificates are the server CA's.
+    trusted = server_ca.cert_pem.bytes() + (manufacturer.root.cert_pem if broker_trusts_device else b"")
+    (workdir / "clients-ca.pem").write_bytes(trusted)
+    with Mosquitto(journal, workdir, certfile=workdir / "cert.pem", keyfile=workdir / "key.pem",
+                   cafile=workdir / "clients-ca.pem") as broker:  # fmt: skip
+        broker.start()
+        yield broker
+
+
+@pytest.fixture
+def cloud(journal, broker, server_ca, other_ca) -> MqttClient:
+    """The cloud application, played by the test. It accepts the broker's
+    certificate from either CA, as some tests give the broker a bad one."""
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+    server_ca.configure_trust(context)
+    other_ca.configure_trust(context)
+    context.check_hostname = False
+    server_ca.issue_cert("cloud", common_name="cloud").configure_cert(context)
+    with MqttClient(journal, "localhost", broker.port, name="cloud", subscribe=["d2c/#"],
+                    ssl_context=context) as client:  # fmt: skip
+        yield client
+
+
+@pytest.fixture
+def proxy_tls_max(request) -> ssl.TLSVersion | None:
+    """The newest TLS version the MQTT proxy offers the device."""
+    return getattr(request, "param", None)
+
+
+@pytest.fixture
+def mqtt_proxy(journal, broker, manufacturer, server_ca, proxy_tls_max) -> MqttProxy:
+    """Ends the device's TLS and checks its chain as the broker would, then
+    connects to the broker with a certificate in the device's name, so the
+    broker still uses the serial number as the user name."""
+    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    server_ca.issue_cert(*SERVER_NAMES).configure_cert(server)
+    server.load_verify_locations(cadata=manufacturer.root.cert_pem.decode())
+    server.verify_mode = ssl.CERT_REQUIRED
+    if proxy_tls_max is not None:
+        server.maximum_version = proxy_tls_max
+
+    def upstream(certificate: dict | None) -> ssl.SSLContext:
+        context = ssl.create_default_context()
+        server_ca.configure_trust(context)
+        name = (certificate or {}).get("common_name") or "mqtt-proxy"
+        server_ca.issue_cert(name, common_name=name).configure_cert(context)
+        return context
+
+    with MqttProxy(journal, "localhost", broker.port, name="mqtt", server_context=server,
+                   upstream_context=upstream) as proxy:  # fmt: skip
+        yield proxy
+
+
+@pytest.fixture
+def link(journal, broker, request) -> TcpProxy:
+    """The device's network: to the MQTT proxy if the test uses it, else to
+    the broker."""
+    port = request.getfixturevalue("mqtt_proxy").port if "mqtt_proxy" in request.fixturenames else broker.port
+    with TcpProxy(journal, "127.0.0.1", port, name="link") as proxy:
+        yield proxy
+
+
+@pytest.fixture
+def dns(journal) -> DnsServer:
+    """The device's own DNS server, which knows broker.test."""
+    with DnsServer(journal, {"broker.test": "127.0.0.1"}) as server:
+        yield server
+
+
+class Device(DutProcess):
+    """iotc-ref. start() takes extra command-line options."""
+
+    def __init__(self, journal, options: list[str], env: dict[str, str]):
+        self.options = options
+        super().__init__(journal, [IOTC_REF, *options], name="device", env=env)
+
+    def start(self, *extra: str | int) -> Record:
+        self.command = [str(part) for part in (IOTC_REF, *self.options, *extra)]
+        return super().start()
+
+    def wait_connected(self, timeout: float = 10) -> None:
+        self.wait_for_log("conn.state", state="connected", timeout=timeout)
+
+
+@pytest.fixture
+def device(journal, tmp_path, token, link, server_ca) -> Device:
+    anchor = tmp_path / "server-root.der"
+    anchor.write_bytes(x509.load_pem_x509_certificate(server_ca.cert_pem.bytes()).public_bytes(Encoding.DER))
+    options = [
+        "--host", "localhost", "--port", str(link.port), "--ca", str(anchor),
+        "--module", token.module, "--token", token.label, "--key", "idevid", "--pin-file", str(token.pin_file),
+        "--backoff-base", str(BACKOFF_BASE_MS), "--backoff-max", str(BACKOFF_MAX_MS),
+        "--backoff-refused", str(REFUSED_MS),
+    ]  # fmt: skip
+    if not V311:
+        options += ["--session-expiry", "3600"]  # a session that outlives the connection, as 3.1.1's
+    if not IOTC_REF.exists():
+        pytest.fail(f"{IOTC_REF} not built: cmake --build --preset gcc")
+    with Device(journal, options, token.env) as process:
+        yield process

@@ -1135,7 +1135,40 @@ shows how a product uses the API, and it is what the tests start.
   (`tls_verify`, `tls_alert`); a refused CONNACK and SUBACK; a name looked
   up at the device's own DNS server; SIGTERM's DISCONNECT. The MQTT 3.1.1
   build runs the same suite, less what only MQTT 5 has.
-  `scripts/check.sh` gains a `system` step.
+  `scripts/check.sh` gains a `system` step. **Done** on 2026-12-08:
+    - **13 tests,** in `tests/system/test_connection.py` and
+      `test_messages.py`, pass against both builds, in about 23 s each.
+      The 3.1.1 build runs every one: none needs only MQTT 5. Its refusals
+      are reported with MQTT 5's codes, as `docs/log-events.md` says.
+    - **The setup** (`conftest.py`):
+        - `pki` plays the manufacturer, with a root and an IDevID CA.
+          `SoftToken.provision_idevid()` leaves the token as a factory
+          does.
+        - trustme issues the servers' certificates, for `localhost` and
+          `broker.test`. The device gets that root as DER.
+        - The device reaches the broker through a `TcpProxy`. When a test
+          asks for packets, an `MqttProxy` sits in between: it checks the
+          device's chain against the manufacturer's root, and connects
+          upstream in the device's name.
+        - `IOTC_REF` and `IOTC_MQTT_V311` choose the build.
+    - **The device's own DNS server** is `tests/system/dns_server.py`, 88
+      lines. It answers A queries for the names it knows, and records each
+      query.
+    - **The container** has the harness in a virtualenv at `/opt/venv`,
+      from its v0.4.0 tag, with python-pkcs11. pytest, paho-mqtt, trustme
+      and h11 come from Debian.
+    - **What the tests found:**
+        - The reference application started its publish timer at 0. With
+          the clock past 2^31 ms (25 days' uptime), the first message
+          would have waited as long again. It now starts from the clock.
+        - A lost PINGRESP needs a keep-alive of 5 s or more. Mosquitto
+          closes a client that has been silent for 1.5 times the
+          keep-alive; coreMQTT waits 5 s for PINGRESP. With 1 s, the
+          broker gives up first.
+        - Nothing in the client itself.
+    - **The PUBACK test** drops the PUBACK, then the connection, since
+      `IOTC_ACK_TIMEOUT_MS` is 30 s. The PUBLISH comes again on the
+      resumed session, with DUP set and its packet ID.
 - **5d. Memory on Linux:** Mbed TLS's pool peak over a TLS 1.2 and a 1.3
   connection, and the stack used, as a first figure for MEM-1 and
   `IOTC_TLS_POOL` (section 13, 4d). x86-64's pointers are twice a

@@ -335,6 +335,7 @@ int main(int argc, char **argv)
     cmd_sub.on_message = on_command;
     app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%zu", iotc_serial(&client), sizeof(client));
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
+    next_publish = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
 
     for (;;) {
         uint32_t now = pal_now_ms(&pal);

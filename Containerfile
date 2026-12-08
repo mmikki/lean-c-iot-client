@@ -8,9 +8,11 @@
 # (D-13); Mosquitto, the system tests' broker, also as mosquitto-test, a copy
 # at another path that Ubuntu hosts' AppArmor profile for
 # /usr/sbin/mosquitto doesn't confine (tiny-test-harness,
-# docs/using-in-your-project.md). Run everything through scripts/podman.sh,
-# which mounts the repository at /work. Step 5c adds tiny-test-harness
-# (docs/api-design.md, section 14).
+# docs/using-in-your-project.md). For the system tests (tests/system),
+# tiny-test-harness 0.4.0 in a virtualenv on PATH, from its release tag,
+# with python-pkcs11 for its SoftToken; pytest, paho-mqtt, trustme and h11
+# come from Debian. Run everything through scripts/podman.sh, which mounts
+# the repository at /work.
 FROM docker.io/library/debian:trixie-slim
 
 RUN apt-get update \
@@ -18,8 +20,14 @@ RUN apt-get update \
        build-essential clang clang-tidy cppcheck cmake ninja-build git ca-certificates \
        python3 python3-jsonschema python3-yaml python3-jinja2 \
        pkg-config libp11-kit-dev softhsm2 opensc openssl python3-cryptography libc-ares-dev mosquitto \
+       python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
+
+RUN python3 -m venv --system-site-packages /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check \
+       "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@v0.4.0" "python-pkcs11>=0.10"
+ENV PATH=/opt/venv/bin:$PATH
 
 # AsyncAPI's own JSON Schema for 3.0.0, pinned, for check_api.py
 # --asyncapi-schema.

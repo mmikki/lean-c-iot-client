@@ -3,15 +3,17 @@
 # contract, builds with GCC and Clang at -Werror (and the release build, with
 # the default Mbed TLS configuration), the unit tests, and static
 # analysis (CODE-1, TEST-1, D-17); the core at every log level and the log
-# decoder (LOG-3). Each build and check is run for MQTT 5 and for the MQTT
-# 3.1.1 build (MQTT-2). Run on the host; it uses the containers.
+# decoder (LOG-3); the system tests, the reference application against
+# Mosquitto through tiny-test-harness (TEST-2, tests/system). Each build and
+# check is run for MQTT 5 and for the MQTT 3.1.1 build (MQTT-2). Run on the
+# host; it uses the containers.
 #   scripts/check.sh            all steps
 #   scripts/check.sh unit api   only these
 set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
 asyncapi_cli=docker.io/asyncapi/cli:6.3.0
-steps=${*:-api asyncapi gcc clang unit levels decoder cppcheck tidy}
+steps=${*:-api asyncapi gcc clang unit levels decoder cppcheck tidy system}
 scripts/fetch.sh
 
 failed=""
@@ -32,6 +34,7 @@ for s in $steps; do
     decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl' ;;
     cppcheck) step cppcheck $run sh -c 'for p in gcc gcc311; do cmake --preset $p >/dev/null && python3 -c "import json,sys; json.dump([e for e in json.load(open(sys.argv[1])) if \"/third_party/\" not in e[\"file\"] and \"/build/\" not in e[\"file\"]], open(sys.argv[2], \"w\"))" build/$p/compile_commands.json build/$p/ours.json && cppcheck --project=build/$p/ours.json --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 -q --suppress="*:*third_party/*" --suppress=normalCheckLevelMaxBranches --suppress="constParameterPointer:*tests/unit/fake_pal.c" || exit 1; done' ;;
     tidy)     step tidy $run sh -c 'for p in clang clang311; do cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done' ;;
+    system)   step system $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done' ;;
     *) echo "unknown step $s" >&2; exit 2 ;;
     esac
 done
