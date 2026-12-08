@@ -138,9 +138,10 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
 
     /* The log's first event: which contract decodes the rest (LOG-2). */
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
-        iotc_log_field_t f[1];
+        const iotc_log_field_t f[1] = {
+            IOTC_F_U32(IOTC_KEY_VERSION, IOTC_LOG_CONTRACT_VERSION),
+        };
 
-        f[0] = iotc_field_u32(IOTC_KEY_VERSION, IOTC_LOG_CONTRACT_VERSION);
         iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_CONTRACT, f, 1);
     }
     return IOTC_OK;

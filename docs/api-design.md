@@ -794,6 +794,21 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
       the spike's PAL, 1.9 KB, that is 25.7 KB, over MEM-2's 24 KiB by
       1.1 KB. The AWS profile is 72 bytes, so making it an option, the
       plan's next measure, saves nothing worth having.
+  - **A size pass after 3d** (2026-12-08):
+    - **Log fields built in place,** in an array's initializer, not by a
+      call each: the core 8.0 KB (was 8.3 KB). The total is 25.3 KB, over
+      MEM-2 by 0.7 KB.
+    - **A leaner compact writer** saved 29 bytes: not worth replacing a
+      tested one.
+    - **Link-time optimisation** (`-Os -flto`), measured for the owner's
+      decision, with the size program's stand-in PAL built without it so
+      its constant results can't remove code: the core, coreMQTT,
+      backoffAlgorithm and the compact writer are 19.0 KB, against 23.4 KB
+      without. With the spike's PAL, 20.9 KB: 3.6 KB within MEM-2.
+    - **Decided by the owner on 2026-12-08:** the 0.7 KB over MEM-2 at
+      `-Os` is accepted for now, and looked into again if it becomes a
+      real problem. Link-time optimisation stays an option, not the
+      measure.
 - **3e. MQTT 3.1.1 and size:** the 3.1.1 build (MQTT-2) on coreMQTT 2.3.1,
   with the unit tests run for both; the code measured against MEM-2.
 

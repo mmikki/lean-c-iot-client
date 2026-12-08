@@ -153,7 +153,15 @@ void iotc_emit(iotc_t *c, const iotc_event_t *e);
 void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_log_field_t *fields,
               uint8_t n_fields);
 
-/* Fields, for iotc_log(). A name is a value of the key's vocabulary. */
+/* Fields, for iotc_log(), built in place in an array's initializer. A name
+ * is a value of the key's vocabulary. */
+#define IOTC_F_U32(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_U32, { .u32 = (uint32_t)(val) } }
+#define IOTC_F_I32(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_I32, { .i32 = (int32_t)(val) } }
+#define IOTC_F_BOOL(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_BOOL, { .b = (val) } }
+#define IOTC_F_NAME(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_NAME, { .u32 = (uint32_t)(val) } }
+#define IOTC_F_STR(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_STR, { .str = { (val), strlen(val) } } }
+
+/* The same as functions, for tests and tools. */
 iotc_log_field_t iotc_field_u32(iotc_log_key_t key, uint32_t v);
 iotc_log_field_t iotc_field_i32(iotc_log_key_t key, int32_t v);
 iotc_log_field_t iotc_field_str(iotc_log_key_t key, const char *s);

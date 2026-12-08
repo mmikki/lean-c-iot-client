@@ -126,9 +126,10 @@ static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
         }
     }
     if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
-        iotc_log_field_t f[1];
+        const iotc_log_field_t f[1] = {
+            IOTC_F_U32(IOTC_KEY_TOPIC_LEN, (uint32_t)p->topicNameLength),
+        };
 
-        f[0] = iotc_field_u32(IOTC_KEY_TOPIC_LEN, (uint32_t)p->topicNameLength);
         iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_UNMATCHED, f, 1);
     }
 }
@@ -141,10 +142,11 @@ static void refused(iotc_t *c, iotc_operation_t op, const iotc_server_reason_t *
 
     iotc_conn_refused(c);
     if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
-        iotc_log_field_t f[2];
+        const iotc_log_field_t f[2] = {
+            IOTC_F_NAME(IOTC_KEY_OPERATION, (uint32_t)op),
+            IOTC_F_U32(IOTC_KEY_REASON_CODE, server->code),
+        };
 
-        f[0] = iotc_field_name(IOTC_KEY_OPERATION, (uint32_t)op);
-        f[1] = iotc_field_u32(IOTC_KEY_REASON_CODE, server->code);
         iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_REFUSED, f, 2);
     }
     memset(&e, 0, sizeof(e));
@@ -278,9 +280,10 @@ static bool drop_too_large(iotc_t *c)
     c->stats.dropped++;
 
     if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
-        iotc_log_field_t f[1];
+        const iotc_log_field_t f[1] = {
+            IOTC_F_U32(IOTC_KEY_BYTES, total),
+        };
 
-        f[0] = iotc_field_u32(IOTC_KEY_BYTES, total);
         iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_DROPPED, f, 1);
     }
     memset(&e, 0, sizeof(e));
@@ -492,11 +495,12 @@ void iotc_session_resume(iotc_t *c, bool session_present)
     c->resub_next = session_present ? NULL : c->subs;
 
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
-        iotc_log_field_t f[3];
+        const iotc_log_field_t f[3] = {
+            IOTC_F_BOOL(IOTC_KEY_SESSION_PRESENT, session_present),
+            IOTC_F_U32(IOTC_KEY_RESEND, resent),
+            IOTC_F_U32(IOTC_KEY_REPUBLISH, republished),
+        };
 
-        f[0] = iotc_field_bool(IOTC_KEY_SESSION_PRESENT, session_present);
-        f[1] = iotc_field_u32(IOTC_KEY_RESEND, resent);
-        f[2] = iotc_field_u32(IOTC_KEY_REPUBLISH, republished);
         iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
     }
 }
