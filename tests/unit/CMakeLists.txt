@@ -48,6 +48,8 @@ iotc_unit_test(test_connect)
 iotc_unit_test(test_session)
 iotc_unit_test(test_resume)
 iotc_unit_test(test_log)
+iotc_unit_test(test_modules)
+iotc_unit_test(test_profile)
 target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt")
 
 # The contract's examples as C test vectors (D-17): regenerated whenever

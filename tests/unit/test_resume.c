@@ -8,36 +8,6 @@
 #include "fixture.h"
 #include "iotc_time.h"
 
-/* The connection breaks: the server closes it. */
-static void lose(void)
-{
-    pal.rx_closed = true;
-    (void)settle();
-    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
-}
-
-/* After the backoff, connect again: the broker answers with session_present,
- * and its Maximum Packet Size if max_packet isn't 0. */
-static void reconnect_max(bool session_present, uint32_t max_packet)
-{
-    fake_packet_t k;
-
-    pal.rx_closed = false;
-    pal.now_ms = client.deadline_ms;
-    (void)settle();
-    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
-    k = sent();
-    TEST_ASSERT_EQUAL_HEX8(0x10, k.type);   /* CONNECT */
-    fake_broker_connack(&pal, session_present, FAKE_RC_SUCCESS, max_packet);
-    (void)settle();
-    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
-}
-
-static void reconnect(bool session_present)
-{
-    reconnect_max(session_present, 0);
-}
-
 static void persistent(void)
 {
     cfg.clean_session = false;

@@ -260,7 +260,7 @@ typedef struct iotc_module {
 iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m);
 
 /* In the loop. A module's publish passes the gate. */
-iotc_status_t iotc_module_publish(iotc_t *c, iotc_module_t *m,
+iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m,
                                   const iotc_msg_t *msg, uint32_t *id);
 
 /* In the loop. Closed: the application's iotc_publish() fails at once with
@@ -764,7 +764,36 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
       spike's PAL, 1.9 KB, that is 25.0 KB, over MEM-2's 24 KiB by 0.4 KB;
       without the compact writer, 0.2 KB under.
   - **3d-2. Modules and profiles:** the module hooks and the gate; the
-    profiles' topic checks.
+    profiles' topic checks. **Done** on 2026-12-08:
+    - **Hooks:** modules see every event before the application, hear of
+      a connection before `IOTC_EV_CONNECTED` and of its loss before
+      `IOTC_EV_DISCONNECTED` (not of a failed attempt), and their
+      deadlines join the loop's.
+    - **The gate** counts the modules holding it, under the PAL's lock.
+      `iotc_publish()` fails at once with `IOTC_E_GATED`; an application
+      publish queued before the gate closed fails in its turn. A module's
+      own publish goes at once, past the gate, or fails with
+      `IOTC_E_FULL` for the module to try again; its result comes as
+      `IOTC_EV_PUBLISHED`, which the application also sees, with an id it
+      didn't get. `iotc_module_publish()` takes a `const iotc_module_t *`.
+    - **Profiles** hold a topic's length and levels, the client ID's
+      length, the keep-alive's range, the payload's size and the ALPN name
+      for step 4. AWS IoT Core's are from its published quotas (read
+      2026-12-08), as `src/profiles/aws_iot.c` lists: 256 bytes and 7
+      slashes in a topic, a 128-byte client ID, 128 KB (taken as 128,000
+      bytes) of payload. Its keep-alive is applied as AWS applies it:
+      under 30 s becomes 30 s, 0 or over 1200 s becomes 1200 s, so the
+      client pings as the server expects. Not checked: 50 subscriptions
+      per connection, which an account can raise. Without a profile, the
+      generic one applies MQTT's limits only.
+    - 12 tests in `tests/unit/test_modules.c`, 6 in `test_profile.c`;
+      every check passes.
+    - **Size** on a Cortex-M4, with the AWS profile and every module call
+      linked: the core 8.3 KB (modules 0.3 KB, profiles 0.1 KB), coreMQTT
+      14.7 KB, backoffAlgorithm 70 bytes, the compact writer 0.6 KB. With
+      the spike's PAL, 1.9 KB, that is 25.7 KB, over MEM-2's 24 KiB by
+      1.1 KB. The AWS profile is 72 bytes, so making it an option, the
+      plan's next measure, saves nothing worth having.
 - **3e. MQTT 3.1.1 and size:** the 3.1.1 build (MQTT-2) on coreMQTT 2.3.1,
   with the unit tests run for both; the code measured against MEM-2.
 

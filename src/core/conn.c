@@ -149,6 +149,9 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
     c->net.discard = 0;
     c->disconnect_sent = false;
     iotc_session_lost(c);
+    if (was_connected) {
+        iotc_modules_disconnected(c);
+    }
 
     memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_DISCONNECTED;
@@ -348,6 +351,7 @@ static void connected(iotc_t *c, bool session_present)
     c->up_ms = c->now_ms;
     enter(c, IOTC_CONNECTED, IOTC_REASON_NONE, 0);
     iotc_session_resume(c, session_present);
+    iotc_modules_connected(c, session_present);
     memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_CONNECTED;
     e.u.connected.session_present = session_present;

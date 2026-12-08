@@ -60,6 +60,7 @@ include/iotc/     the public API
 pal/include/      the platform layer's interface, and the log contract's numbers
 pal/common/       code for platform layers: log names, compact log records
 src/core/         the core
+src/profiles/     cloud profiles: generic, AWS IoT Core
 api/              the device–cloud contract
 tests/unit/       unit tests, and the fake platform layer
 tests/log/        a compact log and its decoding

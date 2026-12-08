@@ -29,6 +29,7 @@ extern unsigned int n_rx;
 extern bool republish;              /* publish msg again from each IOTC_EV_PUBLISHED */
 extern const uint8_t payload[11];
 extern iotc_msg_t msg;              /* a QoS 0 publish of payload */
+extern void (*after_init)(void);    /* connect_with() calls it before the first step */
 
 void on_message(void *ctx, const iotc_rx_msg_t *m);
 void on_event(void *ctx, const iotc_event_t *e);
@@ -50,6 +51,13 @@ uint16_t sent_sub(uint8_t type, const char *filter);
 
 const iotc_event_t *last_event(iotc_event_type_t type);
 unsigned int count_events(iotc_event_type_t type);
+
+/* The server closes the connection: the client backs off. */
+void lose(void);
+/* After the backoff, connect again: CONNACK with session_present, and the
+ * server's Maximum Packet Size if max_packet isn't 0. */
+void reconnect_max(bool session_present, uint32_t max_packet);
+void reconnect(bool session_present);
 
 iotc_sub_t sub_on(const char *filter, uint8_t qos);
 /* Subscribed, with SUBACK granting the subscription's QoS. */

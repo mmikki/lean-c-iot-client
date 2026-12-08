@@ -19,11 +19,28 @@
 #error "IOTC_QOS1_SLOTS must be 1 to 255"
 #endif
 
-/* --- MQTT's rules for topics (MQTT-4, MQTT-10; the profiles' in 3d) ------ */
+/* --- MQTT's rules for topics, and the profile's (MQTT-4, MQTT-10) -------- */
 
-bool iotc_topic_name_ok(const char *t, size_t len)
+/* The length and levels a profile allows. */
+static bool within_profile(const iotc_profile_t *p, const char *t, size_t len)
 {
-    if (t == NULL || len == 0U || len > IOTC_TOPIC_MAX) {
+    size_t slashes = 0;
+
+    if (len == 0U || len > IOTC_TOPIC_MAX) {
+        return false;
+    }
+    if (p == NULL) {
+        return true;
+    }
+    for (size_t i = 0; i < len; i++) {
+        slashes += t[i] == '/' ? 1U : 0U;
+    }
+    return len <= p->topic_max && slashes <= p->slashes_max;
+}
+
+bool iotc_topic_name_ok(const iotc_profile_t *p, const char *t, size_t len)
+{
+    if (t == NULL || !within_profile(p, t, len)) {
         return false;
     }
     for (size_t i = 0; i < len; i++) {
@@ -34,9 +51,9 @@ bool iotc_topic_name_ok(const char *t, size_t len)
     return true;
 }
 
-bool iotc_topic_filter_ok(const char *f, size_t len)
+bool iotc_topic_filter_ok(const iotc_profile_t *p, const char *f, size_t len)
 {
-    if (f == NULL || len == 0U || len > IOTC_TOPIC_MAX) {
+    if (f == NULL || !within_profile(p, f, len)) {
         return false;
     }
     for (size_t i = 0; i < len; i++) {
@@ -114,34 +131,62 @@ void iotc_queue_pop(iotc_t *c)
 
 /* --- The calls ---------------------------------------------------------------- */
 
-iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id)
+iotc_status_t iotc_publish_check(const iotc_t *c, const iotc_msg_t *m)
 {
-    iotc_cmd_t cmd;
-    iotc_status_t status = IOTC_OK;
-
-    if (c == NULL || m == NULL || !iotc_topic_name_ok(m->topic, m->topic_len) || m->qos > 1U ||
+    if (m == NULL || !iotc_topic_name_ok(c->cfg.profile, m->topic, m->topic_len) || m->qos > 1U ||
         (m->payload == NULL && m->payload_len != 0U)) {
         return IOTC_E_ARG;
     }
-    if (!iotc_publish_fits(c, m)) {
+    if (m->payload_len > c->cfg.profile->payload_max || !iotc_publish_fits(c, m)) {
         return IOTC_E_TOO_LARGE;
     }
-    if (c->state != IOTC_CONNECTED) {
-        return IOTC_E_STATE;
+    return c->state == IOTC_CONNECTED ? IOTC_OK : IOTC_E_STATE;
+}
+
+bool iotc_publish_take(iotc_t *c, uint8_t qos, uint32_t *id)
+{
+    if (qos == 1U && c->qos1_reserved == IOTC_QOS1_SLOTS) {
+        return false;
+    }
+    c->next_id = c->next_id == UINT32_MAX ? 1U : c->next_id + 1U;
+    *id = c->next_id;
+    if (qos == 1U) {
+        c->qos1_reserved++;
+    }
+    return true;
+}
+
+void iotc_publish_untake(iotc_t *c, uint8_t qos)
+{
+    pal_lock(c->pal);
+    if (qos == 1U && c->qos1_reserved != 0U) {
+        c->qos1_reserved--;
+    }
+    pal_unlock(c->pal);
+}
+
+iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id)
+{
+    iotc_cmd_t cmd;
+    iotc_status_t status;
+
+    if (c == NULL) {
+        return IOTC_E_ARG;
+    }
+    status = iotc_publish_check(c, m);
+    if (status != IOTC_OK) {
+        return status;
     }
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = IOTC_CMD_PUBLISH;
     cmd.u.msg = *m;
 
     pal_lock(c->pal);
-    if (c->queue_len == IOTC_COMMAND_QUEUE_LEN || (m->qos == 1U && c->qos1_reserved == IOTC_QOS1_SLOTS)) {
+    if (c->gated != 0U) {
+        status = IOTC_E_GATED;   /* a module holds the application's publishes (REG-8) */
+    } else if (c->queue_len == IOTC_COMMAND_QUEUE_LEN || !iotc_publish_take(c, m->qos, &cmd.id)) {
         status = IOTC_E_FULL;
     } else {
-        c->next_id = c->next_id == UINT32_MAX ? 1U : c->next_id + 1U;
-        cmd.id = c->next_id;
-        if (m->qos == 1U) {
-            c->qos1_reserved++;
-        }
         push(c, &cmd);
     }
     pal_unlock(c->pal);
@@ -185,7 +230,7 @@ static iotc_status_t queue_sub(iotc_t *c, iotc_sub_t *s, iotc_cmd_type_t type)
 
 iotc_status_t iotc_subscribe(iotc_t *c, iotc_sub_t *s)
 {
-    if (c == NULL || s == NULL || s->filter == NULL || !iotc_topic_filter_ok(s->filter, strlen(s->filter)) ||
+    if (c == NULL || s == NULL || s->filter == NULL || !iotc_topic_filter_ok(c->cfg.profile, s->filter, strlen(s->filter)) ||
         s->qos > 1U || s->on_message == NULL) {
         return IOTC_E_ARG;
     }

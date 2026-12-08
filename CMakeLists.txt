@@ -44,7 +44,10 @@ add_library(iotc_core STATIC
     src/core/events.c
     src/core/mqtt_conn.c
     src/core/queue.c
-    src/core/session.c)
+    src/core/session.c
+    src/core/modules.c
+    src/profiles/generic.c
+    src/profiles/aws_iot.c)
 target_include_directories(iotc_core
     PUBLIC include pal/include
     PRIVATE src/core)

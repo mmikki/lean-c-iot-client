@@ -24,14 +24,16 @@ static uint32_t step_time(void)
     return step_now_ms;
 }
 
-static iotc_status_t check_config(const iotc_config_t *cfg)
+static iotc_status_t check_config(const iotc_config_t *cfg, const iotc_profile_t *profile)
 {
     if (cfg->host == NULL || cfg->host[0] == '\0' || cfg->port == 0U) {
         return IOTC_E_ARG;
     }
     /* Until the identity comes (step 4), the client ID must be given: NULL
-     * will mean the IDevID's serialNumber (ID-10). */
-    if (cfg->client_id == NULL || cfg->client_id[0] == '\0' || strlen(cfg->client_id) > UINT16_MAX) {
+     * will mean the IDevID's serialNumber (ID-10). Its length is MQTT's
+     * limit, or the profile's (MQTT-10). */
+    if (cfg->client_id == NULL || cfg->client_id[0] == '\0' || strlen(cfg->client_id) > UINT16_MAX ||
+        strlen(cfg->client_id) > profile->client_id_max) {
         return IOTC_E_ARG;
     }
     /* backoffAlgorithm takes 16-bit delays. */
@@ -74,18 +76,27 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
 {
     TransportInterface_t transport;
     MQTTFixedBuffer_t buffer;
+    const iotc_profile_t *profile;
     iotc_status_t status;
 
     if (c == NULL || cfg == NULL || pal == NULL) {
         return IOTC_E_ARG;
     }
-    status = check_config(cfg);
+    profile = cfg->profile != NULL ? cfg->profile : iotc_profile_generic();
+    status = check_config(cfg, profile);
     if (status != IOTC_OK) {
         return status;
     }
     memset(c, 0, sizeof(*c));
     c->pal = pal;
     c->cfg = *cfg;
+    c->cfg.profile = profile;
+    /* The keep-alive the server will use, so the pings match it (CONN-2). */
+    if (c->cfg.keep_alive_s > profile->keep_alive_max || (c->cfg.keep_alive_s == 0U && profile->keep_alive_min != 0U)) {
+        c->cfg.keep_alive_s = profile->keep_alive_max;
+    } else if (c->cfg.keep_alive_s < profile->keep_alive_min) {
+        c->cfg.keep_alive_s = profile->keep_alive_min;
+    }
     if (c->cfg.backoff.max_ms == 0U) {
         c->cfg.backoff.max_ms = IOTC_BACKOFF_MAX_MS;
     }
@@ -117,7 +128,7 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
         return IOTC_E_INTERNAL;
     }
     c->connect_info.cleanSession = cfg->clean_session;
-    c->connect_info.keepAliveSeconds = cfg->keep_alive_s;
+    c->connect_info.keepAliveSeconds = c->cfg.keep_alive_s;
     c->connect_info.pClientIdentifier = cfg->client_id;
     c->connect_info.clientIdentifierLength = (uint16_t)strlen(cfg->client_id);
 
@@ -187,12 +198,14 @@ iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
     }
     iotc_session_commands(c);
 
+    *next_ms = now_ms + IOTC_IDLE_WAIT_MS;
+    if (iotc_modules_step(c, &deadline)) {
+        *next_ms = iotc_time_earlier(deadline, *next_ms);
+    }
     if (c->more_work) {
         *next_ms = now_ms;
     } else if (iotc_conn_deadline(c, &deadline)) {
-        *next_ms = iotc_time_earlier(deadline, now_ms + IOTC_IDLE_WAIT_MS);
-    } else {
-        *next_ms = now_ms + IOTC_IDLE_WAIT_MS;
+        *next_ms = iotc_time_earlier(deadline, *next_ms);
     }
     return IOTC_OK;
 }

@@ -89,6 +89,9 @@ bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
 void iotc_session_step(iotc_t *c);
 /* The queued commands, in every state: when not connected, they fail. */
 void iotc_session_commands(iotc_t *c);
+/* Publish now: false if it must wait for room, else done, its result to
+ * come as IOTC_EV_PUBLISHED. The id and QoS 1 place are taken already. */
+bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd);
 /* The keep-alive's and the acknowledgements' next deadline, if any. */
 bool iotc_session_deadline(const iotc_t *c, uint32_t *deadline_ms);
 /* The connection is gone: fail what is in flight, or keep it for a
@@ -99,10 +102,37 @@ void iotc_session_resume(iotc_t *c, bool session_present);
 /* Whether a publish fits the send queue and the server's limit. */
 bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m);
 
+/* --- Modules' hooks: modules.c ---------------------------------------------- */
+
+void iotc_modules_connected(iotc_t *c, bool session_present);
+void iotc_modules_disconnected(iotc_t *c);
+void iotc_modules_event(iotc_t *c, const iotc_event_t *e);
+/* Step the modules; false if none has a deadline, else the earliest. */
+bool iotc_modules_step(iotc_t *c, uint32_t *deadline);
+
+/* --- Cloud profiles: src/profiles/ (CLOUD-1, CLOUD-2) ------------------- */
+
+struct iotc_profile {
+    uint16_t topic_max;         /* bytes in a topic name or filter */
+    uint8_t slashes_max;        /* '/' in a topic name or filter: its levels less one */
+    uint16_t client_id_max;     /* bytes */
+    uint16_t keep_alive_min;    /* a shorter one is raised to this, as the server does */
+    uint16_t keep_alive_max;    /* a longer one, or 0 when min isn't, is this */
+    uint32_t payload_max;       /* bytes */
+    const char *alpn;           /* for port 443 (CONN-7, step 4), or NULL */
+};
+
 /* --- The command queue and the subscription list: queue.c ------------------- */
 
-bool iotc_topic_name_ok(const char *t, size_t len);
-bool iotc_topic_filter_ok(const char *f, size_t len);
+/* MQTT's rules, and the profile's limits if p isn't NULL (MQTT-10). */
+bool iotc_topic_name_ok(const iotc_profile_t *p, const char *t, size_t len);
+bool iotc_topic_filter_ok(const iotc_profile_t *p, const char *f, size_t len);
+/* A publish's checks: IOTC_OK, or what iotc_publish() returns for it. */
+iotc_status_t iotc_publish_check(const iotc_t *c, const iotc_msg_t *m);
+/* Under the lock: an id, and a QoS 1 place; false if none is free. */
+bool iotc_publish_take(iotc_t *c, uint8_t qos, uint32_t *id);
+/* Give back a QoS 1 place taken but not used. Takes the lock. */
+void iotc_publish_untake(iotc_t *c, uint8_t qos);
 /* The oldest command, left in the queue, or false if there is none. */
 bool iotc_queue_peek(iotc_t *c, iotc_cmd_t *out);
 void iotc_queue_pop(iotc_t *c);

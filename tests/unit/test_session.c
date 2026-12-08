@@ -342,7 +342,7 @@ static void test_subscribe_checks_its_arguments_at_once(void)
         TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_E_ARG, iotc_subscribe(&client, &b), bad[i]);
     }
     for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
-        TEST_ASSERT_TRUE_MESSAGE(iotc_topic_filter_ok(good[i], strlen(good[i])), good[i]);
+        TEST_ASSERT_TRUE_MESSAGE(iotc_topic_filter_ok(NULL, good[i], strlen(good[i])), good[i]);
     }
     s.qos = 2;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_subscribe(&client, &s));

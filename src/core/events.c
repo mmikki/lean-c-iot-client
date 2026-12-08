@@ -6,8 +6,10 @@
 
 #include "core.h"
 
+/* Modules first: their state is up to date when the application hears. */
 void iotc_emit(iotc_t *c, const iotc_event_t *e)
 {
+    iotc_modules_event(c, e);
     if (c->cfg.on_event != NULL) {
         c->cfg.on_event(c->cfg.event_ctx, e);
     }

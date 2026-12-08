@@ -19,6 +19,9 @@ unsigned int n_rx;
 /* Publishes again from the event callback, for the bounded step test. */
 bool republish;
 
+/* Called by connect_with() between iotc_init() and the first step. */
+void (*after_init)(void);
+
 const uint8_t payload[11] = "{\"t\":21.5}";
 iotc_msg_t msg;
 
@@ -65,6 +68,7 @@ void setUp(void)
     n_events = 0;
     n_rx = 0;
     republish = false;
+    after_init = NULL;
     memset(&msg, 0, sizeof(msg));
     msg.topic = "d2c/SX100-000300/telemetry";
     msg.topic_len = (uint16_t)strlen(msg.topic);
@@ -102,6 +106,9 @@ void connect_with(void (*connack)(void))
     fake_packet_t k;
 
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    if (after_init != NULL) {
+        after_init();
+    }
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
     pal.resolve_result = 0;
     pal.connect_result = 0;
@@ -198,4 +205,34 @@ void subscribed(iotc_sub_t *s)
     fake_broker_suback(&pal, packet_id, s->qos, NULL);
     (void)settle();
     TEST_ASSERT_TRUE(last_event(IOTC_EV_SUBSCRIBED)->u.subscription.ok);
+}
+
+/* The connection breaks: the server closes it. */
+void lose(void)
+{
+    pal.rx_closed = true;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+}
+
+/* After the backoff, connect again: the broker answers with session_present,
+ * and its Maximum Packet Size if max_packet isn't 0. */
+void reconnect_max(bool session_present, uint32_t max_packet)
+{
+    fake_packet_t k;
+
+    pal.rx_closed = false;
+    pal.now_ms = client.deadline_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
+    k = sent();
+    TEST_ASSERT_EQUAL_HEX8(0x10, k.type);   /* CONNECT */
+    fake_broker_connack(&pal, session_present, FAKE_RC_SUCCESS, max_packet);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+void reconnect(bool session_present)
+{
+    reconnect_max(session_present, 0);
 }

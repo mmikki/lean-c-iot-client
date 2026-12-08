@@ -20,13 +20,14 @@ typedef struct iotc_module {
      * the loop includes in its own (EVT-3). */
     uint32_t (*on_step)(struct iotc_module *m, uint32_t now_ms);
     struct iotc_module *next_;  /* the client's */
+    bool gate_closed_;          /* the client's */
 } iotc_module_t;
 
 /* Before the first step. Modules are called in the order attached. */
 iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m);
 
 /* A module's own publish: passes the gate, and doesn't queue. */
-iotc_status_t iotc_module_publish(iotc_t *c, iotc_module_t *m, const iotc_msg_t *msg, uint32_t *id);
+iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_msg_t *msg, uint32_t *id);
 
 /* The gate on the application's publishes (REG-8). Closed: iotc_publish()
  * fails at once with IOTC_E_GATED, and a publish already queued fails when

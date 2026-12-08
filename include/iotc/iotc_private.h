@@ -87,6 +87,8 @@ typedef struct {
     size_t connect_len;
 } iotc_mqtt_conn_t;
 
+struct iotc_module;
+
 struct iotc {
     iotc_pal_t *pal;
     iotc_config_t cfg;
@@ -114,8 +116,10 @@ struct iotc {
     uint8_t qos1_reserved;      /* QoS 1 publishes queued or in a slot (MQTT-5) */
     uint32_t next_id;           /* the last publish id given */
     iotc_sub_t *subs;           /* subscribed or subscribing, in order */
+    uint8_t gated;              /* modules holding the application's publishes (REG-8) */
 
     /* The loop's. */
+    struct iotc_module *modules;    /* attached, in order */
     iotc_slot_t slots[IOTC_QOS1_SLOTS];
     iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
     iotc_sub_t *resub_next;     /* the next subscription to subscribe again */

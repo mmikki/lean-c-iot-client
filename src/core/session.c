@@ -30,15 +30,6 @@ static iotc_t *client_of(MQTTContext_t *ctx)
     return (iotc_t *)((char *)ctx - offsetof(iotc_t, mqtt));
 }
 
-static void qos1_release(iotc_t *c)
-{
-    pal_lock(c->pal);
-    if (c->qos1_reserved != 0U) {
-        c->qos1_reserved--;
-    }
-    pal_unlock(c->pal);
-}
-
 static void emit_published(iotc_t *c, uint32_t id, iotc_pub_result_t result, const iotc_server_reason_t *server)
 {
     iotc_event_t e;
@@ -171,7 +162,7 @@ static void on_puback(iotc_t *c, uint16_t packet_id, const iotc_server_reason_t 
             uint32_t id = s->id;
             bool ok = server->code < 0x80U;
             s->used = false;
-            qos1_release(c);
+            iotc_publish_untake(c, 1U);
             if (ok) {
                 c->stats.published++;
             }
@@ -436,7 +427,7 @@ void iotc_session_lost(iotc_t *c)
         iotc_slot_t *s = &c->slots[i];
         if (s->used && !persistent) {
             s->used = false;
-            qos1_release(c);
+            iotc_publish_untake(c, 1U);
             emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
         }
     }
@@ -529,7 +520,7 @@ static void resend(iotc_t *c)
                                       c->mqtt.connectionProperties.serverMaxPacketSize) != MQTTSuccess) {
             /* The new server's limit is lower: it can't go. */
             s->used = false;
-            qos1_release(c);
+            iotc_publish_untake(c, 1U);
             emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
             continue;
         }
@@ -546,7 +537,7 @@ static void resend(iotc_t *c)
                 return;
             }
             s->used = false;
-            qos1_release(c);
+            iotc_publish_untake(c, 1U);
             emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
             continue;
         }
@@ -620,7 +611,7 @@ static uint16_t in_flight(const iotc_t *c)
 
 /* Each returns false when it must wait: for room in the send queue, or for
  * an acknowledgement to free a place. */
-static bool do_publish(iotc_t *c, const iotc_cmd_t *cmd)
+bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
 {
     const iotc_msg_t *m = &cmd->u.msg;
     MQTTPublishInfo_t info;
@@ -636,7 +627,7 @@ static bool do_publish(iotc_t *c, const iotc_cmd_t *cmd)
                                   c->mqtt.connectionProperties.serverMaxPacketSize) != MQTTSuccess ||
         size > IOTC_TX_QUEUE) {
         if (m->qos == 1U) {
-            qos1_release(c);
+            iotc_publish_untake(c, 1U);
         }
         emit_published(c, cmd->id, IOTC_PUB_FAILED, NULL);
         return true;
@@ -661,7 +652,7 @@ static bool do_publish(iotc_t *c, const iotc_cmd_t *cmd)
     status = MQTT_Publish(&c->mqtt, &info, packet_id, NULL);
     if (status != MQTTSuccess) {
         if (m->qos == 1U) {
-            qos1_release(c);
+            iotc_publish_untake(c, 1U);
         }
         emit_published(c, cmd->id, IOTC_PUB_FAILED, NULL);
         send_failed(c, status);
@@ -732,6 +723,20 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     return true;
 }
 
+/* The application's publish, unless a module holds the gate: then it
+ * fails when its turn comes, so nothing queued before slips through. */
+static bool publish_or_gated(iotc_t *c, const iotc_cmd_t *cmd)
+{
+    if (c->gated != 0U) {
+        if (cmd->u.msg.qos == 1U) {
+            iotc_publish_untake(c, 1U);
+        }
+        emit_published(c, cmd->id, IOTC_PUB_FAILED, NULL);
+        return true;
+    }
+    return iotc_session_publish(c, cmd);
+}
+
 void iotc_session_commands(iotc_t *c)
 {
     iotc_cmd_t cmd;
@@ -739,7 +744,7 @@ void iotc_session_commands(iotc_t *c)
     /* At most a queue's worth per step (EVT-3): commands queued by the
      * callbacks they lead to wait for the next step. */
     for (unsigned int n = 0; n < IOTC_COMMAND_QUEUE_LEN && iotc_queue_peek(c, &cmd); n++) {
-        bool done = cmd.type == IOTC_CMD_PUBLISH ? do_publish(c, &cmd) : do_sub(c, &cmd);
+        bool done = cmd.type == IOTC_CMD_PUBLISH ? publish_or_gated(c, &cmd) : do_sub(c, &cmd);
         if (!done) {
             return;
         }
