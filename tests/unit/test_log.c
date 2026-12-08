@@ -7,6 +7,7 @@
 
 #include "fixture.h"
 #include "iotc_log_compact.h"
+#include "iotc_log_json.h"
 #include "iotc_log_names.h"
 
 typedef struct {
@@ -113,14 +114,16 @@ static void test_every_number_and_name_is_its_own(void)
 /* --- The compact record --------------------------------------------------- */
 
 static FILE *samples;
+static char sample_start;   /* '~' for a compact record, '{' for a JSON line */
+static size_t (*writer)(char *buf, size_t cap, const iotc_log_event_t *e);
 
-/* The next record of tests/log/compact.txt. */
+/* The next record of tests/log/compact.txt, or line of decoded.jsonl. */
 static const char *next_sample(void)
 {
     static char line[256];
 
     while (fgets(line, sizeof(line), samples) != NULL) {
-        if (line[0] == '~') {
+        if (line[0] == sample_start) {
             line[strcspn(line, "\r\n")] = '\0';
             return line;
         }
@@ -136,7 +139,7 @@ static void writes(size_t cap, iotc_log_level_t level, uint16_t id, const iotc_l
     size_t len;
 
     memset(buf, 'X', sizeof(buf));
-    len = iotc_log_compact(buf, cap, &e);
+    len = writer(buf, cap, &e);
     TEST_ASSERT_EQUAL_STRING(next_sample(), buf);
     TEST_ASSERT_EQUAL_size_t(strlen(buf), len);
     TEST_ASSERT_TRUE(len < cap);
@@ -145,12 +148,12 @@ static void writes(size_t cap, iotc_log_level_t level, uint16_t id, const iotc_l
     }
 }
 
-static void test_compact_records_are_as_the_decoder_expects(void)
+/* The samples' events, each written as the next sample expects. cap23,
+ * cap20 and cap19 are the buffer sizes for the three mqtt.session samples:
+ * the whole, and two cut short. */
+static void sample_events(size_t cap23, size_t cap20, size_t cap19)
 {
     iotc_log_field_t f[8];
-
-    samples = fopen(LOG_SAMPLES, "r");
-    TEST_ASSERT_NOT_NULL(samples);
 
     f[0] = iotc_field_u32(IOTC_KEY_VERSION, 1);
     writes(256, IOTC_LOG_INFO, IOTC_LOG_CONTRACT, f, 1);
@@ -182,9 +185,9 @@ static void test_compact_records_are_as_the_decoder_expects(void)
     f[0] = iotc_field_bool(IOTC_KEY_SESSION_PRESENT, true);
     f[1] = iotc_field_u32(IOTC_KEY_RESEND, 1);
     f[2] = iotc_field_u32(IOTC_KEY_REPUBLISH, 0);
-    writes(23, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
-    writes(20, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
-    writes(19, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
+    writes(cap23, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
+    writes(cap20, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
+    writes(cap19, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
 
     f[0] = iotc_field_u32(IOTC_KEY_MS, 7);
     f[0].key = 99;   /* numbers the contract doesn't know */
@@ -192,7 +195,31 @@ static void test_compact_records_are_as_the_decoder_expects(void)
 
     f[0] = iotc_field_i32(IOTC_KEY_ERROR, INT32_MIN);
     writes(256, IOTC_LOG_WARN, IOTC_LOG_CONN_FAILED, f, 1);
+}
 
+static void test_compact_records_are_as_the_decoder_expects(void)
+{
+    samples = fopen(LOG_SAMPLES, "r");
+    TEST_ASSERT_NOT_NULL(samples);
+    sample_start = '~';
+    writer = iotc_log_compact;
+    sample_events(23, 20, 19);
+    (void)fclose(samples);
+}
+
+/* The JSON line of each event is the line the decoder makes of its compact
+ * record (scripts/log_decode.py), so a device's log reads the same either
+ * way. A line cut short fits a buffer of its length and the NUL. */
+static void test_json_lines_are_as_the_decoder_writes_them(void)
+{
+    samples = fopen(LOG_DECODED, "r");
+    TEST_ASSERT_NOT_NULL(samples);
+    sample_start = '{';
+    writer = iotc_log_json;
+    sample_events(256, sizeof("{\"level\":\"info\",\"module\":\"core\",\"event\":\"mqtt.session\","
+                              "\"session_present\":true,\"resend\":1,\"truncated\":true}"),
+                  sizeof("{\"level\":\"info\",\"module\":\"core\",\"event\":\"mqtt.session\","
+                         "\"session_present\":true,\"truncated\":true}"));
     (void)fclose(samples);
 }
 
@@ -224,6 +251,7 @@ int main(void)
     RUN_TEST(test_coremqtt_statuses_are_named_as_its_enum);
     RUN_TEST(test_every_number_and_name_is_its_own);
     RUN_TEST(test_compact_records_are_as_the_decoder_expects);
+    RUN_TEST(test_json_lines_are_as_the_decoder_writes_them);
     RUN_TEST(test_a_buffer_too_small_gets_an_empty_record);
     RUN_TEST(test_the_first_event_names_the_contract);
     return UNITY_END();

@@ -151,6 +151,9 @@ target_link_libraries(iotc PUBLIC coremqtt backoff iotc_crypto)
 add_library(iotc_log_names STATIC pal/common/iotc_log_names.c)
 target_include_directories(iotc_log_names PUBLIC include pal/include)
 target_compile_options(iotc_log_names PRIVATE ${IOTC_WARNINGS})
+add_library(iotc_log_json STATIC pal/common/iotc_log_json.c)
+target_link_libraries(iotc_log_json PUBLIC iotc_log_names)
+target_compile_options(iotc_log_json PRIVATE ${IOTC_WARNINGS})
 add_library(iotc_log_compact STATIC pal/common/iotc_log_compact.c)
 target_include_directories(iotc_log_compact PUBLIC include pal/include)
 target_compile_options(iotc_log_compact PRIVATE ${IOTC_WARNINGS})
@@ -169,6 +172,20 @@ add_library(iotc_json STATIC src/json/writer.c src/json/reader.c)
 target_include_directories(iotc_json PUBLIC include)
 target_link_libraries(iotc_json PRIVATE corejson)
 target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
+
+# The Linux PAL (architecture, section 7), with c-ares for name resolution
+# (D-13): Debian's, as a Linux device's would be.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    pkg_check_modules(CARES REQUIRED IMPORTED_TARGET libcares)
+    find_package(Threads REQUIRED)
+    add_library(iotc_pal_linux STATIC pal/linux/iotc_pal_linux.c pal/linux/resolver.c)
+    target_include_directories(iotc_pal_linux PUBLIC pal/linux)
+    target_link_libraries(iotc_pal_linux PUBLIC iotc_json iotc_log_json PRIVATE PkgConfig::CARES Threads::Threads
+                          ${CMAKE_DL_LIBS})
+    # Linux's own interfaces: eventfd, getrandom, SOCK_NONBLOCK; C99 hides them.
+    target_compile_definitions(iotc_pal_linux PUBLIC _GNU_SOURCE)
+    target_compile_options(iotc_pal_linux PRIVATE ${IOTC_WARNINGS})
+endif()
 
 if(IOTC_BUILD_TESTS)
     enable_testing()

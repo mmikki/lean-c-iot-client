@@ -1,0 +1,291 @@
+/*
+ * The Linux PAL (iotc_pal_linux.h; architecture, section 7). Nothing here
+ * blocks but pal_wait()'s poll() (EVT-2).
+ */
+#include "iotc_pal_linux.h"
+
+#include <dlfcn.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "iotc/iotc_json.h"
+#include "iotc_log_json.h"
+#include "resolver.h"
+
+iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *cfg)
+{
+    memset(p, 0, sizeof(*p));
+    p->cfg = *cfg;
+    if (p->cfg.log_fd == 0) {
+        p->cfg.log_fd = STDERR_FILENO;
+    }
+    p->sock = -1;
+    p->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (p->wake_fd < 0 || pthread_mutex_init(&p->lock, NULL) != 0) {
+        (void)fprintf(stderr, "iotc_pal_linux: %s\n", strerror(errno));
+        return IOTC_E_INTERNAL;
+    }
+    return iotc_pal_dns_init(p);
+}
+
+void iotc_pal_linux_free(iotc_pal_t *p)
+{
+    pal_sock_close(p);
+    iotc_pal_dns_free(p);
+    if (p->wake_fd >= 0) {
+        (void)close(p->wake_fd);
+        p->wake_fd = -1;
+    }
+    if (p->pkcs11 != NULL) {
+        (void)dlclose(p->pkcs11);
+        p->pkcs11 = NULL;
+    }
+    (void)pthread_mutex_destroy(&p->lock);
+}
+
+/* --- The socket --------------------------------------------------------------- */
+
+int pal_sock_connect(iotc_pal_t *p, const iotc_addr_t *a, uint16_t port)
+{
+    struct sockaddr_storage ss;
+    socklen_t len;
+    int one = 1;
+
+    pal_sock_close(p);
+    memset(&ss, 0, sizeof(ss));
+    if (a->family == 4) {
+        struct sockaddr_in *in = (struct sockaddr_in *)&ss;
+
+        in->sin_family = AF_INET;
+        in->sin_port = htons(port);
+        memcpy(&in->sin_addr, a->addr, 4);
+        len = sizeof(*in);
+    } else {
+        struct sockaddr_in6 *in6 = (struct sockaddr_in6 *)&ss;
+
+        in6->sin6_family = AF_INET6;
+        in6->sin6_port = htons(port);
+        memcpy(&in6->sin6_addr, a->addr, 16);
+        len = sizeof(*in6);
+    }
+    p->sock = socket(ss.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (p->sock < 0) {
+        return IOTC_PAL_ERROR;
+    }
+    /* PoC-1, finding 4: else Nagle's algorithm holds the handshake's last
+     * messages back for the server's delayed ACK. */
+    (void)setsockopt(p->sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    if (connect(p->sock, (struct sockaddr *)&ss, len) != 0 && errno != EINPROGRESS) {
+        pal_sock_close(p);
+        return IOTC_PAL_ERROR;
+    }
+    return 0;
+}
+
+int pal_sock_connect_poll(iotc_pal_t *p)
+{
+    struct pollfd fd = { p->sock, POLLOUT, 0 };
+    int error = 0;
+    socklen_t len = sizeof(error);
+
+    if (p->sock < 0) {
+        return IOTC_PAL_ERROR;
+    }
+    if (poll(&fd, 1, 0) == 0) {
+        return IOTC_PAL_PENDING;
+    }
+    if (getsockopt(p->sock, SOL_SOCKET, SO_ERROR, &error, &len) != 0 || error != 0) {
+        return IOTC_PAL_ERROR;
+    }
+    return 0;
+}
+
+static int sock_error(void)
+{
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+        return IOTC_PAL_WOULD_BLOCK;
+    }
+    return errno == EPIPE || errno == ECONNRESET ? IOTC_PAL_CLOSED : IOTC_PAL_ERROR;
+}
+
+int pal_sock_send(iotc_pal_t *p, const uint8_t *buf, size_t len)
+{
+    ssize_t n;
+
+    if (p->sock < 0) {
+        return IOTC_PAL_ERROR;
+    }
+    n = send(p->sock, buf, len > INT32_MAX ? INT32_MAX : len, MSG_NOSIGNAL);
+    return n >= 0 ? (int)n : sock_error();
+}
+
+int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)
+{
+    ssize_t n;
+
+    if (p->sock < 0) {
+        return IOTC_PAL_ERROR;
+    }
+    n = recv(p->sock, buf, len > INT32_MAX ? INT32_MAX : len, 0);
+    if (n > 0) {
+        return (int)n;
+    }
+    return n == 0 ? IOTC_PAL_CLOSED : sock_error();
+}
+
+void pal_sock_close(iotc_pal_t *p)
+{
+    if (p->sock >= 0) {
+        (void)close(p->sock);   /* Linux sends what is queued, then FIN */
+        p->sock = -1;
+    }
+}
+
+/* --- Time, waiting and waking ------------------------------------------------------ */
+
+uint32_t pal_now_ms(iotc_pal_t *p)
+{
+    struct timespec ts;
+
+    (void)p;
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000U + (uint64_t)ts.tv_nsec / 1000000U);
+}
+
+void pal_wait(iotc_pal_t *p, uint32_t deadline_ms, unsigned int want)
+{
+    struct pollfd fds[2 + IOTC_PAL_DNS_FDS];
+    nfds_t n = 0;
+    unsigned int dns;
+    int32_t left = (int32_t)(deadline_ms - pal_now_ms(p));   /* wraps safely */
+    uint64_t count;
+
+    fds[n].fd = p->wake_fd;
+    fds[n].events = POLLIN;
+    n++;
+    if (p->sock >= 0 && want != 0U) {
+        fds[n].fd = p->sock;
+        fds[n].events = (short)(((want & IOTC_WAIT_READ) != 0U ? POLLIN : 0) |
+                                ((want & IOTC_WAIT_WRITE) != 0U ? POLLOUT : 0));
+        n++;
+    }
+    dns = iotc_pal_dns_fds(p, &fds[n]);
+    if (poll(fds, n + dns, iotc_pal_dns_timeout(p, left > 0 ? left : 0)) < 0) {
+        return;   /* a signal: the loop steps, and the application sees it */
+    }
+    if (fds[0].revents != 0) {
+        (void)read(p->wake_fd, &count, sizeof(count));   /* the count goes back to 0 */
+    }
+    iotc_pal_dns_process(p, &fds[n], dns);
+}
+
+void pal_wake(iotc_pal_t *p)
+{
+    uint64_t one = 1;
+
+    (void)write(p->wake_fd, &one, sizeof(one));   /* async-signal-safe: a signal handler may call it */
+}
+
+void pal_lock(iotc_pal_t *p)
+{
+    (void)pthread_mutex_lock(&p->lock);
+}
+
+void pal_unlock(iotc_pal_t *p)
+{
+    (void)pthread_mutex_unlock(&p->lock);
+}
+
+/* --- The token ---------------------------------------------------------------------- */
+
+iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **functions)
+{
+    typedef unsigned long (*get_list_fn)(void **list);
+    get_list_fn get_list;
+
+    *functions = NULL;
+    if (module_path == NULL) {
+        return IOTC_E_NOT_FOUND;
+    }
+    if (p->pkcs11 != NULL) {
+        (void)dlclose(p->pkcs11);   /* iotc_init() again: maybe another library */
+    }
+    p->pkcs11 = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+    if (p->pkcs11 == NULL) {
+        return IOTC_E_NOT_FOUND;
+    }
+    /* dlsym() gives an object pointer; POSIX allows the cast. */
+    *(void **)(&get_list) = dlsym(p->pkcs11, "C_GetFunctionList");
+    if (get_list == NULL || get_list(functions) != 0UL) {
+        *functions = NULL;
+        return IOTC_E_NOT_FOUND;
+    }
+    return IOTC_OK;
+}
+
+/* --- Randomness and wall-clock time ------------------------------------------------------ */
+
+iotc_status_t pal_random(iotc_pal_t *p, uint8_t *buf, size_t len)
+{
+    (void)p;
+    while (len > 0U) {
+        ssize_t n = getrandom(buf, len, 0);
+
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return IOTC_E_INTERNAL;
+        }
+        buf += n;
+        len -= (size_t)n;
+    }
+    return IOTC_OK;
+}
+
+iotc_status_t pal_wall_time(iotc_pal_t *p, int64_t *unix_s)
+{
+    struct timespec ts;
+
+    (void)p;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return IOTC_E_NOT_FOUND;
+    }
+    /* Linux's clock may be wrong after boot; the TLS transport takes a time
+     * before the build as none (TLS-8). */
+    *unix_s = (int64_t)ts.tv_sec;
+    return IOTC_OK;
+}
+
+/* --- Logs ------------------------------------------------------------------------------ */
+
+void pal_log(iotc_pal_t *p, const iotc_log_event_t *e)
+{
+    char line[512];
+    size_t len = iotc_log_json(line, sizeof(line) - 1U, e);
+
+    line[len++] = '\n';
+    (void)write(p->cfg.log_fd, line, len);   /* one write: lines from two threads don't mix */
+}
+
+/* --- The device (REG-10) ------------------------------------------------------------------ */
+
+/* The signature is the PAL contract's, which other PALs need writable. */
+// cppcheck-suppress constParameterPointer
+
+iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
+{
+    if (p->cfg.model != NULL) {
+        iotc_json_str(w, "model", p->cfg.model);
+    }
+    return IOTC_OK;
+}

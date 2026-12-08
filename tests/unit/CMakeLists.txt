@@ -58,7 +58,9 @@ iotc_unit_test(test_resume)
 iotc_unit_test(test_log)
 iotc_unit_test(test_modules)
 iotc_unit_test(test_profile)
-target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt")
+target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt"
+                          LOG_DECODED="${PROJECT_SOURCE_DIR}/tests/log/decoded.jsonl")
+target_link_libraries(test_log PRIVATE iotc_log_json)
 
 # The identity on SoftHSM2 tokens, made before the tests run.
 add_test(NAME identity_tokens
@@ -88,6 +90,13 @@ target_compile_options(test_tls PRIVATE ${IOTC_WARNINGS})
 add_test(NAME test_tls COMMAND test_tls)
 set_tests_properties(test_tls PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
     "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so;IOTC_TEST_TOKENS=${CMAKE_CURRENT_BINARY_DIR}/tokens")
+
+# The Linux PAL over loopback.
+add_executable(test_pal_linux test_pal_linux.c)
+target_link_libraries(test_pal_linux PRIVATE iotc_pal_linux unity)
+target_compile_options(test_pal_linux PRIVATE ${IOTC_WARNINGS})
+add_test(NAME test_pal_linux COMMAND test_pal_linux)
+set_tests_properties(test_pal_linux PROPERTIES ENVIRONMENT "IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so")
 
 # Mbed TLS as the build configures it (src/tls/config).
 add_executable(test_tls_config test_tls_config.c)

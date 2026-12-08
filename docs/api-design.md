@@ -1074,7 +1074,28 @@ shows how a product uses the API, and it is what the tests start.
 **Sub-steps,** one commit each, every check passing:
 - **5a. The Linux PAL,** with unit tests of its own over loopback (the
   socket, the wait and the wake, the log's JSON), and c-ares fetched like
-  the other libraries.
+  the other libraries. **Done** on 2026-12-08:
+    - **`pal/linux`:** 463 lines of code with its header and the resolver,
+      514 with comments: within PAL-6's 500. `iotc_pal_linux_init()` takes
+      the DNS servers, the model for `pal_device_info()`, and the log's
+      file descriptor. The PAL's state is in the header, so the
+      application holds it, as it holds `iotc_t`.
+    - **c-ares is Debian's** (`libc-ares-dev`), as a Linux device's would
+      be, found with pkg-config, not fetched. A name's first IPv4 address
+      is taken, or else its first IPv6 one.
+    - **The JSON line** moved to `pal/common/iotc_log_json.c`, beside the
+      compact record, for any PAL that prints names: a FreeRTOS PAL in QEMU
+      too. `test_log` checks each sample event's line against the
+      decoder's (`tests/log/decoded.jsonl`), so the two read the same. A
+      line that doesn't fit leaves fields out whole and ends
+      `"truncated":true`, as the decoder writes it.
+    - **`pal_wall_time()`** always answers on Linux; a clock before the
+      build counts as none in the TLS transport (TLS-8).
+    - 14 tests in `tests/unit/test_pal_linux.c`: bytes both ways over
+      loopback, a refused connection, no socket, the deadline, a past one,
+      a wake from another thread and one before the wait, addresses and
+      `localhost` through c-ares, random bytes, the wall clock, the token's
+      library, the log line, and the device's model.
 - **5b. The reference application,** run by hand against Mosquitto in the
   container.
 - **5c. System tests:** connect over TLS 1.2 and 1.3 with the IDevID from a
