@@ -433,6 +433,8 @@ assumptions):
    accepted requirements.md section 4.10 (REG-1 to REG-12, CFG-1 to
    CFG-9), CONN-9, CLOUD-6, and the changes to CLOUD-2, ID-10, the scope
    and the terms.
-2. Design the client's public API and its modules (architecture,
-   section 4), the registration module among them.
-3. Then build, test first, with the cases in section 8.
+2. ~~Design the client's public API and its modules.~~ Done on
+   2026-12-08: [api-design.md](api-design.md), with the device–cloud
+   contract in [api/](../api/).
+3. Build, test first, in the order of api-design.md, section 10, with
+   the cases in section 8.

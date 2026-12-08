@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/register-ack.schema.json",
+  "title": "Registration acknowledgement",
+  "description": "What the cloud's handler sends on c2d/{serial}/register/ack, only after it has stored the registration (REG-5, REG-6). A resend with the same `req` gets the same answer.",
+  "type": "object",
+  "required": ["v", "req", "result"],
+  "properties": {
+    "v": { "$ref": "common.schema.json#/definitions/formatVersion" },
+    "req": { "$ref": "common.schema.json#/definitions/requestId" },
+    "result": {
+      "description": "stored: the device is registered for the rest of the connection. refused: the cloud won't serve it; the device waits a long delay before registering again.",
+      "enum": ["stored", "refused"]
+    },
+    "reason": { "$ref": "common.schema.json#/definitions/reason" },
+    "time": {
+      "description": "The cloud's time in UTC, always in this one form, so the device's parser stays small. A help before SNTP (Q-8), never used to check the same server's certificate dates.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  },
+  "if": { "properties": { "result": { "const": "refused" } } },
+  "then": { "required": ["reason"] },
+  "additionalProperties": false,
+  "examples": [
+    { "v": 1, "req": "9c1f2a07", "result": "stored", "time": "2026-12-08T10:00:00Z" },
+    { "v": 1, "req": "9c1f2a07", "result": "refused", "reason": "serial does not match the certificate" }
+  ]
+}

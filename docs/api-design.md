@@ -1,0 +1,589 @@
+# Public API and modules
+
+Status: **decided** by the owner on 2026-12-08, with every choice in
+section 11, and Unity as the unit test framework. It designs the client's
+public API and its modules (client-plan.md, section 10, step 2), from the
+requirements and the architecture.
+
+## 1. Contracts first
+
+Implementation and tests go fastest when every boundary has one written
+contract, which both sides are checked against. The client has four:
+
+| Boundary | Contract | Checked by |
+|---|---|---|
+| Application and client | The C headers in `include/iotc/`, with the rules in section 4 | Unit tests on the host, and the reference application |
+| Device and cloud | [api/asyncapi.yaml](../api/asyncapi.yaml) and the JSON Schemas in [api/schemas/](../api/schemas/) (section 7) | `api/check_api.py`; the system tests validate every message both ways |
+| Client and platform | `pal/include/iotc_pal.h` (architecture, section 7) | The fake PAL in unit tests, and each real PAL in system tests |
+| Client and tests | The log events (LOG-2) | The system tests, through tiny-test-harness |
+
+A contract changes first, and the code follows. A change to a payload is a
+change to its schema, with an example, in the same commit as the code.
+
+## 2. Modules
+
+```mermaid
+flowchart TB
+    App["Application"]
+
+    subgraph Optional["Optional modules (REG-1, CLOUD-4)"]
+        Reg["Registration and configuration<br/>iotc_reg.h, src/reg/"]
+        Later["Later: shadow, local broker<br/>forwarding, ..."]
+    end
+
+    subgraph Client["The client"]
+        API["Public API<br/>iotc.h"]
+        ModIf["Module interface<br/>iotc_module.h"]
+        Core["Core<br/>src/core/: state machine, session,<br/>command queue, events"]
+        Prof["Cloud profiles<br/>src/profiles/"]
+        JSON["JSON<br/>iotc_json.h, src/json/:<br/>writer, and reader on coreJSON"]
+        TLS["TLS transport<br/>src/tls/"]
+        ID["Identity<br/>src/identity/"]
+    end
+
+    subgraph Third["Third-party, pinned"]
+        CM["coreMQTT"]
+        BO["backoffAlgorithm"]
+        CJ["coreJSON"]
+        MB["Mbed TLS 4.1"]
+    end
+
+    PAL["PAL<br/>iotc_pal.h: pal/linux/, pal/freertos/"]
+
+    App --> API
+    App --> Reg
+    Reg --> API
+    Reg --> ModIf
+    Reg --> JSON
+    Later --> ModIf
+    API --> Core
+    ModIf --> Core
+    Core --> Prof
+    Core --> CM
+    Core --> BO
+    Core --> TLS
+    JSON --> CJ
+    TLS --> MB
+    TLS --> ID
+    ID --> MB
+    Core --> PAL
+    TLS --> PAL
+    Reg -.->|"platform section"| PAL
+```
+
+Dependencies point down only. The registration module uses the public API
+and the module interface, never the core's internals, so it can be left
+out (REG-1) and tested on its own with a fake client (section 9).
+
+| Module | Header | Source | Optional | Requirements |
+|---|---|---|---|---|
+| Public API | `include/iotc/iotc.h` | `src/core/api.c` | no | API-1 to API-5, CONN-5, CONN-9, EVT-6 |
+| Module interface | `include/iotc/iotc_module.h` | `src/core/modules.c` | no | CLOUD-4, REG-8 |
+| Core | (internal) | `src/core/` | no | CONN-1 to CONN-6, MQTT-1 to MQTT-10, EVT-1 to EVT-9 |
+| Build settings | `include/iotc/iotc_config.h` | | no | MEM-3 |
+| Cloud profiles | `include/iotc/iotc_profile.h` | `src/profiles/` | each one | CLOUD-1 to CLOUD-3 |
+| TLS transport | (internal) | `src/tls/` | no | TLS-1 to TLS-10 |
+| Identity | (internal) | `src/identity/` | no | ID-1 to ID-12 |
+| JSON | `include/iotc/iotc_json.h` | `src/json/` | with registration | REG-11, REG-12 |
+| Registration and configuration | `include/iotc/iotc_reg.h` | `src/reg/` | yes | REG-1 to REG-12, CFG-1 to CFG-9 |
+| PAL | `pal/include/iotc_pal.h` | `pal/linux/`, `pal/freertos/` | one per platform | PAL-1 to PAL-6 |
+
+## 3. Who calls what, and from where
+
+The rules of the loop (architecture, section 4.2) decide where each call
+may come from:
+
+| Calls | From | How |
+|---|---|---|
+| `iotc_init()`, `iotc_attach()`, `iotc_reg_init()` | the client's task, before the first step | directly |
+| `iotc_step()` | the client's task only | directly, from the platform loop |
+| `iotc_connect()`, `iotc_disconnect()`, `iotc_publish()`, `iotc_subscribe()`, `iotc_unsubscribe()` | any task, and callbacks | checked at once, then queued; the loop does the work (API-2) |
+| `iotc_state()`, `iotc_stats()` | any task | a copy, taken under the PAL's lock |
+| `iotc_module_publish()`, `iotc_module_gate()` | modules, in the loop | directly |
+| Callbacks: events, received messages, module hooks, registration sections, configuration handlers | run in the loop | must return quickly and not block (EVT-6) |
+
+## 4. The public API: `iotc.h`
+
+### 4.1 Conventions
+
+- **Prefix** `iotc_` for functions and types, `IOTC_` for constants.
+- **Status codes.** Every function that can fail returns `iotc_status_t`
+  (API-3):
+
+  | Code | Meaning |
+  |---|---|
+  | `IOTC_OK` | done, or queued |
+  | `IOTC_E_ARG` | an argument is wrong: a null pointer, a topic against MQTT's or the profile's rules (MQTT-10) |
+  | `IOTC_E_STATE` | not possible in this state, such as publishing while not connected |
+  | `IOTC_E_FULL` | the command queue or the QoS 1 slots are full (MQTT-5) |
+  | `IOTC_E_TOO_LARGE` | the message doesn't fit the buffers |
+  | `IOTC_E_GATED` | a module holds the application's publishes, such as before registration (REG-8) |
+  | `IOTC_E_IDENTITY` | the identity can't work: the token, the key or the certificates (ID-12, section 6.3 of the architecture) |
+  | `IOTC_E_INTERNAL` | a bug; logged with its place |
+
+- **No allocation.** The application provides all storage. `iotc_t` is a
+  complete type so it can be static, but its fields are private, and its
+  size follows the build settings in `iotc_config.h` (MEM-3).
+- **Buffers** (API-5). The client never copies a payload. A buffer given to
+  `iotc_publish()` stays the application's, unchanged, until its
+  `IOTC_EV_PUBLISHED` event. A `iotc_sub_t` given to `iotc_subscribe()`
+  stays valid until unsubscribed. Data passed to a callback is valid only
+  during the call.
+- **Times** are 32-bit milliseconds from the PAL's clock, compared
+  wrap-safe (architecture, section 4.1).
+
+### 4.2 Configuration and lifecycle
+
+```c
+typedef struct {
+    const char *host;                   /* CONN-1 */
+    uint16_t    port;
+    const iotc_profile_t *profile;      /* iotc_profile_aws_iot(), iotc_profile_generic() */
+    const char *client_id;              /* NULL: the IDevID's serialNumber (ID-10) */
+    iotc_identity_config_t identity;    /* token library, labels, PIN source (ID-9, Q-9) */
+    iotc_trust_t trust;                 /* trust anchors, several (TLS-7) */
+    uint16_t    keep_alive_s;           /* CONN-2; the mqtt domain can change it (CFG-8) */
+    bool        clean_session;          /* MQTT-7 */
+    uint32_t    session_expiry_s;       /* MQTT 5 */
+    iotc_backoff_t backoff;             /* base, max, stable and refused delays (CONN-3, CONN-9) */
+    const iotc_will_t *will;            /* MQTT-9, or NULL */
+    iotc_event_fn on_event;             /* section 4.4 */
+    void       *event_ctx;
+} iotc_config_t;
+
+/* In the client's task. Opens the identity and checks it (ID-12), so a
+ * certificate chain that can't work fails here, not at every connection. */
+iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal);
+
+/* From any task. connect: connect, and keep connected, reconnecting with
+ * backoff, until disconnect: send DISCONNECT and stop (CONN-3, CONN-6). */
+iotc_status_t iotc_connect(iotc_t *c);
+iotc_status_t iotc_disconnect(iotc_t *c);
+
+/* The client's task only: do what is due, return the next deadline. */
+iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms);
+
+/* Any task. */
+iotc_conn_state_t iotc_state(const iotc_t *c);
+void              iotc_stats(const iotc_t *c, iotc_stats_t *out);   /* LOG-5, EVT-8 */
+const char       *iotc_serial(const iotc_t *c);  /* the IDevID's serialNumber (ID-10) */
+```
+
+### 4.3 Publish and subscribe
+
+```c
+typedef struct {
+    const char    *topic;
+    uint16_t       topic_len;
+    const uint8_t *payload;
+    size_t         payload_len;
+    uint8_t        qos;                 /* 0 or 1 (MQTT-3) */
+    bool           retain;
+} iotc_msg_t;
+
+/* Any task. Checks at once and queues; the result comes as an
+ * IOTC_EV_PUBLISHED event with *id (API-4). */
+iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id);
+
+typedef struct {
+    const uint8_t *topic;   uint16_t topic_len;
+    const uint8_t *payload; size_t   payload_len;
+    uint8_t qos; bool retain; bool dup;
+} iotc_rx_msg_t;
+
+typedef void (*iotc_msg_fn)(void *ctx, const iotc_rx_msg_t *m);
+
+typedef struct iotc_sub {
+    const char *filter;                 /* wildcards allowed (MQTT-4) */
+    uint8_t     qos;
+    iotc_msg_fn on_message;
+    void       *ctx;
+    struct iotc_sub *next_;             /* the client's */
+} iotc_sub_t;
+
+/* Any task. The client keeps the pointer, and subscribes again after a
+ * lost session (MQTT-6). The result comes as IOTC_EV_SUBSCRIBED. */
+iotc_status_t iotc_subscribe(iotc_t *c, iotc_sub_t *s);
+iotc_status_t iotc_unsubscribe(iotc_t *c, iotc_sub_t *s);
+```
+
+A received message goes to the handler of the first subscription whose
+filter matches, in the order they were subscribed. Handing subscriptions
+over as structs the application keeps means the client stores no topic
+strings, and the subscription table costs one pointer each.
+
+### 4.4 Events
+
+One callback, in the loop, for everything that isn't a received message:
+
+```c
+typedef void (*iotc_event_fn)(void *ctx, const iotc_event_t *e);
+```
+
+| Event | Fields | Requirement |
+|---|---|---|
+| `IOTC_EV_STATE` | the new state, and the reason for it | CONN-5 |
+| `IOTC_EV_CONNECTED` | session present, the server's limits (MQTT 5) | CONN-5, MQTT-6 |
+| `IOTC_EV_DISCONNECTED` | reason, reason code and string from the server, the delay before the next attempt | CONN-5, MQTT-1 |
+| `IOTC_EV_PUBLISHED` | id, result: sent (QoS 0), acknowledged (QoS 1), refused with reason code, or failed | API-4 |
+| `IOTC_EV_SUBSCRIBED`, `IOTC_EV_UNSUBSCRIBED` | the `iotc_sub_t`, granted QoS or reason code | MQTT-4 |
+| `IOTC_EV_REFUSED` | what was refused, reason code and string; the client backs off | CONN-9 |
+| `IOTC_EV_DROPPED` | a received message too large for the buffer | MQTT-8 |
+
+**Reasons** are one enum for every failure, so the application, the logs
+and the tests share one vocabulary: name resolution, TCP, TLS (with the
+verification result or the alert), identity, a refused connection (with the
+CONNACK code), a lost connection, no PINGRESP, a disconnect from the server
+(with its code), a refused operation, or the application's own disconnect.
+
+### 4.5 The module interface: `iotc_module.h`
+
+Optional modules sit on the public API (CLOUD-4), plus three things the
+public API doesn't give the application:
+
+```c
+typedef struct iotc_module {
+    const char *name;
+    void     (*on_connected)(struct iotc_module *m, bool session_present);
+    void     (*on_disconnected)(struct iotc_module *m);
+    void     (*on_event)(struct iotc_module *m, const iotc_event_t *e);
+    uint32_t (*on_step)(struct iotc_module *m, uint32_t now_ms);  /* its next deadline */
+    struct iotc_module *next_;
+} iotc_module_t;
+
+/* Before the first step. Modules are called in the order attached. */
+iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m);
+
+/* In the loop. A module's publish passes the gate. */
+iotc_status_t iotc_module_publish(iotc_t *c, iotc_module_t *m,
+                                  const iotc_msg_t *msg, uint32_t *id);
+
+/* In the loop. Closed: the application's iotc_publish() fails at once with
+ * IOTC_E_GATED, and anything already queued fails when its turn comes. */
+void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
+```
+
+- **Hooks** let a module act on connection changes, and keep its own
+  deadlines inside the loop's (EVT-3).
+- **The gate** is how a module keeps the device's states apart (REG-8).
+  The registration module closes it when it is initialised and at every
+  disconnect, so every connection starts gated, and opens it when the
+  registration is acknowledged. While it is closed, the application's
+  publishes fail at once, and one already queued when it closed fails when
+  its turn comes, so nothing slips through. With several modules, the gate
+  is open only when every module that closed it has opened it.
+- **Module publishes** pass the gate. They are made in the loop, so they
+  don't queue.
+
+The core knows nothing of registration. A shadow or a forwarding module
+later uses the same interface.
+
+## 5. The registration module: `iotc_reg.h`
+
+### 5.1 API
+
+```c
+/* A section of the registration (REG-10): write one JSON object's members. */
+typedef iotc_status_t (*iotc_reg_section_fn)(iotc_json_writer_t *w, void *ctx);
+
+typedef struct {
+    const char         *name;           /* "app", or another the application owns */
+    iotc_reg_section_fn write;
+    void               *ctx;
+} iotc_reg_section_t;
+
+/* A configuration domain's handler (CFG-2). check() looks at every setting
+ * and changes nothing; apply() applies what check() accepted, and can't
+ * fail. */
+typedef enum { IOTC_CFG_NOW, IOTC_CFG_NEXT_CONNECTION } iotc_cfg_when_t;
+
+typedef struct {
+    const char *name;
+    iotc_status_t (*check)(void *ctx, const iotc_json_t *settings,
+                           iotc_cfg_when_t *when, const char **reason);
+    void          (*apply)(void *ctx, const iotc_json_t *settings);
+    void        *ctx;
+} iotc_cfg_domain_t;
+
+typedef struct {
+    const iotc_reg_section_t *sections;  size_t n_sections;   /* the application's */
+    const iotc_cfg_domain_t  *domains;   size_t n_domains;    /* the application's */
+    uint32_t ack_timeout_ms;            /* then resend, with backoff (REG-5) */
+    iotc_reg_event_fn on_event;         /* registered, refused, a domain handled */
+    void    *event_ctx;
+} iotc_reg_config_t;
+
+/* Before the first step. Attaches itself as a module, closes the gate, adds
+ * the client's own domains (debug, mqtt: CFG-8) and sections (client, and
+ * platform through the PAL), and checks that topics and payloads fit
+ * (REG-3). */
+iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *cfg);
+
+iotc_reg_state_t iotc_reg_state(const iotc_reg_t *r);   /* any task */
+```
+
+Registration events: `IOTC_REG_EV_REGISTERED`, `IOTC_REG_EV_REFUSED` (with
+the cloud's reason), `IOTC_REG_EV_CONFIG` (domain, version, result) and
+`IOTC_REG_EV_UNREGISTERED` (the connection ended).
+
+### 5.2 States
+
+```mermaid
+stateDiagram-v2
+    [*] --> Offline
+    Offline --> Subscribing: connected
+    Subscribing --> Registering: SUBACK for c2d/{serial}/#
+    Registering --> Registering: no ack in time, resend with backoff
+    Registering --> Registered: ack stored, open the gate
+    Registering --> Refused: ack refused
+    Registered --> Offline: disconnected, close the gate
+    Refused --> Offline: disconnected
+    Subscribing --> Offline: disconnected
+    Registering --> Offline: disconnected
+    note right of Refused
+        no registration until the
+        refused delay is over (REG-6)
+    end note
+```
+
+Configuration domains are handled only while `Registered`: a domain that
+comes before the acknowledgement is dropped and logged, and the cloud,
+which sends domains only after storing the registration, sends it again.
+
+### 5.3 Its memory
+
+All fixed by build settings: one registration buffer
+(`IOTC_REG_PAYLOAD_MAX`, 512 bytes by default), one acknowledgement buffer
+for configuration acknowledgements (128 bytes), and for each domain its
+version (`IOTC_REG_DOMAINS_MAX` of 4, 65 bytes each). About 1 KB, measured
+as its own line beside MEM-1 and MEM-2 (REG-1).
+
+## 6. JSON: `iotc_json.h`
+
+**Writing** (REG-11): a small writer, with no `snprintf`.
+
+```c
+typedef struct { char *buf; size_t cap, len; uint8_t depth; bool failed; /* ... */ } iotc_json_writer_t;
+
+void iotc_json_begin(iotc_json_writer_t *w, char *buf, size_t cap);
+void iotc_json_obj(iotc_json_writer_t *w, const char *key);      /* opens {"key": { */
+void iotc_json_end(iotc_json_writer_t *w);                      /* closes } */
+void iotc_json_str(iotc_json_writer_t *w, const char *key, const char *value);
+void iotc_json_u32(iotc_json_writer_t *w, const char *key, uint32_t value);
+void iotc_json_bool(iotc_json_writer_t *w, const char *key, bool value);
+iotc_status_t iotc_json_finish(iotc_json_writer_t *w, size_t *len);   /* IOTC_E_TOO_LARGE if it failed */
+```
+
+It escapes strings, adds commas, and stops at the first overflow: later
+calls do nothing, and `iotc_json_finish()` reports it. A section can't
+corrupt the message, and needs no checks of its own.
+
+**Reading** (REG-12): a thin layer on coreJSON, which validates the
+message once, then finds values in place by a dotted path, such as
+`settings.level.tls`. No copies, no allocation.
+
+```c
+typedef struct { const char *buf; size_t len; } iotc_json_t;
+
+iotc_status_t iotc_json_parse(iotc_json_t *j, const char *buf, size_t len);
+iotc_status_t iotc_json_get_str(const iotc_json_t *j, const char *path,
+                                const char **value, size_t *len);
+iotc_status_t iotc_json_get_u32(const iotc_json_t *j, const char *path, uint32_t *value);
+iotc_status_t iotc_json_get_obj(const iotc_json_t *j, const char *path, iotc_json_t *out);
+iotc_status_t iotc_json_each(const iotc_json_t *j, iotc_json_member_fn fn, void *ctx);
+```
+
+`iotc_json_each()` walks an object's members, so a handler can refuse a
+setting it doesn't know (CFG-2) without listing every possible key.
+
+## 7. The device–cloud interface
+
+[api/asyncapi.yaml](../api/asyncapi.yaml) (AsyncAPI 3.0) is the contract
+between the device and the cloud: its topics, who sends what, QoS, the
+security scheme, and which message answers which. The payloads are JSON
+Schemas in [api/schemas/](../api/schemas/), in draft-07, the newest
+version AsyncAPI's parser reads:
+
+| Schema | Message | Topic |
+|---|---|---|
+| `register.schema.json`, with `sections/client` and `sections/platform` | registration | `d2c/{serial}/register` |
+| `register-ack.schema.json` | its acknowledgement | `c2d/{serial}/register/ack` |
+| `config-domain.schema.json`, with `domains/debug` and `domains/mqtt` | a configuration domain | `c2d/{serial}/config/{domain}` |
+| `config-ack.schema.json` | its acknowledgement | `d2c/{serial}/config/{domain}/ack` |
+| `common.schema.json` | shared types: serial, request ID, versions | |
+
+**What the schemas fix that the plan left open:**
+- **Every string has a maximum length,** so the device can read it into a
+  fixed buffer.
+- **Domain versions are strings,** opaque to the device (CFG-4), so they
+  can become hashes (CFG-7). `"0"` means none.
+- **A domain's settings sit under `settings`,** so the envelope is the
+  same for every domain and the cloud's code can handle it generically.
+- **The serial number may not contain `/`, `+`, `#` or spaces,** because it
+  is a topic level.
+- **The cloud's time** has exactly one form, `YYYY-MM-DDThh:mm:ssZ`, so
+  the device's parser stays small.
+
+**The application's own messages** are not in this document. An
+application describes them in its own AsyncAPI document, with the same
+layout and conventions, and its own `app` section and domains.
+
+**Checking.** `api/check_api.py` checks that every schema is valid, every
+example passes its schema, every reference resolves, and every channel's
+parameters are declared; with `--asyncapi-schema`, it also validates the
+document against AsyncAPI's own JSON Schema for 3.0.0. All pass today.
+CI, set up in step 1 of section 10, runs it, and AsyncAPI's own CLI
+(`asyncapi validate`, which also renders HTML documentation) beside it.
+
+## 8. Sequences
+
+### 8.1 Start, register and configure
+
+```mermaid
+sequenceDiagram
+    participant App as Application
+    participant Reg as Registration module
+    participant Core as Core
+    participant Srv as MQTT server
+    participant Cloud as Cloud handler
+    App->>Core: iotc_init()
+    App->>Reg: iotc_reg_init(): attach, close the gate
+    App->>Core: iotc_connect()
+    Core->>Srv: TCP, TLS with the IDevID, CONNECT
+    Srv-->>Core: CONNACK
+    Core->>Reg: on_connected()
+    Reg->>Core: iotc_subscribe(c2d/{serial}/#)
+    Core->>Srv: SUBSCRIBE
+    Srv-->>Core: SUBACK
+    Core->>Reg: on_event(SUBSCRIBED)
+    Reg->>Core: iotc_module_publish(d2c/{serial}/register)
+    Core->>Srv: PUBLISH, QoS 0
+    Srv->>Cloud: registration
+    Cloud->>Srv: register/ack: stored
+    Srv->>Core: PUBLISH
+    Core->>Reg: on_message()
+    Reg->>Core: iotc_module_gate(open)
+    Reg->>App: IOTC_REG_EV_REGISTERED
+    Cloud->>Srv: config/mqtt
+    Srv->>Core: PUBLISH
+    Core->>Reg: on_message()
+    Reg->>Reg: check(), then apply() for the next connection
+    Reg->>Core: iotc_module_publish(config/mqtt/ack)
+    Core->>Srv: PUBLISH, QoS 0
+    Reg->>App: IOTC_REG_EV_CONFIG
+```
+
+### 8.2 A publish from another task, before and after registration
+
+```mermaid
+sequenceDiagram
+    participant T as Sensor task
+    participant Q as Command queue
+    participant Core as Core, in the loop
+    T->>Core: iotc_publish()
+    Core-->>T: IOTC_E_GATED, at once
+    Note over Core: registration acknowledged: the gate opens
+    T->>Q: iotc_publish(): checked, queued, pal_wake()
+    Q-->>T: IOTC_OK, id
+    Core->>Q: next step: take the command
+    Core->>Core: PUBLISH, QoS 1
+    Note over Core: PUBACK
+    Core->>T: IOTC_EV_PUBLISHED(id, acknowledged), in the loop
+```
+
+### 8.3 A refused operation
+
+```mermaid
+sequenceDiagram
+    participant App as Application
+    participant Core as Core
+    participant Srv as MQTT server
+    App->>Core: iotc_subscribe(d2c/other/#)
+    Core->>Srv: SUBSCRIBE
+    Srv-->>Core: SUBACK 0x87, or DISCONNECT (AWS)
+    Core->>App: IOTC_EV_REFUSED(subscribe, 0x87)
+    Note over Core: if disconnected: the refused delay,<br/>not the normal backoff (CONN-9)
+```
+
+## 9. Testing
+
+Each layer is tested at the cheapest level that can show it works, and
+each contract from section 1 is checked from both sides.
+
+```mermaid
+flowchart LR
+    subgraph Host["Unit tests on the host: fast, every commit"]
+        U1["Core, with a fake PAL<br/>and a fake transport"]
+        U2["JSON writer and reader"]
+        U3["Registration module,<br/>with a fake client"]
+    end
+    subgraph Contract["Contract tests"]
+        C1["api/check_api.py"]
+        C2["The schemas' examples<br/>as C test vectors"]
+    end
+    subgraph System["System tests: tiny-test-harness"]
+        S1["Linux build, SoftHSM2,<br/>Mosquitto with ACLs"]
+        S2["FreeRTOS build in QEMU"]
+    end
+    C2 --> U2
+    C2 --> U3
+    C1 --> S1
+```
+
+- **Unit tests** (TEST-1). The core is deterministic (EVT-7): a fake PAL
+  with a fake clock and a scripted transport replays any sequence of bytes
+  and times. The registration module is tested against a fake client that
+  implements `iotc.h` and `iotc_module.h` and records calls, so no MQTT is
+  needed to test it.
+- **One set of examples, both sides.** The schemas' examples are generated
+  into test vectors for the C unit tests: the device's parser must accept
+  each example the cloud may send, and what the device writes must
+  validate against the schema. A change to the contract shows up in both
+  test suites at once.
+- **System tests** (TEST-2):
+  - **Server:** Mosquitto with the ACL patterns from the AsyncAPI document's
+    `test-broker`.
+  - **Devices:** tokens set up as a factory leaves them, with
+    `SoftToken.provision_idevid()` (harness 0.4.0).
+  - **Cloud:** a pytest fixture that acts as the cloud handler. It
+    validates every message the device sends with
+    `check_api.payload_validator()`, and validates its own replies too, so
+    the tests can't drift from the contract.
+  - **Cases:** client-plan.md, section 8.
+- **Log events** (LOG-2) are the tests' view of the client's state, so a
+  system test asserts on events, not on timing.
+
+## 10. Implementation order
+
+Each step ends with its tests green, and each builds on the one before:
+
+1. **Skeleton:** CMake (CODE-3), the headers in this document, the fake
+   PAL, a unit test framework, and CI with `api/check_api.py`.
+2. **JSON:** the writer and the reader on coreJSON, with the schemas'
+   examples as test vectors. Measure coreJSON's size.
+3. **Core:** the state machine, session and command queue, over the fake
+   transport, from the spike's and PoC-2's code. Includes the module
+   interface and the gate.
+4. **TLS and identity:** from the spike and PoC-1, with ID-12 at
+   `iotc_init()`.
+5. **Linux PAL and the reference application,** and the first system
+   tests: connect, publish, subscribe, reconnect, refusals.
+6. **Registration module,** with the cloud handler fixture and the cases
+   in client-plan.md, section 8.
+7. **FreeRTOS PAL in QEMU** (architecture, section 10.1, item 3).
+
+## 11. Decisions
+
+The owner accepted these on 2026-12-08:
+
+1. **The contracts in section 1,** with AsyncAPI 3.0 and JSON Schema
+   draft-07 for the device–cloud interface, and the rule that a contract
+   changes first (architecture, D-17).
+2. **One event callback** (section 4.4).
+3. **The module interface and its gate** (section 4.5), as the one way
+   optional modules hook into the client (architecture, D-18).
+4. **Subscriptions as structs the application keeps** (section 4.3).
+5. **The schemas' choices** listed in section 7: string versions,
+   `settings`, the serial number's characters, the time's form.
+6. **Unity** (ThrowTheSwitch, MIT) as the unit test framework, pinned like
+   the other dependencies (CODE-3).

@@ -44,6 +44,7 @@ flowchart TB
         API["Public API<br/>include/iotc/"]
         Core["Core<br/>connection state machine, session,<br/>command queue, timers"]
         Profiles["Cloud profiles<br/>AWS IoT Core, Azure, generic"]
+        Reg["Registration and configuration<br/>(optional module)"]
         MQTT["coreMQTT<br/>+ backoffAlgorithm"]
         TLS["TLS transport<br/>Mbed TLS"]
         ID["Identity<br/>IDevID, PKCS#11 signing"]
@@ -60,6 +61,7 @@ flowchart TB
     OS["Linux, or FreeRTOS<br/>with lwIP or FreeRTOS-Plus-TCP"]
 
     App --> API --> Core
+    App --> Reg --> API
     Core --> Profiles
     Core --> MQTT --> TLS --> Net
     TLS --> ID --> Token
@@ -69,15 +71,19 @@ flowchart TB
     PAL --> OS
 ```
 
-Dependencies only point down. The core includes coreMQTT's headers but not
+Dependencies only point down. [api-design.md](api-design.md) has the
+modules in detail, with the public API. The core includes coreMQTT's headers but not
 Mbed TLS's: it sees the TLS transport only as coreMQTT's
 `TransportInterface_t` and a few connect and close functions.
 
 ## 3. Source layout
 
 ```
-include/iotc/          public API and build-time settings (iotc_config.h)
-src/core/              state machine, session, command queue
+include/iotc/          public API (iotc.h), module interface, JSON,
+                       registration, build-time settings (iotc_config.h)
+src/core/              state machine, session, command queue, modules
+src/json/              JSON writer, and reader on coreJSON
+src/reg/               registration and configuration (optional, REG-1)
 src/tls/               Mbed TLS transport, trust anchors, time policy
 src/identity/          PKCS#11 identity, the IDevID checks, the signing bridge
 src/profiles/          aws_iot.c, azure_iothub.c, generic.c
@@ -87,7 +93,9 @@ pal/freertos/          FreeRTOS tasks and notifications
 pal/freertos/net/      lwip.c, plus_tcp.c
 ports/                 board and emulator projects: qemu-mps2, stm32u5, rpi
 apps/reference/        the reference application
-third_party/           coreMQTT, backoffAlgorithm, Mbed TLS 4.1 LTS,
+api/                   the device–cloud contract: asyncapi.yaml, schemas/,
+                       check_api.py
+third_party/           coreMQTT, backoffAlgorithm, coreJSON, Mbed TLS 4.1 LTS,
                        c-ares (Linux only)
                        (pinned git submodules, CODE-3)
 tests/unit/            host unit tests of the core, with a fake PAL
@@ -98,13 +106,14 @@ tests/system/          pytest suites that use tiny-test-harness
 
 ### 4.1 The step function and the platform loop
 
+[api-design.md](api-design.md) designs the whole public API; this is its
+core:
+
 ```c
-/* Public API (sketch) */
 iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal);
 iotc_status_t iotc_connect(iotc_t *c);
-iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, iotc_token_t *t);
-iotc_status_t iotc_subscribe(iotc_t *c, const char *filter, uint8_t qos,
-                             iotc_msg_handler_t h, void *ctx);
+iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id);
+iotc_status_t iotc_subscribe(iotc_t *c, iotc_sub_t *s);
 iotc_status_t iotc_disconnect(iotc_t *c);
 
 /* Does what is due at now_ms, returns the next deadline. */
@@ -433,6 +442,8 @@ proposals.
 | D-14 | **Decided, proven by PoC-2:** send CONNECT and read CONNACK as steps of the state machine. The loop sends CONNECT with coreMQTT's serializer and reads CONNACK, whose length MQTT 5 gives in its header; then `MQTT_Connect()` runs with the transport replaying them, and does its own session handling. Public API only, with coreMQTT 5.0.2 and 2.3.1; 460 bytes on a Cortex-M4 (360 for 3.1.1). | `MQTT_Connect()` waits for CONNACK, which breaks EVT-2. No coreMQTT version, 5.0.2 included, connects without waiting. | A coreMQTT version that connects without waiting, or one whose `MQTT_Connect()` no longer sends one CONNECT and reads one CONNACK (the step detects that). |
 | D-15 | **Decided after the spike:** the default Mbed TLS configuration is the spike's `config/trim`: TLS 1.2 and 1.3, ECDHE-ECDSA on P-256 with AES-128-GCM and SHA-256, a 16 KiB receive and 2 KiB send buffer, and PSA's buffer copies on (section 5). TLS 1.3 off, a 4 KiB send buffer, P-384, RSA and `MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS` are build options, each measured. | It is what meets MEM-1 and MEM-2: 38.9 KB of RAM and 95.2 KB of code, against 324.8 KB with Mbed TLS's defaults (spike, finding 7). | A cloud service that presents an RSA chain (R-14), or devices whose certificates don't fit 2 KiB (R-13). |
 | D-16 | **Decided after the spike:** no restartable ECC (`MBEDTLS_ECP_RESTARTABLE`) in the first version. | In Mbed TLS 4.1 it splits only TLS 1.2's certificate checks: ECDHE, which isn't split, is then the longest step, about a fifth shorter, for 4.9 KB of code, which with TLS 1.3 takes the client over MEM-2 (spike, finding 14). | Mbed TLS splits ECDHE too (UP-8), or a reference device's longest step is too long for its watchdog or timers (R-8) and TLS 1.2 only is acceptable there. The transport change is small: `MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS` as one more "call again". |
+| D-17 | **Decided:** every boundary has one written contract, checked from both sides: the C headers, the PAL header, the log events, and for the device–cloud interface an AsyncAPI 3.0 document with JSON Schemas (draft-07, which AsyncAPI's tools read) in `api/`. A contract changes first, and the code follows (api-design.md, section 1). | Implementation and tests can go ahead in parallel, and can't drift apart: the schemas' examples are test vectors for the device, and the system tests validate every message both ways. | A tool chain that makes the AsyncAPI document a burden, such as no maintained validator. |
+| D-18 | **Decided:** optional modules hook into the client through one module interface (`iotc_module.h`): connection hooks, their own deadlines in the loop, publishes of their own, and a gate on the application's publishes (api-design.md, section 4.5). | The registration module needs no access to the core's internals, and later modules (shadow, forwarding) use the same interface. The gate keeps the device's states apart (REG-8). | A module that needs more than these hooks. |
 
 ## 9. Main risks
 
@@ -475,7 +486,8 @@ The work queue, in order. Each step needs the one before it.
 2. **Build the client on Linux:** the core, the Linux PAL and the reference
    application, with the default Mbed TLS configuration (D-15). Planned
    first in [client-plan.md](client-plan.md): authorization, the topic
-   layout and registration. It
+   layout and registration. The public API and modules are designed in
+   [api-design.md](api-design.md), whose section 10 orders the work. It
    includes:
    - the certificate fit check at start (ID-12, R-13);
    - a fatal alert while waiting for CONNACK reported as a refused
