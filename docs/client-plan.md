@@ -1,11 +1,9 @@
 # Planning the client: authorization, registration and configuration
 
-Status: **planning**, started 2026-12-08. The owner answered both rounds of
-questions on 2026-12-08: those answers are **working assumptions** (marked
-**WA**), to be written as requirements next (section 10). The rest are
-proposals.
-Decisions move to [requirements.md](requirements.md) and
-[architecture.md](architecture.md).
+Status: **decided** on 2026-12-08. The owner's answers (marked **WA**,
+working assumptions while planning) are now requirements: requirements.md,
+section 4.10. This page keeps the reasons. Where it and the requirements
+differ, the requirements win.
 
 ## 1. Where we are
 
@@ -431,9 +429,10 @@ assumptions):
 
 ## 10. Next steps
 
-1. Write the answers as requirements: a new section in requirements.md for
-   registration and configuration, and the AWS IoT Core profile (CLOUD-2)
-   extended with the topic layout and the policy.
+1. ~~Write the answers as requirements.~~ Done on 2026-12-08: the owner
+   accepted requirements.md section 4.10 (REG-1 to REG-12, CFG-1 to
+   CFG-9), CONN-9, CLOUD-6, and the changes to CLOUD-2, ID-10, the scope
+   and the terms.
 2. Design the client's public API and its modules (architecture,
    section 4), the registration module among them.
 3. Then build, test first, with the cases in section 8.

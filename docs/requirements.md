@@ -14,6 +14,9 @@ until they are answered. The project owner reviewed the first draft on
 - MQTT 5 as the default, with MQTT 3.1.1 as a build option (MQTT-1,
   MQTT-2, Q-7). Decided after PoC-2.
 - Mbed TLS 4.1 LTS (architecture, D-4). Decided after PoC-1.
+- Registration and configuration as an optional module, with authorization
+  tied to the IDevID's serial number (section 4.10, CONN-9, CLOUD-6),
+  decided on 2026-12-08 from the plan in [client-plan.md](client-plan.md).
 - After the spike, on 2026-12-08: the default Mbed TLS configuration and no
   restartable ECC (architecture, D-15 and D-16), MEM-2 measured in MEM-1's
   configuration without the C library (Q-11), the memory budget (section 5),
@@ -57,6 +60,8 @@ building much.
 - Device identity from an IDevID, with the private key behind a PKCS#11
   interface.
 - Platform layers for Linux and FreeRTOS.
+- An optional module for registration with the cloud and configuration
+  from it (section 4.10).
 - A small reference application per platform, used for tests and as an
   example.
 - Tests, including system tests with
@@ -74,6 +79,9 @@ building much.
   for a second identity. See Q-3 and ID-8.
 - HTTP, CoAP, WebSockets, and MQTT over QUIC.
 - Storing unsent messages across a reboot.
+- Storing configuration across a reboot (CFG-6 plans it for later).
+- Forwarding messages from a local broker on the device. It is a common
+  pattern on capable devices, and a candidate for a later optional module.
 - Other RTOSes, such as Zephyr. The platform layer keeps the option open
   (PAL-5).
 - A Linux daemon that other local programs send data through. The client is
@@ -92,6 +100,9 @@ building much.
 | IDevID | Initial device identifier (IEEE 802.1AR): a certificate and private key the manufacturer installs. It stays valid for the device's whole life and cannot be changed. |
 | LDevID | Locally significant device identifier (IEEE 802.1AR): a certificate and key that the operator issues to the device later, usually after checking its IDevID. |
 | Token | The PKCS#11 key store that holds the private key: a secure element, a TPM, a TrustZone service or, in tests, SoftHSM2. |
+| Registration | The message a device sends the cloud on each connection to say what it is, and the cloud's acknowledgement that it has stored it (section 4.10). |
+| Configuration domain | One part of the device's configuration that the cloud sets on its own, such as `debug` or `mqtt`: a name, a version and a JSON object. |
+| d2c, c2d | Device to cloud and cloud to device: the first level of the device's topics. |
 | Reference device | A board or emulator on which the project builds, measures and tests the client. |
 
 ## 3. How to read the requirements
@@ -133,6 +144,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | CONN-6 | M | P | The application can disconnect cleanly, and the client then sends DISCONNECT. |
 | CONN-7 | S | P | Connect over port 443 with the ALPN name the cloud service needs, such as `x-amzn-mqtt-ca` for AWS IoT Core, for networks that allow only HTTPS. |
 | CONN-8 | S | P | Connect through an HTTP CONNECT proxy on Linux. |
+| CONN-9 | M | R | A refused operation is reported to the application with its reason code and reason string: a refused subscription (SUBACK 0x87 or 0x80), a refused publish, or a disconnect that follows one. The client then doesn't reconnect at once: it backs off as after a refused connection, so a device that isn't allowed something never loops at the cloud's cost. |
 
 ### 4.3 MQTT
 
@@ -177,7 +189,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID-7 | M | P | Accept the certificate fields 802.1AR uses: a `notAfter` of 99991231235959Z (no expiry), the serial number in the subject, and the HardwareModuleName in subjectAltName. |
 | ID-8 | C | R | If a concrete need for a second identity arises, such as an LDevID, it can be added in the same token without changing the rest of the client. Until then, the client uses only the IDevID (Q-3). |
 | ID-9 | M | P | The client finds the key and certificate by the token's label or ID attributes, set in its configuration. |
-| ID-10 | S | P | The client can derive its MQTT client ID from the certificate, for example from the subject serial number, so each device needs no separate setting. |
+| ID-10 | M | R | The client can derive its MQTT client ID from the certificate, for example from the subject serial number, so each device needs no separate setting. |
 | ID-11 | M | P | Work with these tokens: SoftHSM2 on Linux in tests; on Linux devices, a TPM 2.0 through tpm2-pkcs11; on FreeRTOS, at least one secure element's PKCS#11 library, and in QEMU a software token (Q-2). |
 | ID-12 | M | R | When it opens the identity, the client checks that its TLS Certificate message, the IDevID and the CA certificates stored with it, fits the TLS send buffer, and refuses by name a chain that doesn't, rather than failing every handshake. The limit is documented for integrators (architecture, R-13). |
 
@@ -186,10 +198,11 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
 | CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 5, or MQTT 3.1.1 with the 3.1.1 build (MQTT-2), over mutual TLS. Tests use Mosquitto. |
-| CLOUD-2 | M | B | Provide a profile for AWS IoT Core: endpoint, ALPN, client ID rules, and its limits on topic length, topic levels, keep-alive and message size. |
+| CLOUD-2 | M | B | Provide a profile for AWS IoT Core: endpoint, ALPN, client ID rules, and its limits on topic length, topic levels, keep-alive and message size. The profile documents an IoT policy that ties the client ID and the device's topics (REG-2) to `${iot:Certificate.Subject.SerialNumber}` (client-plan.md, section 2). |
 | CLOUD-3 | S | P | Provide a profile for Azure IoT Hub with X.509 authentication: the user name format and its topic rules. |
 | CLOUD-4 | S | P | Cloud-specific services, such as AWS Device Shadow, can be added as separate modules on top of the public API, without changing the core. |
 | CLOUD-5 | M | R | Work with AWS IoT Core's just-in-time registration (JITR). For the client, this means presenting a certificate chain that JITR can verify against the registered CA (ID-6). AWS closes the first connection while it registers the certificate, so the client must reconnect, which CONN-3 already covers. |
+| CLOUD-6 | M | R | The integrator's guide states what the cloud side must do for the client's model to be safe: authorize by the identity in the certificate, never by the client ID or a payload; tie the client ID to that identity; acknowledge a registration only after storing it, and handle a resent one idempotently; and monitor for unknown or misbehaving devices and shut them out automatically, because one policy lets any device publish in its own namespace; and keep each configuration domain within the size the device reports (CFG-9). |
 
 ### 4.7 Application interface
 
@@ -231,6 +244,52 @@ on the basis of the numbers.
 | LOG-3 | M | P | Log levels and text can be removed at build time to save space. |
 | LOG-4 | M | P | Logs never contain secrets: no PINs, keys or message payloads unless a debug build asks for them. |
 | LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. |
+
+### 4.10 Registration and configuration
+
+**Decided by the owner on 2026-12-08,** from the plan in
+[client-plan.md](client-plan.md), which explains the reasons.
+
+**The module and the topics**
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| REG-1 | M | R | Registration and configuration are an optional module on top of the public API (API-1). The core doesn't depend on it, and a product with its own exchange leaves it out. Its code is measured as its own line beside MEM-2. |
+| REG-2 | M | R | The device's topics are `d2c/{serial}/...`, which it publishes to, and `c2d/{serial}/...`, which it subscribes to, with no product prefix. `{serial}` is the IDevID's subject serialNumber, read from the certificate (ID-10), never set separately. |
+| REG-3 | M | R | Topics, payloads and the receive buffer are checked against each other before use: a topic over the cloud profile's limits (MQTT-10), or a registration that doesn't fit its buffer, fails at start with a clear error, not at every connection. |
+
+**Registration**
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| REG-4 | M | R | On every connection, the module subscribes to `c2d/{serial}/#`, waits for the SUBACK, and only then publishes the registration to `d2c/{serial}/register` with QoS 0. |
+| REG-5 | M | R | The module sends the registration again, with backoff, until the cloud acknowledges it on `c2d/{serial}/register/ack`. It uses one request ID for every resend on a connection: 32 random bits from the PAL's random source, new for each connection. |
+| REG-6 | M | R | An acknowledgement `stored` makes the device registered for the rest of the connection. `refused` is reported to the application with its reason; the module doesn't send again on that connection, and waits a configured long delay before registering on a later one. |
+| REG-7 | M | R | An acknowledgement with another request ID, or a second one for the same request, changes nothing, and is logged. |
+| REG-8 | M | R | The device keeps its states apart. Until the registration is acknowledged on the current connection, only the module's own messages are sent: an application publish fails at once with a clear error. The module tells the application when the device becomes registered, and every new connection starts again as not registered. |
+
+**The registration payload**
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| REG-9 | M | R | The registration is a JSON object: its format version `v`, the request ID `req`, the `serial` (for the cloud to cross-check only), and sections. |
+| REG-10 | M | R | Each section is a name and a function that writes one JSON object into the registration. The client writes `client` (MQTT version, TLS version and the largest packet it can receive) and `config` (CFG-4); the PAL writes `platform` (such as model, firmware version, boot count and reason, as far as the platform knows them); the application can add its own. |
+| REG-11 | M | R | Sections write through a small JSON writer that escapes strings and refuses to write past its buffer, without `snprintf` or stdio (Q-11). A section that doesn't fit fails the registration with a clear error, naming the section. |
+| REG-12 | M | R | Received JSON, acknowledgements and configuration domains alike, is read with coreJSON, in place, without allocation. |
+
+**Configuration**
+
+| ID | Pri | Origin | Requirement |
+|---|---|---|---|
+| CFG-1 | M | R | The cloud configures the device in domains. Each is a name, a version and a JSON object, sent on `c2d/{serial}/config/{domain}`. The device acknowledges each on `d2c/{serial}/config/{domain}/ack` with the version it applied, or a refusal and its reason. Both are QoS 0; the cloud sends again until it has the acknowledgement. |
+| CFG-2 | M | R | The client and the application register a handler for each domain they own. A handler checks the whole domain before applying any of it, and refuses it whole if any part is wrong. A domain no handler owns is refused as unknown, never ignored. |
+| CFG-3 | M | R | A setting that can't change on a live connection, such as the keep-alive, is applied from the next connection, and its acknowledgement says so. |
+| CFG-4 | M | R | The registration's `config` section reports, for each domain, the version the device has, so the cloud sends only what differs. The module treats these values as opaque, so they can later become hashes (CFG-7) without changing it. |
+| CFG-5 | M | R | In the first version, the device keeps no configuration across a restart: it starts on its built-in defaults, and reports version 0 for every domain. |
+| CFG-6 | S | R | Later, the device keeps its configuration across a restart, through a storage interface in the PAL, because resending every domain on every connection costs too much on many SIM data plans. A stored domain is checked like a received one before it is applied; a broken one is discarded, and the device falls back to its defaults and version 0. The first version's design leaves room for this. |
+| CFG-7 | C | R | For devices with many large configurations, the device reports a hash of each domain's content instead of a version, so the cloud can compare it with what it intends. |
+| CFG-8 | M | R | The client owns two domains: `debug`, with the log level for each module at run time, within what the build kept (LOG-3), and `mqtt`, with the keep-alive and the reconnect backoff's limits. |
+| CFG-9 | M | R | A domain must fit the device's receive buffer, or the device can't receive it (MQTT-8). The registration tells the cloud the limit (`client.max_packet`, REG-10), and the integrator's guide says the cloud must keep each domain within it (CLOUD-6). |
 
 ## 5. Quality requirements
 
