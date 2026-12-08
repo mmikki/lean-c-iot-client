@@ -11,13 +11,15 @@
     { "name": "gcc", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc" } },
     { "name": "clang", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang" } },
     { "name": "gcc311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "IOTC_MQTT_V311": "ON" } },
-    { "name": "clang311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_MQTT_V311": "ON" } }
+    { "name": "clang311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_MQTT_V311": "ON" } },
+    { "name": "release", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_BUILD_TYPE": "MinSizeRel", "IOTC_BUILD_TESTS": "OFF" } }
   ],
   "buildPresets": [
     { "name": "gcc", "configurePreset": "gcc" },
     { "name": "clang", "configurePreset": "clang" },
     { "name": "gcc311", "configurePreset": "gcc311" },
-    { "name": "clang311", "configurePreset": "clang311" }
+    { "name": "clang311", "configurePreset": "clang311" },
+    { "name": "release", "configurePreset": "release", "targets": ["iotc_core", "mbedtls"] }
   ],
   "testPresets": [
     { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },

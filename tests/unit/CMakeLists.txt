@@ -52,6 +52,12 @@ iotc_unit_test(test_modules)
 iotc_unit_test(test_profile)
 target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt")
 
+# Mbed TLS as the build configures it (src/tls/config).
+add_executable(test_tls_config test_tls_config.c)
+target_link_libraries(test_tls_config PRIVATE mbedtls unity)
+target_compile_options(test_tls_config PRIVATE ${IOTC_WARNINGS})
+add_test(NAME test_tls_config COMMAND test_tls_config)
+
 # The contract's examples as C test vectors (D-17): regenerated whenever
 # asyncapi.yaml changes.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

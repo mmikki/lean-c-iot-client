@@ -1,15 +1,18 @@
 # Build and test environment for lean-c-iot-client: GCC and Clang (CODE-1),
-# CMake and Ninja (CODE-3), cppcheck and clang-tidy (CODE-1), and Python
-# with jsonschema for the device–cloud contract (api/check_api.py, D-17).
-# Run everything through scripts/podman.sh, which mounts the repository at
-# /work. Later steps add Mbed TLS's needs, SoftHSM2, Mosquitto and
+# CMake and Ninja (CODE-3), cppcheck and clang-tidy (CODE-1), Python
+# with jsonschema for the device–cloud contract (api/check_api.py, D-17);
+# Jinja2, which Mbed TLS needs to generate its PSA driver dispatch; and for
+# the identity's tests (step 4), SoftHSM2, OpenSC's pkcs11-tool, OpenSSL and
+# p11-kit's PKCS#11 header. Run everything through scripts/podman.sh, which
+# mounts the repository at /work. Step 5 adds Mosquitto and
 # tiny-test-harness (docs/api-design.md, section 10).
 FROM docker.io/library/debian:trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        build-essential clang clang-tidy cppcheck cmake ninja-build git ca-certificates \
-       python3 python3-jsonschema python3-yaml \
+       python3 python3-jsonschema python3-yaml python3-jinja2 \
+       pkg-config libp11-kit-dev softhsm2 opensc openssl \
     && rm -rf /var/lib/apt/lists/*
 
 # AsyncAPI's own JSON Schema for 3.0.0, pinned, for check_api.py

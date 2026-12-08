@@ -869,3 +869,77 @@ back to the owner with the numbers.
    depend on MQTT 5.
 4. The log contract starts now, in `docs/log-events.md`, because the
    system tests (step 5) assert on its events.
+
+## 13. Step 4: TLS and identity
+
+Planned on 2026-12-08, with the owner's decisions at the end.
+
+**Scope:** the TLS transport and the identity, from the spike's
+`transport.c`, `identity.c` and `p11.c` and PoC-1's PSA driver, as
+architecture sections 5 and 6 describe them. `iotc_init()` opens the
+identity and checks it (ID-12); a NULL `client_id` becomes the IDevID's
+serialNumber (ID-10). Not the Linux PAL or the reference application
+(step 5), and nothing that needs AWS IoT Core (spike milestone 3,
+postponed): smaller records (TLS-9, R-3) and an RSA server chain (R-14).
+
+| File | What | From |
+|---|---|---|
+| `src/tls/transport_tls.c` | `transport.h` on Mbed TLS over the PAL's socket: the handshake in steps, SNI, ALPN, the time policy | the spike's `transport.c` |
+| `src/tls/config/` | Mbed TLS's and TF-PSA-Crypto's settings: D-15's `trim`, and a fixed pool (MEM-3) | the spike's `config/trim` |
+| `src/identity/identity.c` | open the token, read and check the certificates, build the TLS configuration | the spike's `identity.c` |
+| `src/identity/p11.c` | PKCS#11: a read-only session, find by label, `C_Sign` | the spike's `p11.c` |
+| `src/identity/p11_driver.c` | the PSA opaque driver over `p11.c` (D-5) | PoC-1 |
+| `patches/` | TF-PSA-Crypto's dispatch patch (UP-5), applied by `scripts/fetch.sh` | PoC-1 |
+
+**Sub-steps,** one commit each, every check passing:
+- **4a. Mbed TLS in the build:** Mbed TLS 4.1.2 with TF-PSA-Crypto,
+  fetched and patched like the other libraries, built with `src/tls/config`.
+  The container gains SoftHSM2, OpenSC's `pkcs11-tool`, OpenSSL for the
+  test PKI, and Python's Jinja2 for the driver wrappers. **Done** on
+  2026-12-08:
+    - **Two configurations:** `trim`, the spike's, the default (D-15),
+      with Mbed TLS's memory from a fixed pool (MEM-3); and `test`, the
+      default with a TLS server, which a build with the unit tests takes.
+      The preset `release` builds the core and Mbed TLS with `trim`, and
+      `scripts/check.sh` builds it too.
+    - **The built-in key setting** (`MBEDTLS_PSA_CRYPTO_BUILTIN_KEYS`)
+      comes in 4b with the driver, which provides the function it needs.
+    - 4 tests in `tests/unit/test_tls_config.c`: the version, the records'
+      sizes, the two cipher suites, and PSA starting on the pool.
+    - cppcheck reads a copy of the compile database without Mbed TLS,
+      whose generated files are in the build directory.
+- **4b. The identity:** open the token read-only, log in if it needs a PIN
+  (Q-9), find the key and certificates by label (ID-9), and check at
+  `iotc_init()` what architecture section 6.3 lists: a supported key type
+  (ID-5), the key matching the certificate, the 802.1AR fields (ID-7), and
+  the Certificate message fitting the send buffer (ID-12). Each failure is
+  `IOTC_E_IDENTITY`, with a log event that names it. The client ID from the
+  subject's serialNumber, checked against the profile (ID-10, MQTT-10).
+  Tests on SoftHSM2 tokens made for each test, as a factory leaves them.
+- **4c. The TLS transport:** the handshake one Mbed TLS state a step
+  (EVT-4) with its 10 s limit; records Mbed TLS holds (`rx_pending`); the
+  send queue as now; SNI (TLS-5); the profile's ALPN on port 443 (CONN-7);
+  TLS 1.2 and 1.3 (TLS-2, TLS-3); several trust anchors (TLS-7); the time
+  policy, the build time as the earliest time until the PAL knows the time
+  (TLS-8); `IOTC_REASON_TLS`, `TLS_VERIFY` and `TLS_ALERT` with Mbed TLS's
+  code, and a fatal alert while waiting for CONNACK reported as a refused
+  certificate (spike, finding 2). The plain transport stays, for the core's
+  unit tests only.
+- **4d. Size:** MEM-2 and the whole client measured on a Cortex-M4.
+
+**Size, estimated:** the spike's TLS transport, identity and token bridge
+were 3.2 KB, which MEM-2 counts as part of the core. With them the core,
+coreMQTT and PAL would be about 28.5 KB, 4 KB over MEM-2's 24 KiB, and
+the whole client about 102 KB, over its 96 KiB by about 3.5 KB. 4d
+measures both and brings the numbers to the owner.
+
+**Decided by the owner on 2026-12-08:**
+1. The core reaches the token's PKCS#11 library through a new PAL function
+   that returns its function list: on Linux `dlopen()` of `module_path`, on
+   FreeRTOS the linked library. The PAL's contract changes first (D-17).
+2. The TLS transport is unit tested against an Mbed TLS server in the same
+   process, on the fake PAL's socket with the fake clock. The test build's
+   Mbed TLS has server code; products keep D-15's configuration. Step 5's
+   system tests come on top.
+3. Size: build 4a to 4c, measure in 4d, and bring the numbers and the
+   options to the owner before deciding anything.

@@ -39,7 +39,7 @@ runs:
 |---|---|
 | `api` | `api/check_api.py`: the schemas, their examples, references, and the AsyncAPI document against AsyncAPI's JSON Schema |
 | `asyncapi` | AsyncAPI's own CLI validates `api/asyncapi.yaml` |
-| `gcc`, `clang` | Builds with both compilers, warnings as errors |
+| `gcc`, `clang` | Builds with both compilers, warnings as errors; and the release build, with the default Mbed TLS configuration (preset `release`) |
 | `unit` | The unit tests, with Unity and a fake platform layer |
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
@@ -64,6 +64,8 @@ pal/include/      the platform layer's interface, and the log contract's numbers
 pal/common/       code for platform layers: log names, compact log records
 src/core/         the core
 src/profiles/     cloud profiles: generic, AWS IoT Core
+src/tls/config/   Mbed TLS's settings: trim, the default, and test, with a server for unit tests
+patches/          the change TF-PSA-Crypto needs for the PKCS#11 driver (UP-5)
 api/              the device–cloud contract
 tests/unit/       unit tests, and the fake platform layer
 tests/log/        a compact log and its decoding

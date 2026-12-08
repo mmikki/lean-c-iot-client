@@ -45,6 +45,28 @@ endif()
 add_library(backoff STATIC ${THIRD}/backoff/source/backoff_algorithm.c)
 target_include_directories(backoff PUBLIC ${THIRD}/backoff/source/include)
 
+# Mbed TLS 4.1.2 with TF-PSA-Crypto (D-4), patched by scripts/fetch.sh
+# (UP-5). Its settings are src/tls/config/<name>/: trim, the default (D-15),
+# or test, which adds a TLS server for the unit tests (api-design.md,
+# section 13, decision 2). A build with the unit tests takes test.
+if(NOT EXISTS ${THIRD}/mbedtls/tf-psa-crypto/CMakeLists.txt)
+    message(FATAL_ERROR "Mbed TLS is missing: run scripts/fetch.sh")
+endif()
+if(IOTC_BUILD_TESTS)
+    set(IOTC_TLS_CONFIG test)
+else()
+    set(IOTC_TLS_CONFIG trim)
+endif()
+set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(TF_PSA_CRYPTO_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/src/tls/config/${IOTC_TLS_CONFIG}/mbedtls-user.h
+    CACHE FILEPATH "" FORCE)
+set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/src/tls/config/${IOTC_TLS_CONFIG}/tf-psa-crypto-user.h
+    CACHE FILEPATH "" FORCE)
+add_subdirectory(${THIRD}/mbedtls ${CMAKE_CURRENT_BINARY_DIR}/mbedtls EXCLUDE_FROM_ALL)
+
 # The core. Built up step by step (docs/api-design.md, sections 10 and 12).
 # No transport: the TLS transport comes in step 4, and the plain one is
 # linked only into tests (src/core/transport.h).
