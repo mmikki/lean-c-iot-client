@@ -52,14 +52,18 @@ struct iotc_pal {
     unsigned int waited_want;
 
     uint8_t next_random;
+    uint8_t random[16];         /* given first, then next_random's counter */
+    uint8_t random_len, random_pos;
+    bool random_fails;
     bool wall_time_known;
     int64_t wall_time;
 
     fake_pal_log_t log[FAKE_PAL_LOG];
     unsigned int n_log;
+    unsigned int pkcs11_loads;  /* pal_pkcs11()'s calls that loaded a library */
 
     const char *model;          /* pal_device_info(): NULL writes nothing */
-    unsigned int pkcs11_loads;  /* pal_pkcs11()'s calls that loaded a library */
+    iotc_status_t (*device_info)(iotc_json_writer_t *w);   /* if set, writes in model's place */
 };
 
 void fake_pal_init(iotc_pal_t *p);

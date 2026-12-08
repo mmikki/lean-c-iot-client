@@ -144,6 +144,16 @@ void iotc_json_bool(iotc_json_writer_t *w, const char *key, bool value)
     }
 }
 
+iotc_status_t iotc_json_status(const iotc_json_writer_t *w)
+{
+    return w->failed ? IOTC_E_TOO_LARGE : IOTC_OK;
+}
+
+bool iotc_json_empty(const iotc_json_writer_t *w)
+{
+    return (w->has_member & (1UL << w->depth)) == 0U;
+}
+
 iotc_status_t iotc_json_finish(iotc_json_writer_t *w, size_t *len)
 {
     if (w->failed) {

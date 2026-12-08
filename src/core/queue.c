@@ -245,6 +245,31 @@ iotc_status_t iotc_unsubscribe(iotc_t *c, iotc_sub_t *s)
     return queue_sub(c, s, IOTC_CMD_UNSUBSCRIBE);
 }
 
+/* Subscribed on this connection: in the list, with nothing queued or in
+ * flight for it, and not still to be made again after a lost session. */
+bool iotc_module_subscribed(const iotc_t *c, const iotc_sub_t *s)
+{
+    bool held;
+
+    if (c == NULL || s == NULL || c->state != IOTC_CONNECTED) {
+        return false;
+    }
+    for (size_t i = 0; i < IOTC_SUB_IN_FLIGHT; i++) {
+        if (c->sub_pending[i].sub == s) {
+            return false;
+        }
+    }
+    for (const iotc_sub_t *i = c->resub_next; i != NULL; i = i->next_) {
+        if (i == s) {
+            return false;
+        }
+    }
+    pal_lock(c->pal);
+    held = in_list(c, s) && !queued(c, IOTC_CMD_SUBSCRIBE, s) && !queued(c, IOTC_CMD_UNSUBSCRIBE, s);
+    pal_unlock(c->pal);
+    return held;
+}
+
 /* --- The subscription list: the loop changes it, under the lock ------------- */
 
 void iotc_subs_append(iotc_t *c, iotc_sub_t *s)

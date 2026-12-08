@@ -22,6 +22,12 @@ set(IOTC_WARNINGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wstrict-prototypes
 
 set(THIRD ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
+# iotc.h's IOTC_VERSION is project()'s, for the registration (REG-10).
+file(STRINGS include/iotc/iotc.h IOTC_VERSION_LINE REGEX "^#define IOTC_VERSION ")
+if(NOT IOTC_VERSION_LINE STREQUAL "#define IOTC_VERSION \"${PROJECT_VERSION}\"")
+    message(FATAL_ERROR "iotc.h's IOTC_VERSION isn't ${PROJECT_VERSION}: ${IOTC_VERSION_LINE}")
+endif()
+
 # coreMQTT, as it is: coreMQTT 5.0.2 for MQTT 5, or
 # 2.3.1 for the 3.1.1 build (D-3, MQTT-2). Our core_mqtt_config.h is on
 # coreMQTT's public include path, because iotc.h includes core_mqtt.h
@@ -178,6 +184,13 @@ add_library(iotc_json STATIC src/json/writer.c src/json/reader.c)
 target_include_directories(iotc_json PUBLIC include)
 target_link_libraries(iotc_json PRIVATE corejson)
 target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
+
+# The registration and configuration module (REG-1): optional, on the
+# public API and the module interface only (api-design.md, section 5).
+add_library(iotc_reg STATIC src/reg/reg.c src/reg/sections.c)
+target_include_directories(iotc_reg PUBLIC include pal/include)
+target_link_libraries(iotc_reg PUBLIC iotc_json coremqtt)
+target_compile_options(iotc_reg PRIVATE ${IOTC_WARNINGS})
 
 # The Linux PAL (architecture, section 7), with c-ares for name resolution
 # (D-13): Debian's, as a Linux device's would be.

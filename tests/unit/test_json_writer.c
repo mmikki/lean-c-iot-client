@@ -102,6 +102,35 @@ static void test_nesting_stops_at_the_configured_depth(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_json_finish(&w, &len));
 }
 
+static void test_a_copy_of_the_writer_takes_back_an_empty_object(void)
+{
+    iotc_json_writer_t before;
+
+    iotc_json_begin(&w, buf, sizeof(buf));
+    TEST_ASSERT_TRUE(iotc_json_empty(&w));
+    iotc_json_u32(&w, "v", 1);
+    TEST_ASSERT_FALSE(iotc_json_empty(&w));
+    before = w;
+    iotc_json_obj(&w, "platform");
+    TEST_ASSERT_TRUE(iotc_json_empty(&w));   /* the object just opened */
+    w = before;
+    iotc_json_obj(&w, "app");
+    iotc_json_str(&w, "version", "1");
+    TEST_ASSERT_FALSE(iotc_json_empty(&w));
+    iotc_json_end(&w);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_status(&w));
+    assert_written("{\"v\":1,\"app\":{\"version\":\"1\"}}");
+}
+
+static void test_the_status_tells_at_once_that_something_didnt_fit(void)
+{
+    iotc_json_begin(&w, buf, 8);
+    iotc_json_u32(&w, "v", 1);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_status(&w));
+    iotc_json_str(&w, "long", "value");
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_json_status(&w));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -112,5 +141,7 @@ int main(void)
     RUN_TEST(test_no_size_writes_past_the_buffer_or_a_partial_message);
     RUN_TEST(test_unbalanced_objects_are_the_callers_bug);
     RUN_TEST(test_nesting_stops_at_the_configured_depth);
+    RUN_TEST(test_a_copy_of_the_writer_takes_back_an_empty_object);
+    RUN_TEST(test_the_status_tells_at_once_that_something_didnt_fit);
     return UNITY_END();
 }

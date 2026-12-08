@@ -34,6 +34,14 @@ void iotc_json_str(iotc_json_writer_t *w, const char *key, const char *value);
 void iotc_json_strn(iotc_json_writer_t *w, const char *key, const char *value, size_t len);
 void iotc_json_u32(iotc_json_writer_t *w, const char *key, uint32_t value);
 void iotc_json_bool(iotc_json_writer_t *w, const char *key, bool value);
+/* IOTC_E_TOO_LARGE once anything hasn't fit, else IOTC_OK: to tell which
+ * part of a message overflowed. */
+iotc_status_t iotc_json_status(const iotc_json_writer_t *w);
+/* Whether the innermost open object has no member yet. */
+bool iotc_json_empty(const iotc_json_writer_t *w);
+/* A copy of the writer is a point to go back to: assigning it back leaves
+ * out what was written since, such as an object that stayed empty. */
+
 /* Close the top-level object. IOTC_E_TOO_LARGE if anything didn't fit, or
  * IOTC_E_STATE if objects were left open. */
 iotc_status_t iotc_json_finish(iotc_json_writer_t *w, size_t *len);

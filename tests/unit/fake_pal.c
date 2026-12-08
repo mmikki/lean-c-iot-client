@@ -214,8 +214,11 @@ iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **function
 
 iotc_status_t pal_random(iotc_pal_t *p, uint8_t *buf, size_t len)
 {
+    if (p->random_fails) {
+        return IOTC_E_INTERNAL;
+    }
     for (size_t i = 0; i < len; i++) {
-        buf[i] = p->next_random++;
+        buf[i] = p->random_pos < p->random_len ? p->random[p->random_pos++] : p->next_random++;
     }
     return IOTC_OK;
 }
@@ -256,6 +259,9 @@ void pal_log(iotc_pal_t *p, const iotc_log_event_t *e)
 
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
 {
+    if (p->device_info != NULL) {
+        return p->device_info(w);
+    }
     if (p->model != NULL) {
         iotc_json_str(w, "model", p->model);
     }

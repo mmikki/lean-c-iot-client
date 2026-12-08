@@ -18,7 +18,8 @@
 /* Modules: an event ID's high byte. */
 #define IOTC_LOG_MODULES(X) \
     X(IOTC_LOG_MODULE_CORE, 1, "core") \
-    X(IOTC_LOG_MODULE_IDENTITY, 2, "identity")
+    X(IOTC_LOG_MODULE_IDENTITY, 2, "identity") \
+    X(IOTC_LOG_MODULE_REG, 3, "reg")
 
 /* Events: the module in the high byte. */
 #define IOTC_LOG_EVENTS(X) \
@@ -35,7 +36,12 @@
     X(IOTC_LOG_MQTT_DROPPED, 0x010B, "mqtt.dropped") \
     X(IOTC_LOG_MQTT_UNMATCHED, 0x010C, "mqtt.unmatched") \
     X(IOTC_LOG_IDENTITY_OPENED, 0x0201, "identity.opened") \
-    X(IOTC_LOG_IDENTITY_FAILED, 0x0202, "identity.failed")
+    X(IOTC_LOG_IDENTITY_FAILED, 0x0202, "identity.failed") \
+    X(IOTC_LOG_REG_STATE, 0x0301, "reg.state") \
+    X(IOTC_LOG_REG_SENT, 0x0302, "reg.sent") \
+    X(IOTC_LOG_REG_ACK, 0x0303, "reg.ack") \
+    X(IOTC_LOG_REG_IGNORED, 0x0304, "reg.ignored") \
+    X(IOTC_LOG_REG_FAILED, 0x0305, "reg.failed")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -45,7 +51,10 @@
     X(IOTC_VOCAB_DETAIL, 3, "detail") \
     X(IOTC_VOCAB_OPERATION, 4, "operation") \
     X(IOTC_VOCAB_MQTT_STATUS, 5, "mqtt_status") \
-    X(IOTC_VOCAB_ID_CHECK, 6, "id_check")
+    X(IOTC_VOCAB_ID_CHECK, 6, "id_check") \
+    X(IOTC_VOCAB_REG_STATE, 7, "reg_state") \
+    X(IOTC_VOCAB_REG_RESULT, 8, "reg_result") \
+    X(IOTC_VOCAB_REG_WHY, 9, "reg_why")
 
 /* Field keys, shared by every module. */
 #define IOTC_LOG_KEYS(X) \
@@ -70,12 +79,19 @@
     X(IOTC_KEY_CHECK, 19, "check", IOTC_VOCAB_ID_CHECK) \
     X(IOTC_KEY_KEY_BITS, 20, "key_bits", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_CERTS, 21, "certs", IOTC_VOCAB_NONE) \
-    X(IOTC_KEY_LIMIT, 22, "limit", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_LIMIT, 22, "limit", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_REG_STATE, 23, "reg_state", IOTC_VOCAB_REG_STATE) \
+    X(IOTC_KEY_REQ, 24, "req", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_ATTEMPT, 25, "attempt", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_RESULT, 26, "result", IOTC_VOCAB_REG_RESULT) \
+    X(IOTC_KEY_WHY, 27, "why", IOTC_VOCAB_REG_WHY) \
+    X(IOTC_KEY_SECTION, 28, "section", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
  * DETAIL and ID_CHECK iotc_detail_t and iotc_id_check_t below;
- * MQTT_STATUS follows coreMQTT 5.0.2's MQTTStatus_t. The unit tests check
+ * MQTT_STATUS follows coreMQTT 5.0.2's MQTTStatus_t; REG_STATE
+ * iotc_reg_state_t, and REG_WHY iotc_reg_why_t below. The unit tests check
  * them against the enums. */
 #define IOTC_LOG_VALUES(X) \
     X(IOTC_VOCAB_STATE, 0, "idle") \
@@ -149,7 +165,23 @@
     X(IOTC_VOCAB_ID_CHECK, 9, "too_large") \
     X(IOTC_VOCAB_ID_CHECK, 10, "serial") \
     X(IOTC_VOCAB_ID_CHECK, 11, "client_id") \
-    X(IOTC_VOCAB_ID_CHECK, 12, "crypto")
+    X(IOTC_VOCAB_ID_CHECK, 12, "crypto") \
+    X(IOTC_VOCAB_REG_STATE, 0, "offline") \
+    X(IOTC_VOCAB_REG_STATE, 1, "subscribing") \
+    X(IOTC_VOCAB_REG_STATE, 2, "registering") \
+    X(IOTC_VOCAB_REG_STATE, 3, "registered") \
+    X(IOTC_VOCAB_REG_STATE, 4, "refused") \
+    X(IOTC_VOCAB_REG_RESULT, 0, "stored") \
+    X(IOTC_VOCAB_REG_RESULT, 1, "refused") \
+    X(IOTC_VOCAB_REG_WHY, 0, "other_request") \
+    X(IOTC_VOCAB_REG_WHY, 1, "repeated") \
+    X(IOTC_VOCAB_REG_WHY, 2, "invalid") \
+    X(IOTC_VOCAB_REG_WHY, 3, "too_large") \
+    X(IOTC_VOCAB_REG_WHY, 4, "section") \
+    X(IOTC_VOCAB_REG_WHY, 5, "random") \
+    X(IOTC_VOCAB_REG_WHY, 6, "subscribe_refused") \
+    X(IOTC_VOCAB_REG_WHY, 7, "not_registered") \
+    X(IOTC_VOCAB_REG_WHY, 8, "config")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;
@@ -194,5 +226,19 @@ typedef enum {
     IOTC_ID_CLIENT_ID,      /* the serialNumber is longer than the profile's client ID */
     IOTC_ID_CRYPTO          /* PSA didn't start */
 } iotc_id_check_t;
+
+/* Why the registration module ignored a message or failed (reg.ignored,
+ * reg.failed). */
+typedef enum {
+    IOTC_REG_WHY_OTHER_REQUEST,     /* an acknowledgement of another request ID */
+    IOTC_REG_WHY_REPEATED,          /* a second acknowledgement of this one */
+    IOTC_REG_WHY_INVALID,           /* not an acknowledgement as the contract has it */
+    IOTC_REG_WHY_TOO_LARGE,         /* the registration doesn't fit: section says where */
+    IOTC_REG_WHY_SECTION,           /* a section's function failed */
+    IOTC_REG_WHY_RANDOM,            /* no random bytes for the request ID */
+    IOTC_REG_WHY_SUBSCRIBE_REFUSED, /* the server refused a subscription of the module's */
+    IOTC_REG_WHY_NOT_REGISTERED,    /* a configuration domain before the acknowledgement */
+    IOTC_REG_WHY_CONFIG             /* iotc_reg_init()'s configuration */
+} iotc_reg_why_t;
 
 #endif /* IOTC_LOG_IDS_H */

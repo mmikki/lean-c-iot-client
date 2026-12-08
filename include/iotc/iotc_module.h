@@ -8,6 +8,8 @@
 #ifndef IOTC_MODULE_H
 #define IOTC_MODULE_H
 
+#include <string.h>
+
 #include "iotc.h"
 
 typedef struct iotc_module {
@@ -34,6 +36,46 @@ iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_
  * its turn comes. The gate is open only when every module that closed it
  * has opened it again. */
 void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
+
+/* --- A module's own work ------------------------------------------------------ */
+
+/* The client's PAL, for what a module asks of it itself: random bytes, the
+ * device's information. */
+iotc_pal_t *iotc_module_pal(const iotc_t *c);
+
+/* The time of the step that is running, for hooks other than on_step. */
+uint32_t iotc_module_now(const iotc_t *c);
+
+/* Whether s is subscribed on this connection: its SUBACK has come, and
+ * after a lost session it has been made again (MQTT-6), which gives no
+ * event. false when not connected. */
+bool iotc_module_subscribed(const iotc_t *c, const iotc_sub_t *s);
+
+/* Checks before use, in any state (REG-3): a topic name, or a filter if
+ * filter is set, within MQTT's rules and the profile's limits; and a
+ * publish as iotc_publish() checks it, IOTC_OK, IOTC_E_ARG or
+ * IOTC_E_TOO_LARGE, against the send buffer, and the server's limit too
+ * once connected. */
+bool iotc_module_topic_ok(const iotc_t *c, const char *topic, size_t len, bool filter);
+iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m);
+
+/* A log event (LOG-2), filtered by its module's level at run time (CFG-8):
+ * pal/include/iotc_log_ids.h and docs/log-events.md list them. */
+void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_log_field_t *fields,
+              uint8_t n_fields);
+
+/* Whether events of a level are built in (LOG-3). A constant: put each
+ * event's fields and iotc_log() in an if on it, and a build without the
+ * level has none of their code. */
+#define IOTC_LOG_ON(level) ((int)(level) <= IOTC_LOG_LEVEL)
+
+/* Fields, for iotc_log(), built in place in an array's initializer. A name
+ * is a value of the key's vocabulary. */
+#define IOTC_F_U32(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_U32, { .u32 = (uint32_t)(val) } }
+#define IOTC_F_I32(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_I32, { .i32 = (int32_t)(val) } }
+#define IOTC_F_BOOL(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_BOOL, { .b = (val) } }
+#define IOTC_F_NAME(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_NAME, { .u32 = (uint32_t)(val) } }
+#define IOTC_F_STR(key, val) { (uint8_t)(key), (uint8_t)IOTC_FIELD_STR, { .str = { (val), strlen(val) } } }
 
 /* --- For the client's own sections and domains (REG-10, CFG-8) -------------- */
 

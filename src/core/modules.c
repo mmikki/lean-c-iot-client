@@ -123,6 +123,30 @@ bool iotc_modules_step(iotc_t *c, uint32_t *deadline)
     return any;
 }
 
+/* --- A module's own work ------------------------------------------------------------ */
+
+iotc_pal_t *iotc_module_pal(const iotc_t *c)
+{
+    return c->pal;
+}
+
+uint32_t iotc_module_now(const iotc_t *c)
+{
+    return c->now_ms;
+}
+
+bool iotc_module_topic_ok(const iotc_t *c, const char *topic, size_t len, bool filter)
+{
+    return filter ? iotc_topic_filter_ok(c->cfg.profile, topic, len) : iotc_topic_name_ok(c->cfg.profile, topic, len);
+}
+
+iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m)
+{
+    iotc_status_t status = iotc_publish_check(c, m);
+
+    return status == IOTC_E_STATE ? IOTC_OK : status;   /* any state */
+}
+
 /* --- For the client's own sections and domains (CFG-8, REG-10) --------------------- */
 
 iotc_status_t iotc_module_log_level(iotc_t *c, uint8_t log_module, int level)

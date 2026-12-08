@@ -49,7 +49,7 @@ typedef enum {
     IOTC_REG_EV_REGISTERED,     /* the gate is open */
     IOTC_REG_EV_REFUSED,        /* reason: the cloud's */
     IOTC_REG_EV_CONFIG,         /* domain, version, result */
-    IOTC_REG_EV_UNREGISTERED    /* the connection ended; the gate is closed */
+    IOTC_REG_EV_UNREGISTERED    /* after REGISTERED: the connection ended, and the gate is closed */
 } iotc_reg_event_type_t;
 
 typedef enum {
@@ -59,10 +59,11 @@ typedef enum {
 } iotc_cfg_result_t;
 
 typedef struct {
-    iotc_reg_event_type_t type;
-    const char *reason;         /* REFUSED, and CONFIG when refused; valid during the call */
+    const char *reason;         /* REFUSED, and CONFIG when refused; valid during the call.
+                                 * The cloud's as it sent it, JSON escapes and all. */
     const char *domain;         /* CONFIG */
     const char *version;        /* CONFIG */
+    iotc_reg_event_type_t type;
     iotc_cfg_result_t result;   /* CONFIG */
 } iotc_reg_event_t;
 
@@ -73,19 +74,73 @@ typedef struct {
     size_t n_sections;
     const iotc_cfg_domain_t *domains;       /* the application's, at most IOTC_REG_DOMAINS_MAX */
     size_t n_domains;
-    uint32_t ack_timeout_ms;                /* then resend, with backoff (REG-5) */
+    uint32_t ack_timeout_ms;                /* then resend, with backoff (REG-5); 0: IOTC_REG_ACK_TIMEOUT_MS */
     iotc_reg_event_fn on_event;
     void *event_ctx;
 } iotc_reg_config_t;
 
-/* The module. Its storage is the application's; the complete type comes
- * with the module (api-design.md, section 10, step 6). */
-typedef struct iotc_reg iotc_reg_t;
+/* The longest of the module's topics: c2d/{serial}/register/ack. */
+#define IOTC_REG_TOPIC_LEN (IOTC_SERIAL_MAX + sizeof("c2d//register/ack"))
+/* The cloud's reason for a refusal (common.schema.json, reason). */
+#define IOTC_REG_REASON_MAX 128
+/* The client's own domains, debug and mqtt (CFG-8), and the application's. */
+#define IOTC_REG_DOMAINS_ALL (2 + IOTC_REG_DOMAINS_MAX)
 
-/* Before the first step. Attaches itself as a module, closes the gate, adds
- * the client's own domains (debug, mqtt: CFG-8) and sections (client, and
- * platform through the PAL), and checks that topics and payloads fit
- * (REG-3). */
+/* Resending (REG-5): the first wait for an acknowledgement, when the
+ * configuration gives none, and the longest wait it doubles to. */
+#ifndef IOTC_REG_ACK_TIMEOUT_MS
+#define IOTC_REG_ACK_TIMEOUT_MS 10000U
+#endif
+#ifndef IOTC_REG_RESEND_MAX_MS
+#define IOTC_REG_RESEND_MAX_MS 300000U
+#endif
+
+/* The module. Its storage is the application's, as the client's is; its
+ * fields are private, and may change in any release. */
+typedef struct iotc_reg {
+    iotc_module_t m;                /* first: the hooks get it */
+    iotc_t *c;
+    iotc_reg_config_t cfg;
+    iotc_reg_state_t state;
+
+    /* What the module subscribes to (REG-4), and publishes to. */
+    iotc_sub_t sub_ack;
+    iotc_sub_t sub_config;
+    char topic_ack[IOTC_REG_TOPIC_LEN];
+    char topic_config[IOTC_REG_TOPIC_LEN];
+    char topic_register[IOTC_REG_TOPIC_LEN];
+    bool subscribe;                 /* subscribe what isn't held, at subscribe_ms */
+    uint32_t subscribe_ms;
+
+    /* This connection's request (REG-5). */
+    char req[9];
+    bool req_known;                 /* req is this connection's */
+    uint32_t attempt;               /* registrations sent with it */
+    uint32_t first_ms;              /* when the first went */
+    uint32_t send_ms;               /* REGISTERING: when the next goes */
+    uint32_t resend_limit;          /* the next wait's longest */
+
+    /* A refusal (REG-6): nothing more on its connection, and no
+     * registration on another until refused_until. */
+    bool refused_here;
+    bool refused_wait;
+    uint32_t refused_until;
+    char reason[IOTC_REG_REASON_MAX + 1];
+
+    /* Each domain's version, for the config section (CFG-4): "0" at
+     * start (CFG-5). The client's two first. */
+    char version[IOTC_REG_DOMAINS_ALL][IOTC_REG_VERSION_MAX + 1];
+
+    char payload[IOTC_REG_PAYLOAD_MAX];
+} iotc_reg_t;
+
+/* After iotc_init(), before the first step. Attaches itself as a module,
+ * closes the gate, adds the client's own domains (debug, mqtt: CFG-8) and
+ * sections (client, and platform through the PAL), and checks that topics
+ * and payloads fit (REG-3): IOTC_E_ARG for a configuration that can't
+ * work, IOTC_E_TOO_LARGE for a topic or a registration that doesn't fit,
+ * each with a reg.failed log event that names what. The application's
+ * sections and domains are kept, not copied. */
 iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *cfg);
 
 /* Any task. */

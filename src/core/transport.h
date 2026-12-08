@@ -53,6 +53,9 @@ iotc_reason_t iotc_transport_reason(const NetworkContext_t *n);
 /* The TLS version agreed, 0x0303 (1.2) or 0x0304 (1.3), once the handshake
  * is over on an open connection; else 0 (REG-10). */
 uint16_t iotc_transport_tls_version(const NetworkContext_t *n);
+/* What the plain transport reports as the TLS version, for tests: 0, no
+ * TLS, unless a test sets it. */
+extern uint16_t iotc_transport_plain_tls_version;
 
 /* coreMQTT's recv and writev (transport_interface.h). */
 int32_t iotc_transport_recv(NetworkContext_t *n, void *buf, size_t len);

@@ -285,6 +285,17 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
       next connection;
     - `iotc_module_conn_info()` gives the MQTT version, the TLS version
       agreed, and the largest packet the client receives (REG-10).
+- **For a module's own work** (step 6b):
+    - `iotc_module_subscribed()` says whether a subscription is in place
+      on this connection: its SUBACK has come and, after a lost session,
+      it has been made again. Those come without an event (MQTT-6), so a
+      module that must wait for its subscriptions asks here.
+    - `iotc_module_topic_ok()` and `iotc_module_check_publish()` make
+      `iotc_publish()`'s checks in any state, for REG-3's checks at start.
+    - `iotc_module_pal()` and `iotc_module_now()`: the PAL, for random
+      bytes and the device's information, and the step's time.
+    - `iotc_log()`, `IOTC_LOG_ON()` and the field macros, which were the
+      core's, so a module's events follow the run-time levels too.
 
 The core knows nothing of registration. A shadow or a forwarding module
 later uses the same interface.
@@ -1313,6 +1324,67 @@ and domains:
 
   Unit tests, and the schemas' examples as test vectors: the device
   writes `register.schema.json`'s example byte for byte.
+  **Done** on 2026-12-08:
+    - **The module,** `src/reg/reg.c` and `src/reg/sections.c`, a library
+      of its own, `iotc_reg`, on the public API and the module interface
+      only (REG-1). `struct iotc_reg` is complete in `iotc_reg.h`, so the
+      application allocates it.
+    - **Its states,** as section 5.2:
+        - On connecting, it subscribes to `register/ack` and `config/+`.
+          It registers once `iotc_module_subscribed()` says both are in
+          place, so after a lost session it waits for the subscriptions
+          the core makes again, and with a kept one it registers at once.
+        - The request ID is 32 bits from `pal_random()`, new for each
+          connection, kept for its resends.
+        - It resends after a wait from half a limit to the limit; the
+          limit starts at `ack_timeout_ms`, 10 s by default, and doubles
+          to `IOTC_REG_RESEND_MAX_MS`, 5 minutes.
+        - `stored` opens the gate and reports `IOTC_REG_EV_REGISTERED`.
+          `refused` reports the cloud's reason, and nothing more is sent
+          on that connection. On a later one, the module subscribes but
+          waits in `REFUSED` until the refused delay is over. The delay is
+          the core's `refused_ms`, which the `mqtt` domain sets.
+        - A refused SUBSCRIBE for its own topics is a refusal too, with
+          the reason "subscription refused".
+        - Every disconnect closes the gate, and reports
+          `IOTC_REG_EV_UNREGISTERED` if it was registered.
+    - **REG-7:** an acknowledgement for another request ID, a second one,
+      or one not as the contract has it changes nothing, and is logged
+      as `reg.ignored`.
+        - A configuration domain before the acknowledgement is dropped
+          and logged the same way. 6c handles domains once registered.
+    - **The registration** (REG-9, REG-10):
+        - Its members are `v`, `req`, `serial`, then the sections
+          `client`, `platform`, the application's, and `config`, in the
+          order of the contract's example.
+        - The PAL's `platform` section is left out when it writes
+          nothing, as its schema says. The JSON writer gains
+          `iotc_json_status()` and `iotc_json_empty()` for this, and a
+          copy of the writer is a point to go back to.
+        - `client.version` is `IOTC_VERSION`, in `iotc.h`; CMake checks it
+          against `project()`'s.
+        - A section that doesn't fit, or fails, is logged as `reg.failed`
+          with the section's name (REG-11).
+    - **REG-3 at `iotc_reg_init()`:**
+        - section and domain names as the contract has them: none
+          twice, none the client's, at most 16 members in all;
+        - the module's topics within the profile's limits;
+        - an acknowledgement within the receive buffer;
+        - the registration written once, to check that it fits, and
+          then checked as a publish.
+    - **The log contract** gains the module `reg` (3) and its events,
+      `reg.state`, `reg.sent`, `reg.ack`, `reg.ignored` and `reg.failed`
+      (docs/log-events.md).
+    - **Tests:**
+        - 21 in `tests/unit/test_reg.c`, on the real core. One writes the
+          contract's example byte for byte, with the PAL's platform
+          section and random bytes set as the example has them. The MQTT
+          3.1.1 build checks only `"mqtt":"3.1.1"` in it.
+        - 2 in `test_modules.c`, for `iotc_module_subscribed()` and the
+          checks; 2 in `test_json_writer.c`; and the registration's
+          vocabularies against their enums in `test_log.c`.
+        - For the tests, the plain transport's TLS version can be set,
+          and the fake PAL takes random bytes and a platform section.
 - **6c. Configuration:**
   - domains handled only while registered;
   - each domain checked whole, then applied, now or from the next

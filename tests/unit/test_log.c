@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "fixture.h"
+#include "iotc/iotc_reg.h"
 #include "iotc_log_compact.h"
 #include "iotc_log_json.h"
 #include "iotc_log_names.h"
@@ -66,6 +67,27 @@ static void test_states_reasons_and_operations_are_named_as_their_enums(void)
     names_are(IOTC_KEY_REASON, reasons, COUNT(reasons));
     names_are(IOTC_KEY_OPERATION, operations, COUNT(operations));
     names_are(IOTC_KEY_DETAIL, details, COUNT(details));
+}
+
+static void test_the_registrations_names_are_its_enums(void)
+{
+    static const named_t states[] = {
+        { IOTC_REG_OFFLINE, "offline" }, { IOTC_REG_SUBSCRIBING, "subscribing" },
+        { IOTC_REG_REGISTERING, "registering" }, { IOTC_REG_REGISTERED, "registered" },
+        { IOTC_REG_REFUSED, "refused" },
+    };
+    static const named_t whys[] = {
+        { IOTC_REG_WHY_OTHER_REQUEST, "other_request" }, { IOTC_REG_WHY_REPEATED, "repeated" },
+        { IOTC_REG_WHY_INVALID, "invalid" }, { IOTC_REG_WHY_TOO_LARGE, "too_large" },
+        { IOTC_REG_WHY_SECTION, "section" }, { IOTC_REG_WHY_RANDOM, "random" },
+        { IOTC_REG_WHY_SUBSCRIBE_REFUSED, "subscribe_refused" },
+        { IOTC_REG_WHY_NOT_REGISTERED, "not_registered" }, { IOTC_REG_WHY_CONFIG, "config" },
+    };
+    static const named_t results[] = { { 0, "stored" }, { 1, "refused" } };
+
+    names_are(IOTC_KEY_REG_STATE, states, COUNT(states));
+    names_are(IOTC_KEY_WHY, whys, COUNT(whys));
+    names_are(IOTC_KEY_RESULT, results, COUNT(results));
 }
 
 /* coreMQTT's own names: its MQTT_Status_strerror() misses two. */
@@ -248,6 +270,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_states_reasons_and_operations_are_named_as_their_enums);
+    RUN_TEST(test_the_registrations_names_are_its_enums);
     RUN_TEST(test_coremqtt_statuses_are_named_as_its_enum);
     RUN_TEST(test_every_number_and_name_is_its_own);
     RUN_TEST(test_compact_records_are_as_the_decoder_expects);

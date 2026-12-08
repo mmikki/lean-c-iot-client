@@ -407,6 +407,60 @@ static void test_the_connection_info_is_the_builds(void)
     TEST_ASSERT_EQUAL_UINT16(0, info.tls_version);   /* the plain transport; test_tls.c has TLS's */
 }
 
+/* --- A module's own work ------------------------------------------------- */
+
+static void test_a_subscription_is_held_from_its_suback_and_again_after_a_lost_session(void)
+{
+    iotc_sub_t s = sub_on("c2d/SX100-000300/cmd", 0);
+    uint16_t packet_id;
+
+    cfg.clean_session = false;   /* so a session can be kept, at the end */
+    connected();
+    TEST_ASSERT_FALSE(iotc_module_subscribed(&client, &s));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));
+    TEST_ASSERT_FALSE(iotc_module_subscribed(&client, &s));   /* queued */
+    (void)settle();
+    packet_id = sent_sub(0x80, s.filter);
+    TEST_ASSERT_FALSE(iotc_module_subscribed(&client, &s));   /* in flight */
+    fake_broker_suback(&pal, packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_TRUE(iotc_module_subscribed(&client, &s));
+
+    lose();
+    TEST_ASSERT_FALSE(iotc_module_subscribed(&client, &s));   /* not connected */
+    reconnect(false);
+    TEST_ASSERT_FALSE(iotc_module_subscribed(&client, &s));   /* made again, no SUBACK yet */
+    packet_id = sent_sub(0x80, s.filter);
+    fake_broker_suback(&pal, packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_TRUE(iotc_module_subscribed(&client, &s));
+
+    lose();
+    reconnect(true);
+    TEST_ASSERT_TRUE(iotc_module_subscribed(&client, &s));   /* the session kept it */
+}
+
+static void test_checks_before_connecting_are_iotc_publishs_but_for_the_state(void)
+{
+    static char big[IOTC_TX_QUEUE];
+    iotc_msg_t m = msg;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_STATE, iotc_publish(&client, &m, NULL));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_check_publish(&client, &m));
+    m.qos = 2;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_check_publish(&client, &m));
+    m = msg;
+    m.payload = (const uint8_t *)big;
+    m.payload_len = sizeof(big);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_module_check_publish(&client, &m));
+
+    TEST_ASSERT_TRUE(iotc_module_topic_ok(&client, "d2c/a/b", 7, false));
+    TEST_ASSERT_FALSE(iotc_module_topic_ok(&client, "d2c/+/b", 7, false));
+    TEST_ASSERT_TRUE(iotc_module_topic_ok(&client, "d2c/+/b", 7, true));
+    TEST_ASSERT_FALSE(iotc_module_topic_ok(&client, "d2c/#/b", 7, true));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -427,5 +481,7 @@ int main(void)
     RUN_TEST(test_mqtt_settings_take_effect_at_the_next_connection);
     RUN_TEST(test_mqtt_settings_are_checked_whole);
     RUN_TEST(test_the_connection_info_is_the_builds);
+    RUN_TEST(test_a_subscription_is_held_from_its_suback_and_again_after_a_lost_session);
+    RUN_TEST(test_checks_before_connecting_are_iotc_publishs_but_for_the_state);
     return UNITY_END();
 }

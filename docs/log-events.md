@@ -81,6 +81,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 |---|---|
 | 1 | `core` |
 | 2 | `identity` |
+| 3 | `reg`: the registration module (REG-1), when the product has it |
 
 ## Events of the core (module `core`)
 
@@ -108,6 +109,16 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x0201 | `identity.opened` | info | `key_bits`: the IDevID key's size; `certs`: the IDevID and the CA certificates stored with it, `<key>-ca`, `<key>-ca-2` and on, up to `IOTC_ID_CA_MAX`; `bytes`: their TLS Certificate message; `limit`: the send buffer's size, `MBEDTLS_SSL_OUT_CONTENT_LEN` | `iotc_init()` opened the token and every check of architecture section 6.3 passed. |
 | 0x0202 | `identity.failed` | error | `check`: the one that failed; `error`: the token's `CKR_` code, Mbed TLS's or PSA's error, 0 if none; and with `too_large`, `bytes` and `limit` as above | `iotc_init()` returns `IOTC_E_IDENTITY` (ID-12). Nothing is left open. |
 
+## Events of the registration module (module `reg`)
+
+| ID | Name | Level | Fields | When |
+|---|---|---|---|---|
+| 0x0301 | `reg.state` | info | `reg_state` | The module enters a state (api-design.md, section 5.2). |
+| 0x0302 | `reg.sent` | info | `req`: the request ID; `attempt`: 1 for the first, then each resend; `bytes`: the registration's | A registration was handed to the transport (REG-4, REG-5). |
+| 0x0303 | `reg.ack` | info, or warn if refused | `result`; `attempt`: the registrations sent with the request ID; `ms`: since the first | The acknowledgement of this connection's request (REG-6). The cloud's reason isn't logged: the application has it, in `IOTC_REG_EV_REFUSED`. |
+| 0x0304 | `reg.ignored` | warn | `why`: `other_request`, `repeated`, `invalid` or `not_registered` | An acknowledgement that changes nothing (REG-7), or a configuration domain before the registration was stored. |
+| 0x0305 | `reg.failed` | error | `why`; `section`, when one is to blame: a section's name, or `topic` | `iotc_reg_init()` refused its configuration (`config`), or a topic or the registration doesn't fit (`too_large`, REG-3); or, on a connection, the registration couldn't be written (`too_large`, `section`: REG-11), there were no random bytes for its request ID (`random`), or the server refused a subscription of the module's (`subscribe_refused`), which the module treats as a refusal. |
+
 ## Field keys
 
 | Key | Name | Type |
@@ -134,6 +145,12 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 20 | `key_bits` | number |
 | 21 | `certs` | number |
 | 22 | `limit` | number |
+| 23 | `reg_state` | a registration state |
+| 24 | `req` | string |
+| 25 | `attempt` | number |
+| 26 | `result` | a registration result |
+| 27 | `why` | a registration reason |
+| 28 | `section` | string |
 
 ## Vocabularies
 
@@ -168,6 +185,20 @@ read a certificate; 6 `parse`: a certificate isn't X.509;
 of 1 to 64 of `A-Z a-z 0-9 . _ : -` (ID-7, ID-10); 11 `client_id`: the
 serialNumber, as the client ID, is longer than the profile allows
 (MQTT-10); 12 `crypto`: PSA didn't start.
+
+**Registration states**, as `iotc_reg_state_t`: 0 `offline`,
+1 `subscribing`, 2 `registering`, 3 `registered`, 4 `refused`.
+
+**Registration results**, the acknowledgement's `result`: 0 `stored`,
+1 `refused`.
+
+**Registration reasons**, as `iotc_reg_why_t`: 0 `other_request`: an
+acknowledgement of another request ID; 1 `repeated`: a second
+acknowledgement of this connection's; 2 `invalid`: not one as the contract
+has it; 3 `too_large`; 4 `section`: a section's function failed;
+5 `random`: the PAL gave no random bytes; 6 `subscribe_refused`;
+7 `not_registered`: a configuration domain before the registration was
+stored; 8 `config`: `iotc_reg_init()`'s configuration.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,
