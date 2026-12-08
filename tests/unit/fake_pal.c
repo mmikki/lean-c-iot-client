@@ -18,14 +18,38 @@ void fake_pal_server_sends(iotc_pal_t *p, const void *data, size_t len)
     p->rx_len += len;
 }
 
-int fake_pal_find_log(const iotc_pal_t *p, const char *event)
+int fake_pal_find_log_from(const iotc_pal_t *p, const char *event, int from)
 {
-    for (unsigned int i = 0; i < p->n_log; i++) {
-        if (strcmp(p->log[i].event, event) == 0) {
+    for (unsigned int i = from < 0 ? 0U : (unsigned int)from; i < p->n_log; i++) {
+        if (strcmp(p->log[i].e.event, event) == 0) {
             return (int)i;
         }
     }
     return -1;
+}
+
+int fake_pal_find_log(const iotc_pal_t *p, const char *event)
+{
+    return fake_pal_find_log_from(p, event, 0);
+}
+
+const iotc_log_field_t *fake_pal_log_field(const iotc_pal_t *p, int i, const char *key)
+{
+    if (i < 0 || (unsigned int)i >= p->n_log) {
+        return NULL;
+    }
+    for (uint8_t f = 0; f < p->log[i].e.n_fields; f++) {
+        if (strcmp(p->log[i].fields[f].key, key) == 0) {
+            return &p->log[i].fields[f];
+        }
+    }
+    return NULL;
+}
+
+const char *fake_pal_log_str(const iotc_pal_t *p, int i, const char *key)
+{
+    const iotc_log_field_t *f = fake_pal_log_field(p, i, key);
+    return f != NULL && f->type == IOTC_FIELD_STR ? f->v.str.s : "";
 }
 
 int pal_resolve_start(iotc_pal_t *p, const char *host)
@@ -67,6 +91,9 @@ int pal_sock_send(iotc_pal_t *p, const uint8_t *buf, size_t len)
 {
     if (p->closed) {
         return IOTC_PAL_ERROR;
+    }
+    if (p->send_blocked) {
+        return IOTC_PAL_WOULD_BLOCK;
     }
     if (p->send_room != 0U && len > p->send_room) {
         len = p->send_room;
@@ -148,9 +175,25 @@ iotc_status_t pal_wall_time(iotc_pal_t *p, int64_t *unix_s)
 void pal_log(iotc_pal_t *p, const iotc_log_event_t *e)
 {
     if (p->n_log < FAKE_PAL_LOG) {
-        p->log[p->n_log] = *e;   /* the fields aren't kept: they live in the caller's frame */
-        p->log[p->n_log].fields = NULL;
-        p->n_log++;
+        fake_pal_log_t *l = &p->log[p->n_log++];
+        uint8_t n = e->n_fields < FAKE_PAL_LOG_FIELDS ? e->n_fields : FAKE_PAL_LOG_FIELDS;
+
+        l->e = *e;
+        l->e.n_fields = n;
+        l->e.fields = l->fields;
+        for (uint8_t f = 0; f < n; f++) {
+            l->fields[f] = e->fields[f];
+            if (e->fields[f].type == IOTC_FIELD_STR) {
+                size_t len = e->fields[f].v.str.len;
+                if (len > FAKE_PAL_LOG_STR - 1U) {
+                    len = FAKE_PAL_LOG_STR - 1U;
+                }
+                memcpy(l->strs[f], e->fields[f].v.str.s, len);
+                l->strs[f][len] = '\0';
+                l->fields[f].v.str.s = l->strs[f];
+                l->fields[f].v.str.len = len;
+            }
+        }
     }
 }
 

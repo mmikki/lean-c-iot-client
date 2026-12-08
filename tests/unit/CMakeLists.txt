@@ -11,10 +11,22 @@ target_link_libraries(fake_pal PUBLIC iotc_core iotc_json)
 target_include_directories(fake_pal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(fake_pal PRIVATE ${IOTC_WARNINGS})
 
+# The plain transport, without TLS: for tests only (src/core/transport.h,
+# TLS-4).
+add_library(iotc_transport_plain STATIC ${PROJECT_SOURCE_DIR}/src/core/transport_plain.c)
+target_link_libraries(iotc_transport_plain PUBLIC iotc_core)
+target_include_directories(iotc_transport_plain PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_compile_options(iotc_transport_plain PRIVATE ${IOTC_WARNINGS})
+
+# A broker's side of MQTT, scripted on the fake PAL's socket.
+add_library(fake_broker STATIC fake_broker.c)
+target_link_libraries(fake_broker PUBLIC fake_pal iotc_core)
+target_compile_options(fake_broker PRIVATE ${IOTC_WARNINGS})
+
 # One executable per test file, named after it.
 function(iotc_unit_test name)
     add_executable(${name} ${name}.c)
-    target_link_libraries(${name} PRIVATE iotc_core iotc_json fake_pal unity)
+    target_link_libraries(${name} PRIVATE iotc_core iotc_transport_plain fake_broker fake_pal iotc_json unity)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_BINARY_DIR})
     target_compile_options(${name} PRIVATE ${IOTC_WARNINGS})
     add_test(NAME ${name} COMMAND ${name})
@@ -25,6 +37,7 @@ iotc_unit_test(test_time)
 iotc_unit_test(test_fake_pal)
 iotc_unit_test(test_json_writer)
 iotc_unit_test(test_json_reader)
+iotc_unit_test(test_connect)
 
 # The contract's examples as C test vectors (D-17): regenerated whenever
 # asyncapi.yaml changes.
@@ -51,4 +64,5 @@ foreach(header ${IOTC_PUBLIC_HEADERS})
 endforeach()
 add_library(header_checks OBJECT ${header_checks})
 target_include_directories(header_checks PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/pal/include)
+target_link_libraries(header_checks PRIVATE coremqtt backoff)
 target_compile_options(header_checks PRIVATE ${IOTC_WARNINGS})

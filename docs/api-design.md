@@ -164,6 +164,9 @@ iotc_status_t iotc_disconnect(iotc_t *c);
 
 /* The client's task only: do what is due, return the next deadline. */
 iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms);
+/* The client's task only: what the loop's wait waits for, besides the
+ * deadline: the socket readable, writable, or both (added in step 3a). */
+unsigned int  iotc_wait_for(const iotc_t *c);
 
 /* Any task. */
 iotc_conn_state_t iotc_state(const iotc_t *c);
@@ -637,7 +640,22 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
 - **3a. Connecting:** coreMQTT 5.0.2 and backoffAlgorithm 1.4.2; the
   transport interface, plain transport and fake broker; the state machine
   from idle to connected, with every state's time limit and CONNACK
-  refusals; `IOTC_EV_STATE` and `IOTC_EV_CONNECTED`.
+  refusals; `IOTC_EV_STATE` and `IOTC_EV_CONNECTED`. **Done** on 2026-12-08:
+  - 24 unit tests in `tests/unit/test_connect.c`, and every check passes.
+  - **Added to the API:** `iotc_wait_for()`. The loop's `pal_wait()` needs
+    to know whether to wait for the socket to be readable or writable, and
+    only the core knows.
+  - **The fake broker** writes the broker's packets byte by byte from the
+    MQTT 5 specification: coreMQTT has serializers for a client's packets
+    only.
+  - **Until step 4:** `client_id` must be given; NULL will mean the
+    IDevID's serialNumber.
+  - **Until 3b:** `iotc_connect()` sets a flag under the PAL's lock, which
+    the command queue replaces.
+  - **Size** on a Cortex-M4, linked with unused functions dropped: the
+    core 4.1 KB, of which 1.3 KB is log text (LOG-3 can remove it);
+    coreMQTT 7.7 KB so far, as only connecting is used yet (the spike,
+    with publish and subscribe: 13.4 KB); backoffAlgorithm 70 bytes.
 - **3b. Messages:** the command queue, failing at once when full;
   publishing at QoS 0 and 1 with result events; subscribing and
   unsubscribing; keep-alive; messages too large dropped and reported

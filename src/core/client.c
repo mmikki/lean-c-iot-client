@@ -1,0 +1,206 @@
+/*
+ * The client: iotc_init(), iotc_step() and the calls any task may make
+ * (api-design.md, sections 3 and 4). The connection's states are in
+ * conn.c.
+ */
+#include <string.h>
+
+#include "core.h"
+#include "iotc_time.h"
+#include "transport.h"
+
+/* The longest wait when no state has a deadline: the loop comes round at
+ * least this often, so a watchdog fed from it never starves. */
+#define IOTC_IDLE_WAIT_MS 60000U
+
+/* coreMQTT reads its clock through a function without a context, and the
+ * core's only clock is each step's now_ms (EVT-7). So coreMQTT gets the
+ * step's time from here: every client in a program must be stepped from
+ * the same task (api-design.md, section 12, decision 2). */
+static uint32_t step_now_ms;
+
+static uint32_t step_time(void)
+{
+    return step_now_ms;
+}
+
+/* coreMQTT's callback for received packets: the session's work, in 3b. */
+static bool on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserializedInfo_t *info,
+                      MQTTSuccessFailReasonCode_t *reason, MQTTPropBuilder_t *send_props,
+                      MQTTPropBuilder_t *get_props)
+{
+    (void)ctx;
+    (void)packet;
+    (void)info;
+    (void)reason;
+    (void)send_props;
+    (void)get_props;
+    return true;
+}
+
+static iotc_status_t check_config(const iotc_config_t *cfg)
+{
+    if (cfg->host == NULL || cfg->host[0] == '\0' || cfg->port == 0U) {
+        return IOTC_E_ARG;
+    }
+    /* Until the identity comes (step 4), the client ID must be given: NULL
+     * will mean the IDevID's serialNumber (ID-10). */
+    if (cfg->client_id == NULL || cfg->client_id[0] == '\0' || strlen(cfg->client_id) > UINT16_MAX) {
+        return IOTC_E_ARG;
+    }
+    /* backoffAlgorithm takes 16-bit delays. */
+    if (cfg->backoff.max_ms > UINT16_MAX || cfg->backoff.base_ms > cfg->backoff.max_ms) {
+        return IOTC_E_ARG;
+    }
+    return IOTC_OK;
+}
+
+/* MQTT 5's CONNECT properties. */
+static MQTTStatus_t connect_properties(iotc_t *c)
+{
+    MQTTStatus_t status = MQTTPropertyBuilder_Init(&c->connect_props, c->connect_props_buf,
+                                                   sizeof(c->connect_props_buf));
+    /* The largest packet the client takes: the server drops a larger
+     * message instead of sending it (MQTT-8). */
+    if (status == MQTTSuccess) {
+        status = MQTTPropAdd_MaxPacketSize(&c->connect_props, IOTC_MQTT_BUFFER, NULL);
+    }
+    /* coreMQTT 5.0.2 takes a missing Request Problem Information as 0, not
+     * 1 as MQTT 5 says (3.1.2.11.7), when CONNECT has other properties. It
+     * then refuses any acknowledgement with properties, even an empty list,
+     * and drops the connection. So it is set (spike). */
+    if (status == MQTTSuccess) {
+        status = MQTTPropAdd_RequestProbInfo(&c->connect_props, true, NULL);
+    }
+    /* A persistent session needs an expiry, or it ends with the connection
+     * (MQTT-7). */
+    if (status == MQTTSuccess && c->cfg.session_expiry_s != 0U) {
+        status = MQTTPropAdd_SessionExpiry(&c->connect_props, c->cfg.session_expiry_s, NULL);
+    }
+    return status;
+}
+
+iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
+{
+    TransportInterface_t transport;
+    MQTTFixedBuffer_t buffer;
+    iotc_status_t status;
+
+    if (c == NULL || cfg == NULL || pal == NULL) {
+        return IOTC_E_ARG;
+    }
+    status = check_config(cfg);
+    if (status != IOTC_OK) {
+        return status;
+    }
+    memset(c, 0, sizeof(*c));
+    c->pal = pal;
+    c->cfg = *cfg;
+    if (c->cfg.backoff.max_ms == 0U) {
+        c->cfg.backoff.max_ms = IOTC_BACKOFF_MAX_MS;
+    }
+    if (c->cfg.backoff.base_ms == 0U) {
+        c->cfg.backoff.base_ms = c->cfg.backoff.max_ms < IOTC_BACKOFF_BASE_MS ? c->cfg.backoff.max_ms
+                                                                              : IOTC_BACKOFF_BASE_MS;
+    }
+    BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
+                                      (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
+
+    iotc_transport_init(&c->net, pal);
+    memset(&transport, 0, sizeof(transport));
+    transport.recv = iotc_mqtt_recv;
+    transport.send = iotc_mqtt_send;
+    transport.writev = iotc_mqtt_writev;
+    transport.pNetworkContext = &c->net;
+    buffer.pBuffer = c->buffer;
+    buffer.size = sizeof(c->buffer);
+    if (MQTT_Init(&c->mqtt, &transport, step_time, on_packet, &buffer) != MQTTSuccess ||
+        MQTT_InitStatefulQoS(&c->mqtt, c->outgoing, IOTC_QOS1_SLOTS, c->incoming, IOTC_QOS1_SLOTS,
+                             NULL, 0) != MQTTSuccess ||
+        connect_properties(c) != MQTTSuccess) {
+        return IOTC_E_INTERNAL;
+    }
+    c->connect_info.cleanSession = cfg->clean_session;
+    c->connect_info.keepAliveSeconds = cfg->keep_alive_s;
+    c->connect_info.pClientIdentifier = cfg->client_id;
+    c->connect_info.clientIdentifierLength = (uint16_t)strlen(cfg->client_id);
+
+    c->state = IOTC_IDLE;
+    c->now_ms = pal_now_ms(pal);
+    c->entered_ms = c->now_ms;
+    return IOTC_OK;
+}
+
+iotc_status_t iotc_connect(iotc_t *c)
+{
+    if (c == NULL) {
+        return IOTC_E_ARG;
+    }
+    /* The command queue comes in 3b; until then, one flag. */
+    pal_lock(c->pal);
+    c->connect_wanted = true;
+    pal_unlock(c->pal);
+    pal_wake(c->pal);
+    return IOTC_OK;
+}
+
+iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
+{
+    bool connect;
+    uint32_t deadline;
+
+    if (c == NULL || next_ms == NULL) {
+        return IOTC_E_ARG;
+    }
+    step_now_ms = now_ms;
+    c->now_ms = now_ms;
+    c->more_work = false;
+    c->stats.steps++;
+
+    pal_lock(c->pal);
+    connect = c->connect_wanted;
+    c->connect_wanted = false;
+    pal_unlock(c->pal);
+    if (connect && c->state == IOTC_IDLE) {
+        iotc_conn_start(c);
+    } else {
+        iotc_conn_step(c);
+    }
+
+    if (c->more_work) {
+        *next_ms = now_ms;
+    } else if (iotc_conn_deadline(c, &deadline)) {
+        *next_ms = iotc_time_earlier(deadline, now_ms + IOTC_IDLE_WAIT_MS);
+    } else {
+        *next_ms = now_ms + IOTC_IDLE_WAIT_MS;
+    }
+    return IOTC_OK;
+}
+
+unsigned int iotc_wait_for(const iotc_t *c)
+{
+    switch (c->state) {
+    case IOTC_TCP_CONNECTING:
+        return IOTC_WAIT_WRITE;
+    case IOTC_TLS_HANDSHAKE:
+    case IOTC_MQTT_CONNECTING:
+    case IOTC_CONNECTED:
+    case IOTC_DISCONNECTING:
+        return IOTC_WAIT_READ | (iotc_transport_tx_pending(&c->net) ? IOTC_WAIT_WRITE : 0U);
+    case IOTC_IDLE:
+    case IOTC_RESOLVING:
+    case IOTC_BACKOFF:
+        break;
+    }
+    return 0;
+}
+
+iotc_conn_state_t iotc_state(const iotc_t *c)
+{
+    return c->state;
+}
+
+void iotc_stats(const iotc_t *c, iotc_stats_t *out)
+{
+    *out = c->stats;
+}

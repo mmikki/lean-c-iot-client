@@ -9,7 +9,17 @@
 #include "iotc_pal.h"
 
 #define FAKE_PAL_BUF 4096
-#define FAKE_PAL_LOG 32
+#define FAKE_PAL_LOG 64
+#define FAKE_PAL_LOG_FIELDS 8
+#define FAKE_PAL_LOG_STR 48
+
+/* A logged event, with copies of its fields: the caller's live only during
+ * pal_log(). A string longer than FAKE_PAL_LOG_STR - 1 is cut. */
+typedef struct {
+    iotc_log_event_t e;
+    iotc_log_field_t fields[FAKE_PAL_LOG_FIELDS];
+    char strs[FAKE_PAL_LOG_FIELDS][FAKE_PAL_LOG_STR];
+} fake_pal_log_t;
 
 struct iotc_pal {
     uint32_t now_ms;
@@ -32,6 +42,7 @@ struct iotc_pal {
     uint8_t tx[FAKE_PAL_BUF];
     size_t tx_len;
     size_t send_room;           /* 0: unlimited */
+    bool send_blocked;          /* the socket takes nothing: IOTC_PAL_WOULD_BLOCK */
     bool closed;
 
     /* pal_wait(): the last call, and how far it moves the clock. */
@@ -42,7 +53,7 @@ struct iotc_pal {
     bool wall_time_known;
     int64_t wall_time;
 
-    iotc_log_event_t log[FAKE_PAL_LOG];
+    fake_pal_log_t log[FAKE_PAL_LOG];
     unsigned int n_log;
 
     const char *model;          /* pal_device_info(): NULL writes nothing */
@@ -53,5 +64,11 @@ void fake_pal_init(iotc_pal_t *p);
 void fake_pal_server_sends(iotc_pal_t *p, const void *data, size_t len);
 /* The index of the first logged event with this name, or -1. */
 int fake_pal_find_log(const iotc_pal_t *p, const char *event);
+/* The index of the first event with this name at or after index from, or -1. */
+int fake_pal_find_log_from(const iotc_pal_t *p, const char *event, int from);
+/* A field of logged event i, or NULL. */
+const iotc_log_field_t *fake_pal_log_field(const iotc_pal_t *p, int i, const char *key);
+/* A string field of logged event i, or "" if it has none. */
+const char *fake_pal_log_str(const iotc_pal_t *p, int i, const char *key);
 
 #endif /* FAKE_PAL_H */

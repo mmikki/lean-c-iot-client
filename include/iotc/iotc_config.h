@@ -26,6 +26,35 @@
 #define IOTC_MQTT_BUFFER 1024
 #endif
 
+/* Plaintext waiting for the socket, as whole MQTT packets: the largest
+ * packet the client can send, a publish with its topic and payload
+ * included. A packet that doesn't fit fails, and is never cut. */
+#ifndef IOTC_TX_QUEUE
+#define IOTC_TX_QUEUE 2048
+#endif
+
+/* Each connecting state's time limit (CONN-4). */
+#ifndef IOTC_RESOLVE_TIMEOUT_MS
+#define IOTC_RESOLVE_TIMEOUT_MS 10000
+#endif
+#ifndef IOTC_TCP_TIMEOUT_MS
+#define IOTC_TCP_TIMEOUT_MS 5000
+#endif
+#ifndef IOTC_TLS_TIMEOUT_MS
+#define IOTC_TLS_TIMEOUT_MS 10000
+#endif
+#ifndef IOTC_CONNACK_TIMEOUT_MS
+#define IOTC_CONNACK_TIMEOUT_MS 5000
+#endif
+
+/* Reconnect delays when iotc_config_t's backoff leaves them 0 (CONN-3). */
+#ifndef IOTC_BACKOFF_BASE_MS
+#define IOTC_BACKOFF_BASE_MS 1000
+#endif
+#ifndef IOTC_BACKOFF_MAX_MS
+#define IOTC_BACKOFF_MAX_MS 60000
+#endif
+
 /* The longest topic name or filter, including the profile's limits (MQTT-10). */
 #ifndef IOTC_TOPIC_MAX
 #define IOTC_TOPIC_MAX 128

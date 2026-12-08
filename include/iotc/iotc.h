@@ -20,9 +20,9 @@
 #include "iotc_profile.h"
 #include "iotc_types.h"
 
-/* The client. Its storage is the application's; the complete type, with
- * its size from iotc_config.h, comes with the core (api-design.md,
- * section 10, step 3). Its fields are private. */
+/* The client. Its storage is the application's: the complete type, with its
+ * size from iotc_config.h, is in iotc_private.h, included at the end of this
+ * file. Its fields are private. */
 typedef struct iotc iotc_t;
 
 /* --- Configuration ---------------------------------------------------------- */
@@ -90,8 +90,22 @@ iotc_status_t iotc_connect(iotc_t *c);
 iotc_status_t iotc_disconnect(iotc_t *c);
 
 /* The client's task only. Does what is due at now_ms, and sets *next_ms to
- * the next deadline (EVT-3). */
+ * the next deadline (EVT-3): now_ms itself when there is more to do at once.
+ * coreMQTT's clock has no context, so the core keeps the step's time in one
+ * static variable: every client in a program must be stepped from the same
+ * task (api-design.md, section 12, decision 2). */
 iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms);
+
+/* The client's task only. What the loop's wait should wait for, besides the
+ * deadline: IOTC_WAIT_READ and IOTC_WAIT_WRITE from iotc_pal.h.
+ *
+ *     for (;;) {
+ *         uint32_t next;
+ *         iotc_step(&client, pal_now_ms(pal), &next);
+ *         pal_wait(pal, next, iotc_wait_for(&client));
+ *     }
+ */
+unsigned int iotc_wait_for(const iotc_t *c);
 
 /* --- State ---------------------------------------------------------------------- */
 
@@ -238,5 +252,7 @@ struct iotc_event {
         struct { size_t packet_len; } dropped;
     } u;
 };
+
+#include "iotc_private.h"
 
 #endif /* IOTC_H */

@@ -20,11 +20,33 @@ set(IOTC_WARNINGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wstrict-prototypes
 
 set(THIRD ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
-# The core. Built up step by step (docs/api-design.md, section 10).
-add_library(iotc_core STATIC src/core/status.c)
+# coreMQTT and backoffAlgorithm, as they are. Our core_mqtt_config.h is on
+# coreMQTT's public include path, because iotc.h includes core_mqtt.h
+# (api-design.md, section 12, decision 1).
+if(NOT EXISTS ${THIRD}/coremqtt/source/core_mqtt.c OR NOT EXISTS ${THIRD}/backoff/source/backoff_algorithm.c)
+    message(FATAL_ERROR "coreMQTT or backoffAlgorithm is missing: run scripts/fetch.sh")
+endif()
+file(GLOB COREMQTT_SOURCES ${THIRD}/coremqtt/source/core_mqtt*.c)
+add_library(coremqtt STATIC ${COREMQTT_SOURCES})
+target_include_directories(coremqtt PUBLIC
+    ${THIRD}/coremqtt/source/include ${THIRD}/coremqtt/source/interface
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/coremqtt)
+add_library(backoff STATIC ${THIRD}/backoff/source/backoff_algorithm.c)
+target_include_directories(backoff PUBLIC ${THIRD}/backoff/source/include)
+
+# The core. Built up step by step (docs/api-design.md, sections 10 and 12).
+# No transport: the TLS transport comes in step 4, and the plain one is
+# linked only into tests (src/core/transport.h).
+add_library(iotc_core STATIC
+    src/core/status.c
+    src/core/client.c
+    src/core/conn.c
+    src/core/events.c
+    src/core/mqtt_conn.c)
 target_include_directories(iotc_core
     PUBLIC include pal/include
     PRIVATE src/core)
+target_link_libraries(iotc_core PUBLIC coremqtt backoff)
 target_compile_options(iotc_core PRIVATE ${IOTC_WARNINGS})
 
 # coreJSON, as it is, for reading (REG-12). JSON_MAX_DEPTH matches the

@@ -22,3 +22,5 @@ fetch() { # repository tag dir
 }
 fetch https://github.com/ThrowTheSwitch/Unity.git v2.7.0 unity   # unit tests (api-design.md, section 11)
 fetch https://github.com/FreeRTOS/coreJSON.git v3.3.1 corejson   # reading JSON (REG-12)
+fetch https://github.com/FreeRTOS/coreMQTT.git v5.0.2 coremqtt   # MQTT 5 (D-3, MQTT-1)
+fetch https://github.com/FreeRTOS/backoffAlgorithm.git v1.4.2 backoff   # reconnect delays (CONN-3)

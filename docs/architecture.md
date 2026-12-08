@@ -130,8 +130,8 @@ application:
 ```c
 for (;;) {
     uint32_t next;
-    iotc_step(&client, pal_now_ms(), &next);
-    pal_wait(&pal, next);   /* socket readable, deadline, or wake-up */
+    iotc_step(&client, pal_now_ms(&pal), &next);
+    pal_wait(&pal, next, iotc_wait_for(&client));   /* the socket, the deadline, or a wake-up */
 }
 ```
 
