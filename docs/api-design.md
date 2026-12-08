@@ -579,7 +579,7 @@ Each step ends with its tests green, and each builds on the one before:
    each one it receives. About 4.5 KB of code (section 6).
 3. **Core:** the state machine, session and command queue, over the fake
    transport, from the spike's and PoC-2's code. Includes the module
-   interface and the gate.
+   interface and the gate. Planned in section 12.
 4. **TLS and identity:** from the spike and PoC-1, with ID-12 at
    `iotc_init()`.
 5. **Linux PAL and the reference application,** and the first system
@@ -603,3 +603,74 @@ The owner accepted these on 2026-12-08:
    `settings`, the serial number's characters, the time's form.
 6. **Unity** (ThrowTheSwitch, MIT) as the unit test framework, pinned like
    the other dependencies (CODE-3).
+
+## 12. Step 3: the core
+
+Planned on 2026-12-08, with the owner's decisions below.
+
+**Scope:** everything in `iotc.h` and `iotc_module.h`, and the generic and
+AWS IoT Core profiles, unit tested on the host. Not TLS or PKCS#11 (step
+4), the Linux PAL (step 5) or registration (step 6).
+
+**An internal transport interface,** `src/core/transport.h`: connect and
+poll it, one handshake step, coreMQTT's send, writev and recv, flush, room
+in the send queue, data held, shutdown, close and the last error. The TLS
+transport (step 4) implements it from the spike's; a **plain transport**
+over the PAL's socket implements it for tests only. TLS-4 forbids a release
+build without certificate checks, so the build links the plain transport
+only into tests. Unit tests script a broker's bytes on the fake PAL's
+socket, built by a **fake broker** helper with coreMQTT's own serializer.
+
+| File | What | From |
+|---|---|---|
+| `src/core/client.c` | `iotc_t`, `iotc_init()`, `iotc_step()`, deadlines, stats | the spike's `client.c` |
+| `src/core/conn.c` | the connection state machine, backoff, the refused delay | the spike |
+| `src/core/mqtt_conn.c` | CONNECT and CONNACK as steps (D-14) | PoC-2 |
+| `src/core/session.c` | subscriptions, QoS 1 slots, resend and resubscribe | the spike, generalized |
+| `src/core/queue.c` | the command queue and the gate | new |
+| `src/core/events.c` | events to the application and modules, log events | new |
+| `src/core/transport.h`, `transport_plain.c` | the transport interface; the test transport | new |
+| `src/profiles/` | topic and client ID limits (MQTT-10, CLOUD-2) | new |
+| `docs/log-events.md` | the log contract (LOG-2) | new |
+
+**Sub-steps,** one commit each, every check passing:
+- **3a. Connecting:** coreMQTT 5.0.2 and backoffAlgorithm 1.4.2; the
+  transport interface, plain transport and fake broker; the state machine
+  from idle to connected, with every state's time limit and CONNACK
+  refusals; `IOTC_EV_STATE` and `IOTC_EV_CONNECTED`.
+- **3b. Messages:** the command queue, failing at once when full;
+  publishing at QoS 0 and 1 with result events; subscribing and
+  unsubscribing; keep-alive; messages too large dropped and reported
+  (MQTT-8); packets per step bounded (EVT-3).
+- **3c. Losing and resuming:** backoff with jitter, reset only after a
+  stable connection; QoS 1 resent on a resumed session; subscribing again
+  after a lost one; refusals and the refused delay (CONN-9);
+  `iotc_disconnect()`; the server's DISCONNECT and reason strings (MQTT-1).
+- **3d. Modules and profiles:** the module hooks and the gate; the
+  profiles' topic checks; the log contract.
+- **3e. MQTT 3.1.1 and size:** the 3.1.1 build (MQTT-2) on coreMQTT 2.3.1,
+  with the unit tests run for both; the code measured against MEM-2.
+
+**Tests** are named after the behaviour they check, and cover CONN-1 to
+CONN-6 and CONN-9, MQTT-1 and MQTT-3 to MQTT-10, API-2 to API-5, EVT-3 and
+EVT-6 to EVT-8, and REG-8's gate. One test runs a script twice and expects
+byte-identical output and events (EVT-7); timing tests run again with the
+clock just before its wrap.
+
+**Size** is the risk: MEM-2's 24 KiB for the core, coreMQTT and PAL had
+2.8 KB left after the spike (R-11). It is measured at every sub-step. If it
+doesn't fit, in order: the linker's dropping of unused coreMQTT functions,
+log text removed at build time (LOG-3), the AWS profile as an option; then
+back to the owner with the numbers.
+
+**Decided by the owner on 2026-12-08:**
+1. `iotc.h` includes a private header with the complete `iotc_t`, so the
+   application can allocate it; applications get coreMQTT's headers on
+   their include path, which CMake adds.
+2. One client per loop task: coreMQTT's time function has no context, so
+   the core passes each step's time through one static variable. The
+   limit is documented.
+3. The MQTT 3.1.1 build comes in step 3 (3e), so the API doesn't come to
+   depend on MQTT 5.
+4. The log contract starts now, in `docs/log-events.md`, because the
+   system tests (step 5) assert on its events.
