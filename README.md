@@ -41,19 +41,29 @@ runs:
 | `asyncapi` | AsyncAPI's own CLI validates `api/asyncapi.yaml` |
 | `gcc`, `clang` | Builds with both compilers, warnings as errors |
 | `unit` | The unit tests, with Unity and a fake platform layer |
+| `levels` | The core compiles at every build-time log level |
+| `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
 | `cppcheck`, `tidy` | Static analysis |
 
 Each step's output is in `build/check-<step>.log`.
+
+A device built for a UART logs numbers only. To read its log:
+
+```sh
+scripts/log_decode.py capture.txt
+```
 
 ## Layout
 
 ```
 include/iotc/     the public API
-pal/include/      the platform layer's interface
+pal/include/      the platform layer's interface, and the log contract's numbers
+pal/common/       code for platform layers: log names, compact log records
 src/core/         the core
 api/              the device–cloud contract
 tests/unit/       unit tests, and the fake platform layer
-scripts/          fetch.sh, check.sh, podman.sh
+tests/log/        a compact log and its decoding
+scripts/          fetch.sh, check.sh, podman.sh, log_decode.py
 ```
 
 [docs/architecture.md](docs/architecture.md), section 3, has the full

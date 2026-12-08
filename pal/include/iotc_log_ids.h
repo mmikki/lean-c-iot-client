@@ -1,0 +1,158 @@
+/*
+ * The log contract's numbers (LOG-2, docs/log-events.md): event IDs, field
+ * keys and the names of values, in one list. The core logs numbers only
+ * (LOG-3); a PAL that prints names links iotc_log_names.c, made from this
+ * list, and scripts/log_decode.py reads this file to decode a device's
+ * compact records.
+ *
+ * Numbers are never reused or changed within a contract version: a change
+ * here is a change to the contract. Each list item is one line of the form
+ * X(SYMBOL, number, "name") or, for keys, X(SYMBOL, number, "name",
+ * VOCABULARY), which the decoder parses: keep that form.
+ */
+#ifndef IOTC_LOG_IDS_H
+#define IOTC_LOG_IDS_H
+
+#define IOTC_LOG_CONTRACT_VERSION 1U
+
+/* Modules: an event ID's high byte. */
+#define IOTC_LOG_MODULES(X) \
+    X(IOTC_LOG_MODULE_CORE, 1, "core")
+
+/* Events: the module in the high byte. */
+#define IOTC_LOG_EVENTS(X) \
+    X(IOTC_LOG_CONTRACT, 0x0101, "log.contract") \
+    X(IOTC_LOG_CONN_STATE, 0x0102, "conn.state") \
+    X(IOTC_LOG_CONN_FAILED, 0x0103, "conn.failed") \
+    X(IOTC_LOG_CONN_CLOSED, 0x0104, "conn.closed") \
+    X(IOTC_LOG_DNS_RESOLVED, 0x0105, "dns.resolved") \
+    X(IOTC_LOG_TCP_CONNECTED, 0x0106, "tcp.connected") \
+    X(IOTC_LOG_MQTT_CONNECT_SENT, 0x0107, "mqtt.connect_sent") \
+    X(IOTC_LOG_MQTT_CONNACK, 0x0108, "mqtt.connack") \
+    X(IOTC_LOG_MQTT_SESSION, 0x0109, "mqtt.session") \
+    X(IOTC_LOG_MQTT_REFUSED, 0x010A, "mqtt.refused") \
+    X(IOTC_LOG_MQTT_DROPPED, 0x010B, "mqtt.dropped") \
+    X(IOTC_LOG_MQTT_UNMATCHED, 0x010C, "mqtt.unmatched")
+
+/* Vocabularies: what names a key's values. NONE: the value is itself. */
+#define IOTC_LOG_VOCABS(X) \
+    X(IOTC_VOCAB_NONE, 0, "none") \
+    X(IOTC_VOCAB_STATE, 1, "state") \
+    X(IOTC_VOCAB_REASON, 2, "reason") \
+    X(IOTC_VOCAB_DETAIL, 3, "detail") \
+    X(IOTC_VOCAB_OPERATION, 4, "operation") \
+    X(IOTC_VOCAB_MQTT_STATUS, 5, "mqtt_status")
+
+/* Field keys, shared by every module. */
+#define IOTC_LOG_KEYS(X) \
+    X(IOTC_KEY_VERSION, 1, "version", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_STATE, 2, "state", IOTC_VOCAB_STATE) \
+    X(IOTC_KEY_REASON, 3, "reason", IOTC_VOCAB_REASON) \
+    X(IOTC_KEY_DETAIL, 4, "detail", IOTC_VOCAB_DETAIL) \
+    X(IOTC_KEY_STATUS, 5, "status", IOTC_VOCAB_MQTT_STATUS) \
+    X(IOTC_KEY_ERROR, 6, "error", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_DELAY_MS, 7, "delay_ms", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_REASON_CODE, 8, "reason_code", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_STABLE, 9, "stable", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_HOST, 10, "host", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_MS, 11, "ms", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_BYTES, 12, "bytes", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_CLEAN_SESSION, 13, "clean_session", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_SESSION_PRESENT, 14, "session_present", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_RESEND, 15, "resend", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_REPUBLISH, 16, "republish", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_OPERATION, 17, "operation", IOTC_VOCAB_OPERATION) \
+    X(IOTC_KEY_TOPIC_LEN, 18, "topic_len", IOTC_VOCAB_NONE)
+
+/* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
+ * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
+ * MQTT_STATUS follows coreMQTT 5.0.2's MQTTStatus_t. The unit tests check
+ * them against the enums. */
+#define IOTC_LOG_VALUES(X) \
+    X(IOTC_VOCAB_STATE, 0, "idle") \
+    X(IOTC_VOCAB_STATE, 1, "resolving") \
+    X(IOTC_VOCAB_STATE, 2, "tcp_connecting") \
+    X(IOTC_VOCAB_STATE, 3, "tls_handshake") \
+    X(IOTC_VOCAB_STATE, 4, "mqtt_connecting") \
+    X(IOTC_VOCAB_STATE, 5, "connected") \
+    X(IOTC_VOCAB_STATE, 6, "disconnecting") \
+    X(IOTC_VOCAB_STATE, 7, "backoff") \
+    X(IOTC_VOCAB_REASON, 0, "none") \
+    X(IOTC_VOCAB_REASON, 1, "resolve") \
+    X(IOTC_VOCAB_REASON, 2, "tcp") \
+    X(IOTC_VOCAB_REASON, 3, "tls") \
+    X(IOTC_VOCAB_REASON, 4, "tls_verify") \
+    X(IOTC_VOCAB_REASON, 5, "tls_alert") \
+    X(IOTC_VOCAB_REASON, 6, "identity") \
+    X(IOTC_VOCAB_REASON, 7, "connack_refused") \
+    X(IOTC_VOCAB_REASON, 8, "connack_timeout") \
+    X(IOTC_VOCAB_REASON, 9, "lost") \
+    X(IOTC_VOCAB_REASON, 10, "ping_timeout") \
+    X(IOTC_VOCAB_REASON, 11, "server_disconnect") \
+    X(IOTC_VOCAB_REASON, 12, "refused") \
+    X(IOTC_VOCAB_REASON, 13, "app") \
+    X(IOTC_VOCAB_DETAIL, 0, "none") \
+    X(IOTC_VOCAB_DETAIL, 1, "timeout") \
+    X(IOTC_VOCAB_DETAIL, 2, "error") \
+    X(IOTC_VOCAB_DETAIL, 3, "start") \
+    X(IOTC_VOCAB_DETAIL, 4, "socket") \
+    X(IOTC_VOCAB_DETAIL, 5, "send") \
+    X(IOTC_VOCAB_DETAIL, 6, "handshake") \
+    X(IOTC_VOCAB_DETAIL, 7, "refused") \
+    X(IOTC_VOCAB_DETAIL, 8, "pingresp") \
+    X(IOTC_VOCAB_DETAIL, 9, "disconnect") \
+    X(IOTC_VOCAB_DETAIL, 10, "puback_timeout") \
+    X(IOTC_VOCAB_DETAIL, 11, "suback_timeout") \
+    X(IOTC_VOCAB_DETAIL, 12, "unsuback_timeout") \
+    X(IOTC_VOCAB_DETAIL, 13, "app") \
+    X(IOTC_VOCAB_DETAIL, 14, "mqtt") \
+    X(IOTC_VOCAB_OPERATION, 0, "publish") \
+    X(IOTC_VOCAB_OPERATION, 1, "subscribe") \
+    X(IOTC_VOCAB_OPERATION, 2, "unsubscribe") \
+    X(IOTC_VOCAB_MQTT_STATUS, 0, "MQTTSuccess") \
+    X(IOTC_VOCAB_MQTT_STATUS, 1, "MQTTBadParameter") \
+    X(IOTC_VOCAB_MQTT_STATUS, 2, "MQTTNoMemory") \
+    X(IOTC_VOCAB_MQTT_STATUS, 3, "MQTTSendFailed") \
+    X(IOTC_VOCAB_MQTT_STATUS, 4, "MQTTRecvFailed") \
+    X(IOTC_VOCAB_MQTT_STATUS, 5, "MQTTBadResponse") \
+    X(IOTC_VOCAB_MQTT_STATUS, 6, "MQTTServerRefused") \
+    X(IOTC_VOCAB_MQTT_STATUS, 7, "MQTTNoDataAvailable") \
+    X(IOTC_VOCAB_MQTT_STATUS, 8, "MQTTIllegalState") \
+    X(IOTC_VOCAB_MQTT_STATUS, 9, "MQTTStateCollision") \
+    X(IOTC_VOCAB_MQTT_STATUS, 10, "MQTTKeepAliveTimeout") \
+    X(IOTC_VOCAB_MQTT_STATUS, 11, "MQTTNeedMoreBytes") \
+    X(IOTC_VOCAB_MQTT_STATUS, 12, "MQTTEndOfProperties") \
+    X(IOTC_VOCAB_MQTT_STATUS, 13, "MQTTStatusConnected") \
+    X(IOTC_VOCAB_MQTT_STATUS, 14, "MQTTStatusNotConnected") \
+    X(IOTC_VOCAB_MQTT_STATUS, 15, "MQTTStatusDisconnectPending") \
+    X(IOTC_VOCAB_MQTT_STATUS, 16, "MQTTPublishStoreFailed") \
+    X(IOTC_VOCAB_MQTT_STATUS, 17, "MQTTPublishRetrieveFailed") \
+    X(IOTC_VOCAB_MQTT_STATUS, 18, "MQTTEventCallbackFailed")
+
+#define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
+typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;
+typedef enum { IOTC_LOG_KEYS(IOTC_LOG_ENUM_) } iotc_log_key_t;
+typedef enum { IOTC_LOG_VOCABS(IOTC_LOG_ENUM_) } iotc_log_vocab_t;
+typedef enum { IOTC_LOG_MODULES(IOTC_LOG_ENUM_) } iotc_log_module_t;
+#undef IOTC_LOG_ENUM_
+
+/* The detail of a failure: why an attempt or a connection ended. */
+typedef enum {
+    IOTC_DETAIL_NONE,
+    IOTC_DETAIL_TIMEOUT,
+    IOTC_DETAIL_ERROR,
+    IOTC_DETAIL_START,
+    IOTC_DETAIL_SOCKET,
+    IOTC_DETAIL_SEND,
+    IOTC_DETAIL_HANDSHAKE,
+    IOTC_DETAIL_REFUSED,
+    IOTC_DETAIL_PINGRESP,
+    IOTC_DETAIL_DISCONNECT,
+    IOTC_DETAIL_PUBACK_TIMEOUT,
+    IOTC_DETAIL_SUBACK_TIMEOUT,
+    IOTC_DETAIL_UNSUBACK_TIMEOUT,
+    IOTC_DETAIL_APP,
+    IOTC_DETAIL_MQTT    /* coreMQTT failed: the field status says how */
+} iotc_detail_t;
+
+#endif /* IOTC_LOG_IDS_H */

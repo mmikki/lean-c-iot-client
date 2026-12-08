@@ -1,0 +1,11 @@
+boot: a line that isn't a record passes through
+{"level":"info","module":"core","event":"log.contract","version":1}
+{"level":"info","module":"core","event":"conn.state","state":"connected","reason":"none"}
+{"level":"warn","module":"core","event":"conn.failed","state":"connected","reason":"lost","detail":"mqtt","status":"MQTTRecvFailed","error":-1,"delay_ms":1234,"reason_code":0,"stable":false}
+{"level":"info","module":"core","event":"dns.resolved","host":"a\"b\\c\n","ms":12}
+{"level":"warn","module":"core","event":"mqtt.refused","operation":"subscribe","reason_code":135}
+{"level":"info","module":"core","event":"mqtt.session","session_present":true,"resend":1,"republish":0}
+{"level":"info","module":"core","event":"mqtt.session","session_present":true,"resend":1,"truncated":true}
+{"level":"info","module":"core","event":"mqtt.session","session_present":true,"truncated":true}
+{"level":"debug","module":"core","event":"0x01FF","k99":7}
+{"level":"warn","module":"core","event":"conn.failed","error":-2147483648}

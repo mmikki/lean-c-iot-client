@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "iotc_log_names.h"
+
 void fake_pal_init(iotc_pal_t *p)
 {
     memset(p, 0, sizeof(*p));
@@ -23,8 +25,10 @@ void fake_pal_server_sends(iotc_pal_t *p, const void *data, size_t len)
 
 int fake_pal_find_log_from(const iotc_pal_t *p, const char *event, int from)
 {
-    for (unsigned int i = from < 0 ? 0U : (unsigned int)from; i < p->n_log; i++) {
-        if (strcmp(p->log[i].e.event, event) == 0) {
+    uint16_t id = iotc_log_event_id(event);
+
+    for (unsigned int i = from < 0 ? 0U : (unsigned int)from; i < p->n_log && id != 0U; i++) {
+        if (p->log[i].e.id == id) {
             return (int)i;
         }
     }
@@ -38,11 +42,13 @@ int fake_pal_find_log(const iotc_pal_t *p, const char *event)
 
 const iotc_log_field_t *fake_pal_log_field(const iotc_pal_t *p, int i, const char *key)
 {
-    if (i < 0 || (unsigned int)i >= p->n_log) {
+    uint8_t k = iotc_log_key_id(key);
+
+    if (i < 0 || (unsigned int)i >= p->n_log || k == 0U) {
         return NULL;
     }
     for (uint8_t f = 0; f < p->log[i].e.n_fields; f++) {
-        if (strcmp(p->log[i].fields[f].key, key) == 0) {
+        if (p->log[i].fields[f].key == k) {
             return &p->log[i].fields[f];
         }
     }
@@ -52,7 +58,16 @@ const iotc_log_field_t *fake_pal_log_field(const iotc_pal_t *p, int i, const cha
 const char *fake_pal_log_str(const iotc_pal_t *p, int i, const char *key)
 {
     const iotc_log_field_t *f = fake_pal_log_field(p, i, key);
-    return f != NULL && f->type == IOTC_FIELD_STR ? f->v.str.s : "";
+    const char *name;
+
+    if (f == NULL) {
+        return "";
+    }
+    if (f->type == IOTC_FIELD_STR) {
+        return f->v.str.s;
+    }
+    name = f->type == IOTC_FIELD_NAME ? iotc_log_value_name(f->key, f->v.u32) : NULL;
+    return name != NULL ? name : "";
 }
 
 int pal_resolve_start(iotc_pal_t *p, const char *host)

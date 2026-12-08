@@ -23,17 +23,21 @@
 static void enter(iotc_t *c, iotc_conn_state_t s, iotc_reason_t why, uint32_t limit_ms)
 {
     iotc_event_t e;
-    iotc_log_field_t f[2];
 
     c->state = s;
     c->reason = why;
     c->entered_ms = c->now_ms;
     c->deadline_ms = c->now_ms + limit_ms;
 
-    f[0] = iotc_field_str("state", iotc_state_name(s));
-    f[1] = iotc_field_str("reason", iotc_reason_name(why));
-    iotc_log(c, IOTC_LOG_INFO, "conn.state", f, 2);
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        iotc_log_field_t f[2];
 
+        f[0] = iotc_field_name(IOTC_KEY_STATE, (uint32_t)s);
+        f[1] = iotc_field_name(IOTC_KEY_REASON, (uint32_t)why);
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_CONN_STATE, f, 2);
+    }
+
+    memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_STATE;
     e.u.state.state = s;
     e.u.state.reason = why;
@@ -109,12 +113,11 @@ static uint32_t next_delay(iotc_t *c, bool stable)
 
 /* The attempt or the connection ended: close, tell the session and the
  * application, and move to backoff, or to idle when the application asked. */
-static void end(iotc_t *c, iotc_reason_t why, const char *detail)
+static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t status)
 {
     bool was_connected = c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING;
     bool stable = was_connected && c->now_ms - c->up_ms >= c->cfg.backoff.stable_ms;
     uint32_t delay = why == IOTC_REASON_APP ? 0U : next_delay(c, stable);
-    iotc_log_field_t f[7];
     iotc_event_t e;
 
     if (was_connected) {
@@ -122,15 +125,20 @@ static void end(iotc_t *c, iotc_reason_t why, const char *detail)
     } else if (why != IOTC_REASON_APP) {
         c->stats.connect_failures++;
     }
-    f[0] = iotc_field_str("state", iotc_state_name(c->state));
-    f[1] = iotc_field_str("reason", iotc_reason_name(why));
-    f[2] = iotc_field_str("detail", detail);
-    f[3] = iotc_field_i32("error", c->net.error);
-    f[4] = iotc_field_u32("delay_ms", delay);
-    f[5] = iotc_field_u32("reason_code", c->server.code);
-    f[6] = iotc_field_bool("stable", stable);
-    iotc_log(c, why == IOTC_REASON_APP ? IOTC_LOG_INFO : IOTC_LOG_WARN,
-             why == IOTC_REASON_APP ? "conn.closed" : "conn.failed", f, 7);
+    if (IOTC_LOG_ON(why == IOTC_REASON_APP ? IOTC_LOG_INFO : IOTC_LOG_WARN)) {
+        iotc_log_field_t f[8];
+
+        f[0] = iotc_field_name(IOTC_KEY_STATE, (uint32_t)c->state);
+        f[1] = iotc_field_name(IOTC_KEY_REASON, (uint32_t)why);
+        f[2] = iotc_field_name(IOTC_KEY_DETAIL, (uint32_t)detail);
+        f[3] = iotc_field_name(IOTC_KEY_STATUS, (uint32_t)status);
+        f[4] = iotc_field_i32(IOTC_KEY_ERROR, c->net.error);
+        f[5] = iotc_field_u32(IOTC_KEY_DELAY_MS, delay);
+        f[6] = iotc_field_u32(IOTC_KEY_REASON_CODE, c->server.code);
+        f[7] = iotc_field_bool(IOTC_KEY_STABLE, stable);
+        iotc_log(c, why == IOTC_REASON_APP ? IOTC_LOG_INFO : IOTC_LOG_WARN,
+                 why == IOTC_REASON_APP ? IOTC_LOG_CONN_CLOSED : IOTC_LOG_CONN_FAILED, f, 8);
+    }
 
     iotc_mqtt_conn_reset(&c->mqtt, &c->net);
     if (why == IOTC_REASON_APP) {
@@ -161,9 +169,14 @@ static void end(iotc_t *c, iotc_reason_t why, const char *detail)
     }
 }
 
-void iotc_conn_fail(iotc_t *c, iotc_reason_t why, const char *detail)
+void iotc_conn_fail(iotc_t *c, iotc_reason_t why, iotc_detail_t detail)
 {
-    end(c, why, detail);
+    end(c, why, detail, MQTTSuccess);
+}
+
+void iotc_conn_fail_mqtt(iotc_t *c, MQTTStatus_t status)
+{
+    end(c, IOTC_REASON_LOST, IOTC_DETAIL_MQTT, status);
 }
 
 void iotc_conn_server_reason(iotc_t *c, const iotc_server_reason_t *r)
@@ -196,7 +209,7 @@ void iotc_conn_disconnect(iotc_t *c)
     case IOTC_TLS_HANDSHAKE:
     case IOTC_MQTT_CONNECTING:
     case IOTC_BACKOFF:
-        end(c, IOTC_REASON_APP, "app");
+        end(c, IOTC_REASON_APP, IOTC_DETAIL_APP, MQTTSuccess);
         return;
     }
 }
@@ -212,7 +225,7 @@ static void step_disconnecting(iotc_t *c)
     }
     if ((c->disconnect_sent && !iotc_transport_tx_pending(&c->net)) || c->net.failed ||
         iotc_time_reached(c->now_ms, c->deadline_ms)) {
-        end(c, IOTC_REASON_APP, c->disconnect_sent ? "disconnect" : "timeout");
+        end(c, IOTC_REASON_APP, c->disconnect_sent ? IOTC_DETAIL_DISCONNECT : IOTC_DETAIL_TIMEOUT, MQTTSuccess);
     }
 }
 
@@ -221,7 +234,7 @@ void iotc_conn_start(iotc_t *c)
     c->stats.connects++;
     enter(c, IOTC_RESOLVING, IOTC_REASON_NONE, IOTC_RESOLVE_TIMEOUT_MS);
     if (pal_resolve_start(c->pal, c->cfg.host) != 0) {
-        iotc_conn_fail(c, IOTC_REASON_RESOLVE, "start");
+        iotc_conn_fail(c, IOTC_REASON_RESOLVE, IOTC_DETAIL_START);
         return;
     }
     c->more_work = true;   /* the platform may know the address already */
@@ -230,25 +243,28 @@ void iotc_conn_start(iotc_t *c)
 static void step_resolving(iotc_t *c)
 {
     int r = pal_resolve_poll(c->pal, &c->address);
-    iotc_log_field_t f[2];
 
     if (r == IOTC_PAL_PENDING) {
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            iotc_conn_fail(c, IOTC_REASON_RESOLVE, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_RESOLVE, IOTC_DETAIL_TIMEOUT);
         }
         return;
     }
     if (r != 0) {
-        iotc_conn_fail(c, IOTC_REASON_RESOLVE, "error");
+        iotc_conn_fail(c, IOTC_REASON_RESOLVE, IOTC_DETAIL_ERROR);
         return;
     }
-    f[0] = iotc_field_str("host", c->cfg.host);
-    f[1] = iotc_field_u32("ms", elapsed(c));
-    iotc_log(c, IOTC_LOG_INFO, "dns.resolved", f, 2);
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        iotc_log_field_t f[2];
+
+        f[0] = iotc_field_str(IOTC_KEY_HOST, c->cfg.host);
+        f[1] = iotc_field_u32(IOTC_KEY_MS, elapsed(c));
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_DNS_RESOLVED, f, 2);
+    }
 
     enter(c, IOTC_TCP_CONNECTING, IOTC_REASON_NONE, IOTC_TCP_TIMEOUT_MS);
     if (iotc_transport_connect(&c->net, &c->address, c->cfg.port) != 0) {
-        iotc_conn_fail(c, IOTC_REASON_TCP, "socket");
+        iotc_conn_fail(c, IOTC_REASON_TCP, IOTC_DETAIL_SOCKET);
         return;
     }
     c->more_work = true;   /* a connection to a local address may be done at once */
@@ -257,20 +273,23 @@ static void step_resolving(iotc_t *c)
 static void step_tcp_connecting(iotc_t *c)
 {
     int r = iotc_transport_connect_poll(&c->net);
-    iotc_log_field_t f[1];
 
     if (r == IOTC_PAL_PENDING) {
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            iotc_conn_fail(c, IOTC_REASON_TCP, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_TCP, IOTC_DETAIL_TIMEOUT);
         }
         return;
     }
     if (r != 0) {
-        iotc_conn_fail(c, IOTC_REASON_TCP, "error");
+        iotc_conn_fail(c, IOTC_REASON_TCP, IOTC_DETAIL_ERROR);
         return;
     }
-    f[0] = iotc_field_u32("ms", elapsed(c));
-    iotc_log(c, IOTC_LOG_INFO, "tcp.connected", f, 1);
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        iotc_log_field_t f[1];
+
+        f[0] = iotc_field_u32(IOTC_KEY_MS, elapsed(c));
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_TCP_CONNECTED, f, 1);
+    }
     enter(c, IOTC_TLS_HANDSHAKE, IOTC_REASON_NONE, IOTC_TLS_TIMEOUT_MS);
     c->more_work = true;   /* the first handshake message can go now */
 }
@@ -279,15 +298,18 @@ static void send_connect(iotc_t *c)
 {
     MQTTStatus_t status = iotc_mqtt_conn_start(&c->conn, &c->mqtt, &c->net, &c->connect_info,
                                                &c->connect_props);
-    iotc_log_field_t f[2];
 
     if (status != MQTTSuccess) {
-        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail_mqtt(c, status);
         return;
     }
-    f[0] = iotc_field_u32("bytes", (uint32_t)c->conn.connect_len);
-    f[1] = iotc_field_bool("clean_session", c->connect_info.cleanSession);
-    iotc_log(c, IOTC_LOG_INFO, "mqtt.connect_sent", f, 2);
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        iotc_log_field_t f[2];
+
+        f[0] = iotc_field_u32(IOTC_KEY_BYTES, (uint32_t)c->conn.connect_len);
+        f[1] = iotc_field_bool(IOTC_KEY_CLEAN_SESSION, c->connect_info.cleanSession);
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_MQTT_CONNECT_SENT, f, 2);
+    }
     enter(c, IOTC_MQTT_CONNECTING, IOTC_REASON_NONE, IOTC_CONNACK_TIMEOUT_MS);
 }
 
@@ -300,14 +322,14 @@ static void step_tls_handshake(iotc_t *c)
         send_connect(c);
         return;
     case IOTC_HS_FAILED:
-        iotc_conn_fail(c, IOTC_REASON_TLS, "handshake");
+        iotc_conn_fail(c, IOTC_REASON_TLS, IOTC_DETAIL_HANDSHAKE);
         return;
     case IOTC_HS_AGAIN:
     case IOTC_HS_WAIT:
         /* The limit holds either way: a server that trickles data must not
          * keep the handshake going. */
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            iotc_conn_fail(c, IOTC_REASON_TLS, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_TLS, IOTC_DETAIL_TIMEOUT);
         } else {
             c->more_work = hs == IOTC_HS_AGAIN;
         }
@@ -326,6 +348,7 @@ static void connected(iotc_t *c, bool session_present)
     c->up_ms = c->now_ms;
     enter(c, IOTC_CONNECTED, IOTC_REASON_NONE, 0);
     iotc_session_resume(c, session_present);
+    memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_CONNECTED;
     e.u.connected.session_present = session_present;
     e.u.connected.max_packet = c->mqtt.connectionProperties.serverMaxPacketSize;
@@ -337,39 +360,42 @@ static void step_mqtt_connecting(iotc_t *c)
 {
     bool session_present = false;
     MQTTStatus_t status = iotc_mqtt_conn_read(&c->conn, &c->net);
-    iotc_log_field_t f[5];
 
     if (status == MQTTNeedMoreBytes) {
         if (iotc_time_reached(c->now_ms, c->deadline_ms)) {
-            iotc_conn_fail(c, IOTC_REASON_CONNACK_TIMEOUT, "timeout");
+            iotc_conn_fail(c, IOTC_REASON_CONNACK_TIMEOUT, IOTC_DETAIL_TIMEOUT);
         } else if (iotc_transport_rx_pending(&c->net)) {
             c->more_work = true;
         }
         return;
     }
     if (status != MQTTSuccess) {
-        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail_mqtt(c, status);
         return;
     }
     status = iotc_mqtt_conn_finish(&c->conn, &c->mqtt, &c->net, &c->connect_info, &c->connect_props,
                                    &session_present);
-    f[0] = iotc_field_str("status", MQTT_Status_strerror(status));
-    f[1] = iotc_field_u32("reason_code", iotc_mqtt_conn_reason_code(&c->conn));
-    f[2] = iotc_field_bool("session_present", session_present);
-    f[3] = iotc_field_u32("ms", elapsed(c));
-    f[4] = iotc_field_u32("bytes", (uint32_t)c->conn.connack_len);
-    iotc_log(c, status == MQTTSuccess ? IOTC_LOG_INFO : IOTC_LOG_WARN, "mqtt.connack", f, 5);
+    if (IOTC_LOG_ON(status == MQTTSuccess ? IOTC_LOG_INFO : IOTC_LOG_WARN)) {
+        iotc_log_field_t f[5];
+
+        f[0] = iotc_field_name(IOTC_KEY_STATUS, (uint32_t)status);
+        f[1] = iotc_field_u32(IOTC_KEY_REASON_CODE, iotc_mqtt_conn_reason_code(&c->conn));
+        f[2] = iotc_field_bool(IOTC_KEY_SESSION_PRESENT, session_present);
+        f[3] = iotc_field_u32(IOTC_KEY_MS, elapsed(c));
+        f[4] = iotc_field_u32(IOTC_KEY_BYTES, (uint32_t)c->conn.connack_len);
+        iotc_log(c, status == MQTTSuccess ? IOTC_LOG_INFO : IOTC_LOG_WARN, IOTC_LOG_MQTT_CONNACK, f, 5);
+    }
     if (status == MQTTServerRefused) {
         uint8_t code = iotc_mqtt_conn_reason_code(&c->conn);
         c->server.code = code;
         if (!iotc_retry_helps(code)) {
             iotc_conn_refused(c);
         }
-        iotc_conn_fail(c, IOTC_REASON_CONNACK_REFUSED, "refused");
+        iotc_conn_fail(c, IOTC_REASON_CONNACK_REFUSED, IOTC_DETAIL_REFUSED);
         return;
     }
     if (status != MQTTSuccess) {
-        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail_mqtt(c, status);
         return;
     }
     connected(c, session_present);
@@ -384,7 +410,7 @@ static bool flush(iotc_t *c)
     case IOTC_CONNECTED:
     case IOTC_DISCONNECTING:
         if (iotc_transport_tx_pending(&c->net) && iotc_transport_flush(&c->net) != 0) {
-            iotc_conn_fail(c, IOTC_REASON_LOST, "send");
+            iotc_conn_fail(c, IOTC_REASON_LOST, IOTC_DETAIL_SEND);
             return false;
         }
         break;

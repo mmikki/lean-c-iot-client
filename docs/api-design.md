@@ -733,8 +733,38 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
     is 26.6 KB, over MEM-2's 24 KiB by 2.0 KB. 3c added 1.8 KB, most of it
     in the connection's end and the session's resume. The measures in
     order are below; LOG-3 is next, in 3d.
-- **3d. Modules and profiles:** the module hooks and the gate; the
-  profiles' topic checks; the log contract.
+- **3d. Modules and profiles,** in two commits:
+  - **3d-1. The log contract:** log events as numbers, and the build-time
+    log level (LOG-3). **Done** on 2026-12-08:
+    - **Decided by the owner on 2026-12-08:** the client logs numbers only:
+      event IDs, field keys, and values that name something. MEM-2 is
+      measured with every event. Reading a device's compact log needs the
+      decoder: a tooling cost, accepted.
+    - **One list,** `pal/include/iotc_log_ids.h`, gives the numbers their
+      names. The Linux PAL links the names (`iotc_log_names.c`); a UART PAL
+      writes the compact record (`iotc_log_compact.c`), which
+      `scripts/log_decode.py` turns into the same JSON lines. The core has
+      no log text in any build, so there is only one to test.
+    - **`IOTC_LOG_LEVEL`** leaves out the events above it, with the code
+      that builds their fields. `scripts/check.sh` compiles the core at
+      every level, and runs the decoder on `tests/log/`.
+    - **`log.contract`**, the first event, gives the contract's version, so
+      the decoder can warn when its table differs.
+    - **A failure's detail** is now a vocabulary; coreMQTT's failures are
+      `mqtt`, with its status in a field of its own.
+    - **Fixed on the way:** a missing SUBACK for a subscription made again
+      was logged as `unsuback_timeout`; `IOTC_EV_STATE` and
+      `IOTC_EV_CONNECTED` carried uninitialised bytes, which broke the
+      determinism test (EVT-7) once the stack changed.
+    - 6 tests in `tests/unit/test_log.c` and 3 more in `test_resume.c`;
+      every check passes.
+    - **Size** on a Cortex-M4: the core 7.6 KB (was 9.5 KB), coreMQTT
+      14.7 KB (was 15.2 KB: its status text is no longer linked),
+      backoffAlgorithm 70 bytes, the compact writer 0.6 KB. With the
+      spike's PAL, 1.9 KB, that is 25.0 KB, over MEM-2's 24 KiB by 0.4 KB;
+      without the compact writer, 0.2 KB under.
+  - **3d-2. Modules and profiles:** the module hooks and the gate; the
+    profiles' topic checks.
 - **3e. MQTT 3.1.1 and size:** the 3.1.1 build (MQTT-2) on coreMQTT 2.3.1,
   with the unit tests run for both; the code measured against MEM-2.
 

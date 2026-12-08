@@ -475,6 +475,62 @@ static void test_an_unanswered_unsubscribe_isnt_done_when_a_persistent_session_i
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_unsubscribe(&client, &s));   /* still subscribed */
 }
 
+/* --- What a failure logs (docs/log-events.md) ----------------------------- */
+
+static const char *failed_field(const char *key)
+{
+    int i = -1;
+    int at;
+
+    while ((at = fake_pal_find_log_from(&pal, "conn.failed", i + 1)) >= 0) {
+        i = at;
+    }
+    return fake_pal_log_str(&pal, i, key);
+}
+
+static void test_a_missing_suback_when_subscribing_again_is_a_suback_timeout(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+
+    cfg.keep_alive_s = 0;
+    connected();
+    subscribed(&s);
+    lose();
+    reconnect(false);
+    (void)sent_sub(0x80, "c2d/#");
+    pal.now_ms += IOTC_ACK_TIMEOUT_MS;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_EQUAL_STRING("suback_timeout", failed_field("detail"));
+}
+
+static void test_a_missing_unsuback_is_an_unsuback_timeout(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+
+    cfg.keep_alive_s = 0;
+    connected();
+    subscribed(&s);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_unsubscribe(&client, &s));
+    (void)settle();
+    pal.now_ms += IOTC_ACK_TIMEOUT_MS;
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING("unsuback_timeout", failed_field("detail"));
+}
+
+static void test_a_coremqtt_failure_logs_its_status(void)
+{
+    static const uint8_t reserved[] = { 0x00, 0x00 };   /* packet type 0 is reserved */
+
+    connected();
+    fake_pal_server_sends(&pal, reserved, sizeof(reserved));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_EQUAL_STRING("lost", failed_field("reason"));
+    TEST_ASSERT_EQUAL_STRING("mqtt", failed_field("detail"));
+    TEST_ASSERT_EQUAL_STRING("MQTTBadResponse", failed_field("status"));
+}
+
 /* --- Disconnecting (CONN-6) ------------------------------------------------------ */
 
 static void test_disconnect_sends_disconnect_and_stays_idle(void)
@@ -623,6 +679,9 @@ int main(void)
     RUN_TEST(test_a_subscribe_unanswered_when_lost_fails);
     RUN_TEST(test_an_unanswered_unsubscribe_is_done_when_a_clean_session_is_lost);
     RUN_TEST(test_an_unanswered_unsubscribe_isnt_done_when_a_persistent_session_is_lost);
+    RUN_TEST(test_a_missing_suback_when_subscribing_again_is_a_suback_timeout);
+    RUN_TEST(test_a_missing_unsuback_is_an_unsuback_timeout);
+    RUN_TEST(test_a_coremqtt_failure_logs_its_status);
     RUN_TEST(test_disconnect_sends_disconnect_and_stays_idle);
     RUN_TEST(test_disconnect_closes_after_its_limit_if_nothing_goes_out);
     RUN_TEST(test_disconnect_during_backoff_stops_at_once);

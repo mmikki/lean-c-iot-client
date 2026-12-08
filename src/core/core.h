@@ -59,7 +59,9 @@ void iotc_mqtt_conn_reset(MQTTContext_t *ctx, NetworkContext_t *n);
 
 /* A connection attempt or the connection failed: close, fail what is in
  * flight, and back off. detail goes to the log. */
-void iotc_conn_fail(iotc_t *c, iotc_reason_t why, const char *detail);
+void iotc_conn_fail(iotc_t *c, iotc_reason_t why, iotc_detail_t detail);
+/* coreMQTT failed: the connection is lost, with coreMQTT's status logged. */
+void iotc_conn_fail_mqtt(iotc_t *c, MQTTStatus_t status);
 
 /* Whether trying again soon may help after this MQTT 5 reason code. */
 bool iotc_retry_helps(uint8_t code);
@@ -109,20 +111,23 @@ void iotc_subs_remove(iotc_t *c, iotc_sub_t *s);
 
 /* --- Events and logs: events.c -------------------------------------------- */
 
-const char *iotc_state_name(iotc_conn_state_t s);
-const char *iotc_reason_name(iotc_reason_t r);
-
 /* To the application's callback. */
 void iotc_emit(iotc_t *c, const iotc_event_t *e);
 
-/* One log event (LOG-2): docs/log-events.md lists them. */
-void iotc_log(iotc_t *c, iotc_log_level_t level, const char *event, const iotc_log_field_t *fields,
+/* Whether events of a level are built in (LOG-3). A constant: put each
+ * event's fields and iotc_log() in an if on it, and a build without the
+ * level has none of their code. */
+#define IOTC_LOG_ON(level) ((int)(level) <= IOTC_LOG_LEVEL)
+
+/* One log event (LOG-2): iotc_log_ids.h and docs/log-events.md list them. */
+void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_log_field_t *fields,
               uint8_t n_fields);
 
-/* Fields, for iotc_log(). */
-iotc_log_field_t iotc_field_u32(const char *key, uint32_t v);
-iotc_log_field_t iotc_field_i32(const char *key, int32_t v);
-iotc_log_field_t iotc_field_str(const char *key, const char *s);
-iotc_log_field_t iotc_field_bool(const char *key, bool v);
+/* Fields, for iotc_log(). A name is a value of the key's vocabulary. */
+iotc_log_field_t iotc_field_u32(iotc_log_key_t key, uint32_t v);
+iotc_log_field_t iotc_field_i32(iotc_log_key_t key, int32_t v);
+iotc_log_field_t iotc_field_str(iotc_log_key_t key, const char *s);
+iotc_log_field_t iotc_field_bool(iotc_log_key_t key, bool v);
+iotc_log_field_t iotc_field_name(iotc_log_key_t key, uint32_t v);
 
 #endif /* IOTC_CORE_H */

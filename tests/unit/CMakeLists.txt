@@ -7,7 +7,7 @@ add_library(unity STATIC ${THIRD}/unity/src/unity.c)
 target_include_directories(unity PUBLIC ${THIRD}/unity/src)
 
 add_library(fake_pal STATIC fake_pal.c)
-target_link_libraries(fake_pal PUBLIC iotc_core iotc_json)
+target_link_libraries(fake_pal PUBLIC iotc_core iotc_json iotc_log_names)
 target_include_directories(fake_pal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(fake_pal PRIVATE ${IOTC_WARNINGS})
 
@@ -32,7 +32,8 @@ target_compile_options(fixture PRIVATE ${IOTC_WARNINGS})
 # One executable per test file, named after it.
 function(iotc_unit_test name)
     add_executable(${name} ${name}.c)
-    target_link_libraries(${name} PRIVATE fixture iotc_core iotc_transport_plain fake_broker fake_pal iotc_json unity)
+    target_link_libraries(${name} PRIVATE fixture iotc_core iotc_transport_plain fake_broker fake_pal iotc_json
+                          iotc_log_names iotc_log_compact unity)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_BINARY_DIR})
     target_compile_options(${name} PRIVATE ${IOTC_WARNINGS})
     add_test(NAME ${name} COMMAND ${name})
@@ -46,6 +47,8 @@ iotc_unit_test(test_json_reader)
 iotc_unit_test(test_connect)
 iotc_unit_test(test_session)
 iotc_unit_test(test_resume)
+iotc_unit_test(test_log)
+target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt")
 
 # The contract's examples as C test vectors (D-17): regenerated whenever
 # asyncapi.yaml changes.

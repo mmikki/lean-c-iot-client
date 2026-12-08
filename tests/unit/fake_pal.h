@@ -69,7 +69,8 @@ int fake_pal_find_log(const iotc_pal_t *p, const char *event);
 int fake_pal_find_log_from(const iotc_pal_t *p, const char *event, int from);
 /* A field of logged event i, or NULL. */
 const iotc_log_field_t *fake_pal_log_field(const iotc_pal_t *p, int i, const char *key);
-/* A string field of logged event i, or "" if it has none. */
+/* A string field of logged event i, or the name of a named one (a state,
+ * a reason, ...), or "" if it has neither. */
 const char *fake_pal_log_str(const iotc_pal_t *p, int i, const char *key);
 
 #endif /* FAKE_PAL_H */

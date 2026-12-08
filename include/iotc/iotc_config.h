@@ -101,6 +101,14 @@
 #define IOTC_TOPIC_MAX 128
 #endif
 
+/* The most detailed log level built in (LOG-3): -1 none, 0 errors, 1 warnings,
+ * 2 info, 3 debug, as iotc_log_level_t. Events above it are left out of
+ * the build. MEM-2 is measured with every event (decided by the owner on
+ * 2026-12-08). */
+#ifndef IOTC_LOG_LEVEL
+#define IOTC_LOG_LEVEL 3
+#endif
+
 /* The JSON writer's and reader's deepest nesting (api-design.md, section 6). */
 #ifndef IOTC_JSON_DEPTH_MAX
 #define IOTC_JSON_DEPTH_MAX 8

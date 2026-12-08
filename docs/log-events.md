@@ -1,55 +1,155 @@
 # Log events
 
-**Status:** draft, growing with step 3 of the implementation
+**Status:** draft of version 1, growing with step 3 of the implementation
 ([api-design.md](api-design.md), section 12). It becomes version 1, and
 stable, when step 3 is done.
 
-The client reports what it does as **log events** (LOG-1, LOG-2): a stable
-name, a level, the module, and typed fields. The PAL formats them: JSON
-lines on Linux, compact records on a UART (architecture, D-10). This
-document is the contract: the system tests assert on these events, so a
-change to a name or a field is a change to the contract, and a new version.
+The client reports what it does as **log events** (LOG-1, LOG-2): an event
+ID, a level and typed fields. This document is the contract: the system
+tests assert on these events, so a change to an ID, a name or a field is a
+change to the contract, and a new version.
 
-On Linux, an event is one JSON line, such as:
+## Numbers and names
 
-```json
-{"level":"info","module":"core","event":"conn.state","state":"resolving","reason":"none"}
-```
+The client logs **numbers only** (LOG-3, decided by the owner on
+2026-12-08): the event's ID, each field's key, and values that name
+something, such as a state. The numbers and their names are one list,
+[`pal/include/iotc_log_ids.h`](../pal/include/iotc_log_ids.h), and the
+tables below repeat it. Where the names go depends on the PAL:
+
+- **On Linux** the PAL links `pal/common/iotc_log_names.c`, made from the
+  list, and prints JSON lines with names:
+
+  ```json
+  {"level":"info","module":"core","event":"conn.state","state":"connected","reason":"none"}
+  ```
+
+- **On a UART** the PAL writes the **compact record**
+  (`pal/common/iotc_log_compact.c`), which carries no text:
+
+  ```text
+  ~I 0102 2=5 3=0
+  ```
+
+  [`scripts/log_decode.py`](../scripts/log_decode.py) turns compact
+  records into the same JSON lines, with the list from the same source
+  tree, and passes any other line through:
+
+  ```sh
+  scripts/log_decode.py capture.txt
+  picocom -b 115200 /dev/ttyUSB0 | scripts/log_decode.py
+  ```
+
+The first event after `iotc_init()` is `log.contract`, with the version
+of this contract the device was built with. The decoder warns when it
+differs from its own.
 
 ## Rules
 
-- **Names** are `area.what`, lower case, with `_` between words.
+- **Event IDs** hold the module in their high byte. **Names** are
+  `area.what`, lower case, with `_` between words.
+- **Numbers** are never reused or changed within a version.
 - **Fields** are added, never renamed or removed, within a version. A
   reader ignores fields it doesn't know.
-- **Values** that name something, such as states and reasons, are the
-  lower-case names below, never numbers.
+- **Values** that name something are numbers of a vocabulary below, and
+  their names in JSON.
 - **Secrets** never appear: no PIN, no key, no payload (LOG-4).
+- **Levels** are built in up to `IOTC_LOG_LEVEL` (`iotc_config.h`): a build
+  with a lower one has none of the code of the events it leaves out
+  (LOG-3). MEM-2 is measured with every event (owner, 2026-12-08).
 
-## Vocabularies
+## The compact record
 
-**States** (`state`), as `iotc_conn_state_t`: `idle`, `resolving`,
-`tcp_connecting`, `tls_handshake`, `mqtt_connecting`, `connected`,
-`disconnecting`, `backoff`.
+```text
+~W 0103 2=5 3=9 4=14 5=4 6=-1 7=1234 8=0 9=f
+~I 0105 10="broker.example.com" 11=12
+~I 0109 14=t 15=1 +
+```
 
-**Reasons** (`reason`), as `iotc_reason_t`: `none`, `resolve`, `tcp`,
-`tls`, `tls_verify`, `tls_alert`, `identity`, `connack_refused`,
-`connack_timeout`, `lost`, `ping_timeout`, `server_disconnect`, `refused`,
-`app`.
+`~`, the level's letter (`E`, `W`, `I`, `D`), the event ID in four
+hexadecimal digits, then `key=value` for each field: a decimal number, `t`
+or `f`, or a string in double quotes with `\"`, `\\` and `\xNN` escapes. A
+record that doesn't fit the PAL's buffer ends with ` +` in place of the
+fields left out, and the decoder adds `"truncated":true`. A number the
+decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
+
+## Modules
+
+| ID | Module |
+|---|---|
+| 1 | `core` |
 
 ## Events of the core (module `core`)
 
-| Event | Level | Fields | When |
-|---|---|---|---|
-| `conn.state` | info | `state`, `reason` | The connection enters a state (CONN-5). `reason` is why: `none` on the way to connected. |
-| `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`: `timeout`, `error`, `start`, `socket`, `send`, `handshake`, `refused`, `pingresp`, `disconnect`, `puback_timeout`, `suback_timeout`, `unsuback_timeout`, or coreMQTT's status name; `error`: the transport's last error, 0 if none; `delay_ms`: the delay before the next attempt, the backoff's or the refused delay; `reason_code`: the server's, from CONNACK or DISCONNECT, 0 if none; `stable`: the connection had lasted the backoff's `stable_ms`, so the backoff started again | A connection attempt, or a connection, failed (CONN-3, CONN-4, CONN-9). `conn.state` with `backoff` follows. |
-| `conn.closed` | info | as `conn.failed`; `detail` is `disconnect` when DISCONNECT went out, `timeout` when it couldn't within `IOTC_DISCONNECT_TIMEOUT_MS`, or `app` when there was no connection yet | The application's `iotc_disconnect()` ended the connection or the attempt (CONN-6). `conn.state` with `idle` follows. |
-| `dns.resolved` | info | `host`, `ms` | The host name resolved. |
-| `tcp.connected` | info | `ms` | The TCP connection is up. |
-| `mqtt.connect_sent` | info | `bytes`, `clean_session` | CONNECT was handed to the transport. |
-| `mqtt.connack` | info, or warn if refused | `status`: coreMQTT's status name; `reason_code`; `session_present`; `ms`; `bytes` | CONNACK was read in full. |
-| `mqtt.session` | info | `session_present`; `resend`: QoS 1 publishes sent again with DUP and their packet IDs; `republish`: those published again as new | Connected: what the session sends again (MQTT-5). Subscriptions are made again when `session_present` is false (MQTT-6). |
-| `mqtt.refused` | warn | `operation`: `publish`, `subscribe` or `unsubscribe`; `reason_code` | The server refused an operation with a reason code of 0x80 or more (CONN-9). The reason string isn't logged: it may name the device's data. |
-| `mqtt.dropped` | warn | `bytes`: the packet's whole length | A packet larger than the receive buffer was dropped (MQTT-8). |
-| `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |
+| ID | Event | Level | Fields | When |
+|---|---|---|---|---|
+| 0x0101 | `log.contract` | info | `version` | `iotc_init()`: the contract the device was built with. |
+| 0x0102 | `conn.state` | info | `state`, `reason` | The connection enters a state (CONN-5). `reason` is why: `none` on the way to connected. |
+| 0x0103 | `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`; `status`: coreMQTT's, when `detail` is `mqtt`, else `MQTTSuccess`; `error`: the transport's last error, 0 if none; `delay_ms`: the delay before the next attempt, the backoff's or the refused delay; `reason_code`: the server's, from CONNACK or DISCONNECT, 0 if none; `stable`: the connection had lasted the backoff's `stable_ms`, so the backoff started again | A connection attempt, or a connection, failed (CONN-3, CONN-4, CONN-9). `conn.state` with `backoff` follows. |
+| 0x0104 | `conn.closed` | info | as `conn.failed`; `detail` is `disconnect` when DISCONNECT went out, `timeout` when it couldn't within `IOTC_DISCONNECT_TIMEOUT_MS`, or `app` when there was no connection yet | The application's `iotc_disconnect()` ended the connection or the attempt (CONN-6). `conn.state` with `idle` follows. |
+| 0x0105 | `dns.resolved` | info | `host`, `ms` | The host name resolved. |
+| 0x0106 | `tcp.connected` | info | `ms` | The TCP connection is up. |
+| 0x0107 | `mqtt.connect_sent` | info | `bytes`, `clean_session` | CONNECT was handed to the transport. |
+| 0x0108 | `mqtt.connack` | info, or warn if refused | `status`; `reason_code`; `session_present`; `ms`; `bytes` | CONNACK was read in full. |
+| 0x0109 | `mqtt.session` | info | `session_present`; `resend`: QoS 1 publishes sent again with DUP and their packet IDs; `republish`: those published again as new | Connected: what the session sends again (MQTT-5). Subscriptions are made again when `session_present` is false (MQTT-6). |
+| 0x010A | `mqtt.refused` | warn | `operation`; `reason_code` | The server refused an operation with a reason code of 0x80 or more (CONN-9). The reason string isn't logged: it may name the device's data. |
+| 0x010B | `mqtt.dropped` | warn | `bytes`: the packet's whole length | A packet larger than the receive buffer was dropped (MQTT-8). |
+| 0x010C | `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |
 
 `ms` is the time spent in the state the event ends.
+
+## Field keys
+
+| Key | Name | Type |
+|---|---|---|
+| 1 | `version` | number |
+| 2 | `state` | a state |
+| 3 | `reason` | a reason |
+| 4 | `detail` | a detail |
+| 5 | `status` | a coreMQTT status |
+| 6 | `error` | signed number |
+| 7 | `delay_ms` | number |
+| 8 | `reason_code` | number |
+| 9 | `stable` | boolean |
+| 10 | `host` | string |
+| 11 | `ms` | number |
+| 12 | `bytes` | number |
+| 13 | `clean_session` | boolean |
+| 14 | `session_present` | boolean |
+| 15 | `resend` | number |
+| 16 | `republish` | number |
+| 17 | `operation` | an operation |
+| 18 | `topic_len` | number |
+
+## Vocabularies
+
+**States**, as `iotc_conn_state_t`: 0 `idle`, 1 `resolving`,
+2 `tcp_connecting`, 3 `tls_handshake`, 4 `mqtt_connecting`, 5 `connected`,
+6 `disconnecting`, 7 `backoff`.
+
+**Reasons**, as `iotc_reason_t`: 0 `none`, 1 `resolve`, 2 `tcp`, 3 `tls`,
+4 `tls_verify`, 5 `tls_alert`, 6 `identity`, 7 `connack_refused`,
+8 `connack_timeout`, 9 `lost`, 10 `ping_timeout`, 11 `server_disconnect`,
+12 `refused`, 13 `app`.
+
+**Details**, why an attempt or a connection ended: 0 `none`, 1 `timeout`,
+2 `error`, 3 `start`, 4 `socket`, 5 `send`, 6 `handshake`, 7 `refused`,
+8 `pingresp`, 9 `disconnect`, 10 `puback_timeout`, 11 `suback_timeout`,
+12 `unsuback_timeout`, 13 `app`, 14 `mqtt`: coreMQTT failed, and `status`
+says how.
+
+**Operations**, as `iotc_operation_t`: 0 `publish`, 1 `subscribe`,
+2 `unsubscribe`.
+
+**coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
+0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,
+4 `MQTTRecvFailed`, 5 `MQTTBadResponse`, 6 `MQTTServerRefused`,
+7 `MQTTNoDataAvailable`, 8 `MQTTIllegalState`, 9 `MQTTStateCollision`,
+10 `MQTTKeepAliveTimeout`, 11 `MQTTNeedMoreBytes`, 12 `MQTTEndOfProperties`,
+13 `MQTTStatusConnected`, 14 `MQTTStatusNotConnected`,
+15 `MQTTStatusDisconnectPending`, 16 `MQTTPublishStoreFailed`,
+17 `MQTTPublishRetrieveFailed`, 18 `MQTTEventCallbackFailed`.
+
+The unit tests (`tests/unit/test_log.c`) check every vocabulary against
+the enum it names, and the compact record against the decoder's sample
+(`tests/log/`).

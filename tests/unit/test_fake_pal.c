@@ -63,7 +63,7 @@ static void test_wakes_waits_and_logs_are_recorded(void)
     TEST_ASSERT_EQUAL_UINT(1, pal.wakes);
     TEST_ASSERT_EQUAL_UINT32(500U, pal.waited_until);
 
-    iotc_log_event_t e = { IOTC_LOG_INFO, "core", "conn.state", NULL, 0 };
+    iotc_log_event_t e = { IOTC_LOG_INFO, IOTC_LOG_CONN_STATE, NULL, 0 };
     pal_log(&pal, &e);
     TEST_ASSERT_EQUAL_INT(0, fake_pal_find_log(&pal, "conn.state"));
     TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "conn.lost"));

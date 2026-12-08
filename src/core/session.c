@@ -115,7 +115,6 @@ static void server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuil
 /* To the first subscription whose filter matches (api-design.md, 4.3). */
 static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
 {
-    iotc_log_field_t f[1];
 
     c->stats.received++;
     for (iotc_sub_t *s = c->subs; s != NULL; s = s->next_) {
@@ -135,8 +134,12 @@ static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
             return;
         }
     }
-    f[0] = iotc_field_u32("topic_len", (uint32_t)p->topicNameLength);
-    iotc_log(c, IOTC_LOG_WARN, "mqtt.unmatched", f, 1);
+    if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        iotc_log_field_t f[1];
+
+        f[0] = iotc_field_u32(IOTC_KEY_TOPIC_LEN, (uint32_t)p->topicNameLength);
+        iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_UNMATCHED, f, 1);
+    }
 }
 
 /* A refused operation (CONN-9): the application is told, and the next
@@ -144,14 +147,15 @@ static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
 static void refused(iotc_t *c, iotc_operation_t op, const iotc_server_reason_t *server)
 {
     iotc_event_t e;
-    iotc_log_field_t f[2];
 
     iotc_conn_refused(c);
-    f[0] = iotc_field_str("operation", op == IOTC_OP_PUBLISH     ? "publish"
-                                       : op == IOTC_OP_SUBSCRIBE ? "subscribe"
-                                                                 : "unsubscribe");
-    f[1] = iotc_field_u32("reason_code", server->code);
-    iotc_log(c, IOTC_LOG_WARN, "mqtt.refused", f, 2);
+    if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        iotc_log_field_t f[2];
+
+        f[0] = iotc_field_name(IOTC_KEY_OPERATION, (uint32_t)op);
+        f[1] = iotc_field_u32(IOTC_KEY_REASON_CODE, server->code);
+        iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_REFUSED, f, 2);
+    }
     memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_REFUSED;
     e.u.refused.operation = op;
@@ -263,7 +267,6 @@ static bool drop_too_large(iotc_t *c)
     size_t i;
     uint32_t total;
     iotc_event_t e;
-    iotc_log_field_t f[1];
 
     for (i = 1; i < have && i <= 4U; i++) {
         remaining += (uint32_t)(b[i] & 0x7FU) * multiplier;
@@ -283,8 +286,12 @@ static bool drop_too_large(iotc_t *c)
     c->mqtt.index = 0;
     c->stats.dropped++;
 
-    f[0] = iotc_field_u32("bytes", total);
-    iotc_log(c, IOTC_LOG_WARN, "mqtt.dropped", f, 1);
+    if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        iotc_log_field_t f[1];
+
+        f[0] = iotc_field_u32(IOTC_KEY_BYTES, total);
+        iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_DROPPED, f, 1);
+    }
     memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_DROPPED;
     e.u.dropped.packet_len = total;
@@ -297,14 +304,14 @@ static bool acks_overdue(iotc_t *c)
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
         if (c->slots[i].used && !c->slots[i].send &&
             iotc_time_reached(c->now_ms, c->slots[i].sent_ms + IOTC_ACK_TIMEOUT_MS)) {
-            iotc_conn_fail(c, IOTC_REASON_LOST, "puback_timeout");
+            iotc_conn_fail(c, IOTC_REASON_LOST, IOTC_DETAIL_PUBACK_TIMEOUT);
             return true;
         }
     }
     for (size_t i = 0; i < IOTC_SUB_IN_FLIGHT; i++) {
         const iotc_sub_pending_t *p = &c->sub_pending[i];
         if (p->sub != NULL && iotc_time_reached(c->now_ms, p->sent_ms + IOTC_ACK_TIMEOUT_MS)) {
-            iotc_conn_fail(c, IOTC_REASON_LOST, p->type == IOTC_CMD_SUBSCRIBE ? "suback_timeout" : "unsuback_timeout");
+            iotc_conn_fail(c, IOTC_REASON_LOST, p->type == IOTC_CMD_UNSUBSCRIBE ? IOTC_DETAIL_UNSUBACK_TIMEOUT : IOTC_DETAIL_SUBACK_TIMEOUT);
             return true;
         }
     }
@@ -336,7 +343,7 @@ static void ping_if_silent(iotc_t *c)
     }
     status = MQTT_Ping(&c->mqtt);
     if (status != MQTTSuccess) {
-        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail_mqtt(c, status);
     }
 }
 
@@ -358,15 +365,15 @@ void iotc_session_step(iotc_t *c)
             continue;
         }
         if (status == MQTTKeepAliveTimeout) {
-            iotc_conn_fail(c, IOTC_REASON_PING_TIMEOUT, "pingresp");
+            iotc_conn_fail(c, IOTC_REASON_PING_TIMEOUT, IOTC_DETAIL_PINGRESP);
             return;
         }
         if (status != MQTTSuccess && status != MQTTNeedMoreBytes) {
-            iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+            iotc_conn_fail_mqtt(c, status);
             return;
         }
         if (c->mqtt.connectStatus != MQTTConnected) {
-            iotc_conn_fail(c, IOTC_REASON_SERVER_DISCONNECT, "disconnect");
+            iotc_conn_fail(c, IOTC_REASON_SERVER_DISCONNECT, IOTC_DETAIL_DISCONNECT);
             return;
         }
         if (status == MQTTNeedMoreBytes || c->net.rx_bytes == before) {
@@ -463,7 +470,6 @@ void iotc_session_lost(iotc_t *c)
 
 void iotc_session_resume(iotc_t *c, bool session_present)
 {
-    iotc_log_field_t f[3];
     uint32_t resent = 0;
     uint32_t republished = 0;
 
@@ -494,10 +500,14 @@ void iotc_session_resume(iotc_t *c, bool session_present)
     /* The server forgot the subscriptions with the session. */
     c->resub_next = session_present ? NULL : c->subs;
 
-    f[0] = iotc_field_bool("session_present", session_present);
-    f[1] = iotc_field_u32("resend", resent);
-    f[2] = iotc_field_u32("republish", republished);
-    iotc_log(c, IOTC_LOG_INFO, "mqtt.session", f, 3);
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        iotc_log_field_t f[3];
+
+        f[0] = iotc_field_bool(IOTC_KEY_SESSION_PRESENT, session_present);
+        f[1] = iotc_field_u32(IOTC_KEY_RESEND, resent);
+        f[2] = iotc_field_u32(IOTC_KEY_REPUBLISH, republished);
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
+    }
 }
 
 /* Send the kept publishes, as room allows. */
@@ -532,7 +542,7 @@ static void resend(iotc_t *c)
         status = MQTT_Publish(&c->mqtt, &info, s->packet_id, NULL);
         if (status != MQTTSuccess) {
             if (c->net.failed) {
-                iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+                iotc_conn_fail_mqtt(c, status);
                 return;
             }
             s->used = false;
@@ -595,7 +605,7 @@ bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m)
 static void send_failed(iotc_t *c, MQTTStatus_t status)
 {
     if (c->net.failed) {
-        iotc_conn_fail(c, IOTC_REASON_LOST, MQTT_Status_strerror(status));
+        iotc_conn_fail_mqtt(c, status);
     }
 }
 

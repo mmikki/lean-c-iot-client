@@ -51,6 +51,15 @@ target_include_directories(iotc_core
 target_link_libraries(iotc_core PUBLIC coremqtt backoff)
 target_compile_options(iotc_core PRIVATE ${IOTC_WARNINGS})
 
+# The log contract's code for PALs (LOG-2, LOG-3): the names, for a PAL that
+# prints them, and the compact record, for one that prints numbers.
+add_library(iotc_log_names STATIC pal/common/iotc_log_names.c)
+target_include_directories(iotc_log_names PUBLIC include pal/include)
+target_compile_options(iotc_log_names PRIVATE ${IOTC_WARNINGS})
+add_library(iotc_log_compact STATIC pal/common/iotc_log_compact.c)
+target_include_directories(iotc_log_compact PUBLIC include pal/include)
+target_compile_options(iotc_log_compact PRIVATE ${IOTC_WARNINGS})
+
 # coreJSON, as it is, for reading (REG-12). JSON_MAX_DEPTH matches the
 # writer's limit; only objects and arrays are documents.
 if(NOT EXISTS ${THIRD}/corejson/source/core_json.c)

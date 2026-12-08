@@ -1,0 +1,219 @@
+/* The log contract (LOG-2, LOG-3): its names against the enums they name,
+ * the compact record against tests/log/compact.txt, which
+ * scripts/log_decode.py decodes in scripts/check.sh, and the contract's
+ * first event. */
+#include <stdio.h>
+#include <string.h>
+
+#include "fixture.h"
+#include "iotc_log_compact.h"
+#include "iotc_log_names.h"
+
+typedef struct {
+    uint32_t value;
+    const char *name;
+} named_t;
+
+static void names_are(uint8_t key, const named_t *t, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        TEST_ASSERT_EQUAL_STRING(t[i].name, iotc_log_value_name(key, t[i].value));
+    }
+    TEST_ASSERT_NULL(iotc_log_value_name(key, t[n - 1U].value + 1U));   /* no more */
+}
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+static void test_states_reasons_and_operations_are_named_as_their_enums(void)
+{
+    static const named_t states[] = {
+        { IOTC_IDLE, "idle" }, { IOTC_RESOLVING, "resolving" }, { IOTC_TCP_CONNECTING, "tcp_connecting" },
+        { IOTC_TLS_HANDSHAKE, "tls_handshake" }, { IOTC_MQTT_CONNECTING, "mqtt_connecting" },
+        { IOTC_CONNECTED, "connected" }, { IOTC_DISCONNECTING, "disconnecting" }, { IOTC_BACKOFF, "backoff" },
+    };
+    static const named_t reasons[] = {
+        { IOTC_REASON_NONE, "none" }, { IOTC_REASON_RESOLVE, "resolve" }, { IOTC_REASON_TCP, "tcp" },
+        { IOTC_REASON_TLS, "tls" }, { IOTC_REASON_TLS_VERIFY, "tls_verify" },
+        { IOTC_REASON_TLS_ALERT, "tls_alert" }, { IOTC_REASON_IDENTITY, "identity" },
+        { IOTC_REASON_CONNACK_REFUSED, "connack_refused" }, { IOTC_REASON_CONNACK_TIMEOUT, "connack_timeout" },
+        { IOTC_REASON_LOST, "lost" }, { IOTC_REASON_PING_TIMEOUT, "ping_timeout" },
+        { IOTC_REASON_SERVER_DISCONNECT, "server_disconnect" }, { IOTC_REASON_REFUSED, "refused" },
+        { IOTC_REASON_APP, "app" },
+    };
+    static const named_t operations[] = {
+        { IOTC_OP_PUBLISH, "publish" }, { IOTC_OP_SUBSCRIBE, "subscribe" }, { IOTC_OP_UNSUBSCRIBE, "unsubscribe" },
+    };
+    static const named_t details[] = {
+        { IOTC_DETAIL_NONE, "none" }, { IOTC_DETAIL_TIMEOUT, "timeout" }, { IOTC_DETAIL_ERROR, "error" },
+        { IOTC_DETAIL_START, "start" }, { IOTC_DETAIL_SOCKET, "socket" }, { IOTC_DETAIL_SEND, "send" },
+        { IOTC_DETAIL_HANDSHAKE, "handshake" }, { IOTC_DETAIL_REFUSED, "refused" },
+        { IOTC_DETAIL_PINGRESP, "pingresp" }, { IOTC_DETAIL_DISCONNECT, "disconnect" },
+        { IOTC_DETAIL_PUBACK_TIMEOUT, "puback_timeout" }, { IOTC_DETAIL_SUBACK_TIMEOUT, "suback_timeout" },
+        { IOTC_DETAIL_UNSUBACK_TIMEOUT, "unsuback_timeout" }, { IOTC_DETAIL_APP, "app" },
+        { IOTC_DETAIL_MQTT, "mqtt" },
+    };
+
+    names_are(IOTC_KEY_STATE, states, COUNT(states));
+    names_are(IOTC_KEY_REASON, reasons, COUNT(reasons));
+    names_are(IOTC_KEY_OPERATION, operations, COUNT(operations));
+    names_are(IOTC_KEY_DETAIL, details, COUNT(details));
+}
+
+/* coreMQTT's own names: its MQTT_Status_strerror() misses two. */
+#define STATUS(s) { s, #s }
+
+static void test_coremqtt_statuses_are_named_as_its_enum(void)
+{
+    static const named_t statuses[] = {
+        STATUS(MQTTSuccess), STATUS(MQTTBadParameter), STATUS(MQTTNoMemory), STATUS(MQTTSendFailed),
+        STATUS(MQTTRecvFailed), STATUS(MQTTBadResponse), STATUS(MQTTServerRefused),
+        STATUS(MQTTNoDataAvailable), STATUS(MQTTIllegalState), STATUS(MQTTStateCollision),
+        STATUS(MQTTKeepAliveTimeout), STATUS(MQTTNeedMoreBytes), STATUS(MQTTEndOfProperties),
+        STATUS(MQTTStatusConnected), STATUS(MQTTStatusNotConnected), STATUS(MQTTStatusDisconnectPending),
+        STATUS(MQTTPublishStoreFailed), STATUS(MQTTPublishRetrieveFailed), STATUS(MQTTEventCallbackFailed),
+    };
+
+    names_are(IOTC_KEY_STATUS, statuses, COUNT(statuses));
+}
+
+static void test_every_number_and_name_is_its_own(void)
+{
+#define EVENT_(sym, num, name) { num, name },
+#define KEY_(sym, num, name, vocab) { num, name },
+    static const named_t ids[] = { IOTC_LOG_EVENTS(EVENT_) };
+    static const named_t keys[] = { IOTC_LOG_KEYS(KEY_) };
+
+    for (size_t i = 0; i < COUNT(ids); i++) {
+        TEST_ASSERT_EQUAL_STRING(ids[i].name, iotc_log_event_name((uint16_t)ids[i].value));
+        TEST_ASSERT_EQUAL_UINT16(ids[i].value, iotc_log_event_id(ids[i].name));
+        TEST_ASSERT_NOT_NULL(iotc_log_module_name((uint8_t)(ids[i].value >> 8)));
+        TEST_ASSERT_NOT_EQUAL(0, ids[i].value & 0xFFU);
+    }
+    for (size_t i = 0; i < COUNT(keys); i++) {
+        TEST_ASSERT_EQUAL_STRING(keys[i].name, iotc_log_key_name((uint8_t)keys[i].value));
+        TEST_ASSERT_EQUAL_UINT8(keys[i].value, iotc_log_key_id(keys[i].name));
+        TEST_ASSERT_NOT_EQUAL(0, keys[i].value);
+    }
+    TEST_ASSERT_NULL(iotc_log_event_name(0x01FF));
+    TEST_ASSERT_EQUAL_UINT16(0, iotc_log_event_id("conn.lost"));
+    TEST_ASSERT_NULL(iotc_log_value_name(IOTC_KEY_MS, 0));   /* a key without names */
+}
+
+/* --- The compact record --------------------------------------------------- */
+
+static FILE *samples;
+
+/* The next record of tests/log/compact.txt. */
+static const char *next_sample(void)
+{
+    static char line[256];
+
+    while (fgets(line, sizeof(line), samples) != NULL) {
+        if (line[0] == '~') {
+            line[strcspn(line, "\r\n")] = '\0';
+            return line;
+        }
+    }
+    TEST_FAIL_MESSAGE("compact.txt has fewer records than the test");
+    return "";
+}
+
+static void writes(size_t cap, iotc_log_level_t level, uint16_t id, const iotc_log_field_t *f, uint8_t n)
+{
+    char buf[256];
+    iotc_log_event_t e = { level, id, f, n };
+    size_t len;
+
+    memset(buf, 'X', sizeof(buf));
+    len = iotc_log_compact(buf, cap, &e);
+    TEST_ASSERT_EQUAL_STRING(next_sample(), buf);
+    TEST_ASSERT_EQUAL_size_t(strlen(buf), len);
+    TEST_ASSERT_TRUE(len < cap);
+    for (size_t i = cap; i < sizeof(buf); i++) {
+        TEST_ASSERT_EQUAL_CHAR('X', buf[i]);   /* nothing past cap */
+    }
+}
+
+static void test_compact_records_are_as_the_decoder_expects(void)
+{
+    iotc_log_field_t f[8];
+
+    samples = fopen(LOG_SAMPLES, "r");
+    TEST_ASSERT_NOT_NULL(samples);
+
+    f[0] = iotc_field_u32(IOTC_KEY_VERSION, 1);
+    writes(256, IOTC_LOG_INFO, IOTC_LOG_CONTRACT, f, 1);
+
+    f[0] = iotc_field_name(IOTC_KEY_STATE, IOTC_CONNECTED);
+    f[1] = iotc_field_name(IOTC_KEY_REASON, IOTC_REASON_NONE);
+    writes(256, IOTC_LOG_INFO, IOTC_LOG_CONN_STATE, f, 2);
+
+    f[0] = iotc_field_name(IOTC_KEY_STATE, IOTC_CONNECTED);
+    f[1] = iotc_field_name(IOTC_KEY_REASON, IOTC_REASON_LOST);
+    f[2] = iotc_field_name(IOTC_KEY_DETAIL, IOTC_DETAIL_MQTT);
+    f[3] = iotc_field_name(IOTC_KEY_STATUS, MQTTRecvFailed);
+    f[4] = iotc_field_i32(IOTC_KEY_ERROR, -1);
+    f[5] = iotc_field_u32(IOTC_KEY_DELAY_MS, 1234);
+    f[6] = iotc_field_u32(IOTC_KEY_REASON_CODE, 0);
+    f[7] = iotc_field_bool(IOTC_KEY_STABLE, false);
+    writes(256, IOTC_LOG_WARN, IOTC_LOG_CONN_FAILED, f, 8);
+
+    f[0] = iotc_field_str(IOTC_KEY_HOST, "a\"b\\c\n");
+    f[1] = iotc_field_u32(IOTC_KEY_MS, 12);
+    writes(256, IOTC_LOG_INFO, IOTC_LOG_DNS_RESOLVED, f, 2);
+
+    f[0] = iotc_field_name(IOTC_KEY_OPERATION, IOTC_OP_SUBSCRIBE);
+    f[1] = iotc_field_u32(IOTC_KEY_REASON_CODE, 0x87);
+    writes(256, IOTC_LOG_WARN, IOTC_LOG_MQTT_REFUSED, f, 2);
+
+    /* The whole record is 22 bytes: 23 fit it; 20 fit two fields and " +";
+     * 19 fit two fields, but not " +" after them, so only one. */
+    f[0] = iotc_field_bool(IOTC_KEY_SESSION_PRESENT, true);
+    f[1] = iotc_field_u32(IOTC_KEY_RESEND, 1);
+    f[2] = iotc_field_u32(IOTC_KEY_REPUBLISH, 0);
+    writes(23, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
+    writes(20, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
+    writes(19, IOTC_LOG_INFO, IOTC_LOG_MQTT_SESSION, f, 3);
+
+    f[0] = iotc_field_u32(IOTC_KEY_MS, 7);
+    f[0].key = 99;   /* numbers the contract doesn't know */
+    writes(256, IOTC_LOG_DEBUG, 0x01FF, f, 1);
+
+    f[0] = iotc_field_i32(IOTC_KEY_ERROR, INT32_MIN);
+    writes(256, IOTC_LOG_WARN, IOTC_LOG_CONN_FAILED, f, 1);
+
+    (void)fclose(samples);
+}
+
+static void test_a_buffer_too_small_gets_an_empty_record(void)
+{
+    char buf[IOTC_LOG_COMPACT_MIN];
+    iotc_log_event_t e = { IOTC_LOG_INFO, IOTC_LOG_CONN_STATE, NULL, 0 };
+
+    buf[0] = 'x';
+    TEST_ASSERT_EQUAL_size_t(0, iotc_log_compact(buf, sizeof(buf) - 1U, &e));
+    TEST_ASSERT_EQUAL_CHAR('\0', buf[0]);
+    TEST_ASSERT_EQUAL_size_t(7, iotc_log_compact(buf, sizeof(buf), &e));
+    TEST_ASSERT_EQUAL_STRING("~I 0102", buf);
+}
+
+/* --- The core ----------------------------------------------------------------- */
+
+static void test_the_first_event_names_the_contract(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_UINT16(IOTC_LOG_CONTRACT, pal.log[0].e.id);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_LOG_CONTRACT_VERSION, fake_pal_log_field(&pal, 0, "version")->v.u32);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_states_reasons_and_operations_are_named_as_their_enums);
+    RUN_TEST(test_coremqtt_statuses_are_named_as_its_enum);
+    RUN_TEST(test_every_number_and_name_is_its_own);
+    RUN_TEST(test_compact_records_are_as_the_decoder_expects);
+    RUN_TEST(test_a_buffer_too_small_gets_an_empty_record);
+    RUN_TEST(test_the_first_event_names_the_contract);
+    return UNITY_END();
+}

@@ -124,6 +124,14 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     c->state = IOTC_IDLE;
     c->now_ms = pal_now_ms(pal);
     c->entered_ms = c->now_ms;
+
+    /* The log's first event: which contract decodes the rest (LOG-2). */
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        iotc_log_field_t f[1];
+
+        f[0] = iotc_field_u32(IOTC_KEY_VERSION, IOTC_LOG_CONTRACT_VERSION);
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_CONTRACT, f, 1);
+    }
     return IOTC_OK;
 }
 

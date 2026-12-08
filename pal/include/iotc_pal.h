@@ -12,6 +12,7 @@
 
 #include "iotc/iotc_json.h"
 #include "iotc/iotc_types.h"
+#include "iotc_log_ids.h"
 
 /* Results of the socket and resolver functions, besides a count of bytes. */
 enum {
@@ -88,12 +89,13 @@ typedef enum {
     IOTC_FIELD_U32,
     IOTC_FIELD_I32,
     IOTC_FIELD_STR,
-    IOTC_FIELD_BOOL
+    IOTC_FIELD_BOOL,
+    IOTC_FIELD_NAME     /* u32, a value of the key's vocabulary: a state, a reason, ... */
 } iotc_log_field_type_t;
 
 typedef struct {
-    const char *key;
-    iotc_log_field_type_t type;
+    uint8_t key;                    /* iotc_log_key_t */
+    uint8_t type;                   /* iotc_log_field_type_t */
     union {
         uint32_t u32;
         int32_t i32;
@@ -102,13 +104,14 @@ typedef struct {
     } v;
 } iotc_log_field_t;
 
-/* One event of the log contract (LOG-2): a stable name, such as
- * "conn.state", its module and level, and typed fields. Formatting is the
- * PAL's job: JSON lines on Linux, compact records on a UART. */
+/* One event of the log contract (LOG-2, iotc_log_ids.h): its ID, which
+ * holds its module, its level, and typed fields, all numbers but the rare
+ * string such as a host name. Formatting is the PAL's job: JSON lines with
+ * names on Linux (iotc_log_names.h), compact records on a UART
+ * (iotc_log_compact.h). */
 typedef struct {
     iotc_log_level_t level;
-    const char *module;
-    const char *event;
+    uint16_t id;                    /* iotc_log_id_t */
     const iotc_log_field_t *fields;
     uint8_t n_fields;
 } iotc_log_event_t;

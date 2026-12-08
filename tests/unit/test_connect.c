@@ -529,12 +529,12 @@ static void test_the_same_inputs_give_the_same_outputs(void)
     TEST_ASSERT_EQUAL_MEMORY(first_events, events, sizeof(events[0]) * n_events);
     TEST_ASSERT_EQUAL_UINT(first_pal.n_log, pal.n_log);
     for (unsigned int i = 0; i < pal.n_log; i++) {
-        TEST_ASSERT_EQUAL_STRING(first_pal.log[i].e.event, pal.log[i].e.event);
+        TEST_ASSERT_EQUAL_UINT16(first_pal.log[i].e.id, pal.log[i].e.id);
         TEST_ASSERT_EQUAL_UINT8(first_pal.log[i].e.n_fields, pal.log[i].e.n_fields);
         for (uint8_t f = 0; f < pal.log[i].e.n_fields; f++) {
             const iotc_log_field_t *a = &first_pal.log[i].fields[f];
             const iotc_log_field_t *b = &pal.log[i].fields[f];
-            TEST_ASSERT_EQUAL_STRING(a->key, b->key);
+            TEST_ASSERT_EQUAL_UINT8(a->key, b->key);
             if (a->type == IOTC_FIELD_STR) {
                 TEST_ASSERT_EQUAL_STRING(first_pal.log[i].strs[f], pal.log[i].strs[f]);
             } else {
