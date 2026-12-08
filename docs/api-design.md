@@ -119,6 +119,8 @@ may come from:
   | `IOTC_E_TOO_LARGE` | the message doesn't fit the buffers |
   | `IOTC_E_GATED` | a module holds the application's publishes, such as before registration (REG-8) |
   | `IOTC_E_IDENTITY` | the identity can't work: the token, the key or the certificates (ID-12, section 6.3 of the architecture) |
+  | `IOTC_E_NOT_FOUND` | no such value, such as a JSON path, or a time the platform doesn't know |
+  | `IOTC_E_FORMAT` | received data doesn't parse, or has the wrong type |
   | `IOTC_E_INTERNAL` | a bug; logged with its place |
 
 - **No allocation.** The application provides all storage. `iotc_t` is a
@@ -557,8 +559,11 @@ flowchart LR
 
 Each step ends with its tests green, and each builds on the one before:
 
-1. **Skeleton:** CMake (CODE-3), the headers in this document, the fake
-   PAL, a unit test framework, and CI with `api/check_api.py`.
+1. ~~**Skeleton:**~~ done on 2026-12-08: CMake with GCC and Clang
+   presets (CODE-3), the headers in this document and the PAL's, the fake
+   PAL, Unity, and `scripts/check.sh` with every check: the contract, the
+   AsyncAPI CLI, both compilers at `-Werror`, the unit tests, cppcheck and
+   clang-tidy (CODE-1, D-17).
 2. **JSON:** the writer and the reader on coreJSON, with the schemas'
    examples as test vectors. Measure coreJSON's size.
 3. **Core:** the state machine, session and command queue, over the fake

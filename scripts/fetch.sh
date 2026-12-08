@@ -1,0 +1,23 @@
+#!/bin/sh
+# Fetch the pinned third-party libraries into third_party/ (CODE-3).
+#
+# They are pinned here, by tag, not as git submodules: this repository uses
+# SHA-256 object IDs, and git can't hold a submodule from a SHA-1 repository.
+# Each library is added in the implementation step that first needs it
+# (docs/api-design.md, section 10). Safe to run again.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p third_party
+fetch() { # repository tag dir
+    if [ -d "third_party/$3" ]; then
+        have=$(git -C "third_party/$3" describe --tags --exact-match 2>/dev/null || echo "?")
+        if [ "$have" != "$2" ]; then
+            echo "third_party/$3 is at $have, not $2: remove it and run again" >&2
+            exit 1
+        fi
+        return
+    fi
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$2" "$1" "third_party/$3"
+    echo "third_party/$3: $2"
+}
+fetch https://github.com/ThrowTheSwitch/Unity.git v2.7.0 unity   # unit tests (api-design.md, section 11)

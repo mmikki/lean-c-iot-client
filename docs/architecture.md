@@ -95,11 +95,15 @@ ports/                 board and emulator projects: qemu-mps2, stm32u5, rpi
 apps/reference/        the reference application
 api/                   the device–cloud contract: asyncapi.yaml, schemas/,
                        check_api.py
-third_party/           coreMQTT, backoffAlgorithm, coreJSON, Mbed TLS 4.1 LTS,
-                       c-ares (Linux only)
-                       (pinned git submodules, CODE-3)
+third_party/           Unity, coreJSON, coreMQTT, backoffAlgorithm,
+                       Mbed TLS 4.1 LTS, c-ares (Linux only): fetched and
+                       pinned by tag by scripts/fetch.sh (CODE-3). Not git
+                       submodules: this repository uses SHA-256 object IDs,
+                       and git can't hold a submodule from a SHA-1 one.
 tests/unit/            host unit tests of the core, with a fake PAL
 tests/system/          pytest suites that use tiny-test-harness
+scripts/               fetch.sh, check.sh (every check), podman.sh
+Containerfile          the build and test environment
 ```
 
 ## 4. The core
@@ -376,21 +380,27 @@ normal reconnect brings the device back (CONN-3).
 
 ## 7. Platform layer
 
+`pal/include/iotc_pal.h` is the contract. Every function takes the PAL's
+own state, so unit tests can use a fake PAL with a fake clock (EVT-7), and
+the PAL owns the client's one socket. In outline:
+
 ```c
-/* pal/include/iotc_pal.h (sketch) */
+/* pal/include/iotc_pal.h (outline) */
 int      pal_resolve_start(iotc_pal_t *p, const char *host);   /* EVT-5 */
 int      pal_resolve_poll(iotc_pal_t *p, iotc_addr_t *out);   /* or "pending" */
-int      pal_sock_connect(iotc_sock_t *s, const iotc_addr_t *a, uint16_t port);
-int      pal_sock_send(iotc_sock_t *s, const uint8_t *b, size_t n); /* never blocks */
-int      pal_sock_recv(iotc_sock_t *s, uint8_t *b, size_t n);       /* never blocks */
-void     pal_sock_close(iotc_sock_t *s);
-uint32_t pal_now_ms(void);
-void     pal_wait(iotc_pal_t *p, uint32_t deadline_ms);
+int      pal_sock_connect(iotc_pal_t *p, const iotc_addr_t *a, uint16_t port);
+int      pal_sock_connect_poll(iotc_pal_t *p);                       /* or "pending" */
+int      pal_sock_send(iotc_pal_t *p, const uint8_t *b, size_t n);   /* never blocks */
+int      pal_sock_recv(iotc_pal_t *p, uint8_t *b, size_t n);         /* never blocks */
+void     pal_sock_close(iotc_pal_t *p);
+uint32_t pal_now_ms(iotc_pal_t *p);
+void     pal_wait(iotc_pal_t *p, uint32_t deadline_ms, unsigned want);
 void     pal_wake(iotc_pal_t *p);              /* from any task */
-int      pal_random(uint8_t *b, size_t n);
-int      pal_wall_time(int64_t *unix_s);       /* fails if unknown */
-void     pal_log(const iotc_log_event_t *e);
-void     pal_lock(iotc_pal_t *p); void pal_unlock(iotc_pal_t *p);
+iotc_status_t pal_random(iotc_pal_t *p, uint8_t *b, size_t n);
+iotc_status_t pal_wall_time(iotc_pal_t *p, int64_t *unix_s);   /* fails if unknown */
+void     pal_log(iotc_pal_t *p, const iotc_log_event_t *e);
+void     pal_lock(iotc_pal_t *p); void pal_unlock(iotc_pal_t *p);  /* from any task */
+iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);  /* REG-10 */
 ```
 
 | Function | Linux | FreeRTOS |

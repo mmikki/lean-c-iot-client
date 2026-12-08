@@ -1,0 +1,13 @@
+# CODE-1: clang-tidy, run by scripts/check.sh. Every warning is an error.
+# easily-swappable-parameters is off: C APIs like (buf, len, cap) trip it
+# everywhere without finding bugs.
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  performance-*,
+  portability-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(include|pal|src|tests)/'
+ExcludeHeaderFilterRegex: 'third_party/'

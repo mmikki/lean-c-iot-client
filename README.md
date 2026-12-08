@@ -1,0 +1,59 @@
+# lean-c-iot-client
+
+A small MQTT client in C for IoT devices: MQTT over TLS with an IEEE
+802.1AR device identity behind PKCS#11, on Linux and FreeRTOS, in a strict
+event loop with no dynamic allocation.
+
+**Status:** being built. The design is done, and the code follows it step by
+step ([docs/api-design.md](docs/api-design.md), section 10). Nothing is
+usable yet.
+
+## Documents
+
+| Document | What it holds |
+|---|---|
+| [docs/requirements.md](docs/requirements.md) | What the client must do, and the owner's decisions |
+| [docs/architecture.md](docs/architecture.md) | How it is built: the event loop, TLS, identity, the platform layer, decisions and risks |
+| [docs/api-design.md](docs/api-design.md) | The public API, the modules, and how they are tested |
+| [docs/client-plan.md](docs/client-plan.md) | Why authorization, registration and configuration work as they do |
+| [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface, with its JSON Schemas in [api/schemas/](api/schemas/) |
+| [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
+| [poc/](poc/) | The proofs of concept and the spike that settled the design |
+
+## Building and checking
+
+Everything runs in a container, so the only requirement is
+[Podman](https://podman.io/docs/installation).
+
+```sh
+scripts/check.sh                    # every check, as CI would run it
+scripts/check.sh unit               # only the unit tests
+scripts/podman.sh cmake --preset gcc && scripts/podman.sh cmake --build --preset gcc
+```
+
+`scripts/check.sh` fetches the pinned libraries (`scripts/fetch.sh`), then
+runs:
+
+| Step | What |
+|---|---|
+| `api` | `api/check_api.py`: the schemas, their examples, references, and the AsyncAPI document against AsyncAPI's JSON Schema |
+| `asyncapi` | AsyncAPI's own CLI validates `api/asyncapi.yaml` |
+| `gcc`, `clang` | Builds with both compilers, warnings as errors |
+| `unit` | The unit tests, with Unity and a fake platform layer |
+| `cppcheck`, `tidy` | Static analysis |
+
+Each step's output is in `build/check-<step>.log`.
+
+## Layout
+
+```
+include/iotc/     the public API
+pal/include/      the platform layer's interface
+src/core/         the core
+api/              the device–cloud contract
+tests/unit/       unit tests, and the fake platform layer
+scripts/          fetch.sh, check.sh, podman.sh
+```
+
+[docs/architecture.md](docs/architecture.md), section 3, has the full
+layout as it will grow.

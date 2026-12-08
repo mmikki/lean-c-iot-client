@@ -1,0 +1,242 @@
+/*
+ * lean-c-iot-client: the public API. docs/api-design.md, section 4.
+ *
+ * Where each call may come from (api-design.md, section 3):
+ * - iotc_init() and iotc_step(): the client's task only.
+ * - iotc_connect(), iotc_disconnect(), iotc_publish(), iotc_subscribe(),
+ *   iotc_unsubscribe(): any task, and callbacks. They check their
+ *   arguments at once, then queue the work for the loop (API-2).
+ * - iotc_state(), iotc_stats(), iotc_serial(): any task.
+ * - Callbacks run in the loop, and must return quickly (EVT-6).
+ *
+ * The client never allocates, and never copies a payload (API-5): a buffer
+ * given to iotc_publish() stays the application's, unchanged, until its
+ * IOTC_EV_PUBLISHED event; an iotc_sub_t stays valid until unsubscribed.
+ */
+#ifndef IOTC_H
+#define IOTC_H
+
+#include "iotc_config.h"
+#include "iotc_profile.h"
+#include "iotc_types.h"
+
+/* The client. Its storage is the application's; the complete type, with
+ * its size from iotc_config.h, comes with the core (api-design.md,
+ * section 10, step 3). Its fields are private. */
+typedef struct iotc iotc_t;
+
+/* --- Configuration ---------------------------------------------------------- */
+
+/* The device's identity in its PKCS#11 token (ID-1, ID-9, Q-9). */
+typedef struct {
+    const char *module_path;    /* the token's library on Linux; NULL when linked in */
+    const char *token_label;
+    const char *key_label;      /* the key, and the IDevID with the same CKA_ID */
+    const char *pin;            /* NULL if the token needs none; never logged */
+} iotc_identity_config_t;
+
+/* Trust anchors for the server's certificate, DER, several (TLS-4, TLS-7). */
+typedef struct {
+    const iotc_blob_t *anchors;
+    size_t n_anchors;
+} iotc_trust_t;
+
+/* Reconnect delays (CONN-3, CONN-9). */
+typedef struct {
+    uint32_t base_ms;           /* the first delay */
+    uint32_t max_ms;            /* the longest normal delay */
+    uint32_t stable_ms;         /* connected this long: the delay resets */
+    uint32_t refused_ms;        /* after a refusal that retrying won't fix */
+} iotc_backoff_t;
+
+/* The will message (MQTT-9). */
+typedef struct {
+    const char *topic;
+    const uint8_t *payload;
+    size_t payload_len;
+    uint8_t qos;
+    bool retain;
+} iotc_will_t;
+
+typedef struct iotc_event iotc_event_t;
+typedef void (*iotc_event_fn)(void *ctx, const iotc_event_t *e);
+
+typedef struct {
+    const char *host;                   /* CONN-1 */
+    uint16_t port;
+    const iotc_profile_t *profile;      /* iotc_profile_aws_iot(), iotc_profile_generic() */
+    const char *client_id;              /* NULL: the IDevID's serialNumber (ID-10) */
+    iotc_identity_config_t identity;
+    iotc_trust_t trust;
+    uint16_t keep_alive_s;              /* CONN-2; the mqtt domain can change it (CFG-8) */
+    bool clean_session;                 /* MQTT-7 */
+    uint32_t session_expiry_s;          /* MQTT 5 */
+    iotc_backoff_t backoff;
+    const iotc_will_t *will;            /* or NULL */
+    iotc_event_fn on_event;             /* section 4.4 */
+    void *event_ctx;
+} iotc_config_t;
+
+/* --- Lifecycle ---------------------------------------------------------------- */
+
+/* The client's task. Opens the identity and checks it (ID-12), so a
+ * certificate chain that can't work fails here with IOTC_E_IDENTITY, not at
+ * every connection. */
+iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal);
+
+/* Any task. Connect, and stay connected, reconnecting with backoff, until
+ * iotc_disconnect(), which sends DISCONNECT and stops (CONN-3, CONN-6). */
+iotc_status_t iotc_connect(iotc_t *c);
+iotc_status_t iotc_disconnect(iotc_t *c);
+
+/* The client's task only. Does what is due at now_ms, and sets *next_ms to
+ * the next deadline (EVT-3). */
+iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms);
+
+/* --- State ---------------------------------------------------------------------- */
+
+/* The connection's states (architecture, section 4.4). */
+typedef enum {
+    IOTC_IDLE,
+    IOTC_RESOLVING,
+    IOTC_TCP_CONNECTING,
+    IOTC_TLS_HANDSHAKE,
+    IOTC_MQTT_CONNECTING,
+    IOTC_CONNECTED,
+    IOTC_DISCONNECTING,
+    IOTC_BACKOFF
+} iotc_conn_state_t;
+
+/* Why a connection failed, ended, or something was refused: one vocabulary
+ * for the application, the logs and the tests (CONN-5). */
+typedef enum {
+    IOTC_REASON_NONE,
+    IOTC_REASON_RESOLVE,            /* name resolution failed or timed out */
+    IOTC_REASON_TCP,                /* TCP connect failed or timed out */
+    IOTC_REASON_TLS,                /* the handshake failed: see tls_error */
+    IOTC_REASON_TLS_VERIFY,         /* the server's certificate failed verification */
+    IOTC_REASON_TLS_ALERT,          /* a fatal alert: from MQTT connecting, a refused certificate */
+    IOTC_REASON_IDENTITY,           /* the token or its key failed */
+    IOTC_REASON_CONNACK_REFUSED,    /* see reason_code */
+    IOTC_REASON_CONNACK_TIMEOUT,
+    IOTC_REASON_LOST,               /* the connection broke */
+    IOTC_REASON_PING_TIMEOUT,       /* no PINGRESP (CONN-2) */
+    IOTC_REASON_SERVER_DISCONNECT,  /* the server's DISCONNECT: see reason_code */
+    IOTC_REASON_REFUSED,            /* a refused operation (CONN-9) */
+    IOTC_REASON_APP                 /* the application's iotc_disconnect() */
+} iotc_reason_t;
+
+/* Counters (LOG-5) and the loop's timing (EVT-8). */
+typedef struct {
+    uint32_t connects;
+    uint32_t connect_failures;
+    uint32_t published;
+    uint32_t received;
+    uint32_t dropped;               /* too large to receive (MQTT-8) */
+    uint32_t connected_s;           /* total time connected */
+    uint32_t steps;
+    uint32_t longest_step_us;
+} iotc_stats_t;
+
+/* Any task. */
+iotc_conn_state_t iotc_state(const iotc_t *c);
+void iotc_stats(const iotc_t *c, iotc_stats_t *out);
+/* The IDevID's subject serialNumber (ID-10), after iotc_init(). */
+const char *iotc_serial(const iotc_t *c);
+
+/* --- Publish and subscribe ------------------------------------------------------ */
+
+typedef struct {
+    const char *topic;
+    uint16_t topic_len;
+    const uint8_t *payload;
+    size_t payload_len;
+    uint8_t qos;                        /* 0 or 1 (MQTT-3) */
+    bool retain;
+} iotc_msg_t;
+
+/* Any task. Checks at once and queues; *id names the publish in its
+ * IOTC_EV_PUBLISHED event (API-4). IOTC_E_GATED while a module holds the
+ * application's publishes (REG-8). */
+iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id);
+
+/* A received message. Valid only during the call. */
+typedef struct {
+    const uint8_t *topic;
+    uint16_t topic_len;
+    const uint8_t *payload;
+    size_t payload_len;
+    uint8_t qos;
+    bool retain;
+    bool dup;
+} iotc_rx_msg_t;
+
+typedef void (*iotc_msg_fn)(void *ctx, const iotc_rx_msg_t *m);
+
+/* A subscription. The application keeps it; the client keeps the pointer,
+ * and subscribes again after a lost session (MQTT-6). A message goes to the
+ * first subscription, in the order subscribed, whose filter matches. */
+typedef struct iotc_sub {
+    const char *filter;                 /* wildcards allowed (MQTT-4) */
+    uint8_t qos;
+    iotc_msg_fn on_message;
+    void *ctx;
+    struct iotc_sub *next_;             /* the client's */
+} iotc_sub_t;
+
+/* Any task. The result comes as IOTC_EV_SUBSCRIBED or IOTC_EV_UNSUBSCRIBED. */
+iotc_status_t iotc_subscribe(iotc_t *c, iotc_sub_t *s);
+iotc_status_t iotc_unsubscribe(iotc_t *c, iotc_sub_t *s);
+
+/* --- Events ------------------------------------------------------------------------ */
+
+typedef enum {
+    IOTC_EV_STATE,          /* state */
+    IOTC_EV_CONNECTED,      /* connected */
+    IOTC_EV_DISCONNECTED,   /* disconnected */
+    IOTC_EV_PUBLISHED,      /* published */
+    IOTC_EV_SUBSCRIBED,     /* subscription */
+    IOTC_EV_UNSUBSCRIBED,   /* subscription */
+    IOTC_EV_REFUSED,        /* refused */
+    IOTC_EV_DROPPED         /* dropped */
+} iotc_event_type_t;
+
+typedef enum {
+    IOTC_PUB_SENT,          /* QoS 0: handed to TLS */
+    IOTC_PUB_ACKNOWLEDGED,  /* QoS 1: PUBACK */
+    IOTC_PUB_REFUSED,       /* PUBACK with a failure reason code */
+    IOTC_PUB_FAILED         /* not sent: gated, disconnected, or the session lost */
+} iotc_pub_result_t;
+
+typedef enum {
+    IOTC_OP_PUBLISH,
+    IOTC_OP_SUBSCRIBE,
+    IOTC_OP_UNSUBSCRIBE
+} iotc_operation_t;
+
+/* The server's reason, from MQTT 5 (MQTT-1). Empty with MQTT 3.1.1. */
+typedef struct {
+    uint8_t code;
+    const char *string;     /* valid during the callback; may be NULL */
+    uint16_t string_len;
+} iotc_server_reason_t;
+
+struct iotc_event {
+    iotc_event_type_t type;
+    union {
+        struct { iotc_conn_state_t state; iotc_reason_t reason; } state;
+        struct { bool session_present; uint32_t max_packet; } connected;
+        struct {
+            iotc_reason_t reason;
+            iotc_server_reason_t server;
+            int32_t tls_error;          /* Mbed TLS's code, or its verify flags */
+            uint32_t retry_in_ms;
+        } disconnected;
+        struct { uint32_t id; iotc_pub_result_t result; iotc_server_reason_t server; } published;
+        struct { iotc_sub_t *sub; bool ok; uint8_t granted_qos; iotc_server_reason_t server; } subscription;
+        struct { iotc_operation_t operation; iotc_server_reason_t server; } refused;
+        struct { size_t packet_len; } dropped;
+    } u;
+};
+
+#endif /* IOTC_H */

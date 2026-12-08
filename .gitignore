@@ -1,0 +1,6 @@
+# Fetched by scripts/fetch.sh, pinned there (CODE-3).
+/third_party/
+/build/
+__pycache__/
+.vscode/
+/.containerfile-built

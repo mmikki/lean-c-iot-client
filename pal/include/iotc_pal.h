@@ -1,0 +1,126 @@
+/*
+ * lean-c-iot-client: the platform abstraction layer (PAL-2, PAL-3).
+ * Architecture, section 7. One PAL per platform: pal/linux/, pal/freertos/.
+ *
+ * Every function takes the PAL's own state, so tests can use a fake PAL
+ * (tests/unit/fake_pal.h) with a fake clock (EVT-7). Nothing here blocks,
+ * except pal_wait() (EVT-2). Called from the client's task, except
+ * pal_wake(), pal_lock() and pal_unlock(), which any task may call.
+ */
+#ifndef IOTC_PAL_H
+#define IOTC_PAL_H
+
+#include "iotc/iotc_json.h"
+#include "iotc/iotc_types.h"
+
+/* Results of the socket and resolver functions, besides a count of bytes. */
+enum {
+    IOTC_PAL_WOULD_BLOCK = -1,  /* come back after the next wait */
+    IOTC_PAL_PENDING = -2,      /* still resolving or connecting */
+    IOTC_PAL_CLOSED = -3,       /* the peer closed the connection */
+    IOTC_PAL_ERROR = -4
+};
+
+typedef struct {
+    uint8_t family;             /* 4 or 6 */
+    uint8_t addr[16];
+} iotc_addr_t;
+
+/* --- Name resolution, without blocking (EVT-5) ------------------------------ */
+
+int pal_resolve_start(iotc_pal_t *p, const char *host);
+/* 0 with *out set, IOTC_PAL_PENDING, or IOTC_PAL_ERROR. */
+int pal_resolve_poll(iotc_pal_t *p, iotc_addr_t *out);
+
+/* --- The client's one TCP connection ------------------------------------------ */
+
+/* Start connecting: 0 or IOTC_PAL_ERROR. */
+int pal_sock_connect(iotc_pal_t *p, const iotc_addr_t *a, uint16_t port);
+/* 0 when connected, IOTC_PAL_PENDING, or IOTC_PAL_ERROR. */
+int pal_sock_connect_poll(iotc_pal_t *p);
+/* Bytes sent or received (> 0), IOTC_PAL_WOULD_BLOCK, IOTC_PAL_CLOSED or
+ * IOTC_PAL_ERROR. Never blocks. */
+int pal_sock_send(iotc_pal_t *p, const uint8_t *buf, size_t len);
+int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len);
+/* Close, letting what was sent go out first, where the stack needs help
+ * with that (architecture, section 7). */
+void pal_sock_close(iotc_pal_t *p);
+
+/* --- Time, waiting and waking --------------------------------------------------- */
+
+/* A monotonic clock in milliseconds. It wraps after 49 days. */
+uint32_t pal_now_ms(iotc_pal_t *p);
+
+/* What pal_wait() waits for, besides the deadline and a wake-up. */
+enum {
+    IOTC_WAIT_READ = 1,         /* the socket is readable */
+    IOTC_WAIT_WRITE = 2         /* the socket is writable, or connected */
+};
+
+/* The loop's only blocking call: returns when the socket is ready as asked,
+ * the deadline is reached, or pal_wake() was called. */
+void pal_wait(iotc_pal_t *p, uint32_t deadline_ms, unsigned int want);
+/* Any task: make pal_wait() return. */
+void pal_wake(iotc_pal_t *p);
+
+/* Any task: the critical section around the command queue (API-2). */
+void pal_lock(iotc_pal_t *p);
+void pal_unlock(iotc_pal_t *p);
+
+/* --- Randomness and wall-clock time ---------------------------------------------- */
+
+/* Random bytes, for TLS and request IDs (REG-5). IOTC_E_INTERNAL on failure. */
+iotc_status_t pal_random(iotc_pal_t *p, uint8_t *buf, size_t len);
+/* Seconds since 1970, UTC. IOTC_E_NOT_FOUND while the platform doesn't
+ * know the time (TLS-8, Q-8). */
+iotc_status_t pal_wall_time(iotc_pal_t *p, int64_t *unix_s);
+
+/* --- Logs (LOG-1) ---------------------------------------------------------------------- */
+
+typedef enum {
+    IOTC_LOG_ERROR,
+    IOTC_LOG_WARN,
+    IOTC_LOG_INFO,
+    IOTC_LOG_DEBUG
+} iotc_log_level_t;
+
+typedef enum {
+    IOTC_FIELD_U32,
+    IOTC_FIELD_I32,
+    IOTC_FIELD_STR,
+    IOTC_FIELD_BOOL
+} iotc_log_field_type_t;
+
+typedef struct {
+    const char *key;
+    iotc_log_field_type_t type;
+    union {
+        uint32_t u32;
+        int32_t i32;
+        struct { const char *s; size_t len; } str;
+        bool b;
+    } v;
+} iotc_log_field_t;
+
+/* One event of the log contract (LOG-2): a stable name, such as
+ * "conn.state", its module and level, and typed fields. Formatting is the
+ * PAL's job: JSON lines on Linux, compact records on a UART. */
+typedef struct {
+    iotc_log_level_t level;
+    const char *module;
+    const char *event;
+    const iotc_log_field_t *fields;
+    uint8_t n_fields;
+} iotc_log_event_t;
+
+void pal_log(iotc_pal_t *p, const iotc_log_event_t *e);
+
+/* --- The device (REG-10) ------------------------------------------------------------- */
+
+/* Write the members of the registration's platform section: model,
+ * hardware, firmware, boot count and reason, as far as the platform knows
+ * them (api/schemas/sections/platform.schema.json). Writes nothing if it
+ * knows none. */
+iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);
+
+#endif /* IOTC_PAL_H */
