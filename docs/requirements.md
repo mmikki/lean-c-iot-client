@@ -266,7 +266,7 @@ on the basis of the numbers.
 | REG-5 | M | R | The module sends the registration again, with backoff, until the cloud acknowledges it on `c2d/{serial}/register/ack`. It uses one request ID for every resend on a connection: 32 random bits from the PAL's random source, new for each connection. |
 | REG-6 | M | R | An acknowledgement `stored` makes the device registered for the rest of the connection. `refused` is reported to the application with its reason; the module doesn't send again on that connection, and waits a configured long delay before registering on a later one. |
 | REG-7 | M | R | An acknowledgement with another request ID, or a second one for the same request, changes nothing, and is logged. |
-| REG-8 | M | R | The device keeps its states apart. Until the registration is acknowledged on the current connection, only the module's own messages are sent: an application publish fails at once with a clear error. The module tells the application when the device becomes registered, and every new connection starts again as not registered. |
+| REG-8 | M | R | The device keeps its states apart. Until the registration is acknowledged on the current connection, only the module's own messages are sent: an application publish fails at once with a clear error. The module tells the application when the device becomes registered, and every new connection starts again as not registered. A QoS 1 message published while registered and not yet acknowledged when the connection was lost is the exception: the resumed session sends it again before the new registration is acknowledged, as MQTT requires (decided by the owner on 2026-12-08; architecture, R-16). |
 
 **The registration payload**
 

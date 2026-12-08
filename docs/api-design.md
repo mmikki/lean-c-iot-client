@@ -1491,15 +1491,14 @@ and domains:
           next connection's waits the refused delay;
         - a publish to another device's topic: with MQTT 5 the PUBACK
           refuses it (0x87); with 3.1.1 the broker drops it unseen.
-    - **Found, for the owner: QoS 1 resends pass the gate.** A QoS 1
+    - **Found: QoS 1 resends pass the gate.** A QoS 1
       message published while registered, and not acknowledged when the
       connection drops, is sent again as soon as the session resumes,
       before the new registration is stored (MQTT itself: a session
       resends what it holds). The gate holds only new publishes (REG-8).
-      The gated-reconnect test uses QoS 0 for now. Either REG-8 says that
-      a message the device published while registered may arrive before
-      the next acknowledgement, or the core holds resends until the
-      module opens the gate.
+      The gated-reconnect test uses QoS 0. **Decided by the owner on
+      2026-12-08:** allowed, and recorded as a risk (architecture, R-16);
+      REG-8 now says so.
     - **Size,** on a Cortex-M4 at `-Os` with TLS 1.2, as in 4d
       (`scripts/size.sh tls12+reg`, which `tests/size/size_reg.c` gives
       an application section and a domain):
