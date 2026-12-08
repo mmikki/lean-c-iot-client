@@ -468,9 +468,10 @@ revised from the spike's numbers (D-15, D-16, Q-11, ID-12, R-14, R-15).
 
 The work queue, in order. Each step needs the one before it.
 
-1. **Release the harness's IDevID support** (harness TLS-9, pull request
-   12): the owner reviews and merges it. Then add setting up a token as a
-   factory would, and use both in the client's tests.
+1. ~~**Release the harness's IDevID support.**~~ Done on 2026-12-08:
+   tiny-test-harness 0.4.0 has IDevIDs (TLS-9) and a token set up as a
+   factory leaves it (`SoftToken.provision_idevid()`, TLS-10). The client's
+   tests use both, pinned to v0.4.0 (the proofs of concept stay on v0.3.0).
 2. **Build the client on Linux:** the core, the Linux PAL and the reference
    application, with the default Mbed TLS configuration (D-15). It
    includes:
