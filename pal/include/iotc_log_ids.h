@@ -17,7 +17,8 @@
 
 /* Modules: an event ID's high byte. */
 #define IOTC_LOG_MODULES(X) \
-    X(IOTC_LOG_MODULE_CORE, 1, "core")
+    X(IOTC_LOG_MODULE_CORE, 1, "core") \
+    X(IOTC_LOG_MODULE_IDENTITY, 2, "identity")
 
 /* Events: the module in the high byte. */
 #define IOTC_LOG_EVENTS(X) \
@@ -32,7 +33,9 @@
     X(IOTC_LOG_MQTT_SESSION, 0x0109, "mqtt.session") \
     X(IOTC_LOG_MQTT_REFUSED, 0x010A, "mqtt.refused") \
     X(IOTC_LOG_MQTT_DROPPED, 0x010B, "mqtt.dropped") \
-    X(IOTC_LOG_MQTT_UNMATCHED, 0x010C, "mqtt.unmatched")
+    X(IOTC_LOG_MQTT_UNMATCHED, 0x010C, "mqtt.unmatched") \
+    X(IOTC_LOG_IDENTITY_OPENED, 0x0201, "identity.opened") \
+    X(IOTC_LOG_IDENTITY_FAILED, 0x0202, "identity.failed")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -41,7 +44,8 @@
     X(IOTC_VOCAB_REASON, 2, "reason") \
     X(IOTC_VOCAB_DETAIL, 3, "detail") \
     X(IOTC_VOCAB_OPERATION, 4, "operation") \
-    X(IOTC_VOCAB_MQTT_STATUS, 5, "mqtt_status")
+    X(IOTC_VOCAB_MQTT_STATUS, 5, "mqtt_status") \
+    X(IOTC_VOCAB_ID_CHECK, 6, "id_check")
 
 /* Field keys, shared by every module. */
 #define IOTC_LOG_KEYS(X) \
@@ -62,10 +66,15 @@
     X(IOTC_KEY_RESEND, 15, "resend", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_REPUBLISH, 16, "republish", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_OPERATION, 17, "operation", IOTC_VOCAB_OPERATION) \
-    X(IOTC_KEY_TOPIC_LEN, 18, "topic_len", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_TOPIC_LEN, 18, "topic_len", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_CHECK, 19, "check", IOTC_VOCAB_ID_CHECK) \
+    X(IOTC_KEY_KEY_BITS, 20, "key_bits", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_CERTS, 21, "certs", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_LIMIT, 22, "limit", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
+ * DETAIL and ID_CHECK iotc_detail_t and iotc_id_check_t below;
  * MQTT_STATUS follows coreMQTT 5.0.2's MQTTStatus_t. The unit tests check
  * them against the enums. */
 #define IOTC_LOG_VALUES(X) \
@@ -127,7 +136,20 @@
     X(IOTC_VOCAB_MQTT_STATUS, 15, "MQTTStatusDisconnectPending") \
     X(IOTC_VOCAB_MQTT_STATUS, 16, "MQTTPublishStoreFailed") \
     X(IOTC_VOCAB_MQTT_STATUS, 17, "MQTTPublishRetrieveFailed") \
-    X(IOTC_VOCAB_MQTT_STATUS, 18, "MQTTEventCallbackFailed")
+    X(IOTC_VOCAB_MQTT_STATUS, 18, "MQTTEventCallbackFailed") \
+    X(IOTC_VOCAB_ID_CHECK, 0, "ok") \
+    X(IOTC_VOCAB_ID_CHECK, 1, "token_library") \
+    X(IOTC_VOCAB_ID_CHECK, 2, "token") \
+    X(IOTC_VOCAB_ID_CHECK, 3, "login") \
+    X(IOTC_VOCAB_ID_CHECK, 4, "key") \
+    X(IOTC_VOCAB_ID_CHECK, 5, "certificate") \
+    X(IOTC_VOCAB_ID_CHECK, 6, "parse") \
+    X(IOTC_VOCAB_ID_CHECK, 7, "key_type") \
+    X(IOTC_VOCAB_ID_CHECK, 8, "key_mismatch") \
+    X(IOTC_VOCAB_ID_CHECK, 9, "too_large") \
+    X(IOTC_VOCAB_ID_CHECK, 10, "serial") \
+    X(IOTC_VOCAB_ID_CHECK, 11, "client_id") \
+    X(IOTC_VOCAB_ID_CHECK, 12, "crypto")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;
@@ -154,5 +176,23 @@ typedef enum {
     IOTC_DETAIL_APP,
     IOTC_DETAIL_MQTT    /* coreMQTT failed: the field status says how */
 } iotc_detail_t;
+
+/* What opening the identity found wrong (ID-12; architecture, section
+ * 6.3), with the token's CK_RV or Mbed TLS's code in the field error. */
+typedef enum {
+    IOTC_ID_OK,
+    IOTC_ID_TOKEN_LIBRARY,  /* the PAL has no PKCS#11 library, or it didn't start */
+    IOTC_ID_TOKEN,          /* no token with the label */
+    IOTC_ID_LOGIN,          /* no PIN for a token that needs one, or a wrong one */
+    IOTC_ID_KEY,            /* no private key with the label */
+    IOTC_ID_CERTIFICATE,    /* no IDevID with the label, or it can't be read */
+    IOTC_ID_PARSE,          /* a certificate doesn't parse */
+    IOTC_ID_KEY_TYPE,       /* a key this build doesn't support (ID-5) */
+    IOTC_ID_KEY_MISMATCH,   /* the key doesn't match the IDevID, or can't sign */
+    IOTC_ID_TOO_LARGE,      /* the Certificate message exceeds the send buffer (ID-12) */
+    IOTC_ID_SERIAL,         /* no serialNumber in the subject, or not a topic level */
+    IOTC_ID_CLIENT_ID,      /* the serialNumber is longer than the profile's client ID */
+    IOTC_ID_CRYPTO          /* PSA didn't start */
+} iotc_id_check_t;
 
 #endif /* IOTC_LOG_IDS_H */

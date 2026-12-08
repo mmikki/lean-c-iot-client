@@ -1,5 +1,6 @@
 #include "fake_pal.h"
 
+#include <dlfcn.h>
 #include <string.h>
 
 #include "iotc_log_names.h"
@@ -174,6 +175,40 @@ void pal_lock(iotc_pal_t *p)
 void pal_unlock(iotc_pal_t *p)
 {
     p->locks--;
+}
+
+/* As the Linux PAL will: the library at module_path, loaded once. Tests
+ * use SoftHSM2's. */
+iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **functions)
+{
+    typedef unsigned long (*get_list_fn)(void **list);
+    static void *lib;
+    static char loaded[256];
+    get_list_fn get_list;
+
+    *functions = NULL;
+    if (module_path == NULL || strlen(module_path) >= sizeof(loaded)) {
+        return IOTC_E_NOT_FOUND;
+    }
+    if (lib == NULL || strcmp(loaded, module_path) != 0) {
+        if (lib != NULL) {
+            (void)dlclose(lib);
+        }
+        lib = dlopen(module_path, RTLD_NOW | RTLD_LOCAL);
+        if (lib == NULL) {
+            loaded[0] = '\0';
+            return IOTC_E_NOT_FOUND;
+        }
+        memcpy(loaded, module_path, strlen(module_path) + 1U);   /* fits: checked above */
+        p->pkcs11_loads++;
+    }
+    /* dlsym() gives an object pointer; POSIX allows the cast. */
+    *(void **)(&get_list) = dlsym(lib, "C_GetFunctionList");
+    if (get_list == NULL || get_list(functions) != 0U) {
+        *functions = NULL;
+        return IOTC_E_NOT_FOUND;
+    }
+    return IOTC_OK;
 }
 
 iotc_status_t pal_random(iotc_pal_t *p, uint8_t *buf, size_t len)

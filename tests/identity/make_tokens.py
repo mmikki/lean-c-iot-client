@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""SoftHSM2 tokens for the identity's unit tests (tests/unit/test_identity.c).
+
+Each token is left as a factory leaves a device, the way tiny-test-harness's
+SoftToken.provision_idevid() does: a P-256 key pair generated in the token,
+an IEEE 802.1AR IDevID issued for it (ID-7: a serialNumber in the subject,
+HardwareModuleName in subjectAltName, no expiry), stored with the key's
+label and CKA_ID, and the CA certificates below the root labelled
+"<key>-ca", "<key>-ca-2". Other tokens break one thing each.
+
+    make_tokens.py OUT_DIR
+
+writes OUT_DIR/softhsm2.conf, OUT_DIR/tokens/, and OUT_DIR/root.der, the
+manufacturer's root, which the TLS tests' server trusts (step 4c). Every
+token's user PIN is 1234.
+"""
+import datetime
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+MODULE = "/usr/lib/softhsm/libsofthsm2.so"
+PIN = "1234"
+SERIAL = "SX100-000300"
+KEY = "idevid"
+# The TLS Certificate message's limit and overhead with TLS 1.3, as
+# src/identity/identity.c counts it: 8 bytes, then 5 per certificate.
+OUT_CONTENT_LEN = 2048
+HARDWARE_MODULE_NAME = x509.ObjectIdentifier("1.3.6.1.5.5.7.8.4")
+HW_TYPE = "1.3.6.1.4.1.55555.1.1"          # a test hardware type
+PADDING = x509.ObjectIdentifier("1.3.6.1.4.1.55555.2")   # a test extension, to set a size
+NOT_BEFORE = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+NO_EXPIRY = datetime.datetime(9999, 12, 31, 23, 59, 59, tzinfo=datetime.timezone.utc)
+
+
+def run(*args):
+    subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def der_oid(dotted):
+    parts = [int(p) for p in dotted.split(".")]
+    body = bytes([40 * parts[0] + parts[1]])
+    for p in parts[2:]:
+        chunk = [p & 0x7F]
+        p >>= 7
+        while p:
+            chunk.append(0x80 | (p & 0x7F))
+            p >>= 7
+        body += bytes(reversed(chunk))
+    return b"\x06" + bytes([len(body)]) + body
+
+
+def hardware_module_name(serial):
+    """HardwareModuleName ::= SEQUENCE { hwType OID, hwSerialNum OCTET STRING } (RFC 4108)."""
+    body = der_oid(HW_TYPE) + b"\x04" + bytes([len(serial)]) + serial.encode()
+    return b"\x30" + bytes([len(body)]) + body
+
+
+def name(cn, serial=None):
+    attrs = [x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Test Manufacturer"),
+             x509.NameAttribute(NameOID.COMMON_NAME, cn)]
+    if serial is not None:
+        attrs.append(x509.NameAttribute(NameOID.SERIAL_NUMBER, serial))
+    return x509.Name(attrs)
+
+
+def ca_cert(subject, key, issuer=None, issuer_key=None):
+    issuer = issuer or subject
+    issuer_key = issuer_key or key
+    builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer)
+               .public_key(key.public_key()).serial_number(x509.random_serial_number())
+               .not_valid_before(NOT_BEFORE).not_valid_after(NO_EXPIRY)
+               .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+               .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False,
+                                            key_encipherment=False, data_encipherment=False,
+                                            key_agreement=False, key_cert_sign=True, crl_sign=True,
+                                            encipher_only=False, decipher_only=False), critical=True)
+               # Strict verifiers want it (spike, finding 1).
+               .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False))
+    return builder.sign(issuer_key, hashes.SHA256())
+
+
+def idevid_cert(public_key, issuer, issuer_key, serial=SERIAL, padding=0):
+    subject = name("Test Device", serial)
+    builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer.subject)
+               .public_key(public_key).serial_number(x509.random_serial_number())
+               .not_valid_before(NOT_BEFORE).not_valid_after(NO_EXPIRY)
+               .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+               .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
+                                            key_encipherment=False, data_encipherment=False,
+                                            key_agreement=False, key_cert_sign=False, crl_sign=False,
+                                            encipher_only=False, decipher_only=False), critical=True)
+               .add_extension(x509.SubjectAlternativeName([x509.OtherName(
+                   HARDWARE_MODULE_NAME, hardware_module_name(serial or "none"))]), critical=False)
+               .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()),
+                              critical=False))
+    if padding:
+        builder = builder.add_extension(x509.UnrecognizedExtension(PADDING, b"\x00" * padding), critical=False)
+    return builder.sign(issuer_key, hashes.SHA256())
+
+
+class Token:
+    def __init__(self, out, label, curve="EC:prime256v1"):
+        self.label = label
+        run("softhsm2-util", "--init-token", "--free", "--label", label, "--pin", PIN, "--so-pin", "5678")
+        self.p11 = ["pkcs11-tool", "--module", MODULE, "--token-label", label, "--login", "--pin", PIN]
+        run(*self.p11, "--keypairgen", "--key-type", curve, "--label", KEY, "--id", "01")
+        pub = os.path.join(out, "pub.der")
+        run(*self.p11, "--read-object", "--type", "pubkey", "--label", KEY, "-o", pub)
+        with open(pub, "rb") as f:
+            self.public_key = serialization.load_der_public_key(f.read())
+        self.tmp = out
+
+    def write(self, cert, label, with_id=False):
+        path = os.path.join(self.tmp, "cert.der")
+        with open(path, "wb") as f:
+            f.write(cert.public_bytes(serialization.Encoding.DER))
+        run(*self.p11, "--write-object", path, "--type", "cert", "--label", label, *(["--id", "01"] if with_id else []))
+
+
+def message_len(certs):
+    return 8 + sum(5 + len(c.public_bytes(serialization.Encoding.DER)) for c in certs)
+
+
+def padded_idevid(public_key, ca, ca_key, target):
+    """An IDevID whose Certificate message with ca is exactly target bytes.
+    ECDSA signatures vary by a byte or two, so sign until it fits."""
+    pad = 0
+    for _ in range(200):
+        cert = idevid_cert(public_key, ca, ca_key, padding=pad)
+        diff = target - message_len([cert, ca])
+        if diff == 0:
+            return cert
+        pad = max(1, pad + diff) if pad + diff > 0 else 1
+    raise SystemExit("couldn't pad the IDevID to %d bytes" % target)
+
+
+def main(out):
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    os.makedirs(os.path.join(out, "tokens"))
+    conf = os.path.join(out, "softhsm2.conf")
+    with open(conf, "w") as f:
+        f.write("directories.tokendir = %s\nobjectstore.backend = file\nlog.level = ERROR\n"
+                % os.path.join(out, "tokens"))
+    os.environ["SOFTHSM2_CONF"] = conf
+    tmp = tempfile.mkdtemp(dir=out)
+
+    root_key = ec.generate_private_key(ec.SECP256R1())
+    root = ca_cert(name("Test Manufacturer Root"), root_key)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca = ca_cert(name("Test Manufacturer IDevID CA"), ca_key, root.subject, root_key)
+    ca2_key = ec.generate_private_key(ec.SECP256R1())
+    ca2 = ca_cert(name("Test Manufacturer IDevID CA 2"), ca2_key, ca.subject, ca_key)
+    with open(os.path.join(out, "root.der"), "wb") as f:
+        f.write(root.public_bytes(serialization.Encoding.DER))
+
+    def factory(label, curve="EC:prime256v1", **kw):
+        t = Token(tmp, label, curve)
+        t.write(idevid_cert(t.public_key, ca, ca_key, **kw), KEY, with_id=True)
+        t.write(ca, KEY + "-ca")
+        return t
+
+    factory("ok")
+    t = Token(tmp, "two-cas")
+    t.write(idevid_cert(t.public_key, ca2, ca2_key), KEY, with_id=True)
+    t.write(ca2, KEY + "-ca")
+    t.write(ca, KEY + "-ca-2")
+    t = Token(tmp, "no-ca")
+    t.write(idevid_cert(t.public_key, ca, ca_key), KEY, with_id=True)
+    factory("p384", curve="EC:secp384r1")
+    t = Token(tmp, "mismatch")
+    other = ec.generate_private_key(ec.SECP256R1())
+    t.write(idevid_cert(other.public_key(), ca, ca_key), KEY, with_id=True)
+    factory("no-serial", serial=None)
+    factory("bad-serial", serial="SX100/300")
+    for label, target in (("fits", OUT_CONTENT_LEN), ("too-large", OUT_CONTENT_LEN + 1)):
+        t = Token(tmp, label)
+        t.write(padded_idevid(t.public_key, ca, ca_key, target), KEY, with_id=True)
+        t.write(ca, KEY + "-ca")
+    shutil.rmtree(tmp)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

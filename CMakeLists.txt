@@ -57,6 +57,10 @@ if(IOTC_BUILD_TESTS)
 else()
     set(IOTC_TLS_CONFIG trim)
 endif()
+# TF-PSA-Crypto's generated dispatch calls the identity's PKCS#11 driver,
+# whose header it includes (src/identity/iotc_p11_driver.h, D-5).
+add_compile_definitions(IOTC_P11_DRIVER_ENABLED)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src/identity)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
@@ -86,6 +90,30 @@ target_include_directories(iotc_core
     PRIVATE src/core)
 target_link_libraries(iotc_core PUBLIC coremqtt backoff)
 target_compile_options(iotc_core PRIVATE ${IOTC_WARNINGS})
+
+# The identity on PKCS#11 (architecture, section 6). The token and the PSA
+# driver over it are iotc_p11: TF-PSA-Crypto calls back into the driver, so
+# it is linked whole, wherever TF-PSA-Crypto is. PKCS#11's header is
+# p11-kit's on Linux. iotc_identity: the checks at iotc_init(), and Mbed
+# TLS's pool (MEM-3).
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(P11KIT REQUIRED p11-kit-1)
+add_library(iotc_p11 STATIC src/identity/p11.c src/identity/iotc_p11_driver.c)
+target_include_directories(iotc_p11 PUBLIC include PRIVATE src/identity)
+target_include_directories(iotc_p11 SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
+target_link_libraries(iotc_p11 PUBLIC tfpsacrypto PRIVATE iotc_core)   # iotc_core: its headers
+target_compile_options(iotc_p11 PRIVATE ${IOTC_WARNINGS})
+add_library(iotc_crypto INTERFACE)
+target_link_libraries(iotc_crypto INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,iotc_p11>" mbedtls mbedx509 tfpsacrypto)
+
+add_library(iotc_identity STATIC src/identity/identity.c src/tls/pool.c)
+target_include_directories(iotc_identity PRIVATE src/core src/identity src/tls)
+target_link_libraries(iotc_identity PUBLIC iotc_core iotc_crypto)
+target_compile_options(iotc_identity PRIVATE ${IOTC_WARNINGS})
+if(IOTC_BUILD_TESTS)
+    # The unit tests' TLS server shares the pool (src/tls/config/test).
+    target_compile_definitions(iotc_identity PRIVATE IOTC_TLS_POOL=131072)
+endif()
 
 # The log contract's code for PALs (LOG-2, LOG-3): the names, for a PAL that
 # prints them, and the compact record, for one that prints numbers.

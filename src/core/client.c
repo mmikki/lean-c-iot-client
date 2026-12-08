@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core.h"
+#include "identity.h"
 #include "iotc_time.h"
 #include "transport.h"
 
@@ -29,11 +30,11 @@ static iotc_status_t check_config(const iotc_config_t *cfg, const iotc_profile_t
     if (cfg->host == NULL || cfg->host[0] == '\0' || cfg->port == 0U) {
         return IOTC_E_ARG;
     }
-    /* Until the identity comes (step 4), the client ID must be given: NULL
-     * will mean the IDevID's serialNumber (ID-10). Its length is MQTT's
-     * limit, or the profile's (MQTT-10). */
-    if (cfg->client_id == NULL || cfg->client_id[0] == '\0' || strlen(cfg->client_id) > UINT16_MAX ||
-        strlen(cfg->client_id) > profile->client_id_max) {
+    /* The client ID, if given: MQTT's limit, or the profile's (MQTT-10).
+     * NULL is the IDevID's serialNumber, checked when the identity opens
+     * (ID-10). */
+    if (cfg->client_id != NULL && (cfg->client_id[0] == '\0' || strlen(cfg->client_id) > UINT16_MAX ||
+                                   strlen(cfg->client_id) > profile->client_id_max)) {
         return IOTC_E_ARG;
     }
     /* backoffAlgorithm takes 16-bit delays. */
@@ -115,6 +116,25 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     BackoffAlgorithm_InitializeParams(&c->backoff, (uint16_t)c->cfg.backoff.base_ms,
                                       (uint16_t)c->cfg.backoff.max_ms, BACKOFF_ALGORITHM_RETRY_FOREVER);
 
+    /* The log's first event: which contract decodes the rest (LOG-2). */
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[1] = {
+            IOTC_F_U32(IOTC_KEY_VERSION, IOTC_LOG_CONTRACT_VERSION),
+        };
+
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_CONTRACT, f, 1);
+    }
+
+    /* A certificate chain that can't work fails here, not at every
+     * connection (ID-12). */
+    status = iotc_identity_open(c);
+    if (status != IOTC_OK) {
+        return status;
+    }
+    if (c->cfg.client_id == NULL) {
+        c->cfg.client_id = c->serial;
+    }
+
     iotc_transport_init(&c->net, pal);
     memset(&transport, 0, sizeof(transport));
     transport.recv = iotc_mqtt_recv;
@@ -136,21 +156,12 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     }
     c->connect_info.cleanSession = cfg->clean_session;
     c->connect_info.keepAliveSeconds = c->cfg.keep_alive_s;
-    c->connect_info.pClientIdentifier = cfg->client_id;
-    c->connect_info.clientIdentifierLength = (uint16_t)strlen(cfg->client_id);
+    c->connect_info.pClientIdentifier = c->cfg.client_id;
+    c->connect_info.clientIdentifierLength = (uint16_t)strlen(c->cfg.client_id);
 
     c->state = IOTC_IDLE;
     c->now_ms = pal_now_ms(pal);
     c->entered_ms = c->now_ms;
-
-    /* The log's first event: which contract decodes the rest (LOG-2). */
-    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
-        const iotc_log_field_t f[1] = {
-            IOTC_F_U32(IOTC_KEY_VERSION, IOTC_LOG_CONTRACT_VERSION),
-        };
-
-        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_CONTRACT, f, 1);
-    }
     return IOTC_OK;
 }
 
@@ -247,4 +258,9 @@ void iotc_stats(const iotc_t *c, iotc_stats_t *out)
     if (c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING) {
         out->connected_s += (c->connected_ms + (c->now_ms - c->up_ms)) / 1000U;   /* the connection now */
     }
+}
+
+const char *iotc_serial(const iotc_t *c)
+{
+    return c != NULL ? c->serial : "";
 }

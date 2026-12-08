@@ -16,6 +16,7 @@
 #include "core_mqtt.h"
 #include "iotc_pal.h"
 
+
 /* The connect step's replay mode (src/core/mqtt_conn.c): MQTT_Connect()
  * reads a CONNACK already received, and its CONNECT is discarded. */
 typedef struct {
@@ -141,6 +142,8 @@ struct iotc {
     uint8_t buffer[IOTC_MQTT_BUFFER];
     MQTTPubAckInfo_t outgoing[IOTC_QOS1_SLOTS];
     MQTTPubAckInfo_t incoming[IOTC_QOS1_SLOTS];
+
+    char serial[IOTC_SERIAL_MAX + 1];  /* the IDevID's serialNumber (ID-10) */
 
     iotc_stats_t stats;
 };

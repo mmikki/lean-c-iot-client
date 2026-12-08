@@ -116,6 +116,25 @@
 #define IOTC_LOG_LEVEL 3
 #endif
 
+/* The identity (architecture, section 6). The IDevID's serialNumber, the
+ * client ID by default (ID-10): a topic level, at most 64 characters
+ * (api/schemas/common.schema.json). The CA certificates stored with the
+ * IDevID that are sent with it (ID-6): labelled "<key>-ca", "<key>-ca-2"
+ * and so on, as a factory leaves them. */
+#ifndef IOTC_SERIAL_MAX
+#define IOTC_SERIAL_MAX 64
+#endif
+#ifndef IOTC_ID_CA_MAX
+#define IOTC_ID_CA_MAX 3
+#endif
+
+/* Mbed TLS's fixed pool, in bytes (MEM-3, R-15): the spike's measured peak,
+ * 30.0 KB with TLS 1.3, and the pool's own overhead. Step 5 sets it from the
+ * system tests. */
+#ifndef IOTC_TLS_POOL
+#define IOTC_TLS_POOL 40960
+#endif
+
 /* The JSON writer's and reader's deepest nesting (api-design.md, section 6). */
 #ifndef IOTC_JSON_DEPTH_MAX
 #define IOTC_JSON_DEPTH_MAX 8

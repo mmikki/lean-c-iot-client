@@ -68,6 +68,15 @@ void pal_wake(iotc_pal_t *p);
 void pal_lock(iotc_pal_t *p);
 void pal_unlock(iotc_pal_t *p);
 
+/* --- The token (ID-1; api-design.md, section 13, decision 1) ---------------------- */
+
+/* The token's PKCS#11 library, as a CK_FUNCTION_LIST_PTR in *functions:
+ * from module_path's C_GetFunctionList() on Linux (dlopen()), or the
+ * library linked in, where there are no shared libraries; module_path is
+ * then NULL. IOTC_OK, or IOTC_E_NOT_FOUND. The core calls
+ * C_Initialize() and C_Finalize() itself. */
+iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **functions);
+
 /* --- Randomness and wall-clock time ---------------------------------------------- */
 
 /* Random bytes, for TLS and request IDs (REG-5). IOTC_E_INTERNAL on failure. */

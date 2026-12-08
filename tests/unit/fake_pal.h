@@ -58,6 +58,7 @@ struct iotc_pal {
     unsigned int n_log;
 
     const char *model;          /* pal_device_info(): NULL writes nothing */
+    unsigned int pkcs11_loads;  /* pal_pkcs11()'s calls that loaded a library */
 };
 
 void fake_pal_init(iotc_pal_t *p);

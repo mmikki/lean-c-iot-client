@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "fake_broker.h"
+#include "fake_identity.h"
 #include "fake_pal.h"
 #include "iotc/iotc.h"
 #include "unity.h"
@@ -587,7 +588,7 @@ static void test_init_refuses_a_configuration_that_cant_work(void)
     cfg.port = 0;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_init(&client, &cfg, &pal));
     cfg.port = 8883;
-    cfg.client_id = NULL;   /* until step 4 reads the IDevID's serial number */
+    cfg.client_id = "";
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_init(&client, &cfg, &pal));
     cfg.client_id = "SX100-000300";
     cfg.backoff.max_ms = 70000;   /* backoffAlgorithm's delays are 16-bit */
@@ -600,6 +601,19 @@ static void test_init_refuses_a_configuration_that_cant_work(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_connect(NULL));
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_step(NULL, 0, &next));
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_step(&client, 0, NULL));
+}
+
+/* ID-10: without a client ID of its own, the device connects as its
+ * IDevID's serial number. */
+static void test_the_client_id_is_the_serial_number_by_default(void)
+{
+    fake_connect_t connect;
+
+    cfg.client_id = NULL;
+    to_mqtt_connecting();
+    TEST_ASSERT_EQUAL_STRING(FAKE_IDENTITY_SERIAL, iotc_serial(&client));
+    TEST_ASSERT_TRUE(fake_broker_read_connect(&pal, &connect));
+    TEST_ASSERT_EQUAL_STRING(FAKE_IDENTITY_SERIAL, connect.client_id);
 }
 
 static void test_backoff_defaults_apply_when_left_zero(void)
@@ -644,6 +658,7 @@ int main(void)
     RUN_TEST(test_time_limits_hold_across_the_clocks_wrap);
     RUN_TEST(test_the_same_inputs_give_the_same_outputs);
     RUN_TEST(test_init_refuses_a_configuration_that_cant_work);
+    RUN_TEST(test_the_client_id_is_the_serial_number_by_default);
     RUN_TEST(test_backoff_defaults_apply_when_left_zero);
     return UNITY_END();
 }

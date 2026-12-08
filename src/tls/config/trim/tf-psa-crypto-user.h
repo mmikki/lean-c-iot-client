@@ -5,6 +5,9 @@
  */
 
 
+/* The IDevID key is a PSA built-in key (src/identity/iotc_p11_driver.h). */
+#define MBEDTLS_PSA_CRYPTO_BUILTIN_KEYS
+
 /* Mbed TLS's memory from a fixed pool, set at build time (MEM-3, R-15). */
 #define MBEDTLS_PLATFORM_MEMORY
 #define MBEDTLS_MEMORY_BUFFER_ALLOC_C

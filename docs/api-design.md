@@ -916,6 +916,43 @@ postponed): smaller records (TLS-9, R-3) and an RSA server chain (R-14).
   `IOTC_E_IDENTITY`, with a log event that names it. The client ID from the
   subject's serialNumber, checked against the profile (ID-10, MQTT-10).
   Tests on SoftHSM2 tokens made for each test, as a factory leaves them.
+  **Done** on 2026-12-08:
+    - **The PAL** gained `pal_pkcs11()` (decision 1). The fake PAL loads
+      the library with `dlopen()`, as the Linux PAL will.
+    - **Inside:** `src/core/identity.h` is the core's view,
+      `iotc_identity_open()`. The core's own tests link a fake identity, as
+      they link the plain transport; `src/identity/identity.c` is the real
+      one. One identity per program, in statics: opening again closes the
+      one before, so `iotc_init()` called again holds no more of the pool.
+    - **The order:** the token, then the Certificate message's size against
+      `MBEDTLS_SSL_OUT_CONTENT_LEN` (TLS 1.3: 8 bytes, and 5 per
+      certificate), PSA, the certificates, the key type, the key against the
+      certificate (the token signs a random hash, verified with the IDevID's
+      public key), the serialNumber, the client ID. Each failure is
+      `identity.failed` with the check's name (`docs/log-events.md`); success
+      is `identity.opened`.
+    - **The serialNumber is always required,** with a client ID of the
+      application's own too: the registry's topics name it (REG-2). It is
+      1 to 64 of `A-Z a-z 0-9 . _ : -`, so a topic level as it is.
+      `iotc_serial()` gives it.
+    - **The token's layout** is tiny-test-harness's `provision_idevid()`:
+      the key and the IDevID share the label and `CKA_ID`; the CA
+      certificates are `<key>-ca`, `<key>-ca-2` and on, up to
+      `IOTC_ID_CA_MAX` (3); the root isn't stored.
+    - **A P-384 IDevID** in a build without P-384 fails as `key_type`,
+      not `parse`: Mbed TLS refuses its key while parsing it.
+    - **The pool** (`src/tls/pool.c`, `IOTC_TLS_POOL`, 40 KiB) starts once,
+      before the identity; the test build's is 128 KiB, for the TLS server
+      in 4c.
+    - 17 tests in `tests/unit/test_identity.c`, on 9 SoftHSM2 tokens that
+      `tests/identity/make_tokens.py` makes before the tests (a ctest
+      fixture): as a factory leaves them, with two CAs or none, and one
+      each with a P-384 key, another key's IDevID, no serialNumber, one
+      with a `/`, and certificates that fit the send buffer exactly and by
+      one byte too many.
+    - The log contract gained the module `identity`, its two events, four
+      keys and a vocabulary, under a new rule: these may be added within a
+      version, under new numbers (`docs/log-events.md`, Rules).
 - **4c. The TLS transport:** the handshake one Mbed TLS state a step
   (EVT-4) with its 10 s limit; records Mbed TLS holds (`rx_pending`); the
   send queue as now; SNI (TLS-5); the profile's ALPN on port 443 (CONN-7);

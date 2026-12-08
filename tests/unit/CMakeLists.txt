@@ -7,7 +7,7 @@ add_library(unity STATIC ${THIRD}/unity/src/unity.c)
 target_include_directories(unity PUBLIC ${THIRD}/unity/src)
 
 add_library(fake_pal STATIC fake_pal.c)
-target_link_libraries(fake_pal PUBLIC iotc_core iotc_json iotc_log_names)
+target_link_libraries(fake_pal PUBLIC iotc_core iotc_json iotc_log_names ${CMAKE_DL_LIBS})
 target_include_directories(fake_pal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(fake_pal PRIVATE ${IOTC_WARNINGS})
 
@@ -23,17 +23,25 @@ add_library(fake_broker STATIC fake_broker.c)
 target_link_libraries(fake_broker PUBLIC fake_pal iotc_core)
 target_compile_options(fake_broker PRIVATE ${IOTC_WARNINGS})
 
+# The identity the core's tests use: no token (src/core/identity.h).
+add_library(fake_identity STATIC fake_identity.c)
+target_link_libraries(fake_identity PUBLIC iotc_core)
+target_include_directories(fake_identity PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_compile_options(fake_identity PRIVATE ${IOTC_WARNINGS})
+
 # The connected client fixture the core's tests share.
 add_library(fixture STATIC fixture.c)
 target_link_libraries(fixture PUBLIC fake_broker fake_pal iotc_core unity)
 target_include_directories(fixture PUBLIC ${PROJECT_SOURCE_DIR}/src/core)
 target_compile_options(fixture PRIVATE ${IOTC_WARNINGS})
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
 # One executable per test file, named after it.
 function(iotc_unit_test name)
     add_executable(${name} ${name}.c)
-    target_link_libraries(${name} PRIVATE fixture iotc_core iotc_transport_plain fake_broker fake_pal iotc_json
-                          iotc_log_names iotc_log_compact unity)
+    target_link_libraries(${name} PRIVATE fixture iotc_core iotc_transport_plain fake_identity fake_broker fake_pal
+                          iotc_json iotc_log_names iotc_log_compact unity)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_BINARY_DIR})
     target_compile_options(${name} PRIVATE ${IOTC_WARNINGS})
     add_test(NAME ${name} COMMAND ${name})
@@ -52,15 +60,28 @@ iotc_unit_test(test_modules)
 iotc_unit_test(test_profile)
 target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt")
 
+# The identity on SoftHSM2 tokens, made before the tests run.
+add_test(NAME identity_tokens
+         COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/../identity/make_tokens.py
+                 ${CMAKE_CURRENT_BINARY_DIR}/tokens)
+set_tests_properties(identity_tokens PROPERTIES FIXTURES_SETUP tokens)
+add_executable(test_identity test_identity.c)
+target_link_libraries(test_identity PRIVATE fixture iotc_core iotc_identity iotc_transport_plain fake_broker fake_pal
+                      iotc_json iotc_log_names unity)
+target_include_directories(test_identity PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_compile_options(test_identity PRIVATE ${IOTC_WARNINGS})
+add_test(NAME test_identity COMMAND test_identity)
+set_tests_properties(test_identity PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
+    "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so")
+
 # Mbed TLS as the build configures it (src/tls/config).
 add_executable(test_tls_config test_tls_config.c)
-target_link_libraries(test_tls_config PRIVATE mbedtls unity)
+target_link_libraries(test_tls_config PRIVATE iotc_crypto unity)
 target_compile_options(test_tls_config PRIVATE ${IOTC_WARNINGS})
 add_test(NAME test_tls_config COMMAND test_tls_config)
 
 # The contract's examples as C test vectors (D-17): regenerated whenever
 # asyncapi.yaml changes.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/api/gen_test_vectors.py ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h

@@ -50,6 +50,9 @@ differs from its own.
 - **Numbers** are never reused or changed within a version.
 - **Fields** are added, never renamed or removed, within a version. A
   reader ignores fields it doesn't know.
+- **Modules, events, keys and vocabulary values** may be added within a
+  version, under new numbers. A reader that doesn't know one shows the
+  number (see the compact record below).
 - **Values** that name something are numbers of a vocabulary below, and
   their names in JSON.
 - **Secrets** never appear: no PIN, no key, no payload (LOG-4).
@@ -77,6 +80,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | ID | Module |
 |---|---|
 | 1 | `core` |
+| 2 | `identity` |
 
 ## Events of the core (module `core`)
 
@@ -96,6 +100,13 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x010C | `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |
 
 `ms` is the time spent in the state the event ends.
+
+## Events of the identity (module `identity`)
+
+| ID | Name | Level | Fields | When |
+|---|---|---|---|---|
+| 0x0201 | `identity.opened` | info | `key_bits`: the IDevID key's size; `certs`: the IDevID and the CA certificates stored with it, `<key>-ca`, `<key>-ca-2` and on, up to `IOTC_ID_CA_MAX`; `bytes`: their TLS Certificate message; `limit`: the send buffer's size, `MBEDTLS_SSL_OUT_CONTENT_LEN` | `iotc_init()` opened the token and every check of architecture section 6.3 passed. |
+| 0x0202 | `identity.failed` | error | `check`: the one that failed; `error`: the token's `CKR_` code, Mbed TLS's or PSA's error, 0 if none; and with `too_large`, `bytes` and `limit` as above | `iotc_init()` returns `IOTC_E_IDENTITY` (ID-12). Nothing is left open. |
 
 ## Field keys
 
@@ -119,6 +130,10 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 16 | `republish` | number |
 | 17 | `operation` | an operation |
 | 18 | `topic_len` | number |
+| 19 | `check` | an identity check |
+| 20 | `key_bits` | number |
+| 21 | `certs` | number |
+| 22 | `limit` | number |
 
 ## Vocabularies
 
@@ -139,6 +154,20 @@ says how.
 
 **Operations**, as `iotc_operation_t`: 0 `publish`, 1 `subscribe`,
 2 `unsubscribe`.
+
+**Identity checks**, as `iotc_id_check_t`, in the order `iotc_init()`
+makes them: 0 `ok`, 1 `token_library`: the PAL found no PKCS#11 library at
+`module_path`; 2 `token`: no token with the label, or it couldn't be
+opened; 3 `login`: no PIN, or a wrong one; 4 `key`: no private key with
+the key label; 5 `certificate`: no IDevID with the key's label, or the token couldn't
+read a certificate; 6 `parse`: a certificate isn't X.509;
+7 `key_type`: not ECDSA on P-256, or P-384 in a build with it (ID-5);
+8 `key_mismatch`: the token's key didn't sign for the IDevID's public key;
+9 `too_large`: the Certificate message doesn't fit the send buffer
+(ID-12); 10 `serial`: the IDevID's subject has no serialNumber, or not one
+of 1 to 64 of `A-Z a-z 0-9 . _ : -` (ID-7, ID-10); 11 `client_id`: the
+serialNumber, as the client ID, is longer than the profile allows
+(MQTT-10); 12 `crypto`: PSA didn't start.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,
