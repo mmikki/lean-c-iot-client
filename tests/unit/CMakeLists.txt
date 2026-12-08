@@ -7,15 +7,15 @@ add_library(unity STATIC ${THIRD}/unity/src/unity.c)
 target_include_directories(unity PUBLIC ${THIRD}/unity/src)
 
 add_library(fake_pal STATIC fake_pal.c)
-target_link_libraries(fake_pal PUBLIC iotc_core)
+target_link_libraries(fake_pal PUBLIC iotc_core iotc_json)
 target_include_directories(fake_pal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(fake_pal PRIVATE ${IOTC_WARNINGS})
 
 # One executable per test file, named after it.
 function(iotc_unit_test name)
     add_executable(${name} ${name}.c)
-    target_link_libraries(${name} PRIVATE iotc_core fake_pal unity)
-    target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+    target_link_libraries(${name} PRIVATE iotc_core iotc_json fake_pal unity)
+    target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_BINARY_DIR})
     target_compile_options(${name} PRIVATE ${IOTC_WARNINGS})
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -23,6 +23,20 @@ endfunction()
 iotc_unit_test(test_status)
 iotc_unit_test(test_time)
 iotc_unit_test(test_fake_pal)
+iotc_unit_test(test_json_writer)
+iotc_unit_test(test_json_reader)
+
+# The contract's examples as C test vectors (D-17): regenerated whenever
+# asyncapi.yaml changes.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h
+    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/api/gen_test_vectors.py ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h
+    DEPENDS ${PROJECT_SOURCE_DIR}/api/asyncapi.yaml ${PROJECT_SOURCE_DIR}/api/gen_test_vectors.py
+    COMMENT "Test vectors from api/asyncapi.yaml")
+add_custom_target(api_vectors DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h)
+iotc_unit_test(test_json_vectors)
+add_dependencies(test_json_vectors api_vectors)
 
 # Every public header compiles on its own, at CODE-1's warnings: one file
 # per header that includes only it.

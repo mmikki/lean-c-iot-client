@@ -156,9 +156,8 @@ void pal_log(iotc_pal_t *p, const iotc_log_event_t *e)
 
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
 {
-    /* The JSON writer comes in step 2 (api-design.md, section 10); this
-     * fake then writes a model the test sets. */
-    (void)p;
-    (void)w;
+    if (p->model != NULL) {
+        iotc_json_str(w, "model", p->model);
+    }
     return IOTC_OK;
 }

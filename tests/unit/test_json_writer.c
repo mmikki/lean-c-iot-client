@@ -1,0 +1,116 @@
+/* The JSON writer (REG-11): exact output, escaping, and never a byte past
+ * its buffer. */
+#include <string.h>
+
+#include "iotc/iotc_json.h"
+#include "unity.h"
+
+static char buf[256];
+static iotc_json_writer_t w;
+static size_t len;
+
+void setUp(void) { memset(buf, 0x5A, sizeof(buf)); }
+void tearDown(void) {}
+
+static void assert_written(const char *expected)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_finish(&w, &len));
+    TEST_ASSERT_EQUAL_size_t(strlen(expected), len);
+    TEST_ASSERT_EQUAL_MEMORY(expected, buf, len);
+}
+
+static void test_an_empty_message_is_an_empty_object(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    assert_written("{}");
+}
+
+static void test_members_and_objects_get_their_commas(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_u32(&w, "v", 1);
+    iotc_json_obj(&w, "a");
+    iotc_json_obj(&w, "empty");
+    iotc_json_end(&w);
+    iotc_json_bool(&w, "t", true);
+    iotc_json_bool(&w, "f", false);
+    iotc_json_end(&w);
+    iotc_json_strn(&w, "s", "abc", 2);
+    assert_written("{\"v\":1,\"a\":{\"empty\":{},\"t\":true,\"f\":false},\"s\":\"ab\"}");
+}
+
+static void test_numbers_cover_the_whole_u32_range(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_u32(&w, "zero", 0);
+    iotc_json_u32(&w, "max", UINT32_MAX);
+    assert_written("{\"zero\":0,\"max\":4294967295}");
+}
+
+static void test_strings_and_keys_are_escaped(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_str(&w, "q\"k", "a\"b\\c\nd\re\tf\x01g\x1fh");
+    iotc_json_str(&w, "utf8", "\xc3\xa4");   /* passes through */
+    assert_written("{\"q\\\"k\":\"a\\\"b\\\\c\\nd\\re\\tf\\u0001g\\u001fh\",\"utf8\":\"\xc3\xa4\"}");
+}
+
+static void test_no_size_writes_past_the_buffer_or_a_partial_message(void)
+{
+    /* Every capacity from 0 to the full size: the result is either the
+     * whole message, or IOTC_E_TOO_LARGE, and nothing past cap changes. */
+    static const char full[] = "{\"serial\":\"SX\\\"1\",\"client\":{\"max_packet\":1024,\"tls\":\"1.3\"}}";
+    for (size_t cap = 0; cap <= sizeof(full) + 1U; cap++) {
+        memset(buf, 0x5A, sizeof(buf));
+        iotc_json_begin(&w, buf, cap);
+        iotc_json_str(&w, "serial", "SX\"1");
+        iotc_json_obj(&w, "client");
+        iotc_json_u32(&w, "max_packet", 1024);
+        iotc_json_str(&w, "tls", "1.3");
+        iotc_json_end(&w);
+        iotc_status_t s = iotc_json_finish(&w, &len);
+        if (cap >= sizeof(full) - 1U) {
+            TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_OK, s, "fits");
+            TEST_ASSERT_EQUAL_MEMORY(full, buf, sizeof(full) - 1U);
+        } else {
+            TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_E_TOO_LARGE, s, "doesn't fit");
+        }
+        for (size_t i = cap; i < sizeof(buf); i++) {
+            TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x5A, (uint8_t)buf[i], "written past cap");
+        }
+    }
+}
+
+static void test_unbalanced_objects_are_the_callers_bug(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_obj(&w, "open");
+    TEST_ASSERT_EQUAL_INT(IOTC_E_STATE, iotc_json_finish(&w, &len));
+
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_end(&w);   /* closes the top level: not allowed */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_json_finish(&w, &len));
+}
+
+static void test_nesting_stops_at_the_configured_depth(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    for (int i = 0; i < IOTC_JSON_DEPTH_MAX; i++) {
+        iotc_json_obj(&w, "d");
+    }
+    TEST_ASSERT_TRUE(w.failed);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_json_finish(&w, &len));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_an_empty_message_is_an_empty_object);
+    RUN_TEST(test_members_and_objects_get_their_commas);
+    RUN_TEST(test_numbers_cover_the_whole_u32_range);
+    RUN_TEST(test_strings_and_keys_are_escaped);
+    RUN_TEST(test_no_size_writes_past_the_buffer_or_a_partial_message);
+    RUN_TEST(test_unbalanced_objects_are_the_callers_bug);
+    RUN_TEST(test_nesting_stops_at_the_configured_depth);
+    return UNITY_END();
+}

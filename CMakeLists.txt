@@ -27,6 +27,21 @@ target_include_directories(iotc_core
     PRIVATE src/core)
 target_compile_options(iotc_core PRIVATE ${IOTC_WARNINGS})
 
+# coreJSON, as it is, for reading (REG-12). JSON_MAX_DEPTH matches the
+# writer's limit; only objects and arrays are documents.
+if(NOT EXISTS ${THIRD}/corejson/source/core_json.c)
+    message(FATAL_ERROR "coreJSON is missing: run scripts/fetch.sh")
+endif()
+add_library(corejson STATIC ${THIRD}/corejson/source/core_json.c)
+target_include_directories(corejson PUBLIC ${THIRD}/corejson/source/include)
+target_compile_definitions(corejson PRIVATE JSON_MAX_DEPTH=8 JSON_VALIDATE_COLLECTIONS_ONLY)
+
+# JSON: the writer and the reader (api-design.md, section 6).
+add_library(iotc_json STATIC src/json/writer.c src/json/reader.c)
+target_include_directories(iotc_json PUBLIC include)
+target_link_libraries(iotc_json PRIVATE corejson)
+target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
+
 if(IOTC_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests/unit)

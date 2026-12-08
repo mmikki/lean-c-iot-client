@@ -21,3 +21,4 @@ fetch() { # repository tag dir
     echo "third_party/$3: $2"
 }
 fetch https://github.com/ThrowTheSwitch/Unity.git v2.7.0 unity   # unit tests (api-design.md, section 11)
+fetch https://github.com/FreeRTOS/coreJSON.git v3.3.1 corejson   # reading JSON (REG-12)

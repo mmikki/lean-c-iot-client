@@ -44,6 +44,8 @@ struct iotc_pal {
 
     iotc_log_event_t log[FAKE_PAL_LOG];
     unsigned int n_log;
+
+    const char *model;          /* pal_device_info(): NULL writes nothing */
 };
 
 void fake_pal_init(iotc_pal_t *p);

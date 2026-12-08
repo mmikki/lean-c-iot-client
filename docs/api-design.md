@@ -397,6 +397,14 @@ iotc_status_t iotc_json_each(const iotc_json_t *j, iotc_json_member_fn fn, void 
 
 `iotc_json_each()` walks an object's members, so a handler can refuse a
 setting it doesn't know (CFG-2) without listing every possible key.
+Strings are returned as they are in the message, with JSON escapes not
+decoded: the schemas' patterns keep escapes out of every value the device
+acts on.
+
+**Size,** measured on 2026-12-08 for a Cortex-M4 at `-Os` (GCC 14.2):
+coreJSON 3,375 bytes, the writer 661 and the reader 438, about 4.5 KB in
+all. It belongs to the registration module's own line beside MEM-2
+(REG-1): the core doesn't link it.
 
 ## 7. The device–cloud interface
 
@@ -564,8 +572,11 @@ Each step ends with its tests green, and each builds on the one before:
    PAL, Unity, and `scripts/check.sh` with every check: the contract, the
    AsyncAPI CLI, both compilers at `-Werror`, the unit tests, cppcheck and
    clang-tidy (CODE-1, D-17).
-2. **JSON:** the writer and the reader on coreJSON, with the schemas'
-   examples as test vectors. Measure coreJSON's size.
+2. ~~**JSON:**~~ done on 2026-12-08: the writer and the reader on
+   coreJSON 3.3.1, with unit tests, and the AsyncAPI document's examples
+   generated into C test vectors (`api/gen_test_vectors.py`): the device
+   writes each message it sends byte for byte as the example, and reads
+   each one it receives. About 4.5 KB of code (section 6).
 3. **Core:** the state machine, session and command queue, over the fake
    transport, from the spike's and PoC-2's code. Includes the module
    interface and the gate.
