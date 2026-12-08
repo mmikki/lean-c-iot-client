@@ -473,7 +473,9 @@ The work queue, in order. Each step needs the one before it.
    factory leaves it (`SoftToken.provision_idevid()`, TLS-10). The client's
    tests use both, pinned to v0.4.0 (the proofs of concept stay on v0.3.0).
 2. **Build the client on Linux:** the core, the Linux PAL and the reference
-   application, with the default Mbed TLS configuration (D-15). It
+   application, with the default Mbed TLS configuration (D-15). Planned
+   first in [client-plan.md](client-plan.md): authorization, the topic
+   layout and registration. It
    includes:
    - the certificate fit check at start (ID-12, R-13);
    - a fatal alert while waiting for CONNACK reported as a refused
