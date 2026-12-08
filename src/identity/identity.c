@@ -32,6 +32,9 @@ static void close_identity(void)
     if (!id.open) {
         return;
     }
+    if (iotc_tls_release != NULL) {
+        iotc_tls_release();   /* its keys are PSA's, and its chain is ours */
+    }
     mbedtls_pk_free(&id.key);
     mbedtls_x509_crt_free(&id.chain);
     iotc_p11_close(&id.certs);
@@ -226,4 +229,9 @@ iotc_status_t iotc_identity_open(iotc_t *c)
         iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_IDENTITY_OPENED, f, 4);
     }
     return IOTC_OK;
+}
+
+int iotc_identity_own_cert(mbedtls_ssl_config *conf)
+{
+    return id.open ? mbedtls_ssl_conf_own_cert(conf, &id.chain, &id.key) : -1;
 }

@@ -182,7 +182,12 @@ void iotc_conn_fail(iotc_t *c, iotc_reason_t why, iotc_detail_t detail)
 
 void iotc_conn_fail_mqtt(iotc_t *c, MQTTStatus_t status)
 {
-    end(c, IOTC_REASON_LOST, IOTC_DETAIL_MQTT, status);
+    /* A fatal alert is the server's word, not a lost connection. With TLS
+     * 1.3 a server checks the client's certificate after the handshake, so
+     * a refused IDevID shows here, while waiting for CONNACK (spike,
+     * finding 2). */
+    end(c, iotc_transport_reason(&c->net) == IOTC_REASON_TLS_ALERT ? IOTC_REASON_TLS_ALERT : IOTC_REASON_LOST,
+        IOTC_DETAIL_MQTT, status);
 }
 
 void iotc_conn_server_reason(iotc_t *c, const iotc_server_reason_t *r)
@@ -329,9 +334,12 @@ static void step_tls_handshake(iotc_t *c)
     case IOTC_HS_DONE:
         send_connect(c);
         return;
-    case IOTC_HS_FAILED:
-        iotc_conn_fail(c, IOTC_REASON_TLS, IOTC_DETAIL_HANDSHAKE);
+    case IOTC_HS_FAILED: {
+        iotc_reason_t why = iotc_transport_reason(&c->net);
+
+        iotc_conn_fail(c, why == IOTC_REASON_NONE ? IOTC_REASON_TLS : why, IOTC_DETAIL_HANDSHAKE);
         return;
+    }
     case IOTC_HS_AGAIN:
     case IOTC_HS_WAIT:
         /* The limit holds either way: a server that trickles data must not

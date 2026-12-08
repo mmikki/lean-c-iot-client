@@ -35,7 +35,9 @@ typedef struct {
     const char *pin;            /* NULL if the token needs none; never logged */
 } iotc_identity_config_t;
 
-/* Trust anchors for the server's certificate, DER, several (TLS-4, TLS-7). */
+/* Trust anchors for the server's certificate, DER, several (TLS-4, TLS-7):
+ * at least one, or iotc_init() returns IOTC_E_ARG. Kept, not copied: they
+ * must last as long as the client. */
 typedef struct {
     const iotc_blob_t *anchors;
     size_t n_anchors;

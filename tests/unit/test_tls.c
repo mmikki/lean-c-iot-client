@@ -1,0 +1,365 @@
+/*
+ * The TLS transport (architecture, section 5), against an Mbed TLS server
+ * in the same process (tls_server.h), with the IDevID on a SoftHSM2 token
+ * as a factory leaves it (tests/identity/make_tokens.py).
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "fixture.h"
+#include "tls_server.h"
+
+static tls_server_t server;
+static bool server_up;
+static iotc_blob_t anchors[2];
+
+static tls_server_opts_t opts(const char *cert, int max_version)
+{
+    tls_server_opts_t o = { cert, "root", max_version, NULL, false };
+
+    return o;
+}
+
+/* iotc_init() with the "ok" token and the cloud's root, then a server. */
+static iotc_status_t init_with(const tls_server_opts_t *o)
+{
+    iotc_status_t status;
+
+    if (server_up) {
+        tls_server_free(&server);   /* before iotc_init(), which closes PSA */
+        server_up = false;
+    }
+    cfg.identity.module_path = getenv("IOTC_TEST_PKCS11");
+    cfg.identity.token_label = "ok";
+    cfg.identity.key_label = "idevid";
+    cfg.identity.pin = "1234";
+    if (cfg.trust.anchors == NULL) {
+        anchors[0] = tls_test_der(3, "server/server-root");
+        cfg.trust.anchors = anchors;
+        cfg.trust.n_anchors = 1;
+    }
+    status = iotc_init(&client, &cfg, &pal);
+    if (status == IOTC_OK) {
+        tls_server_init(&server, &pal, o);
+        server_up = true;
+    }
+    return status;
+}
+
+/* The client and the server in turn, as a network would let them: the
+ * server answers CONNECT with CONNACK. The clock stands still. */
+static void run(unsigned int steps)
+{
+    for (unsigned int i = 0; i < steps; i++) {
+        (void)step();
+        tls_server_step(&server);
+        if (server.plain_len > 0U && server.plain[0] == 0x10U) {
+            uint8_t connack[16];
+            size_t len = fake_broker_connack_bytes(connack, sizeof(connack), false, 0, 0);
+
+            server.plain_len = 0;
+            tls_server_send(&server, connack, len);
+        }
+    }
+}
+
+static void connect_to(const tls_server_opts_t *o)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, init_with(o));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    run(100);
+}
+
+static void assert_connected(void)
+{
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, server.result, "the server's handshake");
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+static void assert_failed(iotc_reason_t reason, int32_t tls_error)
+{
+    const iotc_event_t *e = last_event(IOTC_EV_DISCONNECTED);
+
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_NOT_NULL(e);
+    if (e != NULL) {
+        TEST_ASSERT_EQUAL_INT32(tls_error, e->u.disconnected.tls_error);
+        TEST_ASSERT_EQUAL_INT(reason, e->u.disconnected.reason);
+        TEST_ASSERT_EQUAL_INT32(tls_error, e->u.disconnected.tls_error);
+    }
+}
+
+/* --- The handshake ------------------------------------------------------------- */
+
+static void test_connects_with_tls_1_3(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_EQUAL_INT(MBEDTLS_SSL_VERSION_TLS1_3, mbedtls_ssl_get_version_number(&server.ssl));
+}
+
+static void test_connects_with_tls_1_2(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_2);
+
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_EQUAL_INT(MBEDTLS_SSL_VERSION_TLS1_2, mbedtls_ssl_get_version_number(&server.ssl));
+}
+
+static void test_the_idevid_and_its_ca_are_the_clients_certificate(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+    const mbedtls_x509_crt *peer;
+
+    connect_to(&o);
+    assert_connected();
+    peer = mbedtls_ssl_get_peer_cert(&server.ssl);
+    TEST_ASSERT_TRUE(peer != NULL && peer->next != NULL);   /* the IDevID, and the CA certificate stored with it */
+}
+
+static void test_sends_the_host_name(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    TEST_ASSERT_EQUAL_STRING("broker.test", server.sni);   /* TLS-5 */
+}
+
+static void test_the_handshake_takes_one_byte_at_a_time(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    pal.recv_room = 1;
+    connect_to(&o);
+    run(4000);
+    assert_connected();
+}
+
+static void test_the_handshake_has_a_time_limit(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, init_with(&o));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    (void)settle();                       /* the server never answers */
+    TEST_ASSERT_EQUAL_INT(IOTC_TLS_HANDSHAKE, iotc_state(&client));
+    pal.now_ms += IOTC_TLS_TIMEOUT_MS;
+    (void)settle();
+    assert_failed(IOTC_REASON_TLS, 0);
+}
+
+/* --- The server's certificate (TLS-4, TLS-7) -------------------------------------- */
+
+static void test_a_server_with_another_name_is_refused(void)
+{
+    tls_server_opts_t o = opts("other-name", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_a_server_from_another_root_is_refused(void)
+{
+    tls_server_opts_t o = opts("untrusted", MBEDTLS_SSL_VERSION_TLS1_2);
+
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_any_of_several_trust_anchors_will_do(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    anchors[0] = tls_test_der(0, "server/other-root");
+    anchors[1] = tls_test_der(3, "server/server-root");
+    cfg.trust.anchors = anchors;
+    cfg.trust.n_anchors = 2;
+    connect_to(&o);
+    assert_connected();
+}
+
+static void test_no_trust_anchors_is_refused_at_init(void)
+{
+    static const iotc_blob_t garbage = { (const uint8_t *)"not DER", 7 };
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    cfg.trust.anchors = anchors;
+    cfg.trust.n_anchors = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, init_with(&o));
+    cfg.trust.anchors = &garbage;
+    cfg.trust.n_anchors = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, init_with(&o));
+}
+
+/* --- Time (TLS-8) ------------------------------------------------------------------- */
+
+static void test_without_the_time_an_expired_certificate_is_refused(void)
+{
+    tls_server_opts_t o = opts("expired", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);   /* it expired before the build */
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_without_the_time_a_certificate_not_valid_yet_is_taken(void)
+{
+    tls_server_opts_t o = opts("future", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);   /* the real time may be later than the build */
+    assert_connected();
+}
+
+static void test_with_the_time_a_certificate_not_valid_yet_is_refused(void)
+{
+    tls_server_opts_t o = opts("future", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    pal.wall_time_known = true;
+    pal.wall_time = (int64_t)IOTC_BUILD_TIME + 86400;   /* before 2030 */
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_a_time_before_the_build_counts_as_none(void)
+{
+    tls_server_opts_t o = opts("future", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    pal.wall_time_known = true;
+    pal.wall_time = 0;   /* a clock that started at 1970 */
+    connect_to(&o);
+    assert_connected();
+}
+
+/* --- ALPN (CONN-7) ------------------------------------------------------------------- */
+
+static void test_the_profiles_alpn_goes_on_port_443(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    o.alpn = "x-amzn-mqtt-ca";
+    cfg.profile = iotc_profile_aws_iot();
+    cfg.port = 443;
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_EQUAL_STRING("x-amzn-mqtt-ca", mbedtls_ssl_get_alpn_protocol(&server.ssl));
+}
+
+static void test_no_alpn_on_8883(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    o.alpn = "x-amzn-mqtt-ca";
+    cfg.profile = iotc_profile_aws_iot();
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_NULL(mbedtls_ssl_get_alpn_protocol(&server.ssl));
+}
+
+/* --- The server refuses the IDevID ------------------------------------------------------ */
+
+static void test_a_refused_idevid_with_tls_1_3_is_an_alert_while_connecting(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    o.client_root = "server/other-root";
+    o.verify_after = true;
+    connect_to(&o);
+    TEST_ASSERT_TRUE(server.result != 0);
+    assert_failed(IOTC_REASON_TLS_ALERT, MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE);
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING,
+                          fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "state")->v.u32);
+}
+
+static void test_a_refused_idevid_with_tls_1_2_is_an_alert_in_the_handshake(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_2);
+
+    o.client_root = "server/other-root";
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_ALERT, MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE);
+    TEST_ASSERT_EQUAL_INT(IOTC_TLS_HANDSHAKE,
+                          fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "state")->v.u32);
+}
+
+/* --- Connected ---------------------------------------------------------------------------- */
+
+static void test_a_publish_reaches_the_server(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    run(10);
+    TEST_ASSERT_TRUE(server.plain_len > msg.topic_len);
+    TEST_ASSERT_EQUAL_HEX8(0x30, server.plain[0] & 0xF0U);
+}
+
+static void test_disconnecting_sends_close_notify(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    run(10);
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
+    TEST_ASSERT_TRUE(server.close_notify);
+}
+
+static void test_connects_again_after_a_lost_connection(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_connected();
+    pal.rx_closed = true;
+    run(5);
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+
+    /* A new connection, to a new server. */
+    tls_server_free(&server);
+    tls_server_init(&server, &pal, &o);
+    pal.rx_closed = false;
+    pal.rx_len = pal.rx_pos = 0;
+    pal.tx_len = 0;
+    pal.now_ms += cfg.backoff.max_ms;
+    run(100);
+    assert_connected();
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_connects_with_tls_1_3);
+    RUN_TEST(test_connects_with_tls_1_2);
+    RUN_TEST(test_the_idevid_and_its_ca_are_the_clients_certificate);
+    RUN_TEST(test_sends_the_host_name);
+    RUN_TEST(test_the_handshake_takes_one_byte_at_a_time);
+    RUN_TEST(test_the_handshake_has_a_time_limit);
+    RUN_TEST(test_a_server_with_another_name_is_refused);
+    RUN_TEST(test_a_server_from_another_root_is_refused);
+    RUN_TEST(test_any_of_several_trust_anchors_will_do);
+    RUN_TEST(test_no_trust_anchors_is_refused_at_init);
+    RUN_TEST(test_without_the_time_an_expired_certificate_is_refused);
+    RUN_TEST(test_without_the_time_a_certificate_not_valid_yet_is_taken);
+    RUN_TEST(test_with_the_time_a_certificate_not_valid_yet_is_refused);
+    RUN_TEST(test_a_time_before_the_build_counts_as_none);
+    RUN_TEST(test_the_profiles_alpn_goes_on_port_443);
+    RUN_TEST(test_no_alpn_on_8883);
+    RUN_TEST(test_a_refused_idevid_with_tls_1_3_is_an_alert_while_connecting);
+    RUN_TEST(test_a_refused_idevid_with_tls_1_2_is_an_alert_in_the_handshake);
+    RUN_TEST(test_a_publish_reaches_the_server);
+    RUN_TEST(test_disconnecting_sends_close_notify);
+    RUN_TEST(test_connects_again_after_a_lost_connection);
+    if (server_up) {
+        tls_server_free(&server);
+    }
+    return UNITY_END();
+}

@@ -1,0 +1,364 @@
+/*
+ * The TLS transport: transport.h on Mbed TLS 4.1 over the PAL's socket
+ * (architecture, section 5; from the spike's transport.c). Mbed TLS reads
+ * and writes through the PAL without blocking: WANT_READ and WANT_WRITE
+ * mean "come back after the next wait".
+ *
+ * Mbed TLS's state is static: one TLS connection per program, as there is
+ * one identity (src/core/identity.h). iotc_init() builds the configuration
+ * and the context once; each connection resets the context.
+ *
+ * Time (TLS-8): certificate dates are checked against the PAL's wall-clock
+ * time. Until the PAL has one, or while it is earlier than the firmware's
+ * build time, the build time is used as the earliest time it can be: a
+ * certificate that expired before the build is refused, and one not valid
+ * yet is accepted, as the device can't tell.
+ */
+#include <string.h>
+
+#include <mbedtls/net_sockets.h>   /* only its error codes: MBEDTLS_NET_C is off */
+#include <mbedtls/platform_time.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+
+#include "core.h"   /* the profile */
+#include "tls.h"
+#include "transport.h"
+
+#ifndef IOTC_BUILD_TIME
+#error "IOTC_BUILD_TIME: the build's time in seconds since 1970, which CMake sets"
+#endif
+
+static struct {
+    bool ready;                 /* conf and ssl are set up */
+    mbedtls_ssl_config conf;
+    mbedtls_ssl_context ssl;
+    mbedtls_x509_crt anchors;   /* parsed in place: the application keeps them */
+    const char *alpn[2];
+    bool want_write;            /* Mbed TLS waits to write: the loop waits for the socket */
+    iotc_pal_t *time_pal;       /* for Mbed TLS's time, which has no context */
+    bool time_is_build;         /* the last time given was the build time */
+} tls;
+
+/* --- Time (TLS-8) ------------------------------------------------------------ */
+
+static mbedtls_time_t wall_time(mbedtls_time_t *out)
+{
+    int64_t now = 0;
+
+    tls.time_is_build = tls.time_pal == NULL || pal_wall_time(tls.time_pal, &now) != IOTC_OK ||
+                        now < (int64_t)IOTC_BUILD_TIME;
+    if (tls.time_is_build) {
+        now = (int64_t)IOTC_BUILD_TIME;
+    }
+    if (out != NULL) {
+        *out = (mbedtls_time_t)now;
+    }
+    return (mbedtls_time_t)now;
+}
+
+/* Mbed TLS's check of each certificate in the server's chain. With the build
+ * time, "not valid yet" can't be known: the real time may be later. */
+static int verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
+{
+    (void)ctx;
+    (void)crt;
+    (void)depth;
+    if (tls.time_is_build) {
+        *flags &= ~(uint32_t)MBEDTLS_X509_BADCERT_FUTURE;
+    }
+    return 0;
+}
+
+/* --- The socket, as Mbed TLS's I/O callbacks ----------------------------------- */
+
+static int bio_send(void *ctx, const unsigned char *buf, size_t len)
+{
+    NetworkContext_t *n = ctx;
+    int r = pal_sock_send(n->pal, buf, len);
+
+    if (r > 0) {
+        return r;
+    }
+    if (r == IOTC_PAL_WOULD_BLOCK) {
+        return MBEDTLS_ERR_SSL_WANT_WRITE;
+    }
+    return r == IOTC_PAL_CLOSED ? MBEDTLS_ERR_NET_CONN_RESET : MBEDTLS_ERR_NET_SEND_FAILED;
+}
+
+static int bio_recv(void *ctx, unsigned char *buf, size_t len)
+{
+    NetworkContext_t *n = ctx;
+    int r = pal_sock_recv(n->pal, buf, len);
+
+    if (r > 0) {
+        return r;
+    }
+    if (r == IOTC_PAL_WOULD_BLOCK) {
+        return MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    return r == IOTC_PAL_CLOSED ? 0 : MBEDTLS_ERR_NET_RECV_FAILED;   /* 0: the end of the stream */
+}
+
+static bool would_block(int ret)
+{
+    if (ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        tls.want_write = true;
+        return true;
+    }
+    /* A TLS 1.3 server may send a ticket, which this client doesn't keep
+     * (TLS-10): nothing for the caller, and nothing to wait for but data. */
+    return ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET;
+}
+
+static int fail(NetworkContext_t *n, int ret)
+{
+    n->failed = true;
+    n->error = ret;
+    return -1;
+}
+
+/* --- Setup ------------------------------------------------------------------------- */
+
+static void release(void)
+{
+    if (tls.ready) {
+        mbedtls_ssl_free(&tls.ssl);
+        mbedtls_ssl_config_free(&tls.conf);
+        mbedtls_x509_crt_free(&tls.anchors);
+        tls.ready = false;
+    }
+}
+
+static int setup(const iotc_config_t *cfg)
+{
+    int ret;
+
+    mbedtls_ssl_config_init(&tls.conf);
+    mbedtls_ssl_init(&tls.ssl);
+    mbedtls_x509_crt_init(&tls.anchors);
+    tls.ready = true;
+    if (cfg->trust.anchors == NULL || cfg->trust.n_anchors == 0U) {
+        return -1;   /* TLS-4: no connection without them */
+    }
+    for (size_t i = 0; i < cfg->trust.n_anchors; i++) {
+        ret = mbedtls_x509_crt_parse_der_nocopy(&tls.anchors, cfg->trust.anchors[i].data, cfg->trust.anchors[i].len);
+        if (ret != 0) {
+            return ret;
+        }
+    }
+    ret = mbedtls_ssl_config_defaults(&tls.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                      MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0) {
+        return ret;
+    }
+    mbedtls_ssl_conf_authmode(&tls.conf, MBEDTLS_SSL_VERIFY_REQUIRED);           /* TLS-4 */
+    mbedtls_ssl_conf_ca_chain(&tls.conf, &tls.anchors, NULL);                    /* TLS-7 */
+    mbedtls_ssl_conf_verify(&tls.conf, verify, NULL);                            /* TLS-8 */
+    mbedtls_ssl_conf_min_tls_version(&tls.conf, MBEDTLS_SSL_VERSION_TLS1_2);     /* TLS-2, TLS-3 */
+    /* The profile's ALPN, on port 443 only, where the server shares the port
+     * with HTTPS (CONN-7). */
+    if (cfg->profile->alpn != NULL && cfg->port == 443U) {
+        tls.alpn[0] = cfg->profile->alpn;
+        tls.alpn[1] = NULL;
+        ret = mbedtls_ssl_conf_alpn_protocols(&tls.conf, tls.alpn);
+        if (ret != 0) {
+            return ret;
+        }
+    }
+    ret = iotc_identity_own_cert(&tls.conf);
+    if (ret == 0) {
+        ret = mbedtls_ssl_setup(&tls.ssl, &tls.conf);
+    }
+    if (ret == 0) {
+        ret = mbedtls_ssl_set_hostname(&tls.ssl, cfg->host);                     /* TLS-4, TLS-5 */
+    }
+    return ret;
+}
+
+iotc_status_t iotc_transport_init(NetworkContext_t *n, iotc_pal_t *pal, const iotc_config_t *cfg)
+{
+    memset(n, 0, sizeof(*n));
+    n->pal = pal;
+    release();
+    iotc_tls_release = release;
+    tls.time_pal = pal;
+    (void)mbedtls_platform_set_time(wall_time);
+    if (setup(cfg) != 0) {
+        release();
+        return IOTC_E_ARG;
+    }
+    mbedtls_ssl_set_bio(&tls.ssl, n, bio_send, bio_recv, NULL);
+    return IOTC_OK;
+}
+
+/* --- Connection ------------------------------------------------------------------ */
+
+int iotc_transport_connect(NetworkContext_t *n, const iotc_addr_t *a, uint16_t port)
+{
+    n->failed = false;
+    n->error = 0;
+    n->tx_len = 0;
+    tls.want_write = false;
+    if (!tls.ready) {
+        return fail(n, MBEDTLS_ERR_SSL_BAD_CONFIG);
+    }
+    if (mbedtls_ssl_session_reset(&tls.ssl) != 0 || pal_sock_connect(n->pal, a, port) != 0) {
+        return fail(n, IOTC_PAL_ERROR);
+    }
+    n->open = true;
+    return 0;
+}
+
+int iotc_transport_connect_poll(NetworkContext_t *n)
+{
+    int r = pal_sock_connect_poll(n->pal);
+
+    if (r == 0 || r == IOTC_PAL_PENDING) {
+        return r;
+    }
+    return fail(n, r);
+}
+
+iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n)
+{
+    int ret;
+
+    if (n->failed) {
+        return IOTC_HS_FAILED;
+    }
+    if (mbedtls_ssl_is_handshake_over(&tls.ssl)) {
+        return IOTC_HS_DONE;
+    }
+    tls.want_write = false;
+    ret = mbedtls_ssl_handshake_step(&tls.ssl);   /* one state (EVT-4) */
+    if (ret == 0) {
+        return mbedtls_ssl_is_handshake_over(&tls.ssl) ? IOTC_HS_DONE : IOTC_HS_AGAIN;
+    }
+    if (would_block(ret)) {
+        return IOTC_HS_WAIT;
+    }
+    (void)fail(n, ret);
+    return IOTC_HS_FAILED;
+}
+
+iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
+{
+    switch (n->error) {
+    case 0:
+    case IOTC_PAL_ERROR:
+    case IOTC_PAL_CLOSED:
+        return IOTC_REASON_NONE;
+    case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED:
+        return IOTC_REASON_TLS_VERIFY;
+    case MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE:
+        return IOTC_REASON_TLS_ALERT;
+    default:
+        return IOTC_REASON_TLS;
+    }
+}
+
+/* --- Sending: whole packets into the queue, the queue into TLS ------------------- */
+
+int iotc_transport_flush(NetworkContext_t *n)
+{
+    if (n->failed) {
+        return -1;
+    }
+    if (!mbedtls_ssl_is_handshake_over(&tls.ssl)) {
+        return 0;   /* the handshake writes its own messages */
+    }
+    tls.want_write = false;
+    while (n->tx_len > 0U) {
+        int ret = mbedtls_ssl_write(&tls.ssl, n->tx, n->tx_len);
+
+        if (ret > 0) {
+            n->tx_len -= (size_t)ret;
+            memmove(n->tx, &n->tx[ret], n->tx_len);
+        } else if (would_block(ret)) {
+            break;   /* the same bytes go again next time, as Mbed TLS requires */
+        } else {
+            return fail(n, ret);
+        }
+    }
+    return 0;
+}
+
+int32_t iotc_transport_writev(NetworkContext_t *n, TransportOutVector_t *v, size_t count)
+{
+    size_t total = 0;
+
+    if (n->failed) {
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        total += v[i].iov_len;
+    }
+    if (total > sizeof(n->tx) - n->tx_len) {
+        /* Make room if the socket takes data now, but never wait for it. */
+        if (iotc_transport_flush(n) != 0 || total > sizeof(n->tx) - n->tx_len) {
+            return -1;   /* not 0: coreMQTT would call again (transport.h) */
+        }
+    }
+    for (size_t i = 0; i < count; i++) {
+        memcpy(&n->tx[n->tx_len], v[i].iov_base, v[i].iov_len);
+        n->tx_len += v[i].iov_len;
+    }
+    return iotc_transport_flush(n) == 0 ? (int32_t)total : -1;
+}
+
+size_t iotc_transport_tx_room(const NetworkContext_t *n)
+{
+    return sizeof(n->tx) - n->tx_len;
+}
+
+bool iotc_transport_tx_pending(const NetworkContext_t *n)
+{
+    return n->tx_len != 0U || tls.want_write;
+}
+
+/* --- Receiving ---------------------------------------------------------------------- */
+
+int32_t iotc_transport_recv(NetworkContext_t *n, void *buf, size_t len)
+{
+    int ret;
+
+    if (n->failed) {
+        return -1;
+    }
+    ret = mbedtls_ssl_read(&tls.ssl, buf, len);
+    if (ret > 0) {
+        return (int32_t)ret;
+    }
+    if (would_block(ret)) {
+        return 0;
+    }
+    return fail(n, ret == 0 ? MBEDTLS_ERR_SSL_CONN_EOF : ret);   /* closed, close_notify, or an error */
+}
+
+bool iotc_transport_rx_pending(const NetworkContext_t *n)
+{
+    return n->open && !n->failed &&
+           (mbedtls_ssl_get_bytes_avail(&tls.ssl) > 0U || mbedtls_ssl_check_pending(&tls.ssl) != 0);
+}
+
+/* --- Closing ---------------------------------------------------------------------------- */
+
+void iotc_transport_shutdown(NetworkContext_t *n)
+{
+    if (n->open && !n->failed && mbedtls_ssl_is_handshake_over(&tls.ssl)) {
+        (void)iotc_transport_flush(n);
+        (void)mbedtls_ssl_close_notify(&tls.ssl);   /* once: never wait for it */
+    }
+    iotc_transport_close(n);
+}
+
+void iotc_transport_close(NetworkContext_t *n)
+{
+    if (n->open) {
+        pal_sock_close(n->pal);
+    }
+    n->open = false;
+    n->tx_len = 0;
+    tls.want_write = false;
+}

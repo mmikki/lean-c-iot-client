@@ -961,7 +961,39 @@ postponed): smaller records (TLS-9, R-3) and an RSA server chain (R-14).
   (TLS-8); `IOTC_REASON_TLS`, `TLS_VERIFY` and `TLS_ALERT` with Mbed TLS's
   code, and a fatal alert while waiting for CONNACK reported as a refused
   certificate (spike, finding 2). The plain transport stays, for the core's
-  unit tests only.
+  unit tests only. **Done** on 2026-12-08:
+    - **`src/tls/transport_tls.c`**, the library `iotc_tls`, which a
+      product links with the core; the release preset builds it with
+      `trim`. Mbed TLS's context and configuration are static, like the
+      identity's: one TLS connection per program. `iotc_init()` builds
+      them after the identity, and each connection resets the context.
+      Closing the identity frees them first, as their keys are PSA's.
+    - **`transport.h`** changed: `iotc_transport_init()` takes the
+      configuration and returns `IOTC_E_ARG` without a trust anchor that
+      parses (TLS-4); `iotc_transport_reason()` tells `TLS_VERIFY`,
+      `TLS_ALERT`, other TLS failures and the socket's apart. A fatal
+      alert reported while connected or waiting for CONNACK is
+      `TLS_ALERT`, not `lost`.
+    - **Time** (TLS-8): `MBEDTLS_PLATFORM_TIME_ALT`, with the PAL's wall
+      clock, or the build time (`SOURCE_DATE_EPOCH`, or when CMake runs)
+      while it has none or one earlier than the build. With the build time,
+      a certificate not valid yet is accepted: only expiry can be known.
+    - **ALPN** only on port 443 (CONN-7). The anchors are parsed in place,
+      not copied: the application keeps them, as `iotc.h` says.
+    - 21 tests in `tests/unit/test_tls.c` against a server in the same
+      process (`tests/unit/tls_server.c`) on the fake socket, with the "ok"
+      token: TLS 1.3 and 1.2, the IDevID's chain, SNI, one byte at a time,
+      the time limit, another name, another root, two anchors, none, the
+      four time cases, ALPN on 443 and 8883, a refused IDevID with each
+      version, a publish, close_notify, and a second connection.
+      `make_tokens.py` makes the server's certificates.
+    - **Found:** Mbed TLS 4.1.2's TLS 1.3 server sends the alert that
+      refuses a client's certificate under its handshake keys, after its
+      Finished, so the client reads a bad MAC, not the alert. The test
+      server refuses after the handshake instead, as AWS IoT Core does
+      (spike, finding 2). A candidate for the upstream list, unreported.
+    - **For step 5, on FreeRTOS:** PSA's entropy and `mbedtls_ms_time()`
+      come from the platform there; on Linux Mbed TLS's own are used.
 - **4d. Size:** MEM-2 and the whole client measured on a Cortex-M4.
 
 **Size, estimated:** the spike's TLS transport, identity and token bridge

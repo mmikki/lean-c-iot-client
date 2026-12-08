@@ -11,8 +11,15 @@ label and CKA_ID, and the CA certificates below the root labelled
     make_tokens.py OUT_DIR
 
 writes OUT_DIR/softhsm2.conf, OUT_DIR/tokens/, and OUT_DIR/root.der, the
-manufacturer's root, which the TLS tests' server trusts (step 4c). Every
-token's user PIN is 1234.
+manufacturer's root, which the TLS tests' server trusts. Every token's user
+PIN is 1234.
+
+For the TLS tests' server (tests/unit/tls_server.c), OUT_DIR/server/:
+server-root.der, the root the client trusts, and other-root.der, one it
+doesn't; key.der, the server's key (PKCS#8); and its certificates, each
+for DNS name broker.test unless said: ok.der, other-name.der
+(other.test), untrusted.der (from other-root), expired.der (2020 to 2021)
+and future.der (2030 to 2040).
 """
 import datetime
 import os
@@ -125,6 +132,51 @@ class Token:
         run(*self.p11, "--write-object", path, "--type", "cert", "--label", label, *(["--id", "01"] if with_id else []))
 
 
+def server_cert(public_key, issuer, issuer_key, dns="broker.test",
+                not_before=NOT_BEFORE, not_after=datetime.datetime(2036, 1, 1, tzinfo=datetime.timezone.utc)):
+    builder = (x509.CertificateBuilder().subject_name(name(dns)).issuer_name(issuer.subject)
+               .public_key(public_key).serial_number(x509.random_serial_number())
+               .not_valid_before(not_before).not_valid_after(not_after)
+               .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+               .add_extension(x509.SubjectAlternativeName([x509.DNSName(dns)]), critical=False)
+               .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+               .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()),
+                              critical=False))
+    return builder.sign(issuer_key, hashes.SHA256())
+
+
+def write_der(path, cert):
+    with open(path, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.DER))
+
+
+def servers(out):
+    """The TLS tests' server side: its roots, its key and its certificates."""
+    d = os.path.join(out, "server")
+    os.makedirs(d)
+    root_key = ec.generate_private_key(ec.SECP256R1())
+    root = ca_cert(name("Test Cloud Root"), root_key)
+    other_key = ec.generate_private_key(ec.SECP256R1())
+    other = ca_cert(name("Other Root"), other_key)
+    key = ec.generate_private_key(ec.SECP256R1())
+    utc = datetime.timezone.utc
+    write_der(os.path.join(d, "server-root.der"), root)
+    write_der(os.path.join(d, "other-root.der"), other)
+    with open(os.path.join(d, "key.der"), "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                  serialization.NoEncryption()))
+    pub = key.public_key()
+    write_der(os.path.join(d, "ok.der"), server_cert(pub, root, root_key))
+    write_der(os.path.join(d, "other-name.der"), server_cert(pub, root, root_key, dns="other.test"))
+    write_der(os.path.join(d, "untrusted.der"), server_cert(pub, other, other_key))
+    write_der(os.path.join(d, "expired.der"), server_cert(pub, root, root_key,
+                                                          not_before=datetime.datetime(2020, 1, 1, tzinfo=utc),
+                                                          not_after=datetime.datetime(2021, 1, 1, tzinfo=utc)))
+    write_der(os.path.join(d, "future.der"), server_cert(pub, root, root_key,
+                                                         not_before=datetime.datetime(2030, 1, 1, tzinfo=utc),
+                                                         not_after=datetime.datetime(2040, 1, 1, tzinfo=utc)))
+
+
 def message_len(certs):
     return 8 + sum(5 + len(c.public_bytes(serialization.Encoding.DER)) for c in certs)
 
@@ -186,6 +238,7 @@ def main(out):
         t.write(padded_idevid(t.public_key, ca, ca_key, target), KEY, with_id=True)
         t.write(ca, KEY + "-ca")
     shutil.rmtree(tmp)
+    servers(out)
 
 
 if __name__ == "__main__":

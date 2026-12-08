@@ -8,6 +8,11 @@
 /* The IDevID key is a PSA built-in key (src/identity/iotc_p11_driver.h). */
 #define MBEDTLS_PSA_CRYPTO_BUILTIN_KEYS
 
+/* Certificate dates are checked against the PAL's wall-clock time, or the
+ * build time before it has one (TLS-8): the TLS transport sets the
+ * function. */
+#define MBEDTLS_PLATFORM_TIME_ALT
+
 /* Mbed TLS's memory from a fixed pool, set at build time (MEM-3, R-15). */
 #define MBEDTLS_PLATFORM_MEMORY
 #define MBEDTLS_MEMORY_BUFFER_ALLOC_C

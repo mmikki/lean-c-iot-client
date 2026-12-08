@@ -1,7 +1,9 @@
 /*
  * The transport under coreMQTT (api-design.md, section 12). Two implement
  * it, and a build links one:
- * - the TLS transport (step 4), on Mbed TLS over the PAL's socket;
+ * - the TLS transport, src/tls/transport_tls.c, on Mbed TLS over the PAL's
+ *   socket. Its Mbed TLS state is static: one TLS connection per program,
+ *   as there is one identity (identity.h);
  * - the plain transport, transport_plain.c, over the PAL's socket with no
  *   TLS, for unit tests only: TLS-4 forbids a release build without
  *   certificate checks, so CMake links it only into tests.
@@ -23,7 +25,10 @@
 
 #include "iotc/iotc.h"
 
-void iotc_transport_init(NetworkContext_t *n, iotc_pal_t *pal);
+/* From iotc_init(), after the identity: IOTC_OK, or IOTC_E_ARG if the
+ * configuration can't make a connection, such as no trust anchors that
+ * parse (TLS-4). The anchors are kept, not copied, as the rest of cfg. */
+iotc_status_t iotc_transport_init(NetworkContext_t *n, iotc_pal_t *pal, const iotc_config_t *cfg);
 
 /* Start connecting the socket: 0, or -1. */
 int iotc_transport_connect(NetworkContext_t *n, const iotc_addr_t *a, uint16_t port);
@@ -39,6 +44,12 @@ typedef enum {
 
 /* One step of the handshake (EVT-4). */
 iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n);
+
+/* After a failure, what kind it was: IOTC_REASON_TLS_VERIFY for the
+ * server's certificate, IOTC_REASON_TLS_ALERT for a fatal alert from the
+ * server, IOTC_REASON_TLS for any other TLS failure, or IOTC_REASON_NONE
+ * if it wasn't TLS's: the socket's. n->error has the code. */
+iotc_reason_t iotc_transport_reason(const NetworkContext_t *n);
 
 /* coreMQTT's recv and writev (transport_interface.h). */
 int32_t iotc_transport_recv(NetworkContext_t *n, void *buf, size_t len);

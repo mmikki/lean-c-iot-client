@@ -115,6 +115,21 @@ if(IOTC_BUILD_TESTS)
     target_compile_definitions(iotc_identity PRIVATE IOTC_TLS_POOL=131072)
 endif()
 
+# The TLS transport (architecture, section 5): the client's transport in
+# every build but the core's unit tests. The build time is the earliest time
+# certificates are checked against (TLS-8): SOURCE_DATE_EPOCH, for a
+# reproducible build, or the time CMake runs.
+if(DEFINED ENV{SOURCE_DATE_EPOCH})
+    set(IOTC_BUILD_TIME $ENV{SOURCE_DATE_EPOCH})
+else()
+    string(TIMESTAMP IOTC_BUILD_TIME "%s" UTC)
+endif()
+add_library(iotc_tls STATIC src/tls/transport_tls.c)
+target_include_directories(iotc_tls PRIVATE src/core src/tls)
+target_link_libraries(iotc_tls PUBLIC iotc_identity)
+target_compile_definitions(iotc_tls PRIVATE IOTC_BUILD_TIME=${IOTC_BUILD_TIME})
+target_compile_options(iotc_tls PRIVATE ${IOTC_WARNINGS})
+
 # The log contract's code for PALs (LOG-2, LOG-3): the names, for a PAL that
 # prints them, and the compact record, for one that prints numbers.
 add_library(iotc_log_names STATIC pal/common/iotc_log_names.c)

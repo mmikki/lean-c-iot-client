@@ -74,6 +74,21 @@ add_test(NAME test_identity COMMAND test_identity)
 set_tests_properties(test_identity PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
     "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so")
 
+# The TLS transport against a server in the same process, on the same
+# tokens, and the server's certificates beside them.
+add_library(tls_server STATIC tls_server.c)
+target_link_libraries(tls_server PUBLIC fake_pal iotc_crypto unity)
+target_compile_options(tls_server PRIVATE ${IOTC_WARNINGS})
+add_executable(test_tls test_tls.c)
+target_link_libraries(test_tls PRIVATE fixture tls_server iotc_core iotc_tls fake_broker fake_pal
+                      iotc_json iotc_log_names unity)
+target_include_directories(test_tls PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_compile_definitions(test_tls PRIVATE IOTC_BUILD_TIME=${IOTC_BUILD_TIME})
+target_compile_options(test_tls PRIVATE ${IOTC_WARNINGS})
+add_test(NAME test_tls COMMAND test_tls)
+set_tests_properties(test_tls PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
+    "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so;IOTC_TEST_TOKENS=${CMAKE_CURRENT_BINARY_DIR}/tokens")
+
 # Mbed TLS as the build configures it (src/tls/config).
 add_executable(test_tls_config test_tls_config.c)
 target_link_libraries(test_tls_config PRIVATE iotc_crypto unity)

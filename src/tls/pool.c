@@ -19,3 +19,5 @@ void iotc_tls_pool_init(void)
         ready = true;
     }
 }
+
+void (*iotc_tls_release)(void);

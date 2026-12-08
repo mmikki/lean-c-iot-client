@@ -135,7 +135,10 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
         c->cfg.client_id = c->serial;
     }
 
-    iotc_transport_init(&c->net, pal);
+    status = iotc_transport_init(&c->net, pal, &c->cfg);
+    if (status != IOTC_OK) {
+        return status;
+    }
     memset(&transport, 0, sizeof(transport));
     transport.recv = iotc_mqtt_recv;
     transport.send = iotc_mqtt_send;

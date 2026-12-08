@@ -7,10 +7,12 @@
 
 #include "transport.h"
 
-void iotc_transport_init(NetworkContext_t *n, iotc_pal_t *pal)
+iotc_status_t iotc_transport_init(NetworkContext_t *n, iotc_pal_t *pal, const iotc_config_t *cfg)
 {
+    (void)cfg;
     memset(n, 0, sizeof(*n));
     n->pal = pal;
+    return IOTC_OK;
 }
 
 int iotc_transport_connect(NetworkContext_t *n, const iotc_addr_t *a, uint16_t port)
@@ -47,6 +49,12 @@ int iotc_transport_connect_poll(NetworkContext_t *n)
 iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n)
 {
     return n->failed ? IOTC_HS_FAILED : IOTC_HS_DONE;
+}
+
+iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
+{
+    (void)n;
+    return IOTC_REASON_NONE;   /* no TLS to fail */
 }
 
 int32_t iotc_transport_recv(NetworkContext_t *n, void *buf, size_t len)
