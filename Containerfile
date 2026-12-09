@@ -13,8 +13,11 @@
 # with python-pkcs11 for its SoftToken; pytest, paho-mqtt, trustme and h11
 # come from Debian. For the firmware (step 7): the Arm compiler with
 # newlib, and QEMU for the mps2-an386 board; scripts/size.sh uses the
-# compiler too. Run everything through scripts/podman.sh, which mounts
-# the repository at /work.
+# compiler too. For the system tests with a TPM's token (IOTC_TOKEN=tpm,
+# tests/system/tpm_token.py): swtpm, tpm2-abrmd on a D-Bus session bus,
+# tpm2-pkcs11 and its tpm2_ptool, and tpm2-tools, which tpm2_ptool runs.
+# Run everything through scripts/podman.sh, which mounts the repository at
+# /work.
 FROM docker.io/library/debian:trixie-slim
 
 RUN apt-get update \
@@ -24,6 +27,8 @@ RUN apt-get update \
        pkg-config libp11-kit-dev softhsm2 opensc openssl python3-cryptography libc-ares-dev mosquitto \
        python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
        gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
+       swtpm tpm2-tools libtpm2-pkcs11-1 libtpm2-pkcs11-tools libtss2-tcti-swtpm0t64 \
+       tpm2-abrmd libtss2-tcti-tabrmd0 dbus-daemon \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 

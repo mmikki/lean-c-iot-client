@@ -507,6 +507,10 @@ We develop the harness too, so gaps found here are fixed there:
   Still missing: setting up a token as a factory would, with the key
   generated in it and the certificates written next to it. PoC-1 does that
   with `pkcs11-tool`.
+- **TPM tokens** (R-5): a tpm2-pkcs11 token on a software TPM, for the
+  Raspberry Pi's key store without the Pi. Done in the client's own tests
+  first (`tests/system/tpm_token.py`, a SoftToken with swtpm and
+  tpm2-abrmd below it); to move into the harness.
 - **Serial logs and hardware control for the real boards** (harness LOG-1,
   DEV-4 to DEV-6): postponed until the hardware reference devices are
   chosen and obtained (section 7).

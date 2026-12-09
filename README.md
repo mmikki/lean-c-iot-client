@@ -48,6 +48,9 @@ runs:
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
 | `cppcheck`, `tidy` | Static analysis |
+| `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token |
+| `tpm` | The system tests again, with the IDevID in a tpm2-pkcs11 token on a software TPM (swtpm and tpm2-abrmd; `IOTC_TOKEN=tpm`), as on the Raspberry Pi. MQTT 5 only |
+| `firmware` | The reference firmware for QEMU's mps2-an386, and its tests (`tests/firmware`) |
 
 The builds, the unit tests, `levels` and the static analysis run twice:
 for MQTT 5, the default (presets `gcc` and `clang`), and for the MQTT 3.1.1

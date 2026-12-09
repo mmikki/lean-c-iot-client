@@ -1,7 +1,7 @@
 """Fixtures for the system tests (docs/api-design.md, section 14, 5c): the
 reference application, iotc-ref, as the device under test, with its IDevID
-in a SoftHSM token as a factory leaves it, against Mosquitto, through
-tiny-test-harness 0.5.0.
+in a SoftHSM2 token, or a TPM's, as a factory leaves it, against Mosquitto,
+through tiny-test-harness 0.5.0.
 
     device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto)
                                                                ^
@@ -24,8 +24,9 @@ tiny-test-harness 0.5.0.
 - `other_device` is a second device, SN-0002, with its own IDevID, for
   what one device may try against another.
 
-IOTC_REF names the binary (build/gcc/iotc-ref by default), and
-IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build.
+IOTC_REF names the binary (build/gcc/iotc-ref by default),
+IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build, and IOTC_TOKEN=tpm puts
+the IDevID in a tpm2-pkcs11 token on a software TPM instead of SoftHSM2.
 
 Limits of this setup:
 - A test of the device's own PINGRESP timeout needs a keep-alive of 5 s or
@@ -43,6 +44,7 @@ import os
 import ssl
 import sys
 from pathlib import Path
+from collections.abc import Iterator
 from types import SimpleNamespace
 
 import datetime
@@ -62,12 +64,14 @@ from tiny_test_harness.pkcs11 import SoftToken
 from tiny_test_harness.pki import CertificateAuthority
 
 from dns_server import DnsServer  # pytest puts this directory on sys.path
+from tpm_token import TpmToken
 
 ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT / "api"))
 from check_api import payload_validator  # noqa: E402  the contract's own schemas
 IOTC_REF = Path(os.environ.get("IOTC_REF", ROOT / "build/gcc/iotc-ref"))
 V311 = os.environ.get("IOTC_MQTT_V311") == "1"
+TOKEN = os.environ.get("IOTC_TOKEN", "softhsm")
 SERIAL = "SN-0001"
 SERVER_NAMES = ("localhost", "broker.test")
 
@@ -86,7 +90,7 @@ ACL = ["pattern write d2c/%u/#", "pattern read c2d/%u/#", "user cloud", "topic r
 
 
 def pytest_report_header() -> str:
-    return f"device: {IOTC_REF} (MQTT {'3.1.1' if V311 else '5'})"
+    return f"device: {IOTC_REF} (MQTT {'3.1.1' if V311 else '5'}, token: {TOKEN})"
 
 
 @pytest.fixture(scope="session")
@@ -106,10 +110,17 @@ def other_ca() -> trustme.CA:
 
 
 @pytest.fixture
-def token(journal, tmp_path, manufacturer) -> SoftToken:
-    token = SoftToken(journal, tmp_path / "token")
-    token.provision_idevid(manufacturer.idevid_ca, SERIAL)
-    return token
+def token(journal, tmp_path, manufacturer) -> Iterator[SoftToken]:
+    """The device's token as a factory leaves it: SoftHSM2, or with
+    IOTC_TOKEN=tpm, tpm2-pkcs11 on a software TPM (tpm_token.py)."""
+    if TOKEN == "tpm":
+        with TpmToken(journal, tmp_path / "token") as token:
+            token.provision_idevid(manufacturer.idevid_ca, SERIAL)
+            yield token
+    else:
+        token = SoftToken(journal, tmp_path / "token")
+        token.provision_idevid(manufacturer.idevid_ca, SERIAL)
+        yield token
 
 
 def misused_cert(ca: trustme.CA, kind: str) -> SimpleNamespace:
