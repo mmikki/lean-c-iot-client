@@ -495,7 +495,8 @@ The work queue, in order. Each step needs the one before it.
    tiny-test-harness 0.4.0 has IDevIDs (TLS-9) and a token set up as a
    factory leaves it (`SoftToken.provision_idevid()`, TLS-10). The client's
    tests use both, pinned to v0.4.0 (the proofs of concept stay on v0.3.0).
-2. **Build the client on Linux:** the core, the Linux PAL and the reference
+2. ~~**Build the client on Linux:**~~ Done on 2026-12-09 (api-design.md,
+   sections 12 to 16): the core, the Linux PAL and the reference
    application, with the default Mbed TLS configuration (D-15). Planned
    first in [client-plan.md](client-plan.md): authorization, the topic
    layout and registration. The public API and modules are designed in
@@ -507,9 +508,12 @@ The work queue, in order. Each step needs the one before it.
    - the smallest Mbed TLS pool that passes the system tests and MEM-4's
      reconnects (R-15);
    - MEM-2 measured as the core grows, against the 2.8 KB left (R-11).
-3. **The FreeRTOS PAL in QEMU,** with its PKCS#11 software token on PSA
-   (Q-2), and name lookup in the loop with `FreeRTOS_gethostbyname_a()`
-   (the spike's firmware takes IPv4 addresses only).
+3. ~~**The FreeRTOS PAL in QEMU,**~~ Done on 2026-12-09 (api-design.md,
+   section 17): with its PKCS#11 software token on PSA (Q-2), and name
+   lookup in the loop with `FreeRTOS_gethostbyname_a()` (the spike's
+   firmware takes IPv4 addresses only). The reference firmware passes
+   the harness suites in QEMU, and step 7e measured the device's
+   figures: MEM-1, MEM-2, MEM-4, MEM-5 and MEM-6.
 4. **Choose and order the hardware reference devices** (section 7) when the
    QEMU build passes the harness suites. Then add serial logs and hardware
    control to the harness (requirements, section 8).
