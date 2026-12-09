@@ -516,7 +516,10 @@ The work queue, in order. Each step needs the one before it.
    figures: MEM-1, MEM-2, MEM-4, MEM-5 and MEM-6.
 4. **Choose and order the hardware reference devices** (section 7) when the
    QEMU build passes the harness suites. Then add serial logs and hardware
-   control to the harness (requirements, section 8).
+   control to the harness (requirements, section 8). Proposed on
+   2026-12-09: a Raspberry Pi 5 with a TPM 2.0 module and a NUCLEO-C5A3ZG,
+   tested by a self-hosted GitHub Actions runner on the Pi
+   (section 10.3).
 5. **Measure on the reference devices:** the longest step (EVT-4, R-8),
    and that their IDevID and CA certificates fit the 2 KiB send buffer
    (R-13).
@@ -532,3 +535,78 @@ for it.
 | **Report the upstream issues** UP-1, UP-3, UP-4 and UP-6, checked on 2026-12-07 and new (upstream-issues.md). | 2026-12-07 | Review the drafts and approve posting them. At the same time: check UP-8 (restartable ECC's out-of-date description), whether Mbed TLS issues 9784 and 9817 (interruptible ECDHE in TLS) have moved, and decide whether to ask c-ares about its 128 KiB read buffer (UP-7). | Fixes upstream, so our workarounds can go. D-16 is revisited if ECDHE becomes interruptible. |
 | **Spike milestone 3, against AWS IoT Core** with JITR. | 2026-12-07 | Provide a test account with JITR set up for a test manufacturer's CA (CLOUD-5). | Which certificates the IDevID chain needs (ID-6); smaller TLS records and what they save (R-3, TLS-9, MEM-1's 32 KiB); whether AWS IoT Core presents an RSA chain, which D-15 can't verify (R-14). The client's cloud tests. |
 | **The PSA buffer-copy saving** (spike, finding 10: `MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS`). | Waits for the security architecture | Decide the security architecture: where PSA calls cross a trust boundary. | Turning the saving on where no boundary is crossed. |
+
+### 10.3 The hardware test bench
+
+Planned for step 4 of section 10.1, from the owner's discussion on
+2026-12-09. The aim: GitHub Actions builds, flashes and tests the hardware
+reference devices on every run, with no one at the bench.
+
+**Devices,** as in requirements.md, section 7; proposed until the owner
+orders them:
+
+| Device | Role | Key store | Notes |
+|---|---|---|---|
+| Raspberry Pi 5, 1 GB | Embedded Linux (aarch64), and the bench's runner | TPM 2.0 module on the GPIO header (SPI, such as Infineon SLB 9672), through tpm2-pkcs11 | Needs the 27 W USB-C supply and the Active Cooler. The module must list Pi 5 support; it is enabled with `dtoverlay=tpm-slb9670`. |
+| NUCLEO-C5A3ZG (STM32C5A3, Cortex-M33 at 144 MHz, 1 MB flash, 256 KB RAM) | FreeRTOS + FreeRTOS-Plus-TCP on real hardware | The PKCS#11 software token on PSA, as in QEMU | Wired 10/100 Ethernet (RMII), so the stack and PAL are the ones QEMU tests. On-board ST-LINK for flashing, reset and the serial log. No secure element: a secure element stays for a later board (R-5). |
+
+Why these: the Pi with a TPM is requirements' second device. The Nucleo
+replaces the B-U585I-IOT02A as the first FreeRTOS board. Its wired Ethernet
+uses the stack QEMU already tests, where the B-U585I-IOT02A's Wi-Fi module
+would need a second network path first. Considered and not taken: the
+Arduino UNO Q, which has no TPM or secure element and whose STM32U585 runs
+Zephyr with no network of its own.
+
+**Runner.** A self-hosted GitHub Actions runner on the Pi 5 (Linux arm64),
+labelled `hw-bench`, running as its own user without sudo.
+
+- **The Pi's own tests:** the job builds the client on the Pi and runs the
+  Linux system tests against the TPM. A fixture writes the IDevID into the
+  TPM's token, as the SoftHSM2 fixtures do, so the token needs setting up
+  only once. Nothing is installed between runs.
+- **Driving the Nucleo** over its USB cable:
+  - **Flashing and reset:** OpenOCD or probe-rs through the ST-LINK, with
+    no buttons. Which of them supports the STM32C5 is checked first, since
+    the chip is new.
+  - **Serial log:** the ST-LINK's virtual COM port (`/dev/ttyACM*`, found
+    by its serial number). A runner like `tests/firmware/qemu_run.py`
+    decodes the same compact log, and stops the firmware with the same
+    newline on the console.
+  - **Settings and token areas:** written by the flasher at their fixed
+    addresses, as QEMU's `-device loader` writes them now.
+  - **Network:** the Nucleo's Ethernet goes to the Pi through a USB
+    Ethernet adapter, or a small switch, on a link of their own. The test
+    broker and DNS server run on the Pi, as the QEMU tests run them on the
+    host.
+- **Harness work** (requirements, section 8; harness LOG-1, DEV-4 to
+  DEV-6): a DUT that runs on a serial port instead of a process, with
+  flash and reset hooks. Then the firmware tests run unchanged on QEMU or
+  the board, chosen by a fixture parameter.
+
+**Recovery without a person:**
+
+| Failure | Recovery |
+|---|---|
+| The Nucleo's firmware hangs | Reset or reflash through the ST-LINK, which works with the core stopped (connect under reset). |
+| The ST-LINK or the USB Ethernet adapter stops answering | A USB hub with per-port power switching, driven by `uhubctl`, power-cycles it. |
+| The Pi hangs | The Pi 5's hardware watchdog restarts it, and the runner starts as a service. A network-controlled power plug is the last resort. |
+
+The tests never set the STM32's read protection (RDP) or TrustZone
+(TZEN) option bytes: those can lock the chip so that only a person can
+recover it.
+
+**Security.** The repository is private, so only its collaborators can
+start jobs on the bench. If it ever becomes public, a pull request from a
+fork could run code on the Pi, inside the owner's network. Before that:
+
+- run the `hw-bench` jobs only on pushes to main or when started by hand
+  (`workflow_dispatch`), never on `pull_request`;
+- require approval for workflows from outside contributors;
+- put the bench on a network segment of its own.
+
+**What remains manual:** the first setup (OS, runner, wiring, the TPM's
+token), and a Pi that neither its watchdog nor the power plug brings back.
+
+**Also to buy:** a USB Ethernet adapter or a small switch, and a USB hub
+with per-port power switching. A network-controlled power plug is
+optional.

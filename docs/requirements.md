@@ -457,17 +457,25 @@ that exists:
 
 ## 7. Reference devices
 
-Agreed by the owner (Q-5). Work starts with the first and third, which
-tiny-test-harness can run today. With PKCS#11, the key store below each
-device stays behind the same interface.
+Agreed by the owner (Q-5). Work started with the first and third, which
+tiny-test-harness can run today. The hardware rows were revised on
+2026-12-09 and are proposed until the owner orders them; architecture.md,
+section 10.3, has the test bench that runs them. With PKCS#11, the key
+store below each device stays behind the same interface.
 
 | Device | OS | Key store | Why |
 |---|---|---|---|
 | x86-64 PC or container | Linux | SoftHSM2 | Development and CI. tiny-test-harness already provides SoftHSM2 tokens. |
-| Raspberry Pi 4 or 5 with a TPM 2.0 module (such as Infineon OPTIGA SLB 9672) | Linux (aarch64) | TPM 2.0 through tpm2-pkcs11 | A real embedded Linux device with a hardware key store. TCG defines how a TPM holds an IDevID. |
-| QEMU `mps2-an385` (Cortex-M3) | FreeRTOS + FreeRTOS-Plus-TCP | A PKCS#11 software token on PSA (Q-2) | FreeRTOS in CI without hardware. Its serial output goes to stdout, so the harness can run it as a DUT process. |
-| STM32U5 board (B-U585I-IOT02A) | FreeRTOS + lwIP or FreeRTOS-Plus-TCP | TF-M or the STSAFE-A110 secure element | Cortex-M33 with TrustZone. It is the board of AWS's FreeRTOS reference integration, so there is working code to compare with. |
-| Alternative: ESP32 module with a built-in ATECC608 (such as ESP32-WROOM-32SE) | ESP-IDF (FreeRTOS) + lwIP | ATECC608, pre-provisioned with a certificate | Cheap and common. Its FreeRTOS and Mbed TLS are Espressif's own versions, which tests our portability. |
+| Raspberry Pi 5 (1 GB) with a TPM 2.0 module (such as Infineon OPTIGA SLB 9672) | Linux (aarch64) | TPM 2.0 through tpm2-pkcs11 | A real embedded Linux device with a hardware key store. TCG defines how a TPM holds an IDevID. It also hosts the test bench's GitHub Actions runner. |
+| QEMU `mps2-an386` (Cortex-M4) | FreeRTOS + FreeRTOS-Plus-TCP | A PKCS#11 software token on PSA (Q-2) | FreeRTOS in CI without hardware. Its serial output goes to stdout, so the harness can run it as a DUT process. The Cortex-M4 replaced the planned `mps2-an385` (Cortex-M3) in step 7; MEM-1 and MEM-2 are stated for it. |
+| NUCLEO-C5A3ZG (STM32C5A3, Cortex-M33 at 144 MHz) | FreeRTOS + FreeRTOS-Plus-TCP | The same PKCS#11 software token on PSA | FreeRTOS on real hardware, with wired Ethernet, so the network stack and PAL are the ones QEMU tests. Its on-board ST-LINK lets the bench flash it, reset it and read its serial log. |
+
+Later candidates, for a hardware key store on a microcontroller (R-5):
+
+| Device | OS | Key store | Why |
+|---|---|---|---|
+| STM32U5 board (B-U585I-IOT02A) | FreeRTOS + lwIP or FreeRTOS-Plus-TCP | TF-M or the STSAFE-A110 secure element | Cortex-M33 with TrustZone. It is the board of AWS's FreeRTOS reference integration, so there is working code to compare with. Its Wi-Fi module needs a network path of its own first. |
+| ESP32 module with a built-in ATECC608 (such as ESP32-WROOM-32SE) | ESP-IDF (FreeRTOS) + lwIP | ATECC608, pre-provisioned with a certificate | Cheap and common. Its FreeRTOS and Mbed TLS are Espressif's own versions, which tests our portability. |
 
 ## 8. Using tiny-test-harness
 
@@ -515,7 +523,7 @@ The working assumptions apply until we have answers.
 | Q-2 | Which key stores must the first version support on FreeRTOS? | A real secure element brings its own PKCS#11 library. corePKCS11 keeps the key in flash, which is weaker. | In QEMU, a small PKCS#11 software token of our own on PSA, grown from PoC-1's stub (1.4 KB). corePKCS11 is not an option: it works only with Mbed TLS 2.x and 3.x (PoC-1), and the client uses 4.1 (D-4). On hardware, one secure element. If PKCS#11 has a limitation on FreeRTOS we can't work around, the platform's PSA key store, such as TF-M. |
 | Q-3 | Does the device use its IDevID for every connection, or only to obtain an LDevID? | 802.1AR expects an LDevID for everyday use, and an IDevID that never changes lets anyone who sees it track the device. AWS fleet provisioning, EST (RFC 7030) and BRSKI (RFC 8995) follow the LDevID pattern. | **Answered:** the IDevID directly. An LDevID is considered only when a concrete use case or requirement justifies a second identity (ID-8). |
 | Q-4 | On Linux, is the deliverable a library that applications link, or a daemon that other programs send data to? | A daemon needs local IPC, configuration files and service integration. | **Answered:** a modular solution. A library is the default whenever it can be justified. Anything more, such as a daemon, needs its own justification. |
-| Q-5 | Which hardware reference devices? | Determines the PALs, key stores and measurements. | **Answered:** section 7. Start with the devices tiny-test-harness can run: a PC with SoftHSM2, and QEMU. |
+| Q-5 | Which hardware reference devices? | Determines the PALs, key stores and measurements. | **Answered:** section 7. Start with the devices tiny-test-harness can run: a PC with SoftHSM2, and QEMU. The hardware devices were revised on 2026-12-09: a Raspberry Pi 5 with a TPM and a NUCLEO-C5A3ZG. |
 | Q-6 | lwIP or FreeRTOS-Plus-TCP first? | Each needs its own socket PAL. | FreeRTOS-Plus-TCP for QEMU, lwIP for hardware. Both, eventually. The spike ran on FreeRTOS-Plus-TCP in QEMU, with three differences from POSIX for the PAL to hide (architecture, section 7). |
 | Q-7 | Is MQTT 5.0 needed in the first version? | It adds code and RAM. AWS IoT Core supports it. coreMQTT 5.x supports only MQTT 5, so 3.1.1 and 5 mean two coreMQTT versions (PoC-2). | **Answered:** MQTT 5 is the default, and 3.1.1 a build option (MQTT-1, MQTT-2). Popular brokers support MQTT 5, coreMQTT's new releases are MQTT 5 only, and its reason codes help. It costs 8.4 KB more code than 3.1.1 (PoC-2), which presses on MEM-2. |
 | Q-8 | How does an RTOS device know the time before checking certificate dates? | Without it, TLS-4 cannot check expiry. | The firmware's build time as the earliest time, then SNTP. |
