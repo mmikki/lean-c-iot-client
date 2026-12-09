@@ -101,8 +101,15 @@ void tls_server_init(tls_server_t *s, iotc_pal_t *pal, const tls_server_opts_t *
     mbedtls_x509_crt_init(&s->client_root);
     mbedtls_pk_init(&s->key);
 
-    (void)snprintf(cert, sizeof(cert), "server/%s", o->cert);
-    load(&s->cert, 0, cert);
+    /* "leaf+ca": the leaf, then the certificates it sends with it. */
+    for (const char *name = o->cert; name != NULL && *name != '\0';) {
+        const char *end = strchr(name, '+');
+        int len = end != NULL ? (int)(end - name) : (int)strlen(name);
+
+        (void)snprintf(cert, sizeof(cert), "server/%.*s", len, name);
+        load(&s->cert, 0, cert);
+        name = end != NULL ? end + 1 : NULL;
+    }
     load(&s->client_root, 1, o->client_root);
     key = tls_test_der(2, "server/key");
     TEST_ASSERT_EQUAL_INT(0, mbedtls_pk_parse_key(&s->key, key.data, key.len, NULL, 0));

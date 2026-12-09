@@ -64,6 +64,7 @@ struct iotc_pal {
 
     const char *model;          /* pal_device_info(): NULL writes nothing */
     iotc_status_t (*device_info)(iotc_json_writer_t *w);   /* if set, writes in model's place */
+    void *(*pkcs11_wrap)(void *functions);   /* if set, pal_pkcs11() gives its list (p11_watch.h) */
 };
 
 void fake_pal_init(iotc_pal_t *p);

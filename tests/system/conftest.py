@@ -21,6 +21,8 @@ tiny-test-harness 0.5.0.
 - `handler` plays the cloud's side of registration and configuration
   (api/asyncapi.yaml), and checks every message, both ways, against the
   contract's schemas.
+- `other_device` is a second device, SN-0002, with its own IDevID, for
+  what one device may try against another.
 
 IOTC_REF names the binary (build/gcc/iotc-ref by default), and
 IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build.
@@ -43,11 +45,15 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import datetime
 import pytest
 import trustme
 from jsonschema import Draft7Validator
 from cryptography import x509
-from cryptography.hazmat.primitives.serialization import Encoding
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, load_pem_private_key
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from tiny_test_harness import DutProcess, Record, TcpProxy
 from tiny_test_harness.mqtt import Mosquitto, MqttClient
@@ -106,12 +112,45 @@ def token(journal, tmp_path, manufacturer) -> SoftToken:
     return token
 
 
+def misused_cert(ca: trustme.CA, kind: str) -> SimpleNamespace:
+    """A certificate from the server CA that a TLS server mustn't use:
+    "client-only", for TLS clients (extended key usage), or "no-signature",
+    whose key may only agree keys (key usage). As trustme's LeafCert has
+    them, for the broker fixture."""
+    ca_cert = x509.load_pem_x509_certificate(ca.cert_pem.bytes())
+    ca_key = load_pem_private_key(ca.private_key_pem.bytes(), None)
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    builder = (x509.CertificateBuilder()
+               .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")]))
+               .issuer_name(ca_cert.subject).public_key(key.public_key())
+               .serial_number(x509.random_serial_number())
+               .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+               .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+               .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in SERVER_NAMES]), critical=False)
+               .add_extension(x509.ExtendedKeyUsage(
+                   [ExtendedKeyUsageOID.CLIENT_AUTH if kind == "client-only" else ExtendedKeyUsageOID.SERVER_AUTH]),
+                   critical=False)
+               .add_extension(x509.KeyUsage(
+                   digital_signature=kind != "no-signature", content_commitment=False, key_encipherment=False,
+                   data_encipherment=False, key_agreement=kind == "no-signature", key_cert_sign=False,
+                   crl_sign=False, encipher_only=False, decipher_only=False), critical=True))  # fmt: skip
+    cert = builder.sign(ca_key, hashes.SHA256())
+    return SimpleNamespace(
+        cert_chain_pems=[trustme.Blob(cert.public_bytes(Encoding.PEM))],
+        private_key_pem=trustme.Blob(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())),
+    )
+
+
 @pytest.fixture
-def broker_cert(request, server_ca, other_ca) -> trustme.LeafCert:
+def broker_cert(request, server_ca, other_ca) -> trustme.LeafCert | SimpleNamespace:
     """The broker's certificate: valid, or with
-    @pytest.mark.parametrize("broker_cert", ["untrusted"], indirect=True) one
-    from a CA the device doesn't trust."""
+    @pytest.mark.parametrize("broker_cert", [...], indirect=True) one from a
+    CA the device doesn't trust ("untrusted"), or one not for a TLS server
+    ("client-only", "no-signature")."""
     kind = getattr(request, "param", "valid")
+    if kind in ("client-only", "no-signature"):
+        return misused_cert(server_ca, kind)
     return {"valid": server_ca, "untrusted": other_ca}[kind].issue_cert(*SERVER_NAMES)
 
 
@@ -147,6 +186,23 @@ def cloud(journal, broker, server_ca, other_ca) -> MqttClient:
     context.check_hostname = False
     server_ca.issue_cert("cloud", common_name="cloud").configure_cert(context)
     with MqttClient(journal, "localhost", broker.port, name="cloud", subscribe=["d2c/#"],
+                    ssl_context=context) as client:  # fmt: skip
+        yield client
+
+
+@pytest.fixture
+def other_device(journal, tmp_path, broker, manufacturer, server_ca) -> MqttClient:
+    """Another device, SN-0002, with an IDevID from the same manufacturer,
+    straight to the broker: what a device that has been taken over could
+    try. It subscribes to everything; the rules let it read only its own."""
+    idevid = manufacturer.idevid_ca.issue_idevid("SN-0002")
+    (tmp_path / "other.pem").write_bytes(idevid.chain_pem)
+    (tmp_path / "other-key.pem").write_bytes(idevid.key_pem)
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+    server_ca.configure_trust(context)
+    context.check_hostname = False
+    context.load_cert_chain(tmp_path / "other.pem", tmp_path / "other-key.pem")
+    with MqttClient(journal, "localhost", broker.port, name="other", subscribe=["#"], client_id="SN-0002",
                     ssl_context=context) as client:  # fmt: skip
         yield client
 

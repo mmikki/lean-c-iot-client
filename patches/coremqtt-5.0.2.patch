@@ -1,0 +1,12 @@
+diff --git a/source/core_mqtt_serializer.c b/source/core_mqtt_serializer.c
+index 799e994..78c061a 100644
+--- a/source/core_mqtt_serializer.c
++++ b/source/core_mqtt_serializer.c
+@@ -3415,6 +3415,7 @@ static MQTTStatus_t validateDisconnectResponse( MQTTSuccessFailReasonCode_t reas
+         case MQTT_REASON_DISCONNECT_QOS_NOT_SUPPORTED:
+         case MQTT_REASON_DISCONNECT_USE_ANOTHER_SERVER:
+         case MQTT_REASON_DISCONNECT_SERVER_MOVED:
++        case MQTT_REASON_DISCONNECT_CONNECTION_RATE_EXCEEDED:
+         case MQTT_REASON_DISCONNECT_MAXIMUM_CONNECT_TIME:
+         case MQTT_REASON_DISCONNECT_SHARED_SUBSCRIPTIONS_NOT_SUPPORTED:
+         case MQTT_REASON_DISCONNECT_WILDCARD_SUBSCRIPTIONS_NOT_SUPPORTED:

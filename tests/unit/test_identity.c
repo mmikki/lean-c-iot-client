@@ -167,6 +167,12 @@ static void test_a_serial_number_that_isnt_a_topic_level_is_refused(void)
     assert_refused("serial");
 }
 
+static void test_an_idevid_with_two_serial_numbers_is_refused(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_E_IDENTITY, open_token("two-serials"));   /* which names the topics? */
+    assert_refused("serial");
+}
+
 static void test_a_serial_number_longer_than_the_profiles_client_id_is_refused(void)
 {
     static iotc_profile_t short_ids;
@@ -212,6 +218,7 @@ int main(void)
     RUN_TEST(test_an_idevid_for_another_key_is_refused);
     RUN_TEST(test_an_idevid_without_a_serial_number_is_refused);
     RUN_TEST(test_a_serial_number_that_isnt_a_topic_level_is_refused);
+    RUN_TEST(test_an_idevid_with_two_serial_numbers_is_refused);
     RUN_TEST(test_a_serial_number_longer_than_the_profiles_client_id_is_refused);
     RUN_TEST(test_certificates_that_just_fit_the_send_buffer_open);
     RUN_TEST(test_certificates_a_byte_too_large_are_refused_by_name);

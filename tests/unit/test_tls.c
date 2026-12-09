@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "fixture.h"
+#include "p11_watch.h"
 #include "tls_server.h"
 #include "transport.h"
 
@@ -201,7 +202,70 @@ static void test_no_trust_anchors_is_refused_at_init(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, init_with(&o));
 }
 
+/* --- The chain and the certificate's use (TLS-4) ------------------------------------ */
+
+static void test_a_server_that_sends_its_intermediate_ca_is_taken(void)
+{
+    tls_server_opts_t o = opts("via-ca+server-ca", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_connected();
+}
+
+static void test_a_server_without_its_intermediate_ca_is_refused(void)
+{
+    tls_server_opts_t o = opts("via-ca", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);   /* only the root is trusted: the chain doesn't reach it */
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+/* A valid certificate for another name signs one for this name: it
+ * isn't a CA, so what it signs counts for nothing. */
+static void test_a_certificate_issued_by_one_that_isnt_a_ca_is_refused(void)
+{
+    tls_server_opts_t o = opts("leaf-issued+other-name", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_a_root_with_the_trusted_ones_name_but_another_key_is_refused(void)
+{
+    tls_server_opts_t o = opts("impostor", MBEDTLS_SSL_VERSION_TLS1_2);
+
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_a_wildcard_matches_a_name_one_label_below(void)
+{
+    tls_server_opts_t o = opts("wildcard", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);   /* *.test for broker.test */
+    assert_connected();
+}
+
+static void test_a_wildcard_doesnt_match_a_name_two_labels_below(void)
+{
+    tls_server_opts_t o = opts("wildcard", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    cfg.host = "a.broker.test";
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
 /* --- Time (TLS-8) ------------------------------------------------------------------- */
+
+static void test_with_the_time_an_expired_certificate_is_refused(void)
+{
+    tls_server_opts_t o = opts("expired", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    pal.wall_time_known = true;
+    pal.wall_time = (int64_t)IOTC_BUILD_TIME + 86400;
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
 
 static void test_without_the_time_an_expired_certificate_is_refused(void)
 {
@@ -290,6 +354,37 @@ static void test_a_refused_idevid_with_tls_1_2_is_an_alert_in_the_handshake(void
                           fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "state")->v.u32);
 }
 
+/* --- The token (ID-3, ID-4) ---------------------------------------------------------------- */
+
+/* Through a whole handshake: the key signs in the token, which is opened
+ * read-only and logged in to as its user, and nothing is written to it or
+ * read of the key. */
+static void connect_watched(int max_version)
+{
+    tls_server_opts_t o = opts("ok", max_version);
+
+    pal.pkcs11_wrap = p11_watch_wrap;
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_TRUE(p11_watch.sessions > 0U);
+    TEST_ASSERT_EQUAL_HEX32(0, p11_watch.session_flags & CKF_RW_SESSION_FLAG);
+    TEST_ASSERT_TRUE(p11_watch.logins > 0U);
+    TEST_ASSERT_EQUAL_UINT(0, p11_watch.logins_not_user);
+    TEST_ASSERT_EQUAL_UINT(0, p11_watch.writes);
+    TEST_ASSERT_EQUAL_UINT(0, p11_watch.secret_reads);
+    TEST_ASSERT_EQUAL_UINT(2, p11_watch.signs);   /* the key matches the IDevID (identity.c), then the handshake */
+}
+
+static void test_the_key_signs_in_a_read_only_token_with_tls_1_3(void)
+{
+    connect_watched(MBEDTLS_SSL_VERSION_TLS1_3);
+}
+
+static void test_the_key_signs_in_a_read_only_token_with_tls_1_2(void)
+{
+    connect_watched(MBEDTLS_SSL_VERSION_TLS1_2);
+}
+
 /* --- Connected ---------------------------------------------------------------------------- */
 
 static void test_a_publish_reaches_the_server(void)
@@ -351,7 +446,14 @@ int main(void)
     RUN_TEST(test_a_server_from_another_root_is_refused);
     RUN_TEST(test_any_of_several_trust_anchors_will_do);
     RUN_TEST(test_no_trust_anchors_is_refused_at_init);
+    RUN_TEST(test_a_server_that_sends_its_intermediate_ca_is_taken);
+    RUN_TEST(test_a_server_without_its_intermediate_ca_is_refused);
+    RUN_TEST(test_a_certificate_issued_by_one_that_isnt_a_ca_is_refused);
+    RUN_TEST(test_a_root_with_the_trusted_ones_name_but_another_key_is_refused);
+    RUN_TEST(test_a_wildcard_matches_a_name_one_label_below);
+    RUN_TEST(test_a_wildcard_doesnt_match_a_name_two_labels_below);
     RUN_TEST(test_without_the_time_an_expired_certificate_is_refused);
+    RUN_TEST(test_with_the_time_an_expired_certificate_is_refused);
     RUN_TEST(test_without_the_time_a_certificate_not_valid_yet_is_taken);
     RUN_TEST(test_with_the_time_a_certificate_not_valid_yet_is_refused);
     RUN_TEST(test_a_time_before_the_build_counts_as_none);
@@ -359,6 +461,8 @@ int main(void)
     RUN_TEST(test_no_alpn_on_8883);
     RUN_TEST(test_a_refused_idevid_with_tls_1_3_is_an_alert_while_connecting);
     RUN_TEST(test_a_refused_idevid_with_tls_1_2_is_an_alert_in_the_handshake);
+    RUN_TEST(test_the_key_signs_in_a_read_only_token_with_tls_1_3);
+    RUN_TEST(test_the_key_signs_in_a_read_only_token_with_tls_1_2);
     RUN_TEST(test_a_publish_reaches_the_server);
     RUN_TEST(test_disconnecting_sends_close_notify);
     RUN_TEST(test_connects_again_after_a_lost_connection);

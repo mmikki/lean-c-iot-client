@@ -19,7 +19,15 @@ server-root.der, the root the client trusts, and other-root.der, one it
 doesn't; key.der, the server's key (PKCS#8); and its certificates, each
 for DNS name broker.test unless said: ok.der, other-name.der
 (other.test), untrusted.der (from other-root), expired.der (2020 to 2021)
-and future.der (2030 to 2040).
+and future.der (2030 to 2040). For the chain and the name (TLS-4):
+- server-ca.der, an intermediate CA below server-root, and via-ca.der,
+  from it;
+- leaf-issued.der, issued by other-name.der, which isn't a CA;
+- impostor.der, from a root with server-root's name but another key;
+- wildcard.der, for *.test.
+
+The "two-serials" token's IDevID has two serialNumbers in its subject
+(REG-2).
 """
 import datetime
 import os
@@ -70,11 +78,12 @@ def hardware_module_name(serial):
     return b"\x30" + bytes([len(body)]) + body
 
 
-def name(cn, serial=None):
+def name(cn, serial=None, extra_serial=None):
     attrs = [x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Test Manufacturer"),
              x509.NameAttribute(NameOID.COMMON_NAME, cn)]
-    if serial is not None:
-        attrs.append(x509.NameAttribute(NameOID.SERIAL_NUMBER, serial))
+    for s in (serial, extra_serial):
+        if s is not None:
+            attrs.append(x509.NameAttribute(NameOID.SERIAL_NUMBER, s))
     return x509.Name(attrs)
 
 
@@ -94,8 +103,8 @@ def ca_cert(subject, key, issuer=None, issuer_key=None):
     return builder.sign(issuer_key, hashes.SHA256())
 
 
-def idevid_cert(public_key, issuer, issuer_key, serial=SERIAL, padding=0):
-    subject = name("Test Device", serial)
+def idevid_cert(public_key, issuer, issuer_key, serial=SERIAL, padding=0, extra_serial=None):
+    subject = name("Test Device", serial, extra_serial)
     builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer.subject)
                .public_key(public_key).serial_number(x509.random_serial_number())
                .not_valid_before(NOT_BEFORE).not_valid_after(NO_EXPIRY)
@@ -176,6 +185,21 @@ def servers(out):
                                                          not_before=datetime.datetime(2030, 1, 1, tzinfo=utc),
                                                          not_after=datetime.datetime(2040, 1, 1, tzinfo=utc)))
 
+    # The chain and the name (TLS-4).
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca = ca_cert(name("Test Cloud Server CA"), ca_key, root.subject, root_key)
+    write_der(os.path.join(d, "server-ca.der"), ca)
+    write_der(os.path.join(d, "via-ca.der"), server_cert(pub, ca, ca_key))
+    # A certificate for another name, used as if it were a CA: the server's
+    # key signs, as other-name.der is for the same key.
+    with open(os.path.join(d, "other-name.der"), "rb") as f:
+        other_name = x509.load_der_x509_certificate(f.read())
+    write_der(os.path.join(d, "leaf-issued.der"), server_cert(pub, other_name, key))
+    impostor_key = ec.generate_private_key(ec.SECP256R1())
+    impostor = ca_cert(name("Test Cloud Root"), impostor_key)
+    write_der(os.path.join(d, "impostor.der"), server_cert(pub, impostor, impostor_key))
+    write_der(os.path.join(d, "wildcard.der"), server_cert(pub, root, root_key, dns="*.test"))
+
 
 def message_len(certs):
     return 8 + sum(5 + len(c.public_bytes(serialization.Encoding.DER)) for c in certs)
@@ -233,6 +257,7 @@ def main(out):
     t.write(idevid_cert(other.public_key(), ca, ca_key), KEY, with_id=True)
     factory("no-serial", serial=None)
     factory("bad-serial", serial="SX100/300")
+    factory("two-serials", extra_serial="SX100-000301")
     for label, target in (("fits", OUT_CONTENT_LEN), ("too-large", OUT_CONTENT_LEN + 1)):
         t = Token(tmp, label)
         t.write(padded_idevid(t.public_key, ca, ca_key, target), KEY, with_id=True)

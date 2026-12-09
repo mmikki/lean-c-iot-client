@@ -1546,3 +1546,68 @@ They are as deterministic (EVT-7), and need no second implementation of
 4. **The reference application:** it registers only with `--register`. The
    5c tests stay as they are, and it shows a product without the module
    (REG-1).
+
+## 16. Security tests, before step 7
+
+Asked by the owner on 2026-12-08: are authentication and authorization
+tested to their corner cases? A review against TLS-2 to TLS-8, ID-1 to
+ID-12, CONN-9, REG-2, REG-4, REG-6 and CLOUD-6 found eleven gaps; the
+owner approved closing them, and refusing a subject with two serial
+numbers. **Done** on 2026-12-09:
+
+- **The server's certificate** (`tests/unit/test_tls.c`, with new
+  certificates from `tests/identity/make_tokens.py`; the test server sends
+  a chain when given `leaf+ca`):
+    - a chain through an intermediate CA is taken, and refused without the
+      intermediate;
+    - a certificate issued by one that isn't a CA is refused: a valid
+      certificate for another name can't sign one for this name;
+    - a root with the trusted root's name but another key is refused;
+    - a wildcard matches one label only;
+    - an expired certificate is refused with the time known too.
+- **A certificate not for a TLS server** (`tests/system/test_security.py`):
+  for TLS clients only, or a key that may not sign. Mbed TLS's own server
+  won't present either, so Mosquitto (OpenSSL) does. **Fixed:** the client
+  reported these as a plain `tls` failure. Mbed TLS refuses them with
+  `MBEDTLS_ERR_SSL_BAD_CERTIFICATE`, which now counts as `tls_verify`.
+- **The ClientHello** offers only TLS 1.2 and 1.3, and only ECDHE with
+  AES-GCM or ChaCha20-Poly1305 (TLS-2, TLS-6), seen on the wire.
+- **The token** (ID-3, ID-4): `tests/unit/p11_watch.c` wraps SoftHSM's
+  function list. Through a whole handshake, with TLS 1.3 and 1.2, the
+  token is opened read-only and logged in to as its user, the key signs
+  twice in it (the identity's key check, then the handshake), and nothing
+  is written to it or read of a key. Calls that would change the token or
+  export a key are refused as well as counted.
+- **Two serialNumbers** in the IDevID's subject are refused as `serial`
+  (decided by the owner on 2026-12-08; REG-2): which names the device is
+  a cloud policy's own choice.
+- **Every refusal code** (`tests/unit/test_resume.c`): one table for
+  CONNACK, in both builds (3.1.1's return codes raw), and one for
+  DISCONNECT, written out rather than derived from the code under test.
+  Each code waits the refused delay or the normal backoff as its cause
+  needs (CONN-9). 0x8E, session taken over, waits the refused delay: two
+  devices with the same identity don't take the session from each other
+  in a fast loop. With MQTT 3.1.1 there is no code, and they do
+  (architecture, R-17).
+- **Found: coreMQTT 5.0.2 refuses DISCONNECT 0x9F**, connection rate
+  exceeded, as a bad packet, so a server that limits how often the device
+  connects would be retried at the normal backoff (upstream-issues.md,
+  UP-10). **Decided by the owner on 2026-12-09:** carried as
+  `patches/coremqtt-5.0.2.patch`, which `scripts/fetch.sh` applies, as
+  Mbed TLS's (UP-5). The DISCONNECT table expects the refused delay for
+  0x9F.
+- **Authorization end to end** (`tests/system/test_security.py`):
+    - another device, SN-0002 with its own IDevID, can't answer for the
+      cloud: a forged `stored` acknowledgement, even with the right request
+      ID, and a forged domain never reach SN-0001, and it reads none of
+      SN-0001's topics (`other_device` in `conftest.py`);
+    - a refused subscription of `c2d/{serial}/config/+` refuses the
+      registration, and nothing is registered.
+- **Not with Mosquitto:** its file-based access rules grant a SUBSCRIBE
+  they don't allow and then deliver nothing, so a broker's refused SUBACK
+  comes from the MQTT proxy, as in step 5's test of the application's own
+  subscription. The planned real-broker refusal of another device's
+  command topic (item 9) was dropped for that reason.
+- **The reference application** gains `--command-serial`, as
+  `--telemetry-serial`.
+

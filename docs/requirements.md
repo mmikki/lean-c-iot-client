@@ -255,7 +255,7 @@ on the basis of the numbers.
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
 | REG-1 | M | R | Registration and configuration are an optional module on top of the public API (API-1). The core doesn't depend on it, and a product with its own exchange leaves it out. Its code is measured as its own line beside MEM-2. |
-| REG-2 | M | R | The device's topics are `d2c/{serial}/...`, which it publishes to, and `c2d/{serial}/...`, which it subscribes to, with no product prefix. `{serial}` is the IDevID's subject serialNumber, read from the certificate (ID-10), never set separately. |
+| REG-2 | M | R | The device's topics are `d2c/{serial}/...`, which it publishes to, and `c2d/{serial}/...`, which it subscribes to, with no product prefix. `{serial}` is the IDevID's subject serialNumber, read from the certificate (ID-10), never set separately. An IDevID whose subject has more than one serialNumber is refused, as it doesn't say which names the device (decided by the owner on 2026-12-08). |
 | REG-3 | M | R | Topics, payloads and the receive buffer are checked against each other before use: a topic over the cloud profile's limits (MQTT-10), or a registration that doesn't fit its buffer, fails at start with a clear error, not at every connection. |
 
 **Registration**

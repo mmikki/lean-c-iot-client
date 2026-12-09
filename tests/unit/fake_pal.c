@@ -209,6 +209,9 @@ iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **function
         *functions = NULL;
         return IOTC_E_NOT_FOUND;
     }
+    if (p->pkcs11_wrap != NULL) {
+        *functions = p->pkcs11_wrap(*functions);
+    }
     return IOTC_OK;
 }
 

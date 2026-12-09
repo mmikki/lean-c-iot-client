@@ -134,7 +134,7 @@ typedef enum {
     IOTC_REASON_RESOLVE,            /* name resolution failed or timed out */
     IOTC_REASON_TCP,                /* TCP connect failed or timed out */
     IOTC_REASON_TLS,                /* the handshake failed: see tls_error */
-    IOTC_REASON_TLS_VERIFY,         /* the server's certificate failed verification */
+    IOTC_REASON_TLS_VERIFY,         /* the server's certificate failed verification, or isn't for a server */
     IOTC_REASON_TLS_ALERT,          /* a fatal alert: from MQTT connecting, a refused certificate */
     IOTC_REASON_IDENTITY,           /* the token or its key failed */
     IOTC_REASON_CONNACK_REFUSED,    /* see reason_code */

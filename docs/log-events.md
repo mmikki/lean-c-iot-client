@@ -165,7 +165,8 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 **Reasons**, as `iotc_reason_t`: 0 `none`, 1 `resolve`, 2 `tcp`, 3 `tls`,
 4 `tls_verify`, 5 `tls_alert`, 6 `identity`, 7 `connack_refused`,
 8 `connack_timeout`, 9 `lost`, 10 `ping_timeout`, 11 `server_disconnect`,
-12 `refused`, 13 `app`.
+12 `refused`, 13 `app`. `tls_verify` is the server's certificate refused: its chain, name or
+dates, or a certificate that isn't for a TLS server.
 
 **Details**, why an attempt or a connection ended: 0 `none`, 1 `timeout`,
 2 `error`, 3 `start`, 4 `socket`, 5 `send`, 6 `handshake`, 7 `refused`,

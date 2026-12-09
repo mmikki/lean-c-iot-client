@@ -250,6 +250,7 @@ iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
     case IOTC_PAL_CLOSED:
         return IOTC_REASON_NONE;
     case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED:
+    case MBEDTLS_ERR_SSL_BAD_CERTIFICATE:   /* not for a TLS server's use, or unreadable */
         return IOTC_REASON_TLS_VERIFY;
     case MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE:
         return IOTC_REASON_TLS_ALERT;

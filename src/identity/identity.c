@@ -117,14 +117,18 @@ static int key_matches(mbedtls_pk_context *cert_pk)
 }
 
 /* The subject's serialNumber, if it is a topic level that the contract
- * allows: [A-Za-z0-9._:-], 1 to 64 characters (api/schemas/common.schema.json). */
+ * allows: [A-Za-z0-9._:-], 1 to 64 characters (api/schemas/common.schema.json).
+ * It names the device's topics (REG-2), so a subject with more than one is
+ * refused: which of them a cloud's policy takes is its own choice. */
 static bool serial_from(const mbedtls_x509_name *name, char *out)
 {
+    bool found = false;
+
     for (; name != NULL; name = name->next) {
         if (MBEDTLS_OID_CMP(MBEDTLS_OID_AT_SERIAL_NUMBER, &name->oid) != 0) {
             continue;
         }
-        if (name->val.len == 0U || name->val.len > IOTC_SERIAL_MAX) {
+        if (found || name->val.len == 0U || name->val.len > IOTC_SERIAL_MAX) {
             return false;
         }
         for (size_t i = 0; i < name->val.len; i++) {
@@ -138,9 +142,9 @@ static bool serial_from(const mbedtls_x509_name *name, char *out)
             out[i] = ch;
         }
         out[name->val.len] = '\0';
-        return true;
+        found = true;
     }
-    return false;
+    return found;
 }
 
 iotc_status_t iotc_identity_open(iotc_t *c)

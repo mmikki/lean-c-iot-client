@@ -10,7 +10,7 @@
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
- *            [--telemetry-serial SERIAL]
+ *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
@@ -29,8 +29,9 @@
  * product without the module. --reg-ack-timeout sets the first wait for
  * the cloud's acknowledgement (10 s by default).
  *
- * --telemetry-serial publishes telemetry under another serial number than
- * the device's own, for the tests of a server that refuses it.
+ * --telemetry-serial publishes telemetry, and --command-serial subscribes to
+ * commands, under another serial number than the device's own, for the
+ * tests of a server that refuses it.
  *
  * Trust anchors are DER files. The PIN comes from a file, never the command
  * line (LOG-4). Everything on stderr is a JSON line: the client's log events
@@ -403,6 +404,7 @@ int main(int argc, char **argv)
         { "dns-timeout", required_argument, NULL, 'o' }, { "dns-tries", required_argument, NULL, 'T' },
         { "model", required_argument, NULL, 'M' }, { "register", no_argument, NULL, 'r' },
         { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
+        { "command-serial", required_argument, NULL, 'C' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
@@ -415,6 +417,7 @@ int main(int argc, char **argv)
     bool stopping = false;
     bool registering = false;
     const char *telemetry_serial = NULL;
+    const char *command_serial = NULL;
     iotc_status_t status;
     int opt;
 
@@ -464,6 +467,7 @@ int main(int argc, char **argv)
         case 'r': registering = true; break;
         case 'A': reg_ack_timeout_ms = number(optarg); break;
         case 'S': telemetry_serial = optarg; break;
+        case 'C': command_serial = optarg; break;
         default: return config_error("unknown option: see app/iotc_ref.c");
         }
     }
@@ -514,7 +518,8 @@ int main(int argc, char **argv)
     (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry",
                    telemetry_serial != NULL ? telemetry_serial : iotc_serial(&client));
     (void)snprintf(reply_topic, sizeof(reply_topic), "d2c/%s/reply", iotc_serial(&client));
-    (void)snprintf(cmd_topic, sizeof(cmd_topic), "c2d/%s/cmd", iotc_serial(&client));
+    (void)snprintf(cmd_topic, sizeof(cmd_topic), "c2d/%s/cmd",
+                   command_serial != NULL ? command_serial : iotc_serial(&client));
     cmd_sub.filter = cmd_topic;
     cmd_sub.qos = 1;
     cmd_sub.on_message = on_command;

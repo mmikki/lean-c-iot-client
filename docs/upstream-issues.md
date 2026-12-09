@@ -112,6 +112,26 @@ as its documentation shows.
 - **Our workaround:** the core sets `lastPacketRxTime` to the step's time
   when the connection is up (`src/core/conn.c`).
 
+### UP-10: DISCONNECT with 0x9F, connection rate exceeded, is taken as a bad packet
+
+- **Status:** to check, and to report. Found by the core's unit tests
+  while testing authorization (2026-12-08), `core_mqtt_serializer.c`,
+  `validateDisconnectResponse()`.
+- **What happens:** the switch accepts every reason code MQTT 5 lets a
+  server send in DISCONNECT (section 3.14.2.1) but 0x9F, connection rate
+  exceeded, although `MQTT_REASON_DISCONNECT_CONNECTION_RATE_EXCEEDED`
+  is defined. `MQTT_ProcessLoop()` returns `MQTTBadResponse`, and the
+  reason code is lost. CONNACK's 0x9F is accepted.
+- **Why it matters:** a server that limits how often a device connects
+  says so with 0x9F. The client sees a lost connection and tries again
+  after the normal backoff, not the refused delay (CONN-9).
+- **Our workaround:** `patches/coremqtt-5.0.2.patch`, the fix, applied by
+  `scripts/fetch.sh` (decided by the owner on 2026-12-09): one more `case`
+  with the other codes only a server sends. Carried until coreMQTT has it.
+- **Test:** `test_each_disconnect_code_waits_as_its_cause_needs`
+  (`tests/unit/test_resume.c`) expects the refused delay for 0x9F, so a
+  build without the patch fails.
+
 ### Also worth raising (not bugs)
 
 - coreMQTT 5.x's `MQTT_Connect()`, like 2.x's, waits for CONNACK, so an

@@ -33,3 +33,11 @@ if ! git -C third_party/mbedtls/tf-psa-crypto apply --reverse --check "$patch" 2
     git -C third_party/mbedtls/tf-psa-crypto apply "$patch"
     echo "third_party/mbedtls: patched (UP-5)"
 fi
+
+# One more DISCONNECT reason code coreMQTT 5.0.2 should accept, 0x9F,
+# connection rate exceeded (docs/upstream-issues.md, UP-10).
+patch=$PWD/patches/coremqtt-5.0.2.patch
+if ! git -C third_party/coremqtt apply --reverse --check "$patch" 2>/dev/null; then
+    git -C third_party/coremqtt apply "$patch"
+    echo "third_party/coremqtt: patched (UP-10)"
+fi

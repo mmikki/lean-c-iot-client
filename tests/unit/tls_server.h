@@ -15,7 +15,7 @@
 #include "fake_pal.h"
 
 typedef struct {
-    const char *cert;           /* server/<cert>.der: "ok", "expired", ... */
+    const char *cert;           /* server/<cert>.der: "ok", "expired", ...; "via-ca+server-ca" sends a chain */
     const char *client_root;    /* the root it checks the client's IDevID against: "root" or "server/other-root" */
     int max_version;            /* MBEDTLS_SSL_VERSION_TLS1_2 or 1_3 */
     const char *alpn;           /* the protocol it accepts, or NULL */

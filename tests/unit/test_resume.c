@@ -3,6 +3,7 @@
  * (CONN-9), the server's reasons (MQTT-1), QoS 1 publishes sent again and
  * subscriptions made again (MQTT-5, MQTT-6), and iotc_disconnect()
  * (CONN-6). */
+#include <stdio.h>
 #include <string.h>
 
 #include "fixture.h"
@@ -124,6 +125,131 @@ static void test_a_busy_server_is_retried_with_the_normal_backoff(void)
     (void)settle();
     TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
 }
+
+/* Every code a server may refuse with: the device's own fault waits the
+ * refused delay, the server's state the normal backoff (CONN-9). Written
+ * out, not derived from iotc_retry_helps(). */
+typedef struct {
+    uint8_t code;
+    bool refused;
+} code_case_t;
+
+static void assert_waits(const code_case_t *k, const char *what)
+{
+    char label[48];
+
+    (void)snprintf(label, sizeof(label), "%s 0x%02X", what, k->code);
+    if (k->refused) {
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(IOTC_REFUSED_DELAY_MS, retry_in(), label);
+    } else {
+        TEST_ASSERT_TRUE_MESSAGE(retry_in() <= cfg.backoff.base_ms, label);
+    }
+}
+
+static void test_each_connack_code_waits_as_its_cause_needs(void)
+{
+#if IOTC_MQTT_V311
+    /* 3.1.1's return codes, raw. */
+    static const code_case_t cases[] = {
+        { 1, true },    /* unacceptable protocol version */
+        { 2, true },    /* identifier rejected */
+        { 3, false },   /* server unavailable */
+        { 4, true },    /* bad user name or password */
+        { 5, true },    /* not authorized */
+    };
+#else
+    static const code_case_t cases[] = {
+        { 0x80, false },  /* unspecified error */
+        { 0x81, true },   /* malformed packet */
+        { 0x82, true },   /* protocol error */
+        { 0x83, true },   /* implementation specific error */
+        { 0x84, true },   /* unsupported protocol version */
+        { 0x85, true },   /* client identifier not valid */
+        { 0x86, true },   /* bad user name or password */
+        { 0x87, true },   /* not authorized */
+        { 0x88, false },  /* server unavailable */
+        { 0x89, false },  /* server busy */
+        { 0x8A, true },   /* banned */
+        { 0x8C, true },   /* bad authentication method */
+        { 0x90, true },   /* topic name invalid */
+        { 0x95, true },   /* packet too large */
+        { 0x97, true },   /* quota exceeded */
+        { 0x99, true },   /* payload format invalid */
+        { 0x9A, true },   /* retain not supported */
+        { 0x9B, true },   /* QoS not supported */
+        { 0x9C, false },  /* use another server */
+        { 0x9D, false },  /* server moved */
+        { 0x9F, true },   /* connection rate exceeded */
+    };
+#endif
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        setUp();
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+        pal.resolve_result = 0;
+        pal.connect_result = 0;
+        (void)settle();
+#if IOTC_MQTT_V311
+        {
+            const uint8_t connack[] = { 0x20, 0x02, 0x00, cases[i].code };
+            fake_pal_server_sends(&pal, connack, sizeof(connack));
+        }
+#else
+        fake_broker_connack(&pal, false, cases[i].code, 0);
+#endif
+        (void)settle();
+        TEST_ASSERT_EQUAL_INT(IOTC_REASON_CONNACK_REFUSED, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
+        assert_waits(&cases[i], "CONNACK");
+    }
+}
+
+#if !IOTC_MQTT_V311   /* MQTT 5 only: a 3.1.1 server just closes the connection */
+/* 0x8E is what two devices with the same identity cause each other: each
+ * waits the refused delay rather than taking the session back at once. */
+static void test_each_disconnect_code_waits_as_its_cause_needs(void)
+{
+    static const code_case_t cases[] = {
+        { 0x00, false },  /* normal disconnection */
+        { 0x80, false },  /* unspecified error */
+        { 0x81, true },   /* malformed packet */
+        { 0x82, true },   /* protocol error */
+        { 0x83, true },   /* implementation specific error */
+        { 0x87, true },   /* not authorized */
+        { 0x89, false },  /* server busy */
+        { 0x8B, false },  /* server shutting down */
+        { 0x8D, false },  /* keep alive timeout */
+        { 0x8E, true },   /* session taken over */
+        { 0x8F, true },   /* topic filter invalid */
+        { 0x90, true },   /* topic name invalid */
+        { 0x93, true },   /* receive maximum exceeded */
+        { 0x94, true },   /* topic alias invalid */
+        { 0x95, true },   /* packet too large */
+        { 0x96, true },   /* message rate too high */
+        { 0x97, true },   /* quota exceeded */
+        { 0x98, true },   /* administrative action */
+        { 0x99, true },   /* payload format invalid */
+        { 0x9A, true },   /* retain not supported */
+        { 0x9B, true },   /* QoS not supported */
+        { 0x9C, false },  /* use another server */
+        { 0x9D, false },  /* server moved */
+        { 0x9E, true },   /* shared subscriptions not supported */
+        { 0x9F, true },   /* connection rate exceeded: patches/coremqtt-5.0.2.patch (UP-10) */
+        { 0xA0, true },   /* maximum connect time */
+        { 0xA1, true },   /* subscription identifiers not supported */
+        { 0xA2, true },   /* wildcard subscriptions not supported */
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        setUp();
+        connected();
+        fake_broker_disconnect(&pal, cases[i].code);
+        (void)settle();
+        TEST_ASSERT_EQUAL_UINT8(cases[i].code, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.server.code);
+        assert_waits(&cases[i], "DISCONNECT");
+    }
+}
+#endif
 
 #if !IOTC_MQTT_V311   /* MQTT 5 only */
 static void test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits(void)
@@ -639,6 +765,10 @@ int main(void)
     RUN_TEST(test_the_backoff_keeps_growing_without_a_stable_connection);
     RUN_TEST(test_a_refused_connect_waits_the_refused_delay);
     RUN_TEST(test_a_busy_server_is_retried_with_the_normal_backoff);
+    RUN_TEST(test_each_connack_code_waits_as_its_cause_needs);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_each_disconnect_code_waits_as_its_cause_needs);
+#endif
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits);
     RUN_TEST(test_a_refusal_long_ago_doesnt_slow_a_later_reconnect);
