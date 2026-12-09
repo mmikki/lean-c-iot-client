@@ -11,7 +11,9 @@
 # docs/using-in-your-project.md). For the system tests (tests/system),
 # tiny-test-harness 0.5.0 in a virtualenv on PATH, from its release tag,
 # with python-pkcs11 for its SoftToken; pytest, paho-mqtt, trustme and h11
-# come from Debian. Run everything through scripts/podman.sh, which mounts
+# come from Debian. For the firmware (step 7): the Arm compiler with
+# newlib, and QEMU for the mps2-an386 board; scripts/size.sh uses the
+# compiler too. Run everything through scripts/podman.sh, which mounts
 # the repository at /work.
 FROM docker.io/library/debian:trixie-slim
 
@@ -21,6 +23,7 @@ RUN apt-get update \
        python3 python3-jsonschema python3-yaml python3-jinja2 \
        pkg-config libp11-kit-dev softhsm2 opensc openssl python3-cryptography libc-ares-dev mosquitto \
        python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
+       gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 

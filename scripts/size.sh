@@ -2,9 +2,8 @@
 # The client's code size on a Cortex-M4 at -Os (MEM-2; tests/size), for
 # MEM-2's configuration, TLS 1.2 (tls12), and with TLS 1.3 too (tls13);
 # tls12+reg adds the registration module, its own line (REG-1).
-# Needs arm-none-eabi-gcc and newlib-nano, which the spike's container
-# has (poc/spike/Containerfile), not this one:
-#   podman run --rm -v "$PWD":/work:Z -w /work lean-iotc-spike scripts/size.sh
+# In the container, which has arm-none-eabi-gcc and newlib-nano:
+#   scripts/podman.sh scripts/size.sh
 set -eu
 cd "$(dirname "$0")/.."
 for config in ${1:-tls12 tls13 tls12+reg}; do

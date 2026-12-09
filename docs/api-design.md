@@ -1668,6 +1668,34 @@ listen on port 53, for `broker.test`.
   FreeRTOS, writes `log.contract` and exits through semihosting.
   `scripts/check.sh` gains a `firmware` step, and `scripts/size.sh` runs
   in this container.
+  **Done** on 2026-12-09:
+    - **The container** has `gcc-arm-none-eabi` 14.2 with newlib and
+      `qemu-system-arm`; `scripts/size.sh` runs in it, and the spike's
+      image is no longer needed.
+    - **A project, not a preset:** a preset can't point at another source
+      directory, so `firmware/` is its own CMake project, as `tests/size`
+      is, and `scripts/firmware.sh` builds it into `build/fw`. It adds the
+      root project as a device builds it: no unit tests, and
+      `firmware/config`, the `trim` configuration with the platform's
+      entropy and millisecond clock. Every client library builds for the
+      board.
+    - **The board** (`boards/mps2-an386/`), written for this project
+      rather than copied from FreeRTOS's demo:
+        - the start-up turns on the FPU before any code runs;
+        - each fault, a failed `configASSERT`, a full heap and a stack
+          overflow print `board: ...` on UART0 and end the run with a code
+          of its own (90 to 97), so a test fails at once instead of at its
+          time limit;
+        - `board_exit()` uses semihosting's `SYS_EXIT_EXTENDED`, so QEMU
+          exits with the firmware's own code;
+        - there is no C heap: `_sbrk()` fails, so a hidden `malloc()` shows
+          at once. FreeRTOS has heap_4, 64 KiB for now.
+    - **The tests:** `tests/firmware/qemu_run.py` runs QEMU and decodes
+      the UART's compact records into the JSON lines tiny-test-harness
+      reads; the board's own lines stay text. `test_boot.py` checks that
+      FreeRTOS starts, `log.contract` comes first, and the run exits 0.
+    - `scripts/check.sh` has a `firmware` step: the build and
+      `tests/firmware`.
 - **7b. The FreeRTOS PAL:** sockets, the wait and the wake, the lookup,
   clock, lock, entropy, log and device information. Tested in QEMU by a
   firmware of Unity tests, as `test_pal_linux.c` tests the Linux PAL over

@@ -25,6 +25,8 @@ fetch https://github.com/FreeRTOS/coreJSON.git v3.3.1 corejson   # reading JSON 
 fetch https://github.com/FreeRTOS/coreMQTT.git v5.0.2 coremqtt   # MQTT 5 (D-3, MQTT-1)
 fetch https://github.com/FreeRTOS/coreMQTT.git v2.3.1 coremqtt3   # MQTT 3.1.1 build (D-3, MQTT-2)
 fetch https://github.com/Mbed-TLS/mbedtls.git v4.1.2 mbedtls submodules   # TLS (D-4: the 4.1 LTS, with TF-PSA-Crypto)
+fetch https://github.com/FreeRTOS/FreeRTOS-Kernel.git V11.3.3 freertos-kernel   # the firmware (step 7), the spike's
+fetch https://github.com/FreeRTOS/FreeRTOS-Plus-TCP.git V4.4.2 freertos-plus-tcp   # its network stack (PAL-4, MEM-6)
 
 # PoC-1's change to TF-PSA-Crypto's driver dispatch, so the PKCS#11 driver
 # signs (D-5; docs/upstream-issues.md, UP-5).

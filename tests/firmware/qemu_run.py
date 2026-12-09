@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Run a firmware in QEMU's mps2-an386, as the device under test.
+
+    qemu_run.py FIRMWARE.axf [QEMU OPTION ...]
+
+UART0's compact log records (LOG-3) are decoded into the JSON lines that
+tiny-test-harness reads on standard error, as the Linux PAL prints them;
+other lines, such as the board's own, pass through as text. Exits with
+QEMU's exit code, which is the firmware's (boards/mps2-an386/board.h).
+SIGTERM and SIGINT stop QEMU.
+"""
+import importlib.util
+import pathlib
+import signal
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("log_decode", ROOT / "scripts" / "log_decode.py")
+log_decode = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(log_decode)
+
+
+def command(firmware: str, extra: list[str]) -> list[str]:
+    return ["qemu-system-arm", "-machine", "mps2-an386", "-cpu", "cortex-m4", "-kernel", firmware,
+            "-display", "none", "-monitor", "none", "-serial", "stdio",
+            "-semihosting-config", "enable=on,target=native", *extra]
+
+
+def main(argv: list[str]) -> int:
+    contract = log_decode.Contract(log_decode.IDS.read_text())
+    qemu = subprocess.Popen(command(argv[1], argv[2:]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+
+    def stop(signum, frame):
+        qemu.terminate()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    assert qemu.stdout is not None
+    for raw in qemu.stdout:
+        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        record = contract.decode(line)
+        out = line if record is None else log_decode.json.dumps(record, separators=(",", ":"))
+        print(out, file=sys.stderr, flush=True)
+    return qemu.wait()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
