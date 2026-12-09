@@ -1817,6 +1817,53 @@ listen on port 53, for `broker.test`.
     - registers, and takes the `telemetry` and `debug` domains;
     - another task's publish wakes the loop at once;
     - stops cleanly: DISCONNECT, then QEMU exits 0.
+  **Done** on 2026-12-09:
+    - **`app/freertos/iotc_ref_fw.c`:** 465 lines of code. It does what
+      `iotc-ref` does, with its settings from the settings area in place
+      of the command line: the same names and defaults, a tag each. The
+      trust anchors are read in place, and the token's objects come from
+      the token area, as a factory leaves them. The telemetry, commands,
+      `app` section and `telemetry` domain are `iotc-ref`'s, copied: the
+      two applications share no code, so that each reads as an example
+      on its own.
+    - **Tasks:** the client's loop; a telemetry task that publishes with
+      `iotc_publish()` from outside the loop, as a device's sensors
+      would; and a console task that reads UART0. The telemetry task runs
+      above the client's, so a slot's message ID is stored before the
+      client's task can report that message as published. The client's
+      task has a 32 KiB static stack, for 7e to measure.
+    - **Stopping:** on SIGTERM, `tests/firmware/qemu_run.py` sends a byte
+      to UART0, the firmware's SIGTERM: DISCONNECT, then the PAL sends
+      what the socket holds, then exit 0. QEMU is stopped if that takes
+      more than 5 s.
+    - **The board:**
+        - UART0 reads as well as writes.
+        - A failed `assert()` prints its file and line before exiting
+          98; newlib's own would print with `fprintf()` to no file.
+        - FreeRTOS's static allocation is on, so the task stacks stay out
+          of FreeRTOS's heap, which holds Plus-TCP's (MEM-6).
+    - **Mbed TLS's `gmtime_r()`:** newlib's `gmtime()` takes its result
+      from the C heap, which the firmware hasn't, so the first
+      certificate date aborted. `MBEDTLS_PLATFORM_GMTIME_R_ALT` with
+      newlib's `gmtime_r()` (`pal/freertos/mbedtls_hooks.c`) avoids that.
+    - **The tests:** `tests/firmware/test_ref.py`, 11 tests. They use the
+      system tests' fixtures as they are: the broker, cloud, MQTT proxy,
+      link and cloud handler. Only the device differs.
+        - The key is made on the host, the manufacturer's CA issues the
+          IDevID, and both go into the token area.
+        - The device finds `broker.test`, the name in the broker's
+          certificate, at the tests' DNS server on port 53. Every test
+          therefore looks the broker up. The first try takes 2 s
+          (UP-11), and the PAL's retry answers it.
+        - The wake test publishes at QoS 0 with a keep-alive of 60 s, so
+          only `pal_wake()` can send each message at once. Without the
+          wake in `iotc_publish()` it fails.
+        - The full firmware suite passed 4 runs out of 4.
+    - **Size:** 165 KB of code and 162 KB of static RAM in QEMU's
+      `MinSizeRel` build, before 7e breaks it down. Linking still gives
+      newlib's warnings for `_write`, `_read` and the other stubs. They
+      come from `exit()` and from Mbed TLS's default `time()` pointer,
+      which the TLS transport replaces; nothing calls them at run time.
 - **7e. The device's figures,** in QEMU, for the owner (decision 4):
     - **MEM-1:** the client's state, Mbed TLS's pool peak with the
       Cortex-M4's block headers, static data, and the client task's stack

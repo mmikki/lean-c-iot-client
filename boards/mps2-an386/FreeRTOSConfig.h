@@ -28,7 +28,8 @@ void vAssertCalled(const char *file, int line);
 #define configUSE_COUNTING_SEMAPHORES 1
 #define configUSE_TASK_NOTIFICATIONS 1
 #define configSUPPORT_DYNAMIC_ALLOCATION 1
-#define configSUPPORT_STATIC_ALLOCATION 0
+#define configSUPPORT_STATIC_ALLOCATION 1     /* the client task's stack, outside the heap */
+#define configKERNEL_PROVIDED_STATIC_MEMORY 1
 #define configUSE_MALLOC_FAILED_HOOK 1
 #define configCHECK_FOR_STACK_OVERFLOW 2
 #define configUSE_TIMERS 1

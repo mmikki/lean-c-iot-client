@@ -1,0 +1,588 @@
+/*
+ * The reference firmware (api-design.md, section 17, 7d): what iotc-ref
+ * (app/iotc_ref.c) does on Linux, as a FreeRTOS device does it, on QEMU's
+ * mps2-an386 with the FreeRTOS PAL and the software token
+ * (pal/freertos/token). tests/firmware runs it as the device.
+ *
+ * Its settings come from the settings area (pal/freertos/area.h) in place
+ * of iotc-ref's command line, with the same names and defaults:
+ * TAG_HOST, TAG_PORT, TAG_CA (DER, up to MAX_ANCHORS), TAG_TOKEN,
+ * TAG_KEY and TAG_PIN are needed; see the enum below for the rest. The
+ * token's objects come from the token area, as a factory leaves them.
+ *
+ * With the IDevID's serialNumber as {serial}, it:
+ * - publishes {"seq":N} to d2c/{serial}/telemetry every TAG_PUBLISH_EVERY
+ *   ms while connected, at TAG_QOS (1 by default), from a task of its
+ *   own: iotc_publish() from another task wakes the client's loop;
+ * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
+ *   its payload on d2c/{serial}/reply, at QoS 1;
+ * - with TAG_REGISTER, registers, with the "app" section and the
+ *   "telemetry" domain, as iotc-ref --register;
+ * - on a byte on UART0 (qemu_run.py sends one on SIGTERM), disconnects
+ *   (DISCONNECT, then close_notify), waits for the socket to send them,
+ *   and exits 0, waiting at most 3 s.
+ *
+ * The client's log is the PAL's compact lines on UART0 (LOG-3); the
+ * application's own events, "app.*", are JSON lines there, as iotc-ref's
+ * on stderr. Exits 2 when the settings are wrong, and 1 when the PAL or
+ * iotc_init() refuses them.
+ *
+ * TEST ONLY: TAG_SEED seeds test_entropy.c, as QEMU's board has no TRNG
+ * (SEC-2); and TAG_UNIX_TIME stands in for SNTP.
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "FreeRTOS.h"
+#include "semphr.h"
+#include "task.h"
+
+#include "area.h"
+#include "board.h"
+#include "board_net.h"
+#include "iotc/iotc.h"
+#include "iotc/iotc_reg.h"
+#include "iotc_pal_freertos.h"
+#include "iotc_token.h"
+#include "test_entropy.h"
+
+/* The settings area's tags (tests/firmware/area.py writes them). */
+enum {
+    TAG_HOST = AREA_FIRST_OWN,  /* the broker's name or address */
+    TAG_PORT,                   /* u32 */
+    TAG_CA,                     /* a trust anchor, DER; repeated */
+    TAG_TOKEN,                  /* the token's label */
+    TAG_KEY,                    /* the key's label */
+    TAG_PIN,                    /* the token's user PIN; never logged */
+    TAG_CLIENT_ID,              /* default: the IDevID's serialNumber */
+    TAG_KEEP_ALIVE,             /* u32, s; default 60 */
+    TAG_CLEAN,                  /* u32: 1 for a clean session */
+    TAG_SESSION_EXPIRY,         /* u32, s */
+    TAG_PUBLISH_EVERY,          /* u32, ms; 0: no telemetry */
+    TAG_QOS,                    /* u32: 0 or 1; default 1 */
+    TAG_BACKOFF_BASE,           /* u32, ms */
+    TAG_BACKOFF_MAX,            /* u32, ms */
+    TAG_BACKOFF_REFUSED,        /* u32, ms */
+    TAG_DNS_TIMEOUT,            /* u32, ms per try */
+    TAG_DNS_TRIES,              /* u32 */
+    TAG_MODEL,                  /* pal_device_info()'s */
+    TAG_REGISTER,               /* u32: 1 to register */
+    TAG_REG_ACK_TIMEOUT,        /* u32, ms */
+    TAG_UNIX_TIME               /* u32: TEST ONLY, the wall clock at the start */
+};
+
+#define MAX_ANCHORS 4
+#define SLOTS 8                 /* messages the client holds at once (API-5) */
+#define PAYLOAD_MAX 256
+#define STOP_MS 3000U
+#define CLOSE_MS 2000U          /* for DISCONNECT and close_notify to leave */
+#define APP_VERSION "1.0.0"
+#define FIRMWARE_VERSION "1.0.0"
+#define CLIENT_STACK_WORDS 8192U    /* 32 KiB; 7e measures what it uses */
+#define TELEMETRY_STACK_WORDS 1024U
+#define CONSOLE_STACK_WORDS 256U
+#define CONSOLE_POLL_MS 20U
+
+static iotc_pal_t pal;
+static iotc_t client;
+static iotc_reg_t reg;
+static SemaphoreHandle_t uart_lock;
+static TaskHandle_t telemetry_task_handle;
+static volatile bool stop_asked;
+static volatile bool stopping;
+static volatile bool running;       /* the PAL is up: pal_wake() may be called */
+
+/* The settings, NUL-terminated copies of the area's strings. */
+static char host[128], token_label[33], key_label[33], pin[64], client_id[64], model[32];
+static iotc_blob_t anchors[MAX_ANCHORS];
+static uint8_t qos = 1;
+static volatile uint32_t every;     /* ms between telemetry publishes; 0: none */
+static uint32_t every_default;
+static uint32_t reg_ack_timeout_ms;
+static bool registering;
+
+/* A message's buffers, the application's until its IOTC_EV_PUBLISHED. The
+ * telemetry task takes a slot and the client's task gives it back. */
+typedef struct {
+    bool busy;
+    uint32_t id;
+    uint8_t payload[PAYLOAD_MAX];
+} slot_t;
+
+static slot_t slots[SLOTS];
+static char telemetry_topic[96];
+static char reply_topic[96];
+static char cmd_topic[96];
+static iotc_sub_t cmd_sub;
+
+/* --- UART0: the client's log and the application's ---------------------------------- */
+
+/* One whole line at a time, from any task. */
+static void uart_write(const char *s, size_t len)
+{
+    (void)xSemaphoreTake(uart_lock, portMAX_DELAY);
+    board_write(s, len);
+    (void)xSemaphoreGive(uart_lock);
+}
+
+/* One JSON line: {"level":...,"module":"app","event":"app.<name>", then
+ * fields, already JSON. */
+static void app_log(const char *level, const char *event, const char *fields, ...)
+{
+    char body[256];
+    char line[384];
+    va_list ap;
+    int len;
+
+    va_start(ap, fields);
+    (void)vsnprintf(body, sizeof(body), fields, ap);
+    va_end(ap);
+    len = snprintf(line, sizeof(line), "{\"level\":\"%s\",\"module\":\"app\",\"event\":\"app.%s\"%s%s}\n", level,
+                   event, body[0] != '\0' ? "," : "", body);
+    if (len > 0) {
+        uart_write(line, (size_t)len < sizeof(line) ? (size_t)len : sizeof(line) - 1U);
+    }
+}
+
+/* s as the inside of a JSON string, without the quotes, cut to fit. The
+ * client's task only. */
+static const char *escaped(const uint8_t *s, size_t len)
+{
+    static char out[160];
+    size_t n = 0;
+
+    for (size_t i = 0; i < len && n + 7U < sizeof(out); i++) {
+        if (s[i] == '"' || s[i] == '\\') {
+            out[n++] = '\\';
+            out[n++] = (char)s[i];
+        } else if (s[i] < 0x20U || s[i] >= 0x7FU) {
+            n += (size_t)snprintf(&out[n], sizeof(out) - n, "\\u%04x", s[i]);
+        } else {
+            out[n++] = (char)s[i];
+        }
+    }
+    out[n] = '\0';
+    return out;
+}
+
+/* --- Publishing ----------------------------------------------------------------------- */
+
+/* Publish payload on topic from a slot of its own. Any task. */
+static void publish(const char *topic, const uint8_t *payload, size_t len, uint8_t q)
+{
+    slot_t *s = NULL;
+    iotc_msg_t m;
+    iotc_status_t status;
+
+    taskENTER_CRITICAL();
+    for (int i = 0; i < SLOTS && s == NULL; i++) {
+        if (!slots[i].busy) {
+            s = &slots[i];
+            s->busy = true;
+        }
+    }
+    taskEXIT_CRITICAL();
+    if (s == NULL || len > sizeof(s->payload)) {
+        app_log("warn", "not_published", "\"topic\":\"%s\",\"why\":\"%s\"", topic,
+                s == NULL ? "no free slot" : "too large");
+        if (s != NULL) {
+            s->busy = false;
+        }
+        return;
+    }
+    memcpy(s->payload, payload, len);
+    m.topic = topic;
+    m.topic_len = (uint16_t)strlen(topic);
+    m.payload = s->payload;
+    m.payload_len = len;
+    m.qos = q;
+    m.retain = false;
+    /* The telemetry task runs above the client's, so s->id is set before
+     * the client's task can see the message's IOTC_EV_PUBLISHED. */
+    status = iotc_publish(&client, &m, &s->id);
+    if (status != IOTC_OK) {
+        s->busy = false;
+        app_log("warn", "not_published", "\"topic\":\"%s\",\"why\":\"%s\"", topic, iotc_status_name(status));
+    }
+}
+
+static void on_command(void *ctx, const iotc_rx_msg_t *m)
+{
+    (void)ctx;
+    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"dup\":%s",
+            escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, m->dup ? "true" : "false");
+    publish(reply_topic, m->payload, m->payload_len, 1);
+}
+
+static void on_event(void *ctx, const iotc_event_t *e)
+{
+    (void)ctx;
+    switch (e->type) {
+    case IOTC_EV_CONNECTED: {
+        /* A subscription the client already holds it makes again itself on
+         * a new session (MQTT-6): then the call says IOTC_E_STATE. */
+        iotc_status_t status = iotc_subscribe(&client, &cmd_sub);
+
+        if (status != IOTC_OK && status != IOTC_E_STATE) {
+            app_log("warn", "not_subscribed", "\"filter\":\"%s\",\"why\":\"%s\"", cmd_sub.filter,
+                    iotc_status_name(status));
+        }
+        break;
+    }
+    case IOTC_EV_PUBLISHED:
+        for (int i = 0; i < SLOTS; i++) {
+            if (slots[i].busy && slots[i].id == e->u.published.id) {
+                slots[i].busy = false;   /* the buffer is ours again */
+            }
+        }
+        app_log(e->u.published.result <= IOTC_PUB_ACKNOWLEDGED ? "info" : "warn", "published",
+                "\"id\":%u,\"result\":%d,\"reason_code\":%u", (unsigned int)e->u.published.id,
+                (int)e->u.published.result, e->u.published.server.code);
+        break;
+    case IOTC_EV_SUBSCRIBED:
+        app_log(e->u.subscription.ok ? "info" : "warn", "subscribed",
+                "\"filter\":\"%s\",\"ok\":%s,\"granted_qos\":%u,\"reason_code\":%u", e->u.subscription.sub->filter,
+                e->u.subscription.ok ? "true" : "false", e->u.subscription.granted_qos,
+                e->u.subscription.server.code);
+        break;
+    default:
+        break;   /* the client's own log events say the rest */
+    }
+}
+
+/* Telemetry from a task of its own, as a device's sensors would give it:
+ * each publish wakes the client's loop (pal_wake()). */
+static void telemetry_task(void *arg)
+{
+    uint32_t seq = 0;
+
+    (void)arg;
+    for (;;) {
+        uint32_t ms = every;
+
+        if (!stopping && ms != 0U && iotc_state(&client) == IOTC_CONNECTED) {
+            char body[32];
+            int len = snprintf(body, sizeof(body), "{\"seq\":%u}", (unsigned int)seq++);
+
+            publish(telemetry_topic, (const uint8_t *)body, (size_t)len, qos);
+        }
+        /* Until the next one, or sooner when the telemetry domain changes
+         * the interval; while not connected, look again soon. */
+        if (ms == 0U || iotc_state(&client) != IOTC_CONNECTED) {
+            ms = 50U;
+        }
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms));
+    }
+}
+
+/* --- Registration and its domain (TAG_REGISTER) ------------------------------------ */
+
+static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
+{
+    (void)ctx;
+    iotc_json_str(w, "version", APP_VERSION);
+    return IOTC_OK;
+}
+
+static iotc_status_t only_known(void *ctx, const char *key, size_t key_len, const iotc_json_t *value,
+                                iotc_json_type_t type)
+{
+    (void)ctx;
+    (void)value;
+    (void)type;
+    if ((key_len == 7U && memcmp(key, "enabled", 7U) == 0) || (key_len == 10U && memcmp(key, "interval_s", 10U) == 0)) {
+        return IOTC_OK;
+    }
+    return IOTC_E_FORMAT;
+}
+
+/* The telemetry domain: the whole of its settings, so what it leaves out is
+ * the default, publishing every TAG_PUBLISH_EVERY ms. */
+static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char **reason)
+{
+    bool enabled = true;
+    uint32_t interval_s = 0;
+    iotc_status_t e = iotc_json_get_bool(settings, "enabled", &enabled);
+    iotc_status_t i = iotc_json_get_u32(settings, "interval_s", &interval_s);
+
+    if (iotc_json_each(settings, only_known, NULL) != IOTC_OK) {
+        *reason = "unknown setting";
+        return false;
+    }
+    if ((e != IOTC_OK && e != IOTC_E_NOT_FOUND) || (i != IOTC_OK && i != IOTC_E_NOT_FOUND) ||
+        (i == IOTC_OK && (interval_s < 1U || interval_s > 86400U))) {
+        *reason = "interval_s is 1 to 86400, enabled true or false";
+        return false;
+    }
+    *ms = !enabled ? 0U : i == IOTC_OK ? interval_s * 1000U : every_default;
+    return true;
+}
+
+static iotc_status_t telemetry_check(void *ctx, const iotc_json_t *settings, iotc_cfg_when_t *when,
+                                     const char **reason)
+{
+    uint32_t ms;
+
+    (void)ctx;
+    *when = IOTC_CFG_NOW;
+    return telemetry_read(settings, &ms, reason) ? IOTC_OK : IOTC_E_FORMAT;
+}
+
+static void telemetry_apply(void *ctx, const iotc_json_t *settings)
+{
+    const char *reason;
+    uint32_t ms = every;
+
+    (void)ctx;
+    (void)telemetry_read(settings, &ms, &reason);
+    every = ms;
+    (void)xTaskNotifyGive(telemetry_task_handle);   /* the new interval from now */
+}
+
+static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
+{
+    (void)ctx;
+    switch (e->type) {
+    case IOTC_REG_EV_REGISTERED:
+        app_log("info", "registered", "");
+        break;
+    case IOTC_REG_EV_REFUSED:
+        app_log("warn", "registration_refused", "\"reason\":\"%s\"",
+                escaped((const uint8_t *)e->reason, strlen(e->reason)));
+        break;
+    case IOTC_REG_EV_CONFIG:
+        app_log(e->result == IOTC_CFG_REFUSED ? "warn" : "info", "config",
+                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u", e->domain, e->version,
+                (int)e->result, (unsigned int)every);
+        break;
+    case IOTC_REG_EV_UNREGISTERED:
+        app_log("info", "unregistered", "");
+        break;
+    }
+}
+
+static iotc_status_t start_registration(void)
+{
+    static const iotc_reg_section_t sections[] = { { "app", write_app_section, NULL } };
+    static const iotc_cfg_domain_t domains[] = { { "telemetry", telemetry_check, telemetry_apply, NULL } };
+    iotc_reg_config_t rc;
+
+    memset(&rc, 0, sizeof(rc));
+    rc.sections = sections;
+    rc.n_sections = 1;
+    rc.domains = domains;
+    rc.n_domains = 1;
+    rc.on_event = on_reg_event;
+    rc.ack_timeout_ms = reg_ack_timeout_ms;
+    return iotc_reg_init(&reg, &client, &rc);
+}
+
+/* --- The client's task -------------------------------------------------------------- */
+
+/* The token's C_GetFunctionList(), as the PAL takes it. */
+static unsigned long token_functions(void **functions)
+{
+    CK_FUNCTION_LIST *list = NULL;
+    CK_RV rv = C_GetFunctionList(&list);
+
+    *functions = list;
+    return rv;
+}
+
+static _Noreturn void stop(void)
+{
+    iotc_stats_t st;
+
+    iotc_stats(&client, &st);
+    app_log("info", "stopped", "\"state\":%d,\"connects\":%u,\"published\":%u,\"received\":%u,"
+            "\"longest_step_us\":%u", (int)iotc_state(&client), (unsigned int)st.connects,
+            (unsigned int)st.published, (unsigned int)st.received, (unsigned int)st.longest_step_us);
+    board_exit(0);
+}
+
+static void client_task(void *arg)
+{
+    const area_t *settings = arg;
+    iotc_pal_freertos_config_t pc;
+    iotc_config_t cfg;
+    iotc_status_t status;
+    uint32_t next = 0, stop_by = 0;
+    size_t at = 4;
+    uint16_t tag;
+    const uint8_t *value;
+    size_t len;
+
+    memset(&pc, 0, sizeof(pc));
+    memset(&cfg, 0, sizeof(cfg));
+    pc.log_write = uart_write;
+    pc.pkcs11_get_function_list = token_functions;
+    pc.model = model[0] != '\0' ? model : NULL;
+    pc.firmware = FIRMWARE_VERSION;
+    pc.dns_timeout_ms = area_u32(settings, TAG_DNS_TIMEOUT, 0);
+    pc.dns_tries = area_u32(settings, TAG_DNS_TRIES, 0);
+    cfg.host = host;
+    cfg.port = (uint16_t)area_u32(settings, TAG_PORT, 0);
+    cfg.client_id = client_id[0] != '\0' ? client_id : NULL;
+    cfg.identity.token_label = token_label;
+    cfg.identity.key_label = key_label;
+    cfg.identity.pin = pin[0] != '\0' ? pin : NULL;
+    cfg.trust.anchors = anchors;
+    while (area_next(settings, &at, &tag, &value, &len)) {
+        if (tag == TAG_CA && cfg.trust.n_anchors < MAX_ANCHORS) {
+            anchors[cfg.trust.n_anchors].data = value;   /* in place: the area stays */
+            anchors[cfg.trust.n_anchors++].len = len;
+        }
+    }
+    cfg.keep_alive_s = (uint16_t)area_u32(settings, TAG_KEEP_ALIVE, 60);
+    cfg.clean_session = area_u32(settings, TAG_CLEAN, 0) != 0U;
+    cfg.session_expiry_s = area_u32(settings, TAG_SESSION_EXPIRY, 0);
+    cfg.backoff.base_ms = area_u32(settings, TAG_BACKOFF_BASE, 0);
+    cfg.backoff.max_ms = area_u32(settings, TAG_BACKOFF_MAX, 0);
+    cfg.backoff.refused_ms = area_u32(settings, TAG_BACKOFF_REFUSED, 0);
+    cfg.on_event = on_event;
+
+    if (!board_net_wait_up(10000U) || iotc_pal_freertos_init(&pal, &pc) != IOTC_OK) {
+        app_log("error", "init_failed", "\"status\":\"no network\"");
+        board_exit(1);
+    }
+    if (area_u32(settings, TAG_UNIX_TIME, 0) != 0U) {
+        iotc_pal_freertos_set_time(&pal, (int64_t)area_u32(settings, TAG_UNIX_TIME, 0));
+    }
+    status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
+    memset(pin, 0, sizeof(pin));               /* the token has it now */
+    if (status == IOTC_OK && registering) {
+        status = start_registration();
+    }
+    if (status != IOTC_OK) {
+        app_log("error", "init_failed", "\"status\":\"%s\"", iotc_status_name(status));
+        board_exit(1);
+    }
+    (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry", iotc_serial(&client));
+    (void)snprintf(reply_topic, sizeof(reply_topic), "d2c/%s/reply", iotc_serial(&client));
+    (void)snprintf(cmd_topic, sizeof(cmd_topic), "c2d/%s/cmd", iotc_serial(&client));
+    cmd_sub.filter = cmd_topic;
+    cmd_sub.qos = 1;
+    cmd_sub.on_message = on_command;
+    app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%u", iotc_serial(&client),
+            (unsigned int)sizeof(client));
+    running = true;
+    (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
+
+    for (;;) {
+        uint32_t now = pal_now_ms(&pal);
+
+        if (stop_asked && !stopping) {
+            stopping = true;
+            stop_by = now + STOP_MS;
+            (void)iotc_disconnect(&client);
+        }
+        if (stopping && (iotc_state(&client) == IOTC_IDLE || (int32_t)(now - stop_by) >= 0)) {
+            break;
+        }
+        (void)iotc_step(&client, now, &next);
+        pal_wait(&pal, next, iotc_wait_for(&client));
+    }
+    /* What the closed socket still holds, DISCONNECT's close_notify, goes
+     * out before the board stops. */
+    for (uint32_t t = pal_now_ms(&pal); iotc_pal_freertos_closing(&pal) && pal_now_ms(&pal) - t < CLOSE_MS;) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    stop();
+}
+
+/* A byte on UART0 asks the firmware to stop, as SIGTERM asks iotc-ref. */
+static void console_task(void *arg)
+{
+    (void)arg;
+    while (board_read() < 0) {
+        vTaskDelay(pdMS_TO_TICKS(CONSOLE_POLL_MS));
+    }
+    stop_asked = true;
+    if (running) {
+        pal_wake(&pal);   /* otherwise the loop sees stop_asked when it starts */
+    }
+    vTaskSuspend(NULL);
+}
+
+/* --- Start-up ------------------------------------------------------------------------- */
+
+static void config_error(const char *message)
+{
+    char line[160];
+    int len = snprintf(line, sizeof(line),
+                       "{\"level\":\"error\",\"module\":\"app\",\"event\":\"app.config_error\",\"message\":\"%s\"}\n",
+                       message);
+
+    board_write(line, (size_t)len < sizeof(line) ? (size_t)len : sizeof(line) - 1U);
+    board_exit(2);
+}
+
+/* A string setting into out; a missing one is empty. */
+static void setting(const area_t *a, uint16_t tag, char *out, size_t size, const char *name)
+{
+    const uint8_t *value;
+    size_t len;
+
+    out[0] = '\0';
+    if (area_get(a, tag, &value, &len) && !area_str(a, tag, out, size)) {
+        config_error(name);
+    }
+}
+
+int main(void)
+{
+    static const board_net_t net = {
+        { 10, 0, 2, 15 }, { 255, 255, 255, 0 }, { 10, 0, 2, 2 }, { 10, 0, 2, 2 }
+    };
+    static area_t settings;
+    static StaticTask_t client_tcb, telemetry_tcb, console_tcb;
+    static StackType_t client_stack[CLIENT_STACK_WORDS];
+    static StackType_t telemetry_stack[TELEMETRY_STACK_WORDS];
+    static StackType_t console_stack[CONSOLE_STACK_WORDS];
+    const uint8_t *seed;
+    size_t seed_len;
+
+    if (!area_open(&settings, iotc_settings_area, AREA_BOARD_SIZE, AREA_SETTINGS_MAGIC)) {
+        config_error("no settings area");
+    }
+    if (!area_get(&settings, AREA_SEED, &seed, &seed_len)) {
+        config_error("no entropy seed");
+    }
+    iotc_test_entropy_seed(seed, seed_len);
+    setting(&settings, TAG_HOST, host, sizeof(host), "host");
+    setting(&settings, TAG_TOKEN, token_label, sizeof(token_label), "token");
+    setting(&settings, TAG_KEY, key_label, sizeof(key_label), "key");
+    setting(&settings, TAG_PIN, pin, sizeof(pin), "pin");
+    setting(&settings, TAG_CLIENT_ID, client_id, sizeof(client_id), "client id");
+    setting(&settings, TAG_MODEL, model, sizeof(model), "model");
+    qos = (uint8_t)area_u32(&settings, TAG_QOS, 1);
+    every = area_u32(&settings, TAG_PUBLISH_EVERY, 0);
+    every_default = every;
+    registering = area_u32(&settings, TAG_REGISTER, 0) != 0U;
+    reg_ack_timeout_ms = area_u32(&settings, TAG_REG_ACK_TIMEOUT, 0);
+    if (host[0] == '\0' || area_u32(&settings, TAG_PORT, 0) == 0U || area_u32(&settings, TAG_PORT, 0) > 65535U ||
+        !area_get(&settings, TAG_CA, &seed, &seed_len) || key_label[0] == '\0' || qos > 1U) {
+        config_error("host, port, a CA and the key are needed; qos is 0 or 1");
+    }
+    if (!iotc_token_add(iotc_token_area, AREA_BOARD_SIZE)) {
+        config_error("no token area");
+    }
+
+    uart_lock = xSemaphoreCreateMutex();
+    if (uart_lock == NULL || !board_net_start(&net) ||
+        xTaskCreateStatic(client_task, "client", CLIENT_STACK_WORDS, &settings, tskIDLE_PRIORITY + 1,
+                          client_stack, &client_tcb) == NULL) {
+        return 2;
+    }
+    /* Above the client's task: see publish(). */
+    telemetry_task_handle = xTaskCreateStatic(telemetry_task, "telemetry", TELEMETRY_STACK_WORDS, NULL,
+                                              tskIDLE_PRIORITY + 2, telemetry_stack, &telemetry_tcb);
+    if (telemetry_task_handle == NULL ||
+        xTaskCreateStatic(console_task, "console", CONSOLE_STACK_WORDS, NULL, tskIDLE_PRIORITY + 1, console_stack,
+                          &console_tcb) == NULL) {
+        return 2;
+    }
+    vTaskStartScheduler();
+    return 2;
+}

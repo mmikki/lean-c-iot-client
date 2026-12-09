@@ -8,6 +8,7 @@
 # Targets:
 #   boot.axf      FreeRTOS starts, the log contract's first record, exit 0 (7a)
 #   test_pal.axf  the FreeRTOS PAL's Unity tests, over QEMU's network (7b)
+#   iotc_ref.axf  the reference firmware, iotc-ref on FreeRTOS (7d)
 cmake_minimum_required(VERSION 3.20)
 project(iotc_firmware C)
 
@@ -64,6 +65,7 @@ target_compile_options(iotc_pal_freertos PRIVATE ${IOTC_WARNINGS})
 # What Mbed TLS asks of the platform: for a firmware with TLS.
 add_library(iotc_pal_freertos_mbedtls STATIC ${PAL}/mbedtls_hooks.c)
 target_link_libraries(iotc_pal_freertos_mbedtls PUBLIC iotc_pal_freertos tfpsacrypto)
+target_link_libraries(tfpsacrypto PUBLIC iotc_pal_freertos_mbedtls)   # its entropy and clock, after it
 target_compile_options(iotc_pal_freertos_mbedtls PRIVATE ${IOTC_WARNINGS})
 
 # The PKCS#11 software token on PSA (pal/freertos/token), for a board
@@ -101,5 +103,6 @@ target_link_libraries(boot.axf PRIVATE iotc_log_compact)
 iotc_firmware(test_pal test_pal.c)
 target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
 
-# Built, so they compile, though no firmware links them until 7d.
-add_custom_target(until_7d ALL DEPENDS iotc_pal_freertos_mbedtls iotc_token)
+iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c)
+target_link_libraries(iotc_ref.axf PRIVATE iotc_reg iotc iotc_pal_freertos iotc_pal_freertos_mbedtls iotc_token
+    test_entropy board_net area)

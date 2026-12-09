@@ -5,6 +5,7 @@
  */
 #include <errno.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "board.h"
 
@@ -19,12 +20,22 @@ typedef struct {
 
 #define UART0 ((cmsdk_uart_t *)0x40004000UL)
 #define UART_CTRL_TX_EN 1U
+#define UART_CTRL_RX_EN 2U
 #define UART_STATE_TX_FULL 1U
+#define UART_STATE_RX_FULL 2U
 
 void board_init(void)
 {
     UART0->bauddiv = 16U;
-    UART0->ctrl = UART_CTRL_TX_EN;
+    UART0->ctrl = UART_CTRL_TX_EN | UART_CTRL_RX_EN;
+}
+
+int board_read(void)
+{
+    if ((UART0->state & UART_STATE_RX_FULL) == 0U) {
+        return -1;
+    }
+    return (int)(UART0->data & 0xFFU);
 }
 
 void board_write(const char *s, size_t len)
@@ -68,6 +79,30 @@ void _exit(int code);
 void _exit(int code)
 {
     board_exit(code);
+}
+
+/* A failed assert(): the C library would print it with fprintf(), which
+ * has no file to write to here. Where it was, then a stop as abort()'s. */
+_Noreturn void __assert_func(const char *file, int line, const char *func, const char *expr);
+_Noreturn void __assert_func(const char *file, int line, const char *func, const char *expr)
+{
+    char digits[12];
+    size_t n = sizeof(digits);
+    unsigned int v = line > 0 ? (unsigned int)line : 0U;
+
+    (void)func;
+    do {
+        digits[--n] = (char)('0' + v % 10U);
+        v /= 10U;
+    } while (v != 0U && n > 0U);
+    board_write("board: assert ", 14);
+    board_write(file, strlen(file));
+    board_write(":", 1);
+    board_write(&digits[n], sizeof(digits) - n);
+    board_write(": ", 2);
+    board_write(expr, strlen(expr));
+    board_write("\n", 1);
+    board_exit(98);
 }
 
 /* abort() and raise(): the C library's way to stop, as a fault. */
