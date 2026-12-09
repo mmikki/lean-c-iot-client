@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every check that a change must pass, as CI would run them: the device–cloud
+# Every check that a change must pass, as CI runs them: the device–cloud
 # contract, builds with GCC and Clang at -Werror (and the release build, with
 # the default Mbed TLS configuration), the unit tests, and static
 # analysis (CODE-1, TEST-1, D-17); the core at every log level and the log

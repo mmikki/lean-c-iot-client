@@ -558,7 +558,10 @@ Arduino UNO Q, which has no TPM or secure element and whose STM32U585 runs
 Zephyr with no network of its own.
 
 **Runner.** A self-hosted GitHub Actions runner on the Pi 5 (Linux arm64),
-labelled `hw-bench`, running as its own user without sudo.
+labelled `hw-bench`, running as its own user without sudo. Its jobs join
+the `check` workflow (`.github/workflows/check.yml`), which already runs
+`scripts/check.sh` on GitHub's own runners: builds, unit tests, static
+analysis, the system tests and the firmware tests in QEMU.
 
 - **The Pi's own tests:** the job builds the client on the Pi and runs the
   Linux system tests against the TPM. A fixture writes the IDevID into the

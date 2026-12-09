@@ -27,10 +27,14 @@ Everything runs in a container, so the only requirement is
 [Podman](https://podman.io/docs/installation).
 
 ```sh
-scripts/check.sh                    # every check, as CI would run it
+scripts/check.sh                    # every check, as CI runs it
 scripts/check.sh unit               # only the unit tests
 scripts/podman.sh cmake --preset gcc && scripts/podman.sh cmake --build --preset gcc
 ```
+
+GitHub Actions runs `scripts/check.sh` in the same container on every push
+to main and every pull request ([.github/workflows/check.yml](.github/workflows/check.yml)),
+and keeps the step logs as the run's `check-logs` artifact.
 
 `scripts/check.sh` fetches the pinned libraries (`scripts/fetch.sh`), then
 runs:

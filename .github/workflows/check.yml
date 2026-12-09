@@ -1,0 +1,104 @@
+# Every check a change must pass: scripts/check.sh, in the same container
+# as on a developer's machine (README.md, "Building and checking"). It runs
+# the builds, unit tests, static analysis, the system tests against
+# Mosquitto, and the firmware tests in QEMU (TEST-1, TEST-2).
+#
+# The repository uses SHA-256 object IDs, which actions/checkout doesn't
+# handle, so the job checks out with git. The container image and the
+# pinned libraries are cached, keyed on the files that define them.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Restore the container image
+        id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/image.tar.zst
+          key: image-${{ hashFiles('Containerfile') }}
+
+      - name: Build or load the container image
+        run: |
+          if [ -f ~/image.tar.zst ]; then
+              zstd -dc ~/image.tar.zst | podman load -q
+          else
+              podman build -q -t lean-iotc-dev -f Containerfile .
+              podman save -q -o ~/image.tar lean-iotc-dev
+              zstd -q -T0 --rm ~/image.tar -o ~/image.tar.zst
+          fi
+          # scripts/podman.sh rebuilds when Containerfile is newer than this.
+          touch .containerfile-built
+
+      - name: Save the container image
+        if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/image.tar.zst
+          key: ${{ steps.image.outputs.cache-primary-key }}
+
+      - name: Restore the pinned libraries
+        id: libs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party
+          key: third-party-${{ hashFiles('scripts/fetch.sh', 'patches/**') }}
+
+      - name: Fetch the pinned libraries
+        run: scripts/fetch.sh
+
+      - name: Save the pinned libraries
+        if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party
+          key: ${{ steps.libs.outputs.cache-primary-key }}
+
+      - name: Run every check
+        run: scripts/check.sh
+
+      - name: Show the logs
+        if: failure()
+        run: |
+          for f in build/check-*.log; do
+              echo "::group::$f"
+              tail -n 100 "$f"
+              echo "::endgroup::"
+          done
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-logs
+          path: |
+            build/check-*.log
+            build/*.db
+          if-no-files-found: ignore
+          retention-days: 14
