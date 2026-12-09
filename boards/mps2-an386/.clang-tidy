@@ -1,0 +1,8 @@
+# The board's code (CODE-1), as the root's, but for what a board must do:
+# define the C library's system calls and use the linker's symbols, whose
+# names are reserved (bugprone-reserved-identifier), and reach registers
+# at fixed addresses (performance-no-int-to-ptr).
+InheritParentConfig: true
+Checks: >
+  -bugprone-reserved-identifier,
+  -performance-no-int-to-ptr

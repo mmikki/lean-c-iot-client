@@ -6,14 +6,16 @@
 #       -DCMAKE_TOOLCHAIN_FILE=boards/mps2-an386/arm-none-eabi.cmake
 #
 # Targets:
-#   boot.axf   FreeRTOS starts, the log contract's first record, exit 0 (7a)
+#   boot.axf      FreeRTOS starts, the log contract's first record, exit 0 (7a)
+#   test_pal.axf  the FreeRTOS PAL's Unity tests, over QEMU's network (7b)
 cmake_minimum_required(VERSION 3.20)
 project(iotc_firmware C)
 
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(BOARD ${ROOT}/boards/mps2-an386)
 set(KERNEL ${ROOT}/third_party/freertos-kernel)
-if(NOT EXISTS ${KERNEL}/tasks.c)
+set(TCP ${ROOT}/third_party/freertos-plus-tcp/source)
+if(NOT EXISTS ${KERNEL}/tasks.c OR NOT EXISTS ${TCP}/FreeRTOS_IP.c)
     message(FATAL_ERROR "FreeRTOS is missing: run scripts/fetch.sh")
 endif()
 
@@ -28,10 +30,52 @@ add_library(freertos STATIC
     ${KERNEL}/portable/GCC/ARM_CM4F/port.c ${KERNEL}/portable/MemMang/heap_4.c)
 target_include_directories(freertos PUBLIC ${BOARD} ${KERNEL}/include ${KERNEL}/portable/GCC/ARM_CM4F)
 
+# --- FreeRTOS-Plus-TCP, with the MPS2 boards' Ethernet driver -------------------
+set(MPS2_ETH ${TCP}/portable/NetworkInterface/MPS2_AN385)
+file(GLOB TCP_SOURCES ${TCP}/*.c)
+add_library(freertos_tcp STATIC ${TCP_SOURCES}
+    ${TCP}/portable/BufferManagement/BufferAllocation_2.c
+    ${MPS2_ETH}/NetworkInterface.c ${MPS2_ETH}/ether_lan9118/smsc9220_eth_drv.c)
+target_include_directories(freertos_tcp SYSTEM PUBLIC ${TCP}/include ${TCP}/portable/Compiler/GCC)
+target_include_directories(freertos_tcp PRIVATE ${MPS2_ETH}/ether_lan9118)
+target_link_libraries(freertos_tcp PUBLIC freertos)
+
 # --- The board ------------------------------------------------------------------
 add_library(board STATIC ${BOARD}/board.c ${BOARD}/startup.c)
 target_include_directories(board PUBLIC ${BOARD})
 target_compile_options(board PRIVATE -Wall -Wextra -Werror)
+
+add_library(board_net STATIC ${BOARD}/board_net.c)
+target_link_libraries(board_net PUBLIC board freertos_tcp)
+target_compile_options(board_net PRIVATE -Wall -Wextra -Werror)
+
+# The areas QEMU loads (area.h).
+add_library(area STATIC area.c)
+target_include_directories(area PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(area PRIVATE ${IOTC_WARNINGS})
+
+# --- The FreeRTOS PAL (pal/freertos) ---------------------------------------------
+set(PAL ${ROOT}/pal/freertos)
+add_library(iotc_pal_freertos STATIC ${PAL}/iotc_pal_freertos.c ${PAL}/resolver.c)
+target_include_directories(iotc_pal_freertos PUBLIC ${PAL})
+target_link_libraries(iotc_pal_freertos PUBLIC freertos_tcp iotc_json iotc_log_compact)
+target_compile_options(iotc_pal_freertos PRIVATE ${IOTC_WARNINGS})
+
+# What Mbed TLS asks of the platform: for a firmware with TLS.
+add_library(iotc_pal_freertos_mbedtls STATIC ${PAL}/mbedtls_hooks.c)
+target_link_libraries(iotc_pal_freertos_mbedtls PUBLIC iotc_pal_freertos tfpsacrypto)
+target_compile_options(iotc_pal_freertos_mbedtls PRIVATE ${IOTC_WARNINGS})
+
+# TEST ONLY: entropy from the test's seed (SEC-2).
+add_library(test_entropy STATIC ${PAL}/test_entropy.c)
+target_link_libraries(test_entropy PUBLIC iotc_pal_freertos)
+target_compile_options(test_entropy PRIVATE ${IOTC_WARNINGS})
+
+# Unity, on UART0.
+add_library(unity_fw STATIC ${ROOT}/third_party/unity/src/unity.c)
+target_include_directories(unity_fw PUBLIC ${ROOT}/third_party/unity/src)
+target_compile_definitions(unity_fw PUBLIC UNITY_OUTPUT_CHAR=unity_putc
+    "UNITY_OUTPUT_CHAR_HEADER_DECLARATION=unity_putc(int)" UNITY_SUPPORT_64)
 
 function(iotc_firmware name)
     add_executable(${name}.axf ${ARGN})
@@ -43,3 +87,9 @@ endfunction()
 
 iotc_firmware(boot boot.c)
 target_link_libraries(boot.axf PRIVATE iotc_log_compact)
+
+iotc_firmware(test_pal test_pal.c)
+target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
+
+# Built, so it compiles, though no firmware links it until 7d.
+add_custom_target(mbedtls_hooks ALL DEPENDS iotc_pal_freertos_mbedtls)

@@ -3,11 +3,13 @@
  * faults that say so on UART0 and end the run, so that a test fails at once
  * rather than waiting for its time limit.
  */
+#include <stddef.h>
 #include <stdint.h>
 
 #include "board.h"
 
-extern uint32_t _estack, _sidata, _sdata, _edata, _sbss, _ebss;
+/* The linker's (mps2-an386.ld): each bounds a region. */
+extern uint32_t _estack[], _sidata[], _sdata[], _edata[], _sbss[], _ebss[];
 extern int main(void);
 
 void Reset_Handler(void);
@@ -63,7 +65,7 @@ void Unexpected_Handler(void)
 }
 
 __attribute__((section(".isr_vector"), used)) static void (*const vectors[])(void) = {
-    (void (*)(void))&_estack,
+    (void (*)(void))_estack,
     Reset_Handler,
     Unexpected_Handler,   /* NMI */
     HardFault_Handler,
@@ -89,11 +91,18 @@ void Reset_Handler(void)
     *(volatile uint32_t *)0xE000ED88UL |= 0xFUL << 20;
     __asm volatile("dsb\n isb" ::: "memory");
 
-    for (uint32_t *src = &_sidata, *dst = &_sdata; dst < &_edata;) {
-        *dst++ = *src++;
-    }
-    for (uint32_t *dst = &_sbss; dst < &_ebss;) {
-        *dst++ = 0;
+    /* The data's initial values from flash, and the bss cleared: their
+     * sizes from the linker's symbols' addresses. */
+    {
+        size_t n_data = ((uintptr_t)_edata - (uintptr_t)_sdata) / sizeof(uint32_t);
+        size_t n_bss = ((uintptr_t)_ebss - (uintptr_t)_sbss) / sizeof(uint32_t);
+
+        for (size_t i = 0; i < n_data; i++) {
+            _sdata[i] = _sidata[i];
+        }
+        for (size_t i = 0; i < n_bss; i++) {
+            _sbss[i] = 0;
+        }
     }
     /* Faults of their own rather than all as hard faults. */
     *(volatile uint32_t *)0xE000ED24UL |= (1UL << 16) | (1UL << 17) | (1UL << 18);   /* SHCSR */
@@ -116,7 +125,9 @@ void vApplicationMallocFailedHook(void)
     fault("FreeRTOS's heap is full", 96);
 }
 
+/* The signature is FreeRTOS's. */
 void vApplicationStackOverflowHook(void *task, char *name);
+// cppcheck-suppress constParameterPointer
 void vApplicationStackOverflowHook(void *task, char *name)
 {
     (void)task;

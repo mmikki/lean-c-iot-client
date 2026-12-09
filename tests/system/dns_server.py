@@ -28,11 +28,11 @@ def _read_name(data: bytes, pos: int) -> tuple[str, int]:
 
 
 class DnsServer:
-    def __init__(self, journal: Journal, records: dict[str, str], *, name: str = "dns"):
+    def __init__(self, journal: Journal, records: dict[str, str], *, name: str = "dns", port: int = 0):
         self.journal, self.name = journal, name
         self.records = {host.lower(): socket.inet_aton(address) for host, address in records.items()}
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._sock.bind(("127.0.0.1", 0))
+        self._sock.bind(("127.0.0.1", port))  # 0: any; 53 for QEMU, whose guests ask there
         self._sock.settimeout(0.1)
         self.port = self._sock.getsockname()[1]
         self._stopped = threading.Event()

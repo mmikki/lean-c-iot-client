@@ -247,3 +247,45 @@ the spike (poc/spike, finding 5; architecture D-13).
   - whether newer c-ares releases changed it.
 - **Test:** `poc/spike`: the `dns_heap_peak` and `dns_heap_largest` fields
   of `loop.stats` after `test_looks_the_name_up_and_connects`.
+
+## FreeRTOS-Plus-TCP V4.4.2
+
+Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
+`ipconfigDNS_USE_CALLBACKS`. Found by the FreeRTOS PAL's tests in QEMU
+(step 7b, `firmware/test_pal.c`).
+
+### UP-11: a lookup with a callback loses an answer that comes quickly
+
+- **Status:** to check. Found by reading the code after the PAL's tests
+  failed now and then; not yet compared with Plus-TCP's issues or main
+  branch.
+- **What happens:** `FreeRTOS_gethostbyname_a()` with a callback sends the
+  query from a socket of its own and closes it at once
+  (`prvGetHostByName()`, `source/FreeRTOS_DNS.c`: `DNS_CreateSocket()`,
+  `prvGetHostByNameOp()` with a read timeout of 0, `DNS_CloseSocket()`).
+  An answer that arrives after the close has no socket, and
+  `xProcessReceivedUDPPacket_IPv4()` gives it to `xDNSHandlePacket()`,
+  which calls the callback. An answer that arrives before the close is
+  queued on the socket and freed with it: the callback is called only when
+  the lookup times out, with no address. Plus-TCP sends no second query.
+- **Measured:** in QEMU, whose user network answers within a millisecond
+  or so: 2 of the 30 lookups with an answer in 10 runs of `test_pal.py`
+  lost it, and needed a second query.
+- **Why it matters:** a lookup that should take milliseconds takes the
+  whole timeout and then fails; on a fast local network, often.
+- **Our workaround:** the PAL tries again itself (`pal/freertos/resolver.c`,
+  `dns_tries`, 3 by default), as c-ares does for the Linux PAL. That
+  costs a try's timeout when an answer is lost.
+- **Test:** `firmware/test_pal.c`'s lookups, which `test_pal.py` runs with
+  a 500 ms try; the journal's `dns.query` records show the second query.
+
+### UP-12: a lookup with a callback doesn't call it for a negative answer
+
+- **Status:** to check (minor).
+- **What happens:** `DNS_ParseDNSReply()` (`source/FreeRTOS_DNS_Parser.c`)
+  calls the callback only for an answer record it can use. An answer with
+  NXDOMAIN, or with no address, reaches no callback, so the caller learns
+  that the name doesn't exist only when the lookup times out.
+- **Our workaround:** none needed: the lookup fails after the last try's
+  timeout, as the client's own resolve timeout would have it
+  (`test_an_unknown_name_fails`).

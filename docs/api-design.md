@@ -1700,6 +1700,73 @@ listen on port 53, for `broker.test`.
   clock, lock, entropy, log and device information. Tested in QEMU by a
   firmware of Unity tests, as `test_pal_linux.c` tests the Linux PAL over
   loopback: here over QEMU's network to a listener in the test.
+  **Done** on 2026-12-09:
+    - **`pal/freertos`:** 435 lines of code with its header, the resolver
+      and Mbed TLS's hooks; 616 with comments and blank lines. Within
+      PAL-6's 500, as the Linux PAL was measured.
+      `iotc_pal_freertos_init()` is called from a task once the network
+      is up, with the log's writer, the token's `C_GetFunctionList()`,
+      the model and firmware version for `pal_device_info()`, and the
+      lookup's timeout and tries.
+    - **The wait and the wake:** `pal_wait()` is `FreeRTOS_select()` on a
+      set that holds the client's socket and a UDP socket that is never
+      bound, there only so that `pal_wake()` can signal the set
+      (`FreeRTOS_SignalSocket()`) with or without a connection. A wake
+      before the wait isn't lost: the set's signal bit stays set. The
+      socket's place in the set changes only when the wait's mask does,
+      since each change is a message to the IP task.
+    - **Connecting:** Plus-TCP counts a connecting socket as writable, so
+      the spike polled every 5 ms. The PAL doesn't: the socket's connect
+      handler (`ipconfigUSE_CALLBACKS`), which Plus-TCP calls when the
+      connection opens or fails, signals the set. The socket is in the set
+      before it connects; otherwise a quick connection's signal was lost,
+      which a test caught.
+    - **Closing:** shutdown, then the socket is released when its state
+      shows the peer has acknowledged our FIN (FIN_WAIT_2, TIME_WAIT or
+      CLOSED), or after 2 s. The spike released it as soon as `recv()`
+      failed, which it does as soon as the shutdown begins, so what was
+      still unsent could be dropped; a test caught that too.
+      `iotc_pal_freertos_closing()` tells a firmware that is about to stop
+      whether to wait.
+    - **Name lookup:** `FreeRTOS_gethostbyname_a()` with a callback from
+      the IP task, which wakes the loop. IPv4 only, as the PAL; Plus-TCP's
+      DNS cache is off, since it refuses a name longer than its entries.
+      Plus-TCP loses an answer that comes before its query's socket is
+      closed, and doesn't ask again (`docs/upstream-issues.md`, UP-11):
+      the PAL tries again itself, 3 tries of 2 s by default, as c-ares
+      does for the Linux PAL. A name the server doesn't know fails only at
+      the last try's timeout (UP-12).
+    - **The clock** counts the tick count's overflows, so
+      `mbedtls_ms_time()` doesn't wrap; `pal_now_ms()` wraps after 49
+      days, as the contract says. **The wall clock** is unknown until the
+      firmware sets it (`iotc_pal_freertos_set_time()`, from SNTP or a
+      real-time clock); until then the TLS transport takes the build's
+      time (TLS-8).
+    - **Entropy:** the firmware gives `iotc_pal_freertos_entropy()`, its
+      TRNG (SEC-2); `pal_random()`, Mbed TLS and Plus-TCP's random
+      numbers draw on it. `pal/freertos/test_entropy.c` is QEMU's
+      stand-in, a PRNG stretching the test's seed, marked as for tests
+      only.
+    - **The board** has the network (`board_net.c`: Plus-TCP's MPS2
+      driver, a static address) as a library of its own, and the spike's
+      small Plus-TCP configuration with select, signals and the callbacks.
+      The RAM's last MiB holds the two areas QEMU loads;
+      `firmware/area.c` reads them and `tests/firmware/area.py` writes
+      them.
+    - **The tests:** `firmware/test_pal.c`, 21 Unity tests in QEMU: the
+      Linux PAL's, and some for what differs here. The connection itself
+      ends the wait; a close still sends what was queued, then FIN; a wake
+      ends a wait on the socket; and there are lookups of a long name, an
+      unknown name, and one that replaces another under way.
+      `tests/firmware/test_pal.py` gives them a peer, a closed port and
+      the system tests' DNS server on port 53, and checks what the peer
+      and the server saw. It passed 10 runs out of 10.
+    - **Static analysis** of the firmware's own code: cppcheck and
+      clang-tidy read `build/fw`'s compile commands
+      (`scripts/firmware.sh --configure`). The board's `.clang-tidy`
+      allows the reserved names that the C library and the linker need.
+      clang-tidy's check for C11's bounds-checked functions is off for
+      the firmware: newlib declares them and glibc doesn't.
 - **7c. The token:** the software token, with unit tests on Linux, where
   `test_identity.c`'s cases and the PKCS#11 watch (`p11_watch.c`) run
   against it as they run against SoftHSM: what the client sees from both

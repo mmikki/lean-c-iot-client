@@ -12,6 +12,7 @@ typedef struct {
     volatile uint32_t data;
     volatile uint32_t state;
     volatile uint32_t ctrl;
+    // cppcheck-suppress unusedStructMember ; the register's place
     volatile uint32_t intstatus;
     volatile uint32_t bauddiv;
 } cmsdk_uart_t;
@@ -67,4 +68,20 @@ void _exit(int code);
 void _exit(int code)
 {
     board_exit(code);
+}
+
+/* abort() and raise(): the C library's way to stop, as a fault. */
+int _getpid(void);
+int _getpid(void)
+{
+    return 1;
+}
+
+int _kill(int pid, int sig);
+int _kill(int pid, int sig)
+{
+    (void)pid;
+    (void)sig;
+    board_write("board: abort\n", 13);
+    board_exit(98);
 }

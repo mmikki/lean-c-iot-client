@@ -3,13 +3,21 @@
  * (FLASH here) and 4 MiB of RAM at 0x20000000. No C heap (board.c): the
  * stack below is main()'s, before FreeRTOS starts; then each task has its
  * own.
+ *
+ * The RAM's last MiB holds the areas a test has QEMU load before the
+ * firmware starts (board.h): the start-up neither loads nor clears them.
  */
 MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 4M
-    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 4M
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 3M
+    AREAS (r)   : ORIGIN = 0x20300000, LENGTH = 1M
 }
 ENTRY(Reset_Handler)
+
+_settings_area = ORIGIN(AREAS);              /* the firmware's settings */
+_token_area = ORIGIN(AREAS) + 512K;          /* the token's objects */
+_area_size = 512K;
 
 _Main_Stack_Size = 0x2000;
 _estack = ORIGIN(RAM) + LENGTH(RAM);
@@ -33,7 +41,9 @@ SECTIONS
 
     .ARM.exidx :
     {
+        __exidx_start = .;
         *(.ARM.exidx* .gnu.linkonce.armexidx.*)
+        __exidx_end = .;
     } > FLASH
 
     _sidata = LOADADDR(.data);

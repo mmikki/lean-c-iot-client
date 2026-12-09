@@ -17,6 +17,7 @@ import pytest
 from tiny_test_harness import DutProcess
 
 ROOT = Path(__file__).parents[2]
+sys.path.append(str(ROOT / "tests/system"))  # the system tests' helpers, such as dns_server
 FW = Path(os.environ.get("IOTC_FW", ROOT / "build/fw"))
 QEMU_RUN = Path(__file__).parent / "qemu_run.py"
 

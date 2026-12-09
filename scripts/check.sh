@@ -5,7 +5,9 @@
 # analysis (CODE-1, TEST-1, D-17); the core at every log level and the log
 # decoder (LOG-3); the system tests, the reference application against
 # Mosquitto through tiny-test-harness (TEST-2, tests/system); the firmware
-# for QEMU's mps2-an386 and its tests (tests/firmware). Each build and
+# for QEMU's mps2-an386 and its tests (tests/firmware), whose own code
+# (pal/freertos, firmware, boards) cppcheck and clang-tidy read from its
+# build's compile commands. Each build and
 # check is run for MQTT 5 and for the MQTT 3.1.1 build (MQTT-2). Run on the
 # host; it uses the containers.
 #   scripts/check.sh            all steps
@@ -33,8 +35,8 @@ for s in $steps; do
     unit)     step unit $run sh -c 'for p in gcc gcc311; do cmake --preset $p && cmake --build --preset $p && ctest --preset $p || exit 1; done' ;;
     levels)   step levels $run sh -c 'for v in 0 1; do m=coremqtt; [ $v = 1 ] && m=coremqtt3; for l in -1 0 1 2 3; do for f in src/core/*.c; do gcc -std=c99 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -DIOTC_MQTT_V311=$v -DIOTC_LOG_LEVEL=$l -Iinclude -Ipal/include -Isrc/core -Ithird_party/$m/source/include -Ithird_party/$m/source/interface -Isrc/coremqtt -c "$f" -o /dev/null || exit 1; done; done; done' ;;
     decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl' ;;
-    cppcheck) step cppcheck $run sh -c 'for p in gcc gcc311; do cmake --preset $p >/dev/null && python3 -c "import json,sys; json.dump([e for e in json.load(open(sys.argv[1])) if \"/third_party/\" not in e[\"file\"] and \"/build/\" not in e[\"file\"]], open(sys.argv[2], \"w\"))" build/$p/compile_commands.json build/$p/ours.json && cppcheck --project=build/$p/ours.json --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 -q --suppress="*:*third_party/*" --suppress=normalCheckLevelMaxBranches --suppress="constParameterPointer:*tests/unit/fake_pal.c" || exit 1; done' ;;
-    tidy)     step tidy $run sh -c 'for p in clang clang311; do cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done' ;;
+    cppcheck) step cppcheck $run sh -c 'ours() { python3 -c "import json,sys; json.dump([e for e in json.load(open(sys.argv[1])) if \"/third_party/\" not in e[\"file\"] and \"/build/\" not in e[\"file\"]], open(sys.argv[2], \"w\"))" $1/compile_commands.json $1/ours.json; }; check() { cppcheck --project=$1/ours.json --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 -q --suppress="*:*third_party/*" --suppress=normalCheckLevelMaxBranches --suppress="constParameterPointer:*tests/unit/fake_pal.c"; }; for p in gcc gcc311; do cmake --preset $p >/dev/null && ours build/$p && check build/$p || exit 1; done; scripts/firmware.sh --configure && ours build/fw && check build/fw' ;;
+    tidy)     step tidy $run sh -c 'for p in clang clang311; do cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -path pal/freertos -prune -o -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done; scripts/firmware.sh --configure && clang-tidy -p build/fw --quiet --checks=-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling --extra-arg=--target=arm-none-eabi --extra-arg=-isystem/usr/lib/arm-none-eabi/include pal/freertos/*.c firmware/*.c boards/mps2-an386/*.c' ;;
     system)   step system $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done' ;;
     firmware) step firmware $run sh -c 'scripts/firmware.sh && TTH_JOURNAL=build/firmware.db python3 -m pytest -p no:cacheprovider -q tests/firmware' ;;
     *) echo "unknown step $s" >&2; exit 2 ;;
