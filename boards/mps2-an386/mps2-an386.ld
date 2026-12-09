@@ -15,9 +15,8 @@ MEMORY
 }
 ENTRY(Reset_Handler)
 
-_settings_area = ORIGIN(AREAS);              /* the firmware's settings */
-_token_area = ORIGIN(AREAS) + 512K;          /* the token's objects */
-_area_size = 512K;
+iotc_settings_area = ORIGIN(AREAS);              /* the firmware's settings */
+iotc_token_area = ORIGIN(AREAS) + 512K;          /* the token's objects */
 
 _Main_Stack_Size = 0x2000;
 _estack = ORIGIN(RAM) + LENGTH(RAM);

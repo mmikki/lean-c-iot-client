@@ -79,6 +79,33 @@ add_test(NAME test_identity COMMAND test_identity)
 set_tests_properties(test_identity PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
     "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so")
 
+# The software token for a device without a secure element
+# (pal/freertos/token), as a library to load, with make_tokens.py's areas:
+# the same tokens as SoftHSM's, each with a key made on the host. It uses
+# the PSA of the program that loads it, as it does on the device, so the
+# programs export their symbols.
+set(TOKEN ${PROJECT_SOURCE_DIR}/pal/freertos/token)
+add_library(iotc_token MODULE ${TOKEN}/token.c ${TOKEN}/function_list.c ${PROJECT_SOURCE_DIR}/pal/freertos/area.c)
+target_include_directories(iotc_token PRIVATE ${TOKEN} ${PROJECT_SOURCE_DIR}/pal/freertos)
+target_include_directories(iotc_token SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
+target_link_libraries(iotc_token PRIVATE $<COMPILE_ONLY:tfpsacrypto>)
+target_compile_definitions(iotc_token PRIVATE IOTC_TOKEN_FILES IOTC_TOKEN_SLOTS=16)
+target_compile_options(iotc_token PRIVATE ${IOTC_WARNINGS})
+set_target_properties(test_identity PROPERTIES ENABLE_EXPORTS ON)
+# The token's own promises, its sources linked in.
+add_executable(test_token test_token.c ${TOKEN}/token.c ${TOKEN}/function_list.c ${PROJECT_SOURCE_DIR}/pal/freertos/area.c)
+target_include_directories(test_token PRIVATE ${TOKEN} ${PROJECT_SOURCE_DIR}/pal/freertos)
+target_include_directories(test_token SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
+target_link_libraries(test_token PRIVATE iotc_crypto iotc_core unity)
+target_compile_definitions(test_token PRIVATE IOTC_TOKEN_FILES IOTC_TOKEN_SLOTS=16)
+target_compile_options(test_token PRIVATE ${IOTC_WARNINGS})
+add_test(NAME test_token COMMAND test_token)
+set_tests_properties(test_token PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
+    "IOTC_TOKEN_AREAS=${CMAKE_CURRENT_BINARY_DIR}/tokens/areas")
+add_test(NAME test_identity_token COMMAND test_identity)
+set_tests_properties(test_identity_token PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
+    "IOTC_TEST_PKCS11=$<TARGET_FILE:iotc_token>;IOTC_TOKEN_AREAS=${CMAKE_CURRENT_BINARY_DIR}/tokens/areas")
+
 # The TLS transport against a server in the same process, on the same
 # tokens, and the server's certificates beside them.
 add_library(tls_server STATIC tls_server.c)
@@ -94,6 +121,10 @@ target_compile_options(test_tls PRIVATE ${IOTC_WARNINGS})
 add_test(NAME test_tls COMMAND test_tls)
 set_tests_properties(test_tls PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
     "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so;IOTC_TEST_TOKENS=${CMAKE_CURRENT_BINARY_DIR}/tokens")
+set_target_properties(test_tls PROPERTIES ENABLE_EXPORTS ON)
+add_test(NAME test_tls_token COMMAND test_tls)
+set_tests_properties(test_tls_token PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
+    "IOTC_TEST_PKCS11=$<TARGET_FILE:iotc_token>;IOTC_TOKEN_AREAS=${CMAKE_CURRENT_BINARY_DIR}/tokens/areas;IOTC_TEST_TOKENS=${CMAKE_CURRENT_BINARY_DIR}/tokens")
 
 # The Linux PAL over loopback.
 add_executable(test_pal_linux test_pal_linux.c)

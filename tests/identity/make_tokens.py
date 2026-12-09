@@ -14,6 +14,12 @@ writes OUT_DIR/softhsm2.conf, OUT_DIR/tokens/, and OUT_DIR/root.der, the
 manufacturer's root, which the TLS tests' server trusts. Every token's user
 PIN is 1234.
 
+OUT_DIR/areas/ has the same tokens for the software token on PSA
+(pal/freertos/token), one provisioning area each, as a factory would leave
+it on a device without a secure element: the key is made here, on the
+host, since the token has no storage to make it in (api-design.md,
+section 17, decision 2).
+
 For the TLS tests' server (tests/unit/tls_server.c), OUT_DIR/server/:
 server-root.der, the root the client trusts, and other-root.der, one it
 doesn't; key.der, the server's key (PKCS#8); and its certificates, each
@@ -30,6 +36,7 @@ The "two-serials" token's IDevID has two serialNumbers in its subject
 (REG-2).
 """
 import datetime
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -40,6 +47,12 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+
+# The areas' format, shared with the firmware tests.
+_spec = importlib.util.spec_from_file_location(
+    "area", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware", "area.py"))
+area = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(area)
 
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 PIN = "1234"
@@ -140,6 +153,31 @@ class Token:
             f.write(cert.public_bytes(serialization.Encoding.DER))
         run(*self.p11, "--write-object", path, "--type", "cert", "--label", label, *(["--id", "01"] if with_id else []))
 
+    def close(self):
+        pass
+
+
+class AreaToken:
+    """The same token as a provisioning area for the software token."""
+
+    CURVES = {"EC:prime256v1": (ec.SECP256R1(), 32), "EC:secp384r1": (ec.SECP384R1(), 48)}
+
+    def __init__(self, out, label, curve="EC:prime256v1"):
+        named, self.size = self.CURVES[curve]
+        self.key = ec.generate_private_key(named)
+        self.public_key = self.key.public_key()
+        self.path = os.path.join(out, "areas", label + ".area")
+        scalar = self.key.private_numbers().private_value.to_bytes(self.size, "big")
+        self.items = [(area.TOKEN_LABEL, label), (area.TOKEN_PIN, PIN),
+                      (area.TOKEN_KEY, area.token_object(KEY, scalar))]
+
+    def write(self, cert, label, with_id=False):
+        self.items.append((area.TOKEN_CERT, area.token_object(label, cert.public_bytes(serialization.Encoding.DER))))
+
+    def close(self):
+        with open(self.path, "wb") as f:
+            f.write(area.encode(area.TOKEN_MAGIC, self.items))
+
 
 def server_cert(public_key, issuer, issuer_key, dns="broker.test",
                 not_before=NOT_BEFORE, not_after=datetime.datetime(2036, 1, 1, tzinfo=datetime.timezone.utc)):
@@ -222,6 +260,7 @@ def main(out):
     if os.path.isdir(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "tokens"))
+    os.makedirs(os.path.join(out, "areas"))
     conf = os.path.join(out, "softhsm2.conf")
     with open(conf, "w") as f:
         f.write("directories.tokendir = %s\nobjectstore.backend = file\nlog.level = ERROR\n"
@@ -238,30 +277,42 @@ def main(out):
     with open(os.path.join(out, "root.der"), "wb") as f:
         f.write(root.public_bytes(serialization.Encoding.DER))
 
+    def make(label, fill, curve="EC:prime256v1"):
+        """The token in SoftHSM and as an area, each with its own key."""
+        for kind in (Token, AreaToken):
+            t = kind(out if kind is AreaToken else tmp, label, curve)
+            fill(t)
+            t.close()
+
     def factory(label, curve="EC:prime256v1", **kw):
-        t = Token(tmp, label, curve)
-        t.write(idevid_cert(t.public_key, ca, ca_key, **kw), KEY, with_id=True)
-        t.write(ca, KEY + "-ca")
-        return t
+        def fill(t):
+            t.write(idevid_cert(t.public_key, ca, ca_key, **kw), KEY, with_id=True)
+            t.write(ca, KEY + "-ca")
+        make(label, fill, curve)
+
+    def two_cas(t):
+        t.write(idevid_cert(t.public_key, ca2, ca2_key), KEY, with_id=True)
+        t.write(ca2, KEY + "-ca")
+        t.write(ca, KEY + "-ca-2")
+
+    other = ec.generate_private_key(ec.SECP256R1())
+
+    def padded(target):
+        def fill(t):
+            t.write(padded_idevid(t.public_key, ca, ca_key, target), KEY, with_id=True)
+            t.write(ca, KEY + "-ca")
+        return fill
 
     factory("ok")
-    t = Token(tmp, "two-cas")
-    t.write(idevid_cert(t.public_key, ca2, ca2_key), KEY, with_id=True)
-    t.write(ca2, KEY + "-ca")
-    t.write(ca, KEY + "-ca-2")
-    t = Token(tmp, "no-ca")
-    t.write(idevid_cert(t.public_key, ca, ca_key), KEY, with_id=True)
+    make("two-cas", two_cas)
+    make("no-ca", lambda t: t.write(idevid_cert(t.public_key, ca, ca_key), KEY, with_id=True))
     factory("p384", curve="EC:secp384r1")
-    t = Token(tmp, "mismatch")
-    other = ec.generate_private_key(ec.SECP256R1())
-    t.write(idevid_cert(other.public_key(), ca, ca_key), KEY, with_id=True)
+    make("mismatch", lambda t: t.write(idevid_cert(other.public_key(), ca, ca_key), KEY, with_id=True))
     factory("no-serial", serial=None)
     factory("bad-serial", serial="SX100/300")
     factory("two-serials", extra_serial="SX100-000301")
-    for label, target in (("fits", OUT_CONTENT_LEN), ("too-large", OUT_CONTENT_LEN + 1)):
-        t = Token(tmp, label)
-        t.write(padded_idevid(t.public_key, ca, ca_key, target), KEY, with_id=True)
-        t.write(ca, KEY + "-ca")
+    make("fits", padded(OUT_CONTENT_LEN))
+    make("too-large", padded(OUT_CONTENT_LEN + 1))
     shutil.rmtree(tmp)
     servers(out)
 

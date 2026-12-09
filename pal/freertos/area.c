@@ -5,33 +5,42 @@
 
 #include <string.h>
 
-/* mps2-an386.ld: each area's room. */
-#define AREA_SIZE (512U * 1024U)
-
-bool area_open(area_t *a, const uint8_t *base, const char magic[4])
+bool area_open(area_t *a, const uint8_t *base, size_t size, const char magic[4])
 {
     a->base = base;
-    a->size = AREA_SIZE;
-    return memcmp(base, magic, 4) == 0;
+    a->size = size;
+    return size >= 8U && memcmp(base, magic, 4) == 0;
+}
+
+bool area_next(const area_t *a, size_t *at, uint16_t *tag, const uint8_t **value, size_t *len)
+{
+    uint16_t t;
+    size_t n;
+
+    if (*at + 4U > a->size) {
+        return false;
+    }
+    t = (uint16_t)(a->base[*at] | (unsigned)a->base[*at + 1U] << 8);
+    n = (size_t)(a->base[*at + 2U] | (unsigned)a->base[*at + 3U] << 8);
+    if (t == 0U || *at + 4U + n > a->size) {
+        return false;
+    }
+    *tag = t;
+    *value = a->base + *at + 4U;
+    *len = n;
+    *at += 4U + n;
+    return true;
 }
 
 bool area_get(const area_t *a, uint16_t tag, const uint8_t **value, size_t *len)
 {
     size_t at = 4;
+    uint16_t t;
 
-    while (at + 4U <= a->size) {
-        uint16_t t = (uint16_t)(a->base[at] | (unsigned)a->base[at + 1U] << 8);
-        size_t n = (size_t)(a->base[at + 2U] | (unsigned)a->base[at + 3U] << 8);
-
-        if (t == 0U || at + 4U + n > a->size) {
-            return false;
-        }
+    while (area_next(a, &at, &t, value, len)) {
         if (t == tag) {
-            *value = a->base + at + 4U;
-            *len = n;
             return true;
         }
-        at += 4U + n;
     }
     return false;
 }

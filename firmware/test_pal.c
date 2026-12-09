@@ -402,7 +402,7 @@ int main(void)
     const uint8_t *seed;
     size_t seed_len;
 
-    if (!area_open(&settings, _settings_area, AREA_SETTINGS_MAGIC) ||
+    if (!area_open(&settings, iotc_settings_area, AREA_BOARD_SIZE, AREA_SETTINGS_MAGIC) ||
         !area_get(&settings, AREA_SEED, &seed, &seed_len)) {
         board_write("test_pal: no settings\n", 22);
         return 2;

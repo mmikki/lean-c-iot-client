@@ -1771,6 +1771,40 @@ listen on port 53, for `broker.test`.
   `test_identity.c`'s cases and the PKCS#11 watch (`p11_watch.c`) run
   against it as they run against SoftHSM: what the client sees from both
   is the same.
+  **Done** on 2026-12-09:
+    - **`pal/freertos/token/`:** `token.c`, 573 lines of code, and
+      `function_list.c`, PKCS#11's list with a stub for each call the
+      token doesn't make, 324 lines that are almost all the list. The
+      token is outside PAL-6's count: it isn't the PAL, and a device with
+      a secure element links that element's PKCS#11 library instead.
+    - **What it does:** the calls `src/identity/p11.c` makes and no more.
+      Each slot is a provisioning area (`iotc_token_add()`): a label, the
+      PIN, the key and the certificates, read in place. Objects are read
+      only: a read-write session, and every call that would change the
+      token, are refused (ID-4). The private key is shown only after the
+      login, and its value never. The PIN is compared in constant time;
+      the security officer can't log in. The key becomes a PSA key, which
+      can't be exported, at the first `C_SignInit()` (ID-3), and signs a
+      hash only: the client's TLS signs inside PSA through it (R-9).
+    - **The areas:** `area.c` moved from `firmware/` to `pal/freertos/`,
+      since the token reads them too. The linker's names for the two
+      areas are `iotc_settings_area` and `iotc_token_area`, not reserved
+      names.
+    - **On Linux:** the token builds as a library that `dlopen()` loads,
+      reading its areas from the directory `IOTC_TOKEN_AREAS` names
+      (`IOTC_TOKEN_FILES`, for tests only). `tests/identity/make_tokens.py`
+      makes each token twice, in SoftHSM and as an area, with the same
+      certificates; the area's key is made on the host, as a factory's
+      would be. `test_identity` and `test_tls`, with its PKCS#11 watch,
+      run a second time against the token (`test_identity_token`,
+      `test_tls_token`) and pass unchanged.
+    - **`tests/unit/test_token.c`:** 13 tests of what the client's tests
+      don't reach: the refusals, the hidden key, the PSA key that can't
+      be exported, the signature's size asked first, a hash only, the
+      whole PIN only, the login ending with the last session, and a wrong
+      area.
+    - **In the firmware build** the token is a library of its own,
+      compiled and analysed; the reference firmware (7d) links it.
 - **7d. The reference firmware and its tests** (`tests/firmware/`):
     - connects with the IDevID over TLS 1.2 and 1.3; the broker sees the
       chain;

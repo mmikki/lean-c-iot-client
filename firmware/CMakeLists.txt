@@ -49,13 +49,13 @@ add_library(board_net STATIC ${BOARD}/board_net.c)
 target_link_libraries(board_net PUBLIC board freertos_tcp)
 target_compile_options(board_net PRIVATE -Wall -Wextra -Werror)
 
-# The areas QEMU loads (area.h).
-add_library(area STATIC area.c)
-target_include_directories(area PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_options(area PRIVATE ${IOTC_WARNINGS})
-
 # --- The FreeRTOS PAL (pal/freertos) ---------------------------------------------
 set(PAL ${ROOT}/pal/freertos)
+
+# The provisioning areas QEMU loads (area.h).
+add_library(area STATIC ${PAL}/area.c)
+target_include_directories(area PUBLIC ${PAL})
+target_compile_options(area PRIVATE ${IOTC_WARNINGS})
 add_library(iotc_pal_freertos STATIC ${PAL}/iotc_pal_freertos.c ${PAL}/resolver.c)
 target_include_directories(iotc_pal_freertos PUBLIC ${PAL})
 target_link_libraries(iotc_pal_freertos PUBLIC freertos_tcp iotc_json iotc_log_compact)
@@ -65,6 +65,16 @@ target_compile_options(iotc_pal_freertos PRIVATE ${IOTC_WARNINGS})
 add_library(iotc_pal_freertos_mbedtls STATIC ${PAL}/mbedtls_hooks.c)
 target_link_libraries(iotc_pal_freertos_mbedtls PUBLIC iotc_pal_freertos tfpsacrypto)
 target_compile_options(iotc_pal_freertos_mbedtls PRIVATE ${IOTC_WARNINGS})
+
+# The PKCS#11 software token on PSA (pal/freertos/token), for a board
+# without a secure element.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(P11KIT REQUIRED p11-kit-1)
+add_library(iotc_token STATIC ${PAL}/token/token.c ${PAL}/token/function_list.c)
+target_include_directories(iotc_token PUBLIC ${PAL}/token)
+target_include_directories(iotc_token SYSTEM PUBLIC ${P11KIT_INCLUDE_DIRS})
+target_link_libraries(iotc_token PUBLIC area tfpsacrypto)
+target_compile_options(iotc_token PRIVATE ${IOTC_WARNINGS})
 
 # TEST ONLY: entropy from the test's seed (SEC-2).
 add_library(test_entropy STATIC ${PAL}/test_entropy.c)
@@ -91,5 +101,5 @@ target_link_libraries(boot.axf PRIVATE iotc_log_compact)
 iotc_firmware(test_pal test_pal.c)
 target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
 
-# Built, so it compiles, though no firmware links it until 7d.
-add_custom_target(mbedtls_hooks ALL DEPENDS iotc_pal_freertos_mbedtls)
+# Built, so they compile, though no firmware links them until 7d.
+add_custom_target(until_7d ALL DEPENDS iotc_pal_freertos_mbedtls iotc_token)
