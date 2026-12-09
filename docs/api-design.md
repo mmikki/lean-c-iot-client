@@ -965,7 +965,7 @@ postponed): smaller records (TLS-9, R-3) and an RSA server chain (R-14).
       `IOTC_ID_CA_MAX` (3); the root isn't stored.
     - **A P-384 IDevID** in a build without P-384 fails as `key_type`,
       not `parse`: Mbed TLS refuses its key while parsing it.
-    - **The pool** (`src/tls/pool.c`, `IOTC_TLS_POOL`, 40 KiB) starts once,
+    - **The pool** (`src/tls/pool.c`, `IOTC_TLS_POOL`, 40 KiB; 38 KiB since 7e) starts once,
       before the identity; the test build's is 128 KiB, for the TLS server
       in 4c.
     - 17 tests in `tests/unit/test_identity.c`, on 9 SoftHSM2 tokens that
@@ -1877,6 +1877,70 @@ listen on port 53, for `broker.test`.
       configuration;
     - **MEM-2** with the FreeRTOS PAL in place of the 1.9 KB estimate;
     - `IOTC_TLS_POOL` set from the peak, with a margin the owner chooses.
+  **Done** on 2026-12-09, with `scripts/memory.sh firmware`:
+    - **How:** a measurement firmware (`IOTC_FW_MEASURE`, in
+      `build/fw-measure`) logs `app.memory` at each connection and at the
+      stop. It reports Mbed TLS's pool (`MBEDTLS_MEMORY_DEBUG`, which
+      changes no block header), the tasks' stacks, FreeRTOS's heap and
+      the network buffers. `tests/firmware/test_memory.py` runs it.
+      `tests/firmware/memory_report.py` adds the static RAM from the
+      linker map (`tests/firmware/mapram.py`, with `mapsize.py`'s
+      reading).
+    - **MEM-1, the client's RAM:** at most 42,053 B (41.1 KiB) of 48 KiB,
+      over TLS 1.3 with a server that sends an intermediate CA. That is:
+        - static data 1,593 B;
+        - `iotc_t` 4,232 B and `iotc_pal_t` 96 B;
+        - the pool's peak with its 32-byte block headers, 33,496 B;
+        - the client task's stack at its deepest, 2,636 B.
+
+      Over TLS 1.2 it is 40,317 B with the server CA's root and 41,493 B
+      with an intermediate. With the pool as built, 38 KiB, the client is
+      46.4 KiB. The software token's own 661 B are left out: it stands
+      in for a secure element.
+    - **The pool:** the TLS context is set up once and reset for each
+      connection, so between connections the pool holds about 25 KB,
+      its 16 KiB and 2 KiB record buffers among them. **The owner chose
+      38 KiB** (38,912 B; 2026-12-09): 5.4 KB (16%) over the worst
+      peak, and above Linux's 35.8 KB, so one default serves both.
+    - **The registration module,** beside MEM-1: `iotc_reg_t` 1,868 B,
+      28 B of static data, and no deeper stack.
+    - **MEM-5, the client task's stack:** at most 2,636 B, with
+      registration and a domain applied. **The owner chose 6 KiB** for
+      the reference firmware, leaving room for the application's
+      callbacks, which run on this task. The telemetry task uses 1,728
+      of its 4 KiB.
+    - **MEM-6, the network stack:** 13,220 B (12.9 KiB): Plus-TCP's
+      static data, 2,956 B, and FreeRTOS's heap at its peak, 10,264 B,
+      where Plus-TCP keeps its buffers, sockets and receive task. At
+      least 7 of the 8 network buffers stayed free. The IP task used
+      1,144 B of its 1,280; **the owner chose 1,792 B**. Client plus
+      network stack: at most 55,273 B (54.0 KiB); 60,689 B (59.3 KiB)
+      with the pool as built.
+    - **MEM-4:** after 1,000 reconnects, with telemetry, the pool's use,
+      its block count and peak, and FreeRTOS's heap and its peak were
+      the same as after the second connection. The first connection
+      also imports the token's key into PSA, which stays.
+    - **MEM-2:** the FreeRTOS PAL is 1,609 B of code, with Mbed TLS's
+      hooks, in place of the 1.9 KB estimate. With it, `tests/size`'s
+      figures become:
+        - core, coreMQTT and PAL: 28,850 B, against 24 KiB. The overrun
+          the owner accepted (R-11) has grown with the core since
+          step 3;
+        - all of the client, TLS 1.2: about 91.6 KB of 96 KiB;
+        - all of the client, TLS 1.3, reported beside it: about
+          103.4 KB.
+    - **Slow reconnects in QEMU:** about 1 drop in 100 (33 in 3,000), the
+      close from QEMU's user network doesn't reach the device. That
+      happens when it crosses the QoS 1 messages the client resends at
+      once on a resumed session. Plus-TCP's own keep-alive
+      (`ipconfigTCP_KEEP_ALIVE_INTERVAL`, 20 s) then finds the dead
+      connection, and the client reconnects about 20.5 s after the
+      drop. Once, the client's own 30 s SUBACK timeout found it first.
+      Every one recovered. Why the close is lost (QEMU's network or
+      Plus-TCP) isn't known yet. One early run also saw publishes end
+      FAILED during such a gap, and that didn't come back in 3,000
+      drops: left open. `test_memory.py` waits up to 45 s for each
+      reconnect.
 
 QEMU doesn't run at a real board's speed, so the longest step (EVT-4,
 R-8) waits for the hardware (architecture, section 10.1, item 5).

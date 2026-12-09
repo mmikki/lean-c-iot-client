@@ -5,9 +5,29 @@
 # and tests/system/test_memory.py. A first figure for MEM-1 and
 # IOTC_TLS_POOL: x86-64's words are twice a Cortex-M4's. Run on the host:
 #   scripts/memory.sh
+#
+# With "firmware", the device's figures (section 17, 7e): the measurement
+# firmware (IOTC_FW_MEASURE, in build/fw-measure) in QEMU's Cortex-M4,
+# tests/firmware/test_memory.py, and tests/firmware/memory_report.py's
+# MEM-1, MEM-4, MEM-6 and the PAL's code. MEM4_RECONNECTS sets MEM-4's
+# reconnects (1,000), and IOTC_FW_TLS_POOL the pool, in bytes.
+#   scripts/memory.sh firmware
 set -eu
 cd "$(dirname "$0")/.."
 scripts/fetch.sh
+if [ "${1:-}" = firmware ]; then
+    exec scripts/podman.sh sh -c '
+        set -e
+        cmake -S firmware -B build/fw-measure -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DCMAKE_TOOLCHAIN_FILE=$PWD/boards/mps2-an386/arm-none-eabi.cmake -DIOTC_FW_MEASURE=ON \
+            -DIOTC_FW_TLS_POOL="'"${IOTC_FW_TLS_POOL:-}"'" >/dev/null
+        cmake --build build/fw-measure --target iotc_ref.axf >/dev/null
+        rm -f build/fw-memory.json
+        IOTC_FW=build/fw-measure IOTC_FW_MEASURE=1 MEM4_RECONNECTS="'"${MEM4_RECONNECTS:-1000}"'" \
+            MEASURE_OUT=build/fw-memory.json TTH_JOURNAL=build/fw-memory.db \
+            python3 -m pytest -p no:cacheprovider -q tests/firmware/test_memory.py
+        python3 tests/firmware/memory_report.py build/fw-memory.json build/fw-measure/iotc_ref.map'
+fi
 scripts/podman.sh sh -c '
     set -e
     cmake --preset measure >/dev/null && cmake --build --preset measure >/dev/null

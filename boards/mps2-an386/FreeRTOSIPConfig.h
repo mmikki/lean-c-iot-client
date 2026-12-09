@@ -62,7 +62,7 @@
 /* The tasks and the stack's memory: the spike's small configuration
  * (MEM-6), measured again in 7e. */
 #define ipconfigIP_TASK_PRIORITY                  (configMAX_PRIORITIES - 2)
-#define ipconfigIP_TASK_STACK_SIZE_WORDS          320   /* the spike's IP task used 552 bytes */
+#define ipconfigIP_TASK_STACK_SIZE_WORDS          448   /* 1,792 B: 1,144 used in 7e (owner, 2026-12-09) */
 #define nwRX_TASK_STACK_SIZE                      160   /* the MPS2 driver's receive task: 232 bytes */
 #define ipconfigARP_CACHE_ENTRIES                 4
 #define ipconfigMAX_ARP_RETRANSMISSIONS           5

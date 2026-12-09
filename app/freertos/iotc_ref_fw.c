@@ -29,6 +29,12 @@
  *
  * TEST ONLY: TAG_SEED seeds test_entropy.c, as QEMU's board has no TRNG
  * (SEC-2); and TAG_UNIX_TIME stands in for SNTP.
+ *
+ * The measurement build (IOTC_REF_MEASURE; IOTC_FW_MEASURE in
+ * firmware/CMakeLists.txt) logs "app.memory" at each connection and at the
+ * stop: Mbed TLS's pool, the tasks' stacks, FreeRTOS's heap, which holds
+ * the network stack's, and the network buffers (api-design.md, section
+ * 17, 7e).
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -79,7 +85,7 @@ enum {
 #define CLOSE_MS 2000U          /* for DISCONNECT and close_notify to leave */
 #define APP_VERSION "1.0.0"
 #define FIRMWARE_VERSION "1.0.0"
-#define CLIENT_STACK_WORDS 8192U    /* 32 KiB; 7e measures what it uses */
+#define CLIENT_STACK_WORDS 1536U    /* 6 KiB: 2.6 KB used in 7e, with room for callbacks (MEM-5) */
 #define TELEMETRY_STACK_WORDS 1024U
 #define CONSOLE_STACK_WORDS 256U
 #define CONSOLE_POLL_MS 20U
@@ -89,6 +95,7 @@ static iotc_t client;
 static iotc_reg_t reg;
 static SemaphoreHandle_t uart_lock;
 static TaskHandle_t telemetry_task_handle;
+static TaskHandle_t client_task_handle;
 static volatile bool stop_asked;
 static volatile bool stopping;
 static volatile bool running;       /* the PAL is up: pal_wake() may be called */
@@ -130,8 +137,8 @@ static void uart_write(const char *s, size_t len)
  * fields, already JSON. */
 static void app_log(const char *level, const char *event, const char *fields, ...)
 {
-    char body[256];
-    char line[384];
+    char body[512];   /* app.memory's fields */
+    char line[640];
     va_list ap;
     int len;
 
@@ -165,6 +172,48 @@ static const char *escaped(const uint8_t *s, size_t len)
     out[n] = '\0';
     return out;
 }
+
+#ifdef IOTC_REF_MEASURE
+/* --- Measurement (7e) ----------------------------------------------------------------- */
+
+#include <mbedtls/memory_buffer_alloc.h>
+
+#include "NetworkBufferManagement.h"
+
+/* Bytes of a task's stack it has used at its deepest, of words. */
+static unsigned int stack_used(TaskHandle_t task, size_t words)
+{
+    return task == NULL ? 0U : (unsigned int)((words - uxTaskGetStackHighWaterMark(task)) * sizeof(StackType_t));
+}
+
+static void log_memory(const char *when)
+{
+    size_t peak = 0, peak_blocks = 0, used = 0, blocks = 0;
+    TaskHandle_t emac = xTaskGetHandle("EMAC");   /* the MPS2 driver's receive task: its size is the driver's */
+    iotc_stats_t st;
+
+    mbedtls_memory_buffer_alloc_max_get(&peak, &peak_blocks);
+    mbedtls_memory_buffer_alloc_cur_get(&used, &blocks);
+    iotc_stats(&client, &st);
+    app_log("info", "memory",
+            "\"when\":\"%s\",\"connects\":%u,\"pool_size\":%u,\"pool_peak\":%u,\"pool_peak_blocks\":%u,"
+            "\"pool_used\":%u,\"pool_blocks\":%u,\"client_size\":%u,\"pal_size\":%u,\"reg_size\":%u,"
+            "\"stack\":%u,\"stack_size\":%u,\"telemetry_stack\":%u,\"heap_size\":%u,\"heap_used\":%u,"
+            "\"heap_peak\":%u,\"ip_stack\":%u,\"ip_stack_size\":%u,\"emac_stack_free\":%u,\"buffers\":%u,"
+            "\"buffers_min_free\":%u",
+            when, (unsigned int)st.connects, (unsigned int)IOTC_TLS_POOL, (unsigned int)peak,
+            (unsigned int)peak_blocks, (unsigned int)used, (unsigned int)blocks, (unsigned int)sizeof(client),
+            (unsigned int)sizeof(pal), (unsigned int)sizeof(reg), stack_used(client_task_handle, CLIENT_STACK_WORDS),
+            (unsigned int)(CLIENT_STACK_WORDS * sizeof(StackType_t)),
+            stack_used(telemetry_task_handle, TELEMETRY_STACK_WORDS), (unsigned int)configTOTAL_HEAP_SIZE,
+            (unsigned int)(configTOTAL_HEAP_SIZE - xPortGetFreeHeapSize()),
+            (unsigned int)(configTOTAL_HEAP_SIZE - xPortGetMinimumEverFreeHeapSize()),
+            stack_used(FreeRTOS_GetIPTaskHandle(), ipconfigIP_TASK_STACK_SIZE_WORDS),
+            (unsigned int)(ipconfigIP_TASK_STACK_SIZE_WORDS * sizeof(StackType_t)),
+            emac == NULL ? 0U : (unsigned int)(uxTaskGetStackHighWaterMark(emac) * sizeof(StackType_t)),
+            (unsigned int)ipconfigNUM_NETWORK_BUFFER_DESCRIPTORS, (unsigned int)uxGetMinimumFreeNetworkBuffers());
+}
+#endif
 
 /* --- Publishing ----------------------------------------------------------------------- */
 
@@ -220,6 +269,9 @@ static void on_event(void *ctx, const iotc_event_t *e)
     (void)ctx;
     switch (e->type) {
     case IOTC_EV_CONNECTED: {
+#ifdef IOTC_REF_MEASURE
+        log_memory("connected");
+#endif
         /* A subscription the client already holds it makes again itself on
          * a new session (MQTT-6): then the call says IOTC_E_STATE. */
         iotc_status_t status = iotc_subscribe(&client, &cmd_sub);
@@ -398,6 +450,9 @@ static _Noreturn void stop(void)
     app_log("info", "stopped", "\"state\":%d,\"connects\":%u,\"published\":%u,\"received\":%u,"
             "\"longest_step_us\":%u", (int)iotc_state(&client), (unsigned int)st.connects,
             (unsigned int)st.published, (unsigned int)st.received, (unsigned int)st.longest_step_us);
+#ifdef IOTC_REF_MEASURE
+    log_memory("stopped");
+#endif
     board_exit(0);
 }
 
@@ -570,15 +625,15 @@ int main(void)
     }
 
     uart_lock = xSemaphoreCreateMutex();
-    if (uart_lock == NULL || !board_net_start(&net) ||
-        xTaskCreateStatic(client_task, "client", CLIENT_STACK_WORDS, &settings, tskIDLE_PRIORITY + 1,
-                          client_stack, &client_tcb) == NULL) {
+    if (uart_lock == NULL || !board_net_start(&net)) {
         return 2;
     }
+    client_task_handle = xTaskCreateStatic(client_task, "client", CLIENT_STACK_WORDS, &settings,
+                                           tskIDLE_PRIORITY + 1, client_stack, &client_tcb);
     /* Above the client's task: see publish(). */
     telemetry_task_handle = xTaskCreateStatic(telemetry_task, "telemetry", TELEMETRY_STACK_WORDS, NULL,
                                               tskIDLE_PRIORITY + 2, telemetry_stack, &telemetry_tcb);
-    if (telemetry_task_handle == NULL ||
+    if (client_task_handle == NULL || telemetry_task_handle == NULL ||
         xTaskCreateStatic(console_task, "console", CONSOLE_STACK_WORDS, NULL, tskIDLE_PRIORITY + 1, console_stack,
                           &console_tcb) == NULL) {
         return 2;

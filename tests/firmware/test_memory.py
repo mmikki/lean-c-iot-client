@@ -1,0 +1,136 @@
+"""7e: the device's memory, in QEMU's Cortex-M4 (api-design.md, section 17;
+requirements MEM-1, MEM-4, MEM-6). Only with the measurement firmware
+(IOTC_FW_MEASURE=1, scripts/memory.sh firmware), which logs app.memory at
+each connection and at the stop; the figures go to MEASURE_OUT as JSON.
+
+- Mbed TLS's pool peak and the client task's stack over TLS 1.2 and 1.3,
+  with the broker's certificate from the server CA's root, and from an
+  intermediate CA the server sends too, as a cloud service does.
+- MEM-4: MEM4_RECONNECTS dropped connections (1,000 by default), after
+  which the pool, its peak and FreeRTOS's heap are as after the second
+  connection. The first also imports the token's key, which then stays.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import ssl
+from pathlib import Path
+
+import pytest
+from system_conftest import COMMAND, REPLY, SERVER_NAMES, TELEMETRY
+from tiny_test_harness.mqtt_proxy import MqttProxy
+
+pytestmark = pytest.mark.skipif(os.environ.get("IOTC_FW_MEASURE") != "1", reason="the measurement firmware only")
+
+HEADER = 8 * 4  # the pool's block header on a Cortex-M4: eight 32-bit words
+FIELDS = ("pool_size", "pool_peak", "pool_peak_blocks", "pool_used", "pool_blocks", "client_size", "pal_size",
+          "reg_size", "stack", "stack_size", "telemetry_stack", "heap_size", "heap_used", "heap_peak", "ip_stack",
+          "ip_stack_size", "emac_stack_free", "buffers", "buffers_min_free")
+
+
+@pytest.fixture
+def chain(request) -> str:
+    """Who issues the server's certificate: "root", the server CA, or
+    "intermediate", a CA under it, which the server sends too."""
+    return getattr(request, "param", "root")
+
+
+@pytest.fixture
+def mqtt_proxy(journal, broker, manufacturer, server_ca, proxy_tls_max, chain) -> MqttProxy:
+    """The system tests' MQTT proxy, with the chain the test asks for."""
+    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    issuer = server_ca if chain == "root" else server_ca.create_child_ca()
+    issuer.issue_cert(*SERVER_NAMES).configure_cert(server)
+    server.load_verify_locations(cadata=manufacturer.root.cert_pem.decode())
+    server.verify_mode = ssl.CERT_REQUIRED
+    if proxy_tls_max is not None:
+        server.maximum_version = proxy_tls_max
+
+    def upstream(certificate: dict | None) -> ssl.SSLContext:
+        context = ssl.create_default_context()
+        server_ca.configure_trust(context)
+        name = (certificate or {}).get("common_name") or "mqtt-proxy"
+        server_ca.issue_cert(name, common_name=name).configure_cert(context)
+        return context
+
+    with MqttProxy(journal, "localhost", broker.port, name="mqtt", server_context=server,
+                   upstream_context=upstream) as proxy:  # fmt: skip
+        yield proxy
+
+
+def save(name: str, figures: dict) -> None:
+    out = os.environ.get("MEASURE_OUT")
+    if out:
+        path = Path(out)
+        results = json.loads(path.read_text()) if path.exists() else {}
+        results[name] = figures
+        path.write_text(json.dumps(results, indent=2) + "\n")
+
+
+def figures_of(memory) -> dict:
+    figures = {k: memory.get(k) for k in FIELDS}
+    figures["pool_needed"] = figures["pool_peak"] + figures["pool_peak_blocks"] * HEADER
+    return figures
+
+
+@pytest.mark.parametrize("chain", ["root", "intermediate"], indirect=True)
+@pytest.mark.parametrize("proxy_tls_max", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3],
+                         ids=["tls1.2", "tls1.3"], indirect=True)  # fmt: skip
+def test_pool_and_stack(device, link, mqtt_proxy, cloud, proxy_tls_max, chain, request):
+    device.start(publish_every=100)
+    device.wait_connected()
+    for seq in range(5):
+        assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": seq}
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+
+    assert device.stop(timeout=10).code == 0
+    figures = figures_of(device.wait_for_log("app.memory", when="stopped"))
+    assert figures["pool_needed"] <= figures["pool_size"]
+    save(request.node.callspec.id, figures)
+
+
+def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
+    reconnects = int(os.environ.get("MEM4_RECONNECTS", "1000"))
+    device.start(publish_every=100)
+    first = device.wait_for_log("app.memory", when="connected", timeout=20)
+    cloud.wait_for_publish(TELEMETRY)
+
+    def reconnect(after: int):
+        """The next connection after a drop. Its count may skip one, as a
+        failed attempt counts too. About 1 drop in 100, QEMU's network loses
+        the close, and the device finds out only by Plus-TCP's keep-alive,
+        20 s later (ipconfigTCP_KEEP_ALIVE_INTERVAL); the client's own
+        timeouts are 30 s."""
+        link.drop_connections()
+        while True:
+            memory = device.wait_for_log("app.memory", when="connected", timeout=45)
+            if memory.get("connects") > after:
+                return memory
+
+    last = reconnect(first.get("connects"))
+    second = figures_of(last)
+    for _ in range(reconnects):
+        last = reconnect(last.get("connects"))
+    cloud.wait_for_publish(TELEMETRY)
+    last = figures_of(last)
+
+    save("reconnects", {"reconnects": reconnects, "second": second, "last": last})
+    for k in ("pool_used", "pool_blocks", "pool_peak", "heap_used", "heap_peak"):
+        assert last[k] == second[k], (k, second[k], last[k])
+
+
+def test_with_registration(device, link, handler, cloud):
+    """The registration module's own: its iotc_reg_t, and the stack its
+    JSON takes, with a domain applied."""
+    device.start(register=1, publish_every=100)
+    handler.register(timeout=20)
+    handler.configure("telemetry", "1", {"enabled": True, "interval_s": 1})
+    assert handler.config_ack("telemetry")["result"] == "applied"
+    handler.configure("debug", "1", {"level": {"default": "info"}})
+    assert handler.config_ack("debug")["result"] == "applied"
+
+    assert device.stop(timeout=10).code == 0
+    save("tls1.3-register", figures_of(device.wait_for_log("app.memory", when="stopped")))

@@ -20,9 +20,20 @@ if(NOT EXISTS ${KERNEL}/tasks.c OR NOT EXISTS ${TCP}/FreeRTOS_IP.c)
     message(FATAL_ERROR "FreeRTOS is missing: run scripts/fetch.sh")
 endif()
 
-# The client, as a device builds it.
+# The client, as a device builds it. IOTC_FW_MEASURE builds the reference
+# firmware that reports its memory (7e: scripts/memory.sh firmware, into
+# build/fw-measure); IOTC_FW_TLS_POOL sets Mbed TLS's pool, in bytes.
+option(IOTC_FW_MEASURE "The reference firmware reports its memory (7e)" OFF)
+set(IOTC_FW_TLS_POOL "" CACHE STRING "Mbed TLS's pool in bytes; empty: iotc_config.h's")
+if(IOTC_FW_TLS_POOL)
+    add_compile_definitions(IOTC_TLS_POOL=${IOTC_FW_TLS_POOL})
+endif()
 set(IOTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(IOTC_TLS_CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/config)
+if(IOTC_FW_MEASURE)
+    set(IOTC_TLS_CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/config/measure)
+else()
+    set(IOTC_TLS_CONFIG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/config)
+endif()
 add_subdirectory(${ROOT} iotc)
 
 # --- FreeRTOS -------------------------------------------------------------------
@@ -106,3 +117,6 @@ target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_
 iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c)
 target_link_libraries(iotc_ref.axf PRIVATE iotc_reg iotc iotc_pal_freertos iotc_pal_freertos_mbedtls iotc_token
     test_entropy board_net area)
+if(IOTC_FW_MEASURE)
+    target_compile_definitions(iotc_ref.axf PRIVATE IOTC_REF_MEASURE)
+endif()
