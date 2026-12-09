@@ -1611,3 +1611,105 @@ numbers. **Done** on 2026-12-09:
 - **The reference application** gains `--command-serial`, as
   `--telemetry-serial`.
 
+
+## 17. Step 7: the FreeRTOS PAL in QEMU
+
+Planned on 2026-12-09, with the owner's decisions at the end.
+
+**Scope:** the client on FreeRTOS (PAL-1, PAL-4), in QEMU, with
+FreeRTOS-Plus-TCP and a PKCS#11 software token of our own on PSA (Q-2),
+a reference firmware, firmware tests against Mosquitto through
+tiny-test-harness, and the device's own figures: MEM-1, MEM-6, MEM-2 with
+the real PAL, and `IOTC_TLS_POOL` from a measured peak (R-15). It is
+architecture section 10.1, item 3. From the spike's `freertos/` and
+PoC-1's token stub. Not hardware (item 4), and nothing that needs AWS IoT
+Core (postponed).
+
+| File | What | From |
+|---|---|---|
+| `pal/freertos/iotc_pal_freertos.c`, `.h` | `iotc_pal.h` on FreeRTOS: non-blocking Plus-TCP sockets; `pal_wait()` as `FreeRTOS_select()` on the socket with the deadline, and `pal_wake()` as `FreeRTOS_SignalSocket()`, so another task can wake the loop; the tick count; a mutex; the platform's entropy; the compact log on the board's UART. Under 500 lines (PAL-6). | the spike's `sockets.c`, `fw_platform.c` |
+| `pal/freertos/resolver.c` | Name lookup in the loop with `FreeRTOS_gethostbyname_a()` and its callback (EVT-5): the spike took IPv4 addresses only | new |
+| `pal/freertos/token/` | The PKCS#11 software token on PSA (Q-2): the calls the client makes (`src/identity/p11.c`), its objects read from a provisioning area, the key as a PSA key that can't be exported (ID-3), and nothing writable (ID-4). Linked in: `pal_pkcs11()` returns its function list. | PoC-1's stub, the spike's `psa_token.c` |
+| `boards/mps2-an386/` | Start-up, linker script, the UART, exit through semihosting, and FreeRTOS's and Plus-TCP's configurations | the spike's `freertos/board`, `FreeRTOSConfig.h`, `FreeRTOSIPConfig.h` |
+| `app/freertos/` | The reference firmware: what `iotc-ref` does, telemetry, commands and `--register`, with its settings from a configuration area that QEMU loads | the spike's `fw_main.c` |
+| `tests/firmware/` | pytest suites that run the firmware in QEMU as the device, with the system tests' fixtures | the spike's `tests/test_freertos.py` |
+
+**The board:** QEMU's mps2-an386, a Cortex-M4 (decision 1). MEM-1 and
+MEM-2 are stated for a Cortex-M4. The spike used the mps2-an385, a
+Cortex-M3; QEMU gives both the same LAN9118 Ethernet, which Plus-TCP's
+`MPS2_AN385` driver serves.
+
+**What a test gives the firmware** (decision 2): QEMU loads two areas into
+the board's memory before it starts, as the spike's blob:
+- **the token's**, as a factory leaves it: the IDevID key, its
+  certificate and CA, and the PIN. The test makes the key on the host,
+  where SoftHSM makes it on Linux: the token has no flash that survives a
+  run;
+- **the firmware's settings:** the broker's name or address and port, the
+  trust anchors, the options `iotc-ref` takes, and a seed for entropy.
+  **Test only:** QEMU's board has no random number generator, so a PRNG
+  stretches the test's seed, as in the spike. A product's PAL reads its
+  TRNG (SEC-2), and the PAL says so where it takes entropy.
+
+**The log:** the compact writer (LOG-3) on the UART. The tests pipe it
+through the decoder (`tests/log`) into the JSON lines tiny-test-harness
+reads, so the firmware's events are checked as `iotc-ref`'s are.
+
+**Name lookup in QEMU:** user networking puts the host at 10.0.2.2. The
+firmware asks the tests' own DNS server there, which the container lets
+listen on port 53, for `broker.test`.
+
+**Sub-steps,** one commit each, every check passing:
+- **7a. The toolchain and an empty firmware.** The `Containerfile` gains
+  `gcc-arm-none-eabi`, newlib and `qemu-system-arm` (step 5, decision 3);
+  `scripts/fetch.sh` FreeRTOS-Kernel V11.3.3 and FreeRTOS-Plus-TCP V4.4.2,
+  the spike's. A `fw` preset builds the client's libraries for the board
+  with the device's Mbed TLS configuration, and a firmware that starts
+  FreeRTOS, writes `log.contract` and exits through semihosting.
+  `scripts/check.sh` gains a `firmware` step, and `scripts/size.sh` runs
+  in this container.
+- **7b. The FreeRTOS PAL:** sockets, the wait and the wake, the lookup,
+  clock, lock, entropy, log and device information. Tested in QEMU by a
+  firmware of Unity tests, as `test_pal_linux.c` tests the Linux PAL over
+  loopback: here over QEMU's network to a listener in the test.
+- **7c. The token:** the software token, with unit tests on Linux, where
+  `test_identity.c`'s cases and the PKCS#11 watch (`p11_watch.c`) run
+  against it as they run against SoftHSM: what the client sees from both
+  is the same.
+- **7d. The reference firmware and its tests** (`tests/firmware/`):
+    - connects with the IDevID over TLS 1.2 and 1.3; the broker sees the
+      chain;
+    - publishes telemetry and answers a command;
+    - looks the broker up by name;
+    - refuses a broker it doesn't trust; is refused by a broker that
+      doesn't trust it;
+    - reconnects with backoff after a dropped connection, resending an
+      unacknowledged QoS 1 message;
+    - registers, and takes the `telemetry` and `debug` domains;
+    - another task's publish wakes the loop at once;
+    - stops cleanly: DISCONNECT, then QEMU exits 0.
+- **7e. The device's figures,** in QEMU, for the owner (decision 4):
+    - **MEM-1:** the client's state, Mbed TLS's pool peak with the
+      Cortex-M4's block headers, static data, and the client task's stack
+      high-water mark, over TLS 1.2 and 1.3, with the registration module
+      on its own line (REG-1);
+    - **the pool with a longer chain:** a server that sends an
+      intermediate CA, as a cloud service does;
+    - **MEM-4:** 1,000 reconnects, with the pool's peak and the heap the
+      same after them as after the first;
+    - **MEM-6:** Plus-TCP's static and dynamic RAM in the small
+      configuration;
+    - **MEM-2** with the FreeRTOS PAL in place of the 1.9 KB estimate;
+    - `IOTC_TLS_POOL` set from the peak, with a margin the owner chooses.
+
+QEMU doesn't run at a real board's speed, so the longest step (EVT-4,
+R-8) waits for the hardware (architecture, section 10.1, item 5).
+
+**Decided by the owner on 2026-12-09:**
+1. **The board:** QEMU's mps2-an386, a Cortex-M4.
+2. **The token's objects and the settings** from areas QEMU loads, with
+   the key made by the test on the host and entropy from a test-only
+   seed, as above.
+3. **The firmware tests** as their own suite, `tests/firmware/`, sharing
+   the system tests' fixtures.
+4. **The pool's margin** is decided in 7e, from the figures.
