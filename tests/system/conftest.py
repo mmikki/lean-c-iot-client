@@ -1,7 +1,7 @@
 """Fixtures for the system tests (docs/api-design.md, section 14, 5c): the
 reference application, iotc-ref, as the device under test, with its IDevID
 in a SoftHSM2 token, or a TPM's, as a factory leaves it, against Mosquitto,
-through tiny-test-harness 0.6.0.
+through tiny-test-harness 0.7.0.
 
     device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto)
                                                                ^
@@ -62,9 +62,9 @@ from tiny_test_harness.mqtt import Mosquitto, MqttClient
 from tiny_test_harness.mqtt_proxy import MqttProxy
 from tiny_test_harness.pkcs11 import SoftToken
 from tiny_test_harness.pki import CertificateAuthority
+from tiny_test_harness.tpm import TpmToken
 
 from dns_server import DnsServer  # pytest puts this directory on sys.path
-from tpm_token import TpmToken
 
 ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT / "api"))
@@ -112,7 +112,7 @@ def other_ca() -> trustme.CA:
 @pytest.fixture
 def token(journal, tmp_path, manufacturer) -> Iterator[SoftToken]:
     """The device's token as a factory leaves it: SoftHSM2, or with
-    IOTC_TOKEN=tpm, tpm2-pkcs11 on a software TPM (tpm_token.py)."""
+    IOTC_TOKEN=tpm, tpm2-pkcs11 on a software TPM (the harness's TpmToken)."""
     if TOKEN == "tpm":
         with TpmToken(journal, tmp_path / "token") as token:
             token.provision_idevid(manufacturer.idevid_ca, SERIAL)

@@ -508,9 +508,9 @@ We develop the harness too, so gaps found here are fixed there:
   generated in it and the certificates written next to it. PoC-1 does that
   with `pkcs11-tool`.
 - **TPM tokens** (R-5): a tpm2-pkcs11 token on a software TPM, for the
-  Raspberry Pi's key store without the Pi. Done in the client's own tests
-  first (`tests/system/tpm_token.py`, a SoftToken with swtpm and
-  tpm2-abrmd below it); to move into the harness.
+  Raspberry Pi's key store without the Pi. Done: first in the client's own
+  tests, then moved into the harness as `TpmToken` (0.7.0), which the
+  system tests use with `IOTC_TOKEN=tpm`.
 - **Serial logs and hardware control for the real boards** (harness LOG-1,
   DEV-4 to DEV-6): built in the harness, and the firmware tests use them
   with QEMU (`boards/mps2-an386/dut.toml`). Each board still needs its own
