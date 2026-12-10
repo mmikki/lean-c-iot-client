@@ -134,6 +134,7 @@ def test_registers_and_takes_the_telemetry_and_debug_domains(device, link, handl
     cloud.expect_no_publish(REGISTER, duration=0.5)  # registered once
 
 
+@pytest.mark.needs("exit")
 def test_stops_cleanly_with_disconnect(device, link, mqtt_proxy):
     device.start()
     device.wait_connected()
@@ -145,3 +146,22 @@ def test_stops_cleanly_with_disconnect(device, link, mqtt_proxy):
     stopped = device.wait_for_log("app.stopped")
     assert stopped.get("connects") == 1
     assert stopped.get("state") == 0
+
+
+@pytest.mark.needs("power")
+def test_comes_back_after_power_loss(device, link, broker, cloud):
+    """Power off mid-session, without a DISCONNECT. What was flashed stays,
+    so at power on it boots afresh and connects again."""
+    device.start(publish_every=200)
+    device.wait_connected()
+    cloud.wait_for_publish(TELEMETRY)
+
+    device.power_off()
+    device.power_on()
+    device.wait_for_log("identity.opened", key_bits=256, certs=2, timeout=20)
+    device.wait_connected()
+    for _ in range(50):  # past what was published before: a fresh boot counts from 0
+        if cloud.wait_for_publish(TELEMETRY, timeout=20).json() == {"seq": 0}:
+            break
+    else:
+        pytest.fail("no telemetry from 0 after power on")

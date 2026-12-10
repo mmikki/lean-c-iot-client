@@ -512,8 +512,10 @@ We develop the harness too, so gaps found here are fixed there:
   first (`tests/system/tpm_token.py`, a SoftToken with swtpm and
   tpm2-abrmd below it); to move into the harness.
 - **Serial logs and hardware control for the real boards** (harness LOG-1,
-  DEV-4 to DEV-6): postponed until the hardware reference devices are
-  chosen and obtained (section 7).
+  DEV-4 to DEV-6): built in the harness, and the firmware tests use them
+  with QEMU (`boards/mps2-an386/dut.toml`). Each board still needs its own
+  `[dut]` file, and a way to give `SerialLog` the compact log's decoder
+  from a file.
 - **Measuring the DUT's memory use** stays outside the harness. It comes
   from the build and the target (MEM-1 to MEM-6).
 

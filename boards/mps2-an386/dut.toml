@@ -1,0 +1,17 @@
+# QEMU's mps2-an386 as tiny-test-harness's device under test (its [dut]
+# table: the harness's docs/using-in-your-project.md, section 6). The
+# firmware tests (tests/firmware) use this file unless --tth-dut or TTH_DUT
+# names another, such as a board's. Relative paths are this folder's.
+[dut]
+kind = "process"
+name = "device"
+# qemu_run.py runs QEMU with UART0 on its stdio, decodes the compact log
+# into JSON lines on stderr, and stops the firmware gracefully on SIGTERM.
+command = ["python3", "-I", "../../tests/firmware/qemu_run.py", "{firmware}"]
+# An image flashed at an address, such as the settings or the token area,
+# is loaded into memory there at each start.
+load = ["-device", "loader,file={firmware},addr={address},force-raw=on"]
+# The board's own lines aren't log records.
+log_contract = false
+# exit: the firmware's exit code reaches the test, through semihosting.
+capabilities = ["ethernet", "exit"]

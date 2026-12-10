@@ -1,6 +1,9 @@
 """Fixtures for the firmware tests (api-design.md, section 17): a firmware
-for QEMU's mps2-an386 as the device under test, run by qemu_run.py, whose
-log reaches tiny-test-harness as the Linux PAL's does.
+on the device under test that tiny-test-harness's `dut` fixture gives. By
+default that is QEMU's mps2-an386 (boards/mps2-an386/dut.toml), run by
+qemu_run.py, whose log reaches the harness as the Linux PAL's does;
+--tth-dut or TTH_DUT names another. The firmware and its areas are flashed
+to it: QEMU loads them at each start.
 
 The reference firmware's tests (test_ref.py) take the system tests'
 broker, cloud, MQTT proxy, link and cloud handler (tests/system/conftest.py)
@@ -29,12 +32,20 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding, load_pem_private_key
 
-from tiny_test_harness import DutProcess, Record
+from tiny_test_harness import Dut, Record
 
 ROOT = Path(__file__).parents[2]
 sys.path.append(str(ROOT / "tests/system"))  # the system tests' helpers, such as dns_server
-FW = Path(os.environ.get("IOTC_FW", ROOT / "build/fw"))
-QEMU_RUN = Path(__file__).parent / "qemu_run.py"
+FW = Path(os.environ.get("IOTC_FW", ROOT / "build/fw")).resolve()
+QEMU = ROOT / "boards/mps2-an386/dut.toml"
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """QEMU, unless --tth-dut or TTH_DUT names another DUT. Before the
+    harness's plugin reads the option."""
+    if not config.option.tth_dut:
+        config.option.tth_dut = str(QEMU)
 
 # The system tests' fixtures, under a name of their own: this directory's
 # conftest is "conftest" too.
@@ -58,19 +69,38 @@ def firmware(name: str) -> Path:
     return path
 
 
-class Firmware(DutProcess):
-    """A firmware in QEMU. Lines that aren't log records, such as the
-    board's own, are kept as text (log_contract=False)."""
+class Firmware:
+    """A firmware flashed to the DUT. Its log checks, such as wait_for_log(),
+    are the DUT's log's; the others, such as stop() and wait_for_exit(), its
+    adapter's. The `dut` fixture closes it."""
 
-    def __init__(self, journal, name: str, *qemu_options: str):
-        super().__init__(journal, [sys.executable, "-I", QEMU_RUN, firmware(name), *qemu_options],
-                         name="device", log_contract=False)  # fmt: skip
+    def __init__(self, dut: Dut, name: str):
+        self.dut = dut
+        dut.flash(firmware(name))
+
+    def __getattr__(self, name: str):
+        for part in (self.dut.log, self.dut.adapter):
+            if hasattr(part, name):
+                return getattr(part, name)
+        raise AttributeError(name)
+
+    def start(self) -> Record:
+        return self.dut.start()
+
+    def power_off(self):
+        return self.dut.power_off()
+
+    def power_on(self):
+        return self.dut.power_on()
+
+    def flash_area(self, path: Path, magic: bytes, address: int, items: area.Items) -> Record:
+        """Write an area (area.py) and flash it at its address."""
+        return self.dut.flash(area.write(path, magic, items), address)
 
 
 @pytest.fixture
-def boot(journal) -> Firmware:
-    with Firmware(journal, "boot") as process:
-        yield process
+def boot(dut) -> Firmware:
+    return Firmware(dut, "boot")
 
 
 # The reference firmware's settings area (app/freertos/iotc_ref_fw.c), by
@@ -84,20 +114,18 @@ PIN = "4321"
 
 
 class Device(Firmware):
-    """The reference firmware. start() takes settings by name, over the
-    fixture's own, and has QEMU load the areas."""
+    """The reference firmware, with its token flashed. start() takes
+    settings by name, over the fixture's own, and flashes them first."""
 
-    def __init__(self, journal, tmp_path: Path, settings: dict, token: list):
+    def __init__(self, dut: Dut, tmp_path: Path, settings: dict, token: list):
+        super().__init__(dut, "iotc_ref")
         self.tmp_path, self.settings = tmp_path, settings
-        self.token = area.loader(tmp_path / "token.area", area.TOKEN_MAGIC, area.TOKEN_ADDR, token)
-        super().__init__(journal, "iotc_ref")
-        self.base = list(self.command)
+        self.flash_area(tmp_path / "token.area", area.TOKEN_MAGIC, area.TOKEN_ADDR, token)
 
     def start(self, **settings: str | int | bytes) -> Record:
         items = {area.SEED: secrets.token_bytes(32)}
         items.update({TAGS[k]: v for k, v in {**self.settings, **settings}.items()})
-        loaded = area.loader(self.tmp_path / "settings.area", area.SETTINGS_MAGIC, area.SETTINGS_ADDR, items)
-        self.command = [*self.base, *loaded, *self.token]
+        self.flash_area(self.tmp_path / "settings.area", area.SETTINGS_MAGIC, area.SETTINGS_ADDR, items)
         return super().start()
 
     def wait_connected(self, timeout: float = 20) -> None:
@@ -112,7 +140,7 @@ def dns(journal) -> DnsServer:
 
 
 @pytest.fixture
-def device(journal, tmp_path, manufacturer, server_ca, link, dns) -> Device:
+def device(dut, tmp_path, manufacturer, server_ca, link, dns) -> Device:
     idevid = manufacturer.idevid_ca.issue_idevid(system.SERIAL)
     chain = x509.load_pem_x509_certificates(idevid.chain_pem)
     scalar = load_pem_private_key(idevid.key_pem, None).private_numbers().private_value.to_bytes(32, "big")
@@ -129,5 +157,4 @@ def device(journal, tmp_path, manufacturer, server_ca, link, dns) -> Device:
         "backoff_base": system.BACKOFF_BASE_MS, "backoff_max": system.BACKOFF_MAX_MS,
         "backoff_refused": system.REFUSED_MS, "session_expiry": 3600, "unix_time": int(time.time()),
     }  # fmt: skip
-    with Device(journal, tmp_path, settings, token) as process:
-        yield process
+    return Device(dut, tmp_path, settings, token)

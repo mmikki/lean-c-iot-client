@@ -576,15 +576,19 @@ analysis, the system tests and the firmware tests in QEMU.
     decodes the same compact log, and stops the firmware with the same
     newline on the console.
   - **Settings and token areas:** written by the flasher at their fixed
-    addresses, as QEMU's `-device loader` writes them now.
+    addresses. The tests already flash them with `flash(area, address)`,
+    which for QEMU becomes a `-device loader`.
   - **Network:** the Nucleo's Ethernet goes to the Pi through a USB
     Ethernet adapter, or a small switch, on a link of their own. The test
     broker and DNS server run on the Pi, as the QEMU tests run them on the
     host.
 - **Harness work** (requirements, section 8; harness LOG-1, DEV-4 to
-  DEV-6): a DUT that runs on a serial port instead of a process, with
-  flash and reset hooks. Then the firmware tests run unchanged on QEMU or
-  the board, chosen by a fixture parameter.
+  DEV-6): built. The firmware tests take the DUT from a `[dut]` file,
+  QEMU's by default (`boards/mps2-an386/dut.toml`). The Nucleo gets its
+  own file: probe-rs or OpenOCD commands for flashing and reset, uhubctl
+  for power, and its VCP as `[dut.serial]`, with the compact log decoded
+  there. Tests that need what QEMU alone gives, such as the firmware's
+  exit code (`exit`), say so with `needs`.
 
 **Recovery without a person:**
 

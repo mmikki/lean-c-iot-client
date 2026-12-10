@@ -75,6 +75,7 @@ def figures_of(memory) -> dict:
     return figures
 
 
+@pytest.mark.needs("exit")
 @pytest.mark.parametrize("chain", ["root", "intermediate"], indirect=True)
 @pytest.mark.parametrize("proxy_tls_max", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3],
                          ids=["tls1.2", "tls1.3"], indirect=True)  # fmt: skip
@@ -122,6 +123,7 @@ def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
         assert last[k] == second[k], (k, second[k], last[k])
 
 
+@pytest.mark.needs("exit")
 def test_with_registration(device, link, handler, cloud):
     """The registration module's own: its iotc_reg_t, and the stack its
     JSON takes, with a domain applied."""

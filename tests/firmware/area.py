@@ -1,5 +1,5 @@
-"""The areas a firmware test has QEMU load before the firmware starts
-(pal/freertos/area.h): four bytes of magic, then items, each a tag and a
+"""The areas a firmware test flashes before the firmware starts, which QEMU
+loads into memory (pal/freertos/area.h): four bytes of magic, then items, each a tag and a
 length (16 bits, little-endian) and the value; tag 0 ends it. A tag may
 appear more than once, as the token's certificates do.
 """
@@ -41,7 +41,7 @@ def encode(magic: bytes, items: Items) -> bytes:
     return bytes(out)
 
 
-def loader(path: Path, magic: bytes, address: int, items: Items) -> list[str]:
-    """Write the area to path; returns QEMU's options to load it."""
+def write(path: Path, magic: bytes, items: Items) -> Path:
+    """Write the area to path, to be flashed at its address."""
     path.write_bytes(encode(magic, items))
-    return ["-device", f"loader,file={path},addr={address:#x},force-raw=on"]
+    return path

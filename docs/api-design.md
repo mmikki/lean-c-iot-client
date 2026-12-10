@@ -1692,7 +1692,9 @@ listen on port 53, for `broker.test`.
           at once. FreeRTOS has heap_4, 64 KiB for now.
     - **The tests:** `tests/firmware/qemu_run.py` runs QEMU and decodes
       the UART's compact records into the JSON lines tiny-test-harness
-      reads; the board's own lines stay text. `test_boot.py` checks that
+      reads; the board's own lines stay text. The harness runs it as the
+      DUT that `boards/mps2-an386/dut.toml` describes, and the tests
+      flash the firmware and its areas to it. `test_boot.py` checks that
       FreeRTOS starts, `log.contract` comes first, and the run exits 0.
     - `scripts/check.sh` has a `firmware` step: the build and
       `tests/firmware`.
