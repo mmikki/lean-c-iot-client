@@ -5,6 +5,9 @@
 [dut]
 kind = "process"
 name = "device"
+# What the harness's records name the device by: its IDevID's serial
+# number, which the tests give it (tests/system/conftest.py, SERIAL).
+id = "SN-0001"
 # qemu_run.py runs QEMU with UART0 on its stdio, decodes the compact log
 # into JSON lines on stderr, and stops the firmware gracefully on SIGTERM.
 command = ["python3", "-I", "../../tests/firmware/qemu_run.py", "{firmware}"]

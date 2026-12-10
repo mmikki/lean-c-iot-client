@@ -1,7 +1,7 @@
 """Fixtures for the system tests (docs/api-design.md, section 14, 5c): the
 reference application, iotc-ref, as the device under test, with its IDevID
 in a SoftHSM2 token, or a TPM's, as a factory leaves it, against Mosquitto,
-through tiny-test-harness 0.7.0.
+through tiny-test-harness 0.8.0.
 
     device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto)
                                                                ^
@@ -351,5 +351,9 @@ def device(journal, tmp_path, token, link, server_ca) -> Device:
         options += ["--session-expiry", "3600"]  # a session that outlives the connection, as 3.1.1's
     if not IOTC_REF.exists():
         pytest.fail(f"{IOTC_REF} not built: cmake --build --preset gcc")
-    with Device(journal, options, token.env) as process:
-        yield process
+    journal.set_dut(SERIAL)  # records name the device by its IDevID's serial number (harness DEV-7)
+    try:
+        with Device(journal, options, token.env) as process:
+            yield process
+    finally:
+        journal.set_dut(None)
