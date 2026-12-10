@@ -10,6 +10,12 @@ import ssl
 import pytest
 from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REGISTER, REPLY, SERIAL, TELEMETRY
 
+# How long the device may take to notice that this host closed its
+# connection. About 1 close in 100, QEMU's user network loses it, and the
+# device finds out only by Plus-TCP's keep-alive, 20 s later
+# (boards/mps2-an386/FreeRTOSIPConfig.h, ipconfigTCP_KEEP_ALIVE_INTERVAL).
+CLOSE_NOTICED_S = 30
+
 
 def test_connects_with_the_idevid_and_looks_the_broker_up(device, link, broker, cloud, dns):
     """Straight to Mosquitto, which checks the chain against the
@@ -95,7 +101,7 @@ def test_reconnects_and_resends_what_wasnt_acknowledged(device, link, mqtt_proxy
     lost.drop()
     mqtt_proxy.drop_connections()
 
-    failed = device.wait_for_log("conn.failed", timeout=10)
+    failed = device.wait_for_log("conn.failed", timeout=CLOSE_NOTICED_S)
     assert failed.get("delay_ms") <= BACKOFF_BASE_MS
     resent = mqtt_proxy.wait_for_packet("PUBLISH", sender="client", where={"packet_id": packet_id, "dup": True},
                                         timeout=20)  # fmt: skip
@@ -109,10 +115,14 @@ def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker)
     device.start()
     device.wait_connected()
 
-    broker.stop()
-    delays = [device.wait_for_log("conn.failed", timeout=10).get("delay_ms") for _ in range(4)]
-    for n, delay in enumerate(delays):  # full jitter, within base * 2^n and the maximum
-        assert delay <= min(BACKOFF_BASE_MS << n, BACKOFF_MAX_MS), delays
+    # Attempts that failed before it connected count too: the delay starts
+    # again from its base only after a stable connection (CONN-3).
+    earlier = len(device.log_events("conn.failed"))
+    broker.stop()  # its connection closes; then each try is refused at once
+    delays = [device.wait_for_log("conn.failed", timeout=CLOSE_NOTICED_S if n == 0 else 10).get("delay_ms")
+              for n in range(4)]  # fmt: skip
+    for n, delay in enumerate(delays, start=earlier):  # full jitter, within base * 2^n and the maximum
+        assert delay <= min(BACKOFF_BASE_MS << n, BACKOFF_MAX_MS), (earlier, delays)
     broker.start()
     device.wait_connected()
 

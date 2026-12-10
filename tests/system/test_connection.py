@@ -91,10 +91,13 @@ def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker)
     device.start()
     device.wait_connected()
 
+    # Attempts that failed before it connected count too: the delay starts
+    # again from its base only after a stable connection (CONN-3).
+    earlier = len(device.log_events("conn.failed"))
     broker.stop()
     delays = [device.wait_for_log("conn.failed", timeout=10).get("delay_ms") for _ in range(5)]
     # Full jitter: attempt n waits at most base * 2^n, and never past the maximum.
-    for n, delay in enumerate(delays):
-        assert delay <= min(BACKOFF_BASE_MS << n, BACKOFF_MAX_MS), delays
+    for n, delay in enumerate(delays, start=earlier):
+        assert delay <= min(BACKOFF_BASE_MS << n, BACKOFF_MAX_MS), (earlier, delays)
     broker.start()
     device.wait_connected()
