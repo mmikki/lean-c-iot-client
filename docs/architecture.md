@@ -816,7 +816,8 @@ a crash of the broker depends on its persistence: with the default
 autosave, every 30 minutes, a crash lost the whole queue and the session;
 saving on every change kept everything, at the cost of writing the whole
 database each time (finding 8). These are the integrator's choices, and
-the integrator's guide explains them:
+the integrator's guide ([forwarder-guide.md](forwarder-guide.md),
+section 4) explains them:
 
 | Setting | Why |
 |---|---|
@@ -850,7 +851,7 @@ of at least R × T. With libmosquitto it could also lose that many QoS 1
 messages in a crash. Our own leg holds the acknowledgement back until the
 cloud's, which breaks that link (section 11.2, FR-4): a larger window costs
 memory and duplicates after a crash, not losses. The integrator's guide
-gives the rule; the diagnostics report the time with
+([forwarder-guide.md](forwarder-guide.md), section 5) gives the rule; the diagnostics report the time with
 the window full. The number of slots and the largest message set the
 forwarder's memory, which is allocated once at start.
 

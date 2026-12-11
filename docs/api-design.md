@@ -2300,6 +2300,22 @@ One commit each, every check passing:
   - the module's code and memory, measured as its own line, not in MEM-1
     or MEM-2 (FWD-1).
 
+  Done in [forwarder-guide.md](forwarder-guide.md), with these choices:
+  - **A guide of its own,** for the integrator who builds the forwarder
+    in. The cloud's side (CLOUD-6) is a later guide's.
+  - **The memory figures** are `iotc_fwd_memory()`'s on x86-64, with
+    the formula they follow, within a KiB. The `fwd` build's `iotc_t` is
+    55,008 bytes, against 4,816.
+  - **The code figures** come from `scripts/size.sh fwd`: the module's
+    objects alone, the portable part on a Cortex-M4 at `-Os` (11,777
+    bytes), and the Linux part on x86-64 (5,161 bytes). The coreMQTT
+    functions the local leg calls aren't counted, as the client links
+    most of them anyway.
+  - **The broker's settings are checked** by the system tests, whose
+    local broker has persistence and a queue limit. `stall_check.py`'s
+    `noack` mode stays in `poc/forwarding/` as the measurement behind
+    them.
+
 **Tests carried over from PoC-3:** the leg's unit tests and fuzz target,
 `test_leg.py`'s scenarios, and `stall_check.py`'s `noack` mode as a check
 of the broker settings that the integrator's guide recommends.

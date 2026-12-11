@@ -17,6 +17,7 @@ usable yet.
 | [docs/api-design.md](docs/api-design.md) | The public API, the modules, and how they are tested |
 | [docs/client-plan.md](docs/client-plan.md) | Why authorization, registration and configuration work as they do |
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
+| [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface, with its JSON Schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
 | [poc/](poc/) | The proofs of concept and the spike that settled the design |
