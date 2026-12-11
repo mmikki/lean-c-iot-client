@@ -1105,9 +1105,9 @@ tests can check them, and a counter the application can read:
   longest, and a coarse histogram;
 - the local connection's state, separate from the cloud's, with its
   reconnects;
-- the local broker's losses, as a hint: its drop counter's change during
-  each stall, and a session gone when the forwarder reconnects
-  (section 11.3).
+- the local broker's losses, as a hint: a session gone when the
+  forwarder reconnects (section 11.3). Brokers' drop counters aren't
+  standard, so the forwarder doesn't read them.
 
 **Open:** whether the forwarder publishes a summary to the cloud itself,
 such as `d2c/{serial}/fwdstat` every few minutes, or leaves that to the

@@ -11,7 +11,7 @@ system step does; other builds skip them.
 The scenarios are PoC-3's (poc/forwarding/leg/test_leg.py): the templates
 both ways, the QoS policy in a held cloud, a killed forwarder, a restarted
 local broker, a flood, and refused rule sets, from the local file and from
-the cloud.
+the cloud; and the logs, which hold no secrets (LOG-4).
 """
 
 from __future__ import annotations
@@ -296,3 +296,41 @@ def test_the_cloud_changes_the_rules_and_a_bad_set_is_refused(device, tmp_path, 
     counts = stats(device)
     assert counts["rule_set"] == "6"
     assert counts["up_forwarded"] == 2
+
+
+# --- Logs ---------------------------------------------------------------------------------
+
+
+def test_the_logs_hold_no_secrets(device, tmp_path, local_broker, sensor, cloud, journal):
+    """LOG-4: neither the token's PIN, nor the local broker's password, nor
+    a payload appears in anything the device writes. The journal removes a
+    registered secret (the harness registers the PIN) from every record and
+    marks the record, so a leak shows as the mark; payloads are searched
+    for."""
+    password = "fwd-password-7c1e"
+    marker = "payload-marker-5a9d"
+    journal.add_secret(password, "local password")
+    secret_file = tmp_path / "local.password"
+    secret_file.write_text(password + "\n")
+    path = local_file(tmp_path, f"unix:{local_broker.unix}")
+    config = json.loads(path.read_text())
+    config["local"] |= {"username": "forwarder", "password_file": str(secret_file)}
+    path.write_text(json.dumps(config))
+
+    device.start("--forwarder", path)
+    wait_ready(device)
+    sensor.publish("cloud/out/sensors/t1/data", {"m": marker}, qos=1)
+    cloud.wait_for_publish(UP + "telemetry/t1")
+    sensor.publish("cloud/out/other/thing", marker, qos=1)   # dropped: no rule
+    cloud.publish(DOWN + "cmd/valve/1", marker, qos=1)
+    sensor.wait_for_publish("cloud/in/actuators/valve/1")
+    cloud.publish(DOWN + "nothing/here", marker, qos=1)       # dropped: no rule
+    counts = stats(device)
+    assert counts["up_no_rule"] == 1 and counts["down_dropped"] == 1
+
+    records = [r for r in journal.records() if r.channel == device.name]
+    assert records
+    for r in records:
+        text = json.dumps(r.attributes) + (r.body or b"").decode(errors="replace")
+        assert "removed" not in r.attributes, f"a secret in the device's {r.type}: {text}"
+        assert marker not in text, f"a payload in the device's {r.type}: {text}"

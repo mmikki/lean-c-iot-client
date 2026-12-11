@@ -10,6 +10,7 @@ static const iotc_profile_t generic = {
     .keep_alive_max = UINT16_MAX,
     .payload_max = UINT32_MAX,
     .alpn = NULL,
+    .publish_per_s = 0,
 };
 
 const iotc_profile_t *iotc_profile_generic(void)

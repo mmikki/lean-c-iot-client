@@ -141,6 +141,11 @@ bool iotc_module_topic_ok(const iotc_t *c, const char *topic, size_t len, bool f
     return filter ? iotc_topic_filter_ok(c->cfg.profile, topic, len) : iotc_topic_name_ok(c->cfg.profile, topic, len);
 }
 
+uint16_t iotc_module_publish_rate(const iotc_t *c)
+{
+    return c != NULL && c->cfg.profile != NULL ? c->cfg.profile->publish_per_s : 0U;
+}
+
 iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m)
 {
     iotc_status_t status = iotc_publish_check(c, m);

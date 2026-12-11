@@ -28,7 +28,8 @@ static int run_file(const char *path)
     return 0;
 }
 
-static int run(const char *path, unsigned int *count)
+/* It walks the corpus folders; a host tool, not the client (EVT-9). */
+static int run(const char *path, unsigned int *count)   /* NOLINT(misc-no-recursion) */
 {
     struct stat st;
     DIR *d;

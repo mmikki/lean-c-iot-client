@@ -88,21 +88,23 @@ int pal_resolve_start(iotc_pal_t *p, const char *host)
 
 int pal_resolve_poll(iotc_pal_t *p, iotc_addr_t *out)
 {
-    switch (p->dns_state) {
-    case DNS_AGAIN:
-        ask(p);
-        return p->dns_state == DNS_DONE ? pal_resolve_poll(p, out) : IOTC_PAL_PENDING;
-    case DNS_BUSY:
-        return IOTC_PAL_PENDING;
-    case DNS_DONE: {
-        uint32_t ip = p->dns_ip;
+    uint32_t ip;
 
-        memset(out, 0, sizeof(*out));
-        out->family = 4;
-        memcpy(out->addr, &ip, 4);   /* network order: the address's bytes */
-        return 0;
+    if (p->dns_state == DNS_AGAIN) {
+        ask(p);
+        if (p->dns_state != DNS_DONE) {
+            return IOTC_PAL_PENDING;
+        }
     }
-    default:
+    if (p->dns_state == DNS_BUSY) {
+        return IOTC_PAL_PENDING;
+    }
+    if (p->dns_state != DNS_DONE) {
         return IOTC_PAL_ERROR;
     }
+    ip = p->dns_ip;
+    memset(out, 0, sizeof(*out));
+    out->family = 4;
+    memcpy(out->addr, &ip, 4);   /* network order: the address's bytes */
+    return 0;
 }

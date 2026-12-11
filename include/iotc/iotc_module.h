@@ -59,6 +59,12 @@ bool iotc_module_subscribed(const iotc_t *c, const iotc_sub_t *s);
 bool iotc_module_topic_ok(const iotc_t *c, const char *topic, size_t len, bool filter);
 iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m);
 
+/* The cloud profile's publish rate for one connection, a second, inbound
+ * and outbound together, as AWS IoT Core counts it (CLOUD-2); 0 if it has
+ * none. The client doesn't enforce it: a module that publishes much, such
+ * as the forwarder, stays within it (FWD-18). */
+uint16_t iotc_module_publish_rate(const iotc_t *c);
+
 /* A log event (LOG-2), filtered by its module's level at run time (CFG-8):
  * pal/include/iotc_log_ids.h and docs/log-events.md list them. */
 void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_log_field_t *fields,

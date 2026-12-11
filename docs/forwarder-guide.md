@@ -130,7 +130,7 @@ doesn't know.
 | `memory.down_buffer_kib` | 256 | Section 5. |
 | `memory.max_message_kib` | 16 | The largest message, topic and payload. |
 | `limits.max_rules` | 32 | |
-| `limits.publish_per_s` | no limit | The forwarder's share of the cloud's publish rate. Set it if your cloud limits a device's rate, so the forwarder doesn't take the application's share. |
+| `limits.publish_per_s` | the profile's | The forwarder's share of the cloud's publish rate, a second. The default is the cloud profile's whole rate for one connection: 100 for AWS IoT Core, no limit for the generic profile. Set it lower so the forwarder leaves the application its share. |
 | `limits.app_reserved_slots` | 1 | The client's QoS 1 slots that the forwarder leaves to the application. |
 | `diagnostics.stall_report_ms` | 100 | Shorter stalls are neither logged nor counted as stalls. `window_full_ms` still includes them. |
 | `fwd` | no rules | The rules to start with, as version `"0"`. Without them, nothing is forwarded until the cloud sends some. |
@@ -273,7 +273,11 @@ a version.
   After a restart, the file's apply again until the cloud sends a set.
 
 The cloud must keep a domain within the size the device reports, in its
-registration's `client.max_packet`.
+registration's `client.max_packet`. In the `fwd` build that is about
+17 KiB. A rule takes some 100 bytes with short topics, so 64 rules fit,
+but with long ones (topics and templates may each be 256 characters) a
+rule takes up to some 560 bytes, and only about 30 fit. Keep rules short,
+or build with a larger `IOTC_MQTT_BUFFER` (FWD-32).
 
 ## 7. Diagnostics
 
@@ -324,6 +328,8 @@ from any task. Watch these:
   holds. Until then the local connection times out and reconnects,
   every keep-alive or so, and logs `fwd.local` each time. Nothing is
   lost, because the broker keeps the new session's queue.
-- **`publish_per_s` has no limit by default.** The client can't read the
-  cloud's limit, so set your share yourself.
+- **`publish_per_s` defaults to the profile's whole rate.** AWS IoT
+  Core's 100 a second counts both directions on the connection, and the
+  application's publishes too, so the default can still reach the limit.
+  Set the forwarder's share yourself.
 - **The forwarder runs on Linux only, and needs MQTT 5 on both sides.**

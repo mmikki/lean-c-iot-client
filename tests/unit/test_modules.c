@@ -465,6 +465,18 @@ static void test_checks_before_connecting_are_iotc_publishs_but_for_the_state(vo
     TEST_ASSERT_FALSE(iotc_module_topic_ok(&client, "d2c/#/b", 7, true));
 }
 
+/* CLOUD-2, FWD-18: AWS IoT Core's 100 a second per connection; none for
+ * a generic server. */
+static void test_the_profiles_publish_rate(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_UINT16(0, iotc_module_publish_rate(&client));
+    cfg.profile = iotc_profile_aws_iot();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_UINT16(100, iotc_module_publish_rate(&client));
+    TEST_ASSERT_EQUAL_UINT16(0, iotc_module_publish_rate(NULL));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -487,5 +499,6 @@ int main(void)
     RUN_TEST(test_the_connection_info_is_the_builds);
     RUN_TEST(test_a_subscription_is_held_from_its_suback_and_again_after_a_lost_session);
     RUN_TEST(test_checks_before_connecting_are_iotc_publishs_but_for_the_state);
+    RUN_TEST(test_the_profiles_publish_rate);
     return UNITY_END();
 }

@@ -337,7 +337,7 @@ static void test_a_registration_that_cant_fit_fails_at_start_naming_its_section(
 static void test_topics_over_the_profiles_limits_fail_at_start(void)
 {
     /* Topics of at most 24 bytes: the module's are longer. */
-    static const iotc_profile_t tight = { 24, 7, 128, 0, UINT16_MAX, 4096, NULL };
+    static const iotc_profile_t tight = { 24, 7, 128, 0, UINT16_MAX, 4096, NULL, 0 };
     int i;
 
     reg_defaults();

@@ -648,6 +648,7 @@ static void publish_waiting(iotc_fwd_t *f)
             dropped(f, IOTC_FWD_UP, s == IOTC_E_ARG ? IOTC_FWD_DROP_BAD_TARGET : IOTC_FWD_DROP_TOO_LARGE, next->rule,
                     next->payload_len);
             up_done(f, next);
+            m->queued = true;   /* step again now: its local PUBACK is to go */
             continue;
         }
         stall_begin(f, cause);
@@ -1407,6 +1408,9 @@ iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *c
     f->c = c;
     f->cfg = *cfg;
     defaults(&f->cfg);
+    if (f->cfg.publish_per_s == 0U) {
+        f->cfg.publish_per_s = iotc_module_publish_rate(c);   /* the profile's, or none (FWD-18) */
+    }
     if (!check_config(&f->cfg, &why, &limit)) {
         log_failed(c, why, limit);
         return IOTC_E_ARG;

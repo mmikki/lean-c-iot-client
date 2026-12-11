@@ -196,7 +196,12 @@ static void broker_publish(uint8_t qos, uint16_t id, const char *topic, const ch
     size_t rl = 2U + tl + (qos != 0U ? 2U : 0U) + 1U + pl;
     size_t i = 0;
 
+    TEST_ASSERT_TRUE(rl < 16384U && rl + 3U <= sizeof(b));
     b[i++] = (uint8_t)(0x30U | (dup ? 0x08U : 0U) | (uint8_t)(qos << 1));
+    if (rl > 127U) {
+        b[i++] = (uint8_t)(0x80U | (rl & 0x7FU));   /* a variable byte integer */
+        rl >>= 7;
+    }
     b[i++] = (uint8_t)rl;
     b[i++] = (uint8_t)(tl >> 8);
     b[i++] = (uint8_t)tl;
@@ -543,6 +548,68 @@ static void test_the_registration_gate_is_a_stall(void)
     TEST_ASSERT_EQUAL_UINT32(1, stats().stalls[IOTC_FWD_STALL_GATED]);
 }
 
+static void test_the_publish_rate_is_a_stall(void)
+{
+    fake_publish_t p;
+
+    /* One a second, two messages: the second waits a second in a rate stall,
+     * with the window not full, so the stall ends as a rate stall (FWD-18). */
+    fcfg.publish_per_s = 1;
+    both_up();
+    broker_publish(1, 1, "cloud/out/sensors/t1", "1", false);
+    broker_publish(1, 2, "cloud/out/sensors/t1", "2", false);
+    pump();
+    (void)sent_publish();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    pal.now_ms += 1000U;
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", p.topic);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().stalls[IOTC_FWD_STALL_RATE]);
+}
+
+static void test_the_rate_is_the_profiles_unless_set(void)
+{
+    cfg.profile = iotc_profile_aws_iot();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    init_fwd();
+    TEST_ASSERT_EQUAL_UINT16(100, fwd.cfg.publish_per_s);
+}
+
+static void connack_small(void)
+{
+    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 100);   /* the cloud's Maximum Packet Size */
+}
+
+static void test_messages_larger_than_a_side_takes_are_dropped(void)
+{
+    static char big[120];
+    static char huge[MAX_MESSAGE + 1U];
+    uint16_t id;
+
+    /* Up: larger than the cloud's maximum packet, dropped, counted, and
+     * acknowledged locally: it never can go (FWD-20). */
+    memset(big, 'x', sizeof(big) - 1U);
+    after_init = init_fwd;
+    connect_with(connack_small);
+    id = sent_sub(0x80, CLOUD_DOWN "#");
+    fake_broker_suback(&pal, id, 1, NULL);
+    (void)settle();
+    local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
+    broker_publish(1, 6, "cloud/out/sensors/t1", big, false);
+    pump();
+    TEST_ASSERT_EQUAL_UINT16(6, local_puback());
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+
+    /* Down: larger than max_message, never cut short. */
+    memset(huge, 'y', sizeof(huge) - 1U);
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", huge, strlen(huge), 1, 31);
+    (void)settle();
+    TEST_ASSERT_TRUE(local_nothing_more());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+}
+
 static void test_a_message_sent_again_after_a_kept_session_is_not_forwarded_twice(void)
 {
     fake_publish_t p;
@@ -735,6 +802,9 @@ int main(void)
     RUN(test_qos1_up_goes_again_after_the_cloud_reconnects);
     RUN(test_qos0_up_is_dropped_while_the_window_is_full);
     RUN(test_the_registration_gate_is_a_stall);
+    RUN(test_the_publish_rate_is_a_stall);
+    RUN(test_the_rate_is_the_profiles_unless_set);
+    RUN(test_messages_larger_than_a_side_takes_are_dropped);
     RUN(test_a_message_sent_again_after_a_kept_session_is_not_forwarded_twice);
     RUN(test_a_lost_local_session_is_counted_and_its_messages_still_go);
     RUN(test_down_goes_to_the_local_broker_and_counts_on_its_puback);

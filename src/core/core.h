@@ -127,6 +127,7 @@ struct iotc_profile {
     uint16_t keep_alive_max;    /* a longer one, or 0 when min isn't, is this */
     uint32_t payload_max;       /* bytes */
     const char *alpn;           /* for port 443 (CONN-7, step 4), or NULL */
+    uint16_t publish_per_s;     /* publishes a second on one connection, both ways; 0: no limit */
 };
 
 /* --- The command queue and the subscription list: queue.c ------------------- */

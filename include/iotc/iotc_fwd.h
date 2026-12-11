@@ -111,7 +111,7 @@ typedef struct {
     uint32_t down_buffer;           /* 262144 bytes (FWD-17) */
     uint32_t max_message;           /* 16384 bytes, topic and payload; within the client's buffers (FWD-20) */
     uint16_t max_rules;             /* 32 (FWD-26) */
-    uint16_t publish_per_s;         /* the profile's limit, or none (FWD-18) */
+    uint16_t publish_per_s;         /* the profile's limit (iotc_module_publish_rate()), or none (FWD-18) */
     uint16_t app_reserved_slots;    /* 1: the client's QoS 1 slots left to the application (FR-6) */
     uint32_t stall_report_ms;       /* 100: shorter stalls aren't logged (FWD-21) */
 } iotc_fwd_config_t;

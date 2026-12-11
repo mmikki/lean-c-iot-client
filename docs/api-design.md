@@ -302,6 +302,10 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
       `iotc_publish()`'s checks in any state, for REG-3's checks at start.
     - `iotc_module_pal()` and `iotc_module_now()`: the PAL, for random
       bytes and the device's information, and the step's time.
+    - `iotc_module_publish_rate()`: the cloud profile's publishes a
+      second on one connection, both ways, or 0 for no limit. The
+      forwarder's `publish_per_s` defaults to it (FWD-18; AWS IoT Core
+      100, the generic profile none).
     - `iotc_log()`, `IOTC_LOG_ON()` and the field macros, which were the
       core's, so a module's events follow the run-time levels too.
 

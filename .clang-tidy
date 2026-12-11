@@ -1,11 +1,13 @@
 # CODE-1: clang-tidy, run by scripts/check.sh. Every warning is an error.
 # easily-swappable-parameters is off: C APIs like (buf, len, cap) trip it
-# everywhere without finding bugs.
+# everywhere without finding bugs. misc-no-recursion: no call recurses,
+# so the stack has a bound (EVT-9).
 Checks: >
   -*,
   clang-analyzer-*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  misc-no-recursion,
   performance-*,
   portability-*
 WarningsAsErrors: '*'

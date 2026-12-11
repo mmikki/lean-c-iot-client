@@ -122,102 +122,110 @@ need).
 drafting, **R** decided by the project owner.
 
 IDs are permanent. If a requirement is dropped, its ID is not reused.
-*Status* and *Evidence* columns are added once there is code.
+
+**Status:** **Done** (built, and shown by the evidence), **Partial** (part
+of it is built; the evidence says what is missing), **Open** (not started:
+the remaining *should* and *could* items), **Postponed** (waiting on
+something outside the project: the AWS IoT Core tests of the spike's
+milestone 3, or the hardware reference devices).
+
+**Evidence:** the tests, checks or documents that show it. Checked on
+2026-12-11.
 
 ## 4. Functional requirements
 
 ### 4.1 Platforms
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| PAL-1 | M | B | The client runs on Linux and on FreeRTOS. |
-| PAL-2 | M | B | The core includes no OS headers (no POSIX, no FreeRTOS). It reaches the OS only through the PAL. |
-| PAL-3 | M | B | The PAL provides: a TCP socket (connect, send, receive, close, without blocking the core), a monotonic clock in milliseconds, a wait that returns when the socket is readable, a deadline passes or another task wakes the client, a source of random bytes for TLS, and log output. |
-| PAL-4 | M | P | On FreeRTOS, the PAL works with at least one TCP/IP stack: lwIP or FreeRTOS-Plus-TCP (Q-6). |
-| PAL-5 | S | P | A new platform, such as Zephyr or bare metal, needs only a new PAL, not changes to the core. |
-| PAL-6 | M | P | The PAL is small enough to write in a day: the target is under 500 lines for each platform, excluding the TCP/IP stack. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| PAL-1 | M | B | The client runs on Linux and on FreeRTOS. | Done | The Linux build and the FreeRTOS firmware in QEMU (`check.sh`) |
+| PAL-2 | M | B | The core includes no OS headers (no POSIX, no FreeRTOS). It reaches the OS only through the PAL. | Done | `pal/include/iotc_pal.h`: the core builds unchanged for both PALs |
+| PAL-3 | M | B | The PAL provides: a TCP socket (connect, send, receive, close, without blocking the core), a monotonic clock in milliseconds, a wait that returns when the socket is readable, a deadline passes or another task wakes the client, a source of random bytes for TLS, and log output. | Done | `iotc_pal.h`, `pal/linux/`, `pal/freertos/` |
+| PAL-4 | M | P | On FreeRTOS, the PAL works with at least one TCP/IP stack: lwIP or FreeRTOS-Plus-TCP (Q-6). | Done | FreeRTOS-Plus-TCP in QEMU (`tests/firmware/`) |
+| PAL-5 | S | P | A new platform, such as Zephyr or bare metal, needs only a new PAL, not changes to the core. | Open | No third PAL yet |
+| PAL-6 | M | P | The PAL is small enough to write in a day: the target is under 500 lines for each platform, excluding the TCP/IP stack. Counted are the PAL's own files; a board's flash areas and the test builds' entropy source are not. | Done | Linux 485 lines, FreeRTOS about 465 (2026-12-11) |
 
 ### 4.2 Connection
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| CONN-1 | M | B | Connect to a configured host name and port, resolving the name through the PAL. |
-| CONN-2 | M | P | Keep the connection alive with MQTT keep-alive, and treat a missing PINGRESP as a lost connection. |
-| CONN-3 | M | B | After a lost or failed connection, reconnect with exponential backoff and random jitter, up to a configured maximum delay. The delay resets after a connection stays up for a configured time. |
-| CONN-4 | M | P | Every step has a time limit: DNS, TCP connect, TLS handshake, CONNACK, SUBACK and PUBACK. |
-| CONN-5 | M | P | The application can see the connection state, and is told when it changes and why: for example, a TLS failure, a refused CONNECT or a lost connection. |
-| CONN-6 | M | P | The application can disconnect cleanly, and the client then sends DISCONNECT. |
-| CONN-7 | S | P | Connect over port 443 with the ALPN name the cloud service needs, such as `x-amzn-mqtt-ca` for AWS IoT Core, for networks that allow only HTTPS. |
-| CONN-8 | S | P | Connect through an HTTP CONNECT proxy on Linux. |
-| CONN-9 | M | R | A refused operation is reported to the application with its reason code and reason string: a refused subscription (SUBACK 0x87 or 0x80), a refused publish, or a disconnect that follows one. The client then doesn't reconnect at once: it backs off as after a refused connection, so a device that isn't allowed something never loops at the cloud's cost. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| CONN-1 | M | B | Connect to a configured host name and port, resolving the name through the PAL. | Done | `test_connect.c`, `test_connection.py` |
+| CONN-2 | M | P | Keep the connection alive with MQTT keep-alive, and treat a missing PINGRESP as a lost connection. | Done | `test_session.c`, `test_messages.py` |
+| CONN-3 | M | B | After a lost or failed connection, reconnect with exponential backoff and random jitter, up to a configured maximum delay. The delay resets after a connection stays up for a configured time. | Done | `test_connect.c`, `test_resume.c`, `test_ref.py` |
+| CONN-4 | M | P | Every step has a time limit: DNS, TCP connect, TLS handshake, CONNACK, SUBACK and PUBACK. | Done | `test_connect.c`, `test_session.c` |
+| CONN-5 | M | P | The application can see the connection state, and is told when it changes and why: for example, a TLS failure, a refused CONNECT or a lost connection. | Done | `test_connect.c`, `test_connection.py` |
+| CONN-6 | M | P | The application can disconnect cleanly, and the client then sends DISCONNECT. | Done | `test_resume.c`, `test_messages.py` |
+| CONN-7 | S | P | Connect over port 443 with the ALPN name the cloud service needs, such as `x-amzn-mqtt-ca` for AWS IoT Core, for networks that allow only HTTPS. | Done | `test_tls.c` |
+| CONN-8 | S | P | Connect through an HTTP CONNECT proxy on Linux. | Open |  |
+| CONN-9 | M | R | A refused operation is reported to the application with its reason code and reason string: a refused subscription (SUBACK 0x87 or 0x80), a refused publish, or a disconnect that follows one. The client then doesn't reconnect at once: it backs off as after a refused connection, so a device that isn't allowed something never loops at the cloud's cost. | Done | `test_resume.c`, `test_connection.py`, `test_messages.py` |
 
 ### 4.3 MQTT
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| MQTT-1 | M | R | Support MQTT 5.0, the default. Report the server's reason codes and reason strings to the application, for refused connections, refused messages and disconnects (CONN-5). |
-| MQTT-2 | M | R | Support MQTT 3.1.1 as a build-time option, for servers without MQTT 5. It uses coreMQTT 2.3.x, because coreMQTT 5.x speaks only MQTT 5 (PoC-2). |
-| MQTT-3 | M | P | Publish with QoS 0 and 1. QoS 2 is not needed: AWS IoT Core does not support it. |
-| MQTT-4 | M | P | Subscribe and unsubscribe with QoS 0 and 1, and deliver received messages to a handler for each topic filter, wildcards included. |
-| MQTT-5 | M | P | Keep a fixed, configured number of unacknowledged QoS 1 messages. When the limit is reached, a publish fails at once with a clear error. It never blocks and never drops a message silently. |
-| MQTT-6 | M | P | After reconnecting to a persistent session, resend unacknowledged QoS 1 messages, with the DUP flag set. If the service has lost the session, the client subscribes again by itself. |
-| MQTT-7 | M | P | The application chooses a clean or a persistent session. |
-| MQTT-8 | M | P | A received message larger than the receive buffer is discarded and reported, and the connection stays up where the protocol allows. |
-| MQTT-9 | S | P | Support the will message and retained messages. |
-| MQTT-10 | M | P | Check topic names, filters and the client ID against MQTT's rules, and against the cloud profile's limits (CLOUD-2), before sending. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| MQTT-1 | M | R | Support MQTT 5.0, the default. Report the server's reason codes and reason strings to the application, for refused connections, refused messages and disconnects (CONN-5). | Done | `test_resume.c`, `test_messages.py` |
+| MQTT-2 | M | R | Support MQTT 3.1.1 as a build-time option, for servers without MQTT 5. It uses coreMQTT 2.3.x, because coreMQTT 5.x speaks only MQTT 5 (PoC-2). | Done | The `gcc311` preset: unit and system tests (`check.sh`) |
+| MQTT-3 | M | P | Publish with QoS 0 and 1. QoS 2 is not needed: AWS IoT Core does not support it. | Done | `test_session.c`, `test_messages.py` |
+| MQTT-4 | M | P | Subscribe and unsubscribe with QoS 0 and 1, and deliver received messages to a handler for each topic filter, wildcards included. | Done | `test_session.c` |
+| MQTT-5 | M | P | Keep a fixed, configured number of unacknowledged QoS 1 messages. When the limit is reached, a publish fails at once with a clear error. It never blocks and never drops a message silently. | Done | `test_resume.c`, `test_session.c` |
+| MQTT-6 | M | P | After reconnecting to a persistent session, resend unacknowledged QoS 1 messages, with the DUP flag set. If the service has lost the session, the client subscribes again by itself. | Done | `test_reg.c`, `test_resume.c`, `test_session.c` |
+| MQTT-7 | M | P | The application chooses a clean or a persistent session. | Done | `test_connect.c`, `test_resume.c` |
+| MQTT-8 | M | P | A received message larger than the receive buffer is discarded and reported, and the connection stays up where the protocol allows. | Done | `test_connect.c`, `test_session.c`, `test_registration.py` |
+| MQTT-9 | S | P | Support the will message and retained messages. | Partial | Retained: `test_session.c`. The will is declared (`iotc_will_t`) but not sent |
+| MQTT-10 | M | P | Check topic names, filters and the client ID against MQTT's rules, and against the cloud profile's limits (CLOUD-2), before sending. | Done | `test_profile.c` |
 
 ### 4.4 TLS
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| TLS-1 | M | B | Use Mbed TLS for TLS: the 4.1 LTS (architecture, D-4). |
-| TLS-2 | M | P | Support TLS 1.2. Never offer anything older. |
-| TLS-3 | S | P | Support TLS 1.3. AWS IoT Core supports it through its TLS 1.3 security policies. |
-| TLS-4 | M | P | Always check the server's certificate chain against configured trust anchors, and its name against the host name. Release builds cannot turn this off. |
-| TLS-5 | M | P | Send the server name (SNI). AWS IoT Core needs it. |
-| TLS-6 | M | P | Offer only ECDHE key exchange with AES-GCM, and optionally ChaCha20-Poly1305. The list is set at build time. |
-| TLS-7 | M | P | Hold several trust anchors, so a cloud service can change its root CA without a firmware update. AWS uses Amazon Root CA 1 (RSA) and Root CA 3 (ECC). |
-| TLS-8 | M | P | Have a defined policy for certificate dates when the device has no reliable time: for example, accept a time no earlier than the firmware's build date, until SNTP or the network provides one (Q-8). |
-| TLS-9 | S | P | Ask the server for smaller TLS records (record_size_limit or max_fragment_length), so the receive buffer can be smaller. Whether AWS IoT Core honours this must be tested (R-3). |
-| TLS-10 | C | P | Resume TLS sessions, to shorten reconnects. AWS IoT Core does not support session tickets. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| TLS-1 | M | B | Use Mbed TLS for TLS: the 4.1 LTS (architecture, D-4). | Done | `test_connection.py` |
+| TLS-2 | M | P | Support TLS 1.2. Never offer anything older. | Done | `test_security.py` |
+| TLS-3 | S | P | Support TLS 1.3. AWS IoT Core supports it through its TLS 1.3 security policies. | Done | `test_tls.c` |
+| TLS-4 | M | P | Always check the server's certificate chain against configured trust anchors, and its name against the host name. Release builds cannot turn this off. | Done | `test_tls.c`, `make_tokens.py`, `test_security.py` |
+| TLS-5 | M | P | Send the server name (SNI). AWS IoT Core needs it. | Done | `test_tls.c`, `test_connection.py` |
+| TLS-6 | M | P | Offer only ECDHE key exchange with AES-GCM, and optionally ChaCha20-Poly1305. The list is set at build time. | Done | `test_security.py` |
+| TLS-7 | M | P | Hold several trust anchors, so a cloud service can change its root CA without a firmware update. AWS uses Amazon Root CA 1 (RSA) and Root CA 3 (ECC). | Done | `test_tls.c` |
+| TLS-8 | M | P | Have a defined policy for certificate dates when the device has no reliable time: for example, accept a time no earlier than the firmware's build date, until SNTP or the network provides one (Q-8). | Done | `test_tls.c` |
+| TLS-9 | S | P | Ask the server for smaller TLS records (record_size_limit or max_fragment_length), so the receive buffer can be smaller. Whether AWS IoT Core honours this must be tested (R-3). | Postponed | AWS IoT Core, milestone 3 (R-3) |
+| TLS-10 | C | P | Resume TLS sessions, to shorten reconnects. AWS IoT Core does not support session tickets. | Open |  |
 
 ### 4.5 Device identity and keys
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| ID-1 | M | R | The client authenticates with a client certificate. It reaches the private key, and reads the certificate, only through a PKCS#11 (Cryptoki) interface. |
-| ID-2 | M | R | The certificate is an IEEE 802.1AR IDevID. |
-| ID-3 | M | P | The private key never leaves the token. The client asks the token to sign during the TLS handshake, and never reads, copies or exports the key. |
-| ID-4 | M | P | The client never changes or deletes the IDevID's key or certificate. It opens the token read-only. |
-| ID-5 | M | P | Support the key types IEEE 802.1AR-2018 allows for IDevIDs: ECDSA P-256 with SHA-256 (must), ECDSA P-384 with SHA-384 (should), and RSA-2048 with SHA-256 (should). AWS IoT Core accepts all three. |
-| ID-6 | M | P | Send the IDevID certificate, and the intermediate CA certificates stored with it, in the TLS handshake. |
-| ID-7 | M | P | Accept the certificate fields 802.1AR uses: a `notAfter` of 99991231235959Z (no expiry), the serial number in the subject, and the HardwareModuleName in subjectAltName. |
-| ID-8 | C | R | If a concrete need for a second identity arises, such as an LDevID, it can be added in the same token without changing the rest of the client. Until then, the client uses only the IDevID (Q-3). |
-| ID-9 | M | P | The client finds the key and certificate by the token's label or ID attributes, set in its configuration. |
-| ID-10 | M | R | The client can derive its MQTT client ID from the certificate, for example from the subject serial number, so each device needs no separate setting. |
-| ID-11 | M | P | Work with these tokens: SoftHSM2 on Linux in tests; on Linux devices, a TPM 2.0 through tpm2-pkcs11; on FreeRTOS, at least one secure element's PKCS#11 library, and in QEMU a software token (Q-2). |
-| ID-12 | M | R | When it opens the identity, the client checks that its TLS Certificate message, the IDevID and the CA certificates stored with it, fits the TLS send buffer, and refuses by name a chain that doesn't, rather than failing every handshake. The limit is documented for integrators (architecture, R-13). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| ID-1 | M | R | The client authenticates with a client certificate. It reaches the private key, and reads the certificate, only through a PKCS#11 (Cryptoki) interface. | Done | `test_identity.c`, `test_connection.py` |
+| ID-2 | M | R | The certificate is an IEEE 802.1AR IDevID. | Done | The test tokens' IDevIDs (`make_tokens.py`) |
+| ID-3 | M | P | The private key never leaves the token. The client asks the token to sign during the TLS handshake, and never reads, copies or exports the key. | Done | `test_tls.c`, `test_token.c`, `test_security.py` |
+| ID-4 | M | P | The client never changes or deletes the IDevID's key or certificate. It opens the token read-only. | Done | `test_tls.c`, `test_token.c`, `test_security.py` |
+| ID-5 | M | P | Support the key types IEEE 802.1AR-2018 allows for IDevIDs: ECDSA P-256 with SHA-256 (must), ECDSA P-384 with SHA-384 (should), and RSA-2048 with SHA-256 (should). AWS IoT Core accepts all three. | Done | `test_identity.c` |
+| ID-6 | M | P | Send the IDevID certificate, and the intermediate CA certificates stored with it, in the TLS handshake. | Partial | The device certificate is sent; the intermediates wait for AWS IoT Core, milestone 3 |
+| ID-7 | M | P | Accept the certificate fields 802.1AR uses: a `notAfter` of 99991231235959Z (no expiry), the serial number in the subject, and the HardwareModuleName in subjectAltName. | Done | `make_tokens.py` |
+| ID-8 | C | R | If a concrete need for a second identity arises, such as an LDevID, it can be added in the same token without changing the rest of the client. Until then, the client uses only the IDevID (Q-3). | Open | Not needed yet (Q-3) |
+| ID-9 | M | P | The client finds the key and certificate by the token's label or ID attributes, set in its configuration. | Done | `test_identity.c` |
+| ID-10 | M | R | The client can derive its MQTT client ID from the certificate, for example from the subject serial number, so each device needs no separate setting. | Done | `test_connect.c` |
+| ID-11 | M | P | Work with these tokens: SoftHSM2 on Linux in tests; on Linux devices, a TPM 2.0 through tpm2-pkcs11; on FreeRTOS, at least one secure element's PKCS#11 library, and in QEMU a software token (Q-2). | Partial | SoftHSM2, tpm2-pkcs11 (`check.sh tpm`) and the QEMU software token; a secure element waits for hardware |
+| ID-12 | M | R | When it opens the identity, the client checks that its TLS Certificate message, the IDevID and the CA certificates stored with it, fits the TLS send buffer, and refuses by name a chain that doesn't, rather than failing every handshake. The limit is documented for integrators (architecture, R-13). | Done | `test_identity.c` |
 
 ### 4.6 Cloud services
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 5, or MQTT 3.1.1 with the 3.1.1 build (MQTT-2), over mutual TLS. Tests use Mosquitto. |
-| CLOUD-2 | M | B | Provide a profile for AWS IoT Core: endpoint, ALPN, client ID rules, and its limits on topic length, topic levels, keep-alive and message size. The profile documents an IoT policy that ties the client ID and the device's topics (REG-2) to `${iot:Certificate.Subject.SerialNumber}` (client-plan.md, section 2). |
-| CLOUD-3 | S | P | Provide a profile for Azure IoT Hub with X.509 authentication: the user name format and its topic rules. |
-| CLOUD-4 | S | P | Cloud-specific services, such as AWS Device Shadow, can be added as separate modules on top of the public API, without changing the core. |
-| CLOUD-5 | M | R | Work with AWS IoT Core's just-in-time registration (JITR). For the client, this means presenting a certificate chain that JITR can verify against the registered CA (ID-6). AWS closes the first connection while it registers the certificate, so the client must reconnect, which CONN-3 already covers. |
-| CLOUD-6 | M | R | The integrator's guide states what the cloud side must do for the client's model to be safe: authorize by the identity in the certificate, never by the client ID or a payload; tie the client ID to that identity; acknowledge a registration only after storing it, and handle a resent one idempotently; and monitor for unknown or misbehaving devices and shut them out automatically, because one policy lets any device publish in its own namespace; and keep each configuration domain within the size the device reports (CFG-9). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 5, or MQTT 3.1.1 with the 3.1.1 build (MQTT-2), over mutual TLS. Tests use Mosquitto. | Done | `test_profile.c` |
+| CLOUD-2 | M | B | Provide a profile for AWS IoT Core: endpoint, ALPN, client ID rules, and its limits on topic length, topic levels, keep-alive and message size. The profile documents an IoT policy that ties the client ID and the device's topics (REG-2) to `${iot:Certificate.Subject.SerialNumber}` (client-plan.md, section 2). | Done | `test_modules.c`, `test_profile.c` |
+| CLOUD-3 | S | P | Provide a profile for Azure IoT Hub with X.509 authentication: the user name format and its topic rules. | Open |  |
+| CLOUD-4 | S | P | Cloud-specific services, such as AWS Device Shadow, can be added as separate modules on top of the public API, without changing the core. | Done | `test_modules.c` |
+| CLOUD-5 | M | R | Work with AWS IoT Core's just-in-time registration (JITR). For the client, this means presenting a certificate chain that JITR can verify against the registered CA (ID-6). AWS closes the first connection while it registers the certificate, so the client must reconnect, which CONN-3 already covers. | Postponed | AWS IoT Core, milestone 3 |
+| CLOUD-6 | M | R | The integrator's guide states what the cloud side must do for the client's model to be safe: authorize by the identity in the certificate, never by the client ID or a payload; tie the client ID to that identity; acknowledge a registration only after storing it, and handle a resent one idempotently; and monitor for unknown or misbehaving devices and shut them out automatically, because one policy lets any device publish in its own namespace; and keep each configuration domain within the size the device reports (CFG-9). | Done | `test_security.py` |
 
 ### 4.7 Application interface
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| API-1 | M | P | The public API is a small set of C functions: initialise, connect, publish, subscribe, unsubscribe, disconnect, and a step function that the platform loop calls. |
-| API-2 | M | P | Other tasks call the API through a fixed-size queue that wakes the event loop (EVT-1, PAL-3). |
-| API-3 | M | P | Every function returns a status code. The client never calls `abort()`, `exit()` or `assert()` in release builds. |
-| API-4 | M | P | The client tells the application when each QoS 1 publish is acknowledged, or that it failed. |
-| API-5 | M | P | The application owns all buffers it gives the client, and the API says how long the client may use each one. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| API-1 | M | P | The public API is a small set of C functions: initialise, connect, publish, subscribe, unsubscribe, disconnect, and a step function that the platform loop calls. | Done | `include/iotc/iotc.h` |
+| API-2 | M | P | Other tasks call the API through a fixed-size queue that wakes the event loop (EVT-1, PAL-3). | Done | `test_session.c` |
+| API-3 | M | P | Every function returns a status code. The client never calls `abort()`, `exit()` or `assert()` in release builds. | Done | `test_connect.c`, `test_status.c` |
+| API-4 | M | P | The client tells the application when each QoS 1 publish is acknowledged, or that it failed. | Done | `test_session.c` |
+| API-5 | M | P | The application owns all buffers it gives the client, and the API says how long the client may use each one. | Done | `test_messages.py` |
 
 ### 4.8 Event loop
 
@@ -228,27 +236,27 @@ requirement here cannot be met in practice, for example because a step that
 cannot be split is too long (EVT-4), the owner reconsiders that requirement
 on the basis of the numbers.
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| EVT-1 | M | R | All of the client's work happens in one event loop, in one task or thread. No other task touches the client's state. |
-| EVT-2 | M | R | Only the loop's wait blocks (`pal_wait()`). Every other call, in the core, the TLS transport and the PAL, returns at once, with "would block" if it cannot proceed. |
-| EVT-3 | M | R | Each step does a bounded amount of work, such as a set number of received packets and queued commands, and then returns, so that timers are never starved. |
-| EVT-4 | M | R | Calls that cannot be made non-blocking are listed, with their measured worst-case duration on each reference device. Today these are the token's signature (`C_Sign`), CPU-heavy cryptography in the TLS handshake (the server's certificate chain and ECDHE), and reading one TLS record (architecture, section 4.2). |
-| EVT-5 | M | P | Name resolution goes through the PAL without blocking: the PAL starts a lookup, and the loop polls for its result. On Linux, the main candidate is c-ares, driven by the loop, with the DNS servers set by the client's configuration where the device's environment allows it (architecture, D-13). |
-| EVT-6 | M | P | Callbacks to the application run in the loop, must return quickly, and must not block. From a callback, the application may call the public API, which queues the command for the next step. |
-| EVT-7 | M | P | Given the same inputs (times, received bytes, API calls), the core always makes the same outputs and calls. Unit tests drive it with a fake clock and a fake PAL (TEST-1). |
-| EVT-8 | S | P | The loop reports how long each step took, and the longest step so far, so the application can feed a watchdog and catch steps that run too long. |
-| EVT-9 | M | P | No recursion, and the stack depth of each step is bounded and measured (MEM-5). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| EVT-1 | M | R | All of the client's work happens in one event loop, in one task or thread. No other task touches the client's state. | Done | The design (architecture); `iotc.h` says which calls other tasks may make |
+| EVT-2 | M | R | Only the loop's wait blocks (`pal_wait()`). Every other call, in the core, the TLS transport and the PAL, returns at once, with "would block" if it cannot proceed. | Done | `iotc_pal.h`, `transport_tls.c`; the exceptions are EVT-4's |
+| EVT-3 | M | R | Each step does a bounded amount of work, such as a set number of received packets and queued commands, and then returns, so that timers are never starved. | Done | `test_session.c` |
+| EVT-4 | M | R | Calls that cannot be made non-blocking are listed, with their measured worst-case duration on each reference device. Today these are the token's signature (`C_Sign`), CPU-heavy cryptography in the TLS handshake (the server's certificate chain and ECDHE), and reading one TLS record (architecture, section 4.2). | Partial | The calls are listed (architecture); their timings wait for hardware |
+| EVT-5 | M | P | Name resolution goes through the PAL without blocking: the PAL starts a lookup, and the loop polls for its result. On Linux, the main candidate is c-ares, driven by the loop, with the DNS servers set by the client's configuration where the device's environment allows it (architecture, D-13). | Done | `test_connection.py` |
+| EVT-6 | M | P | Callbacks to the application run in the loop, must return quickly, and must not block. From a callback, the application may call the public API, which queues the command for the next step. | Done | `iotc.h`; the command queue (`test_session.c`) |
+| EVT-7 | M | P | Given the same inputs (times, received bytes, API calls), the core always makes the same outputs and calls. Unit tests drive it with a fake clock and a fake PAL (TEST-1). | Done | `test_connect.c` |
+| EVT-8 | S | P | The loop reports how long each step took, and the longest step so far, so the application can feed a watchdog and catch steps that run too long. | Done | `test_connect.c` (`longest_step_us`) |
+| EVT-9 | M | P | No recursion, and the stack depth of each step is bounded and measured (MEM-5). | Done | `misc-no-recursion` in `.clang-tidy`; MEM-5 |
 
 ### 4.9 Logs and diagnostics
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| LOG-1 | M | P | The client reports events through the PAL's log function: event ID, severity and a few typed fields. Formatting is the PAL's job. |
-| LOG-2 | M | P | The events form a versioned log contract, so tests can rely on them (tiny-test-harness LOG-3, LOG-4). |
-| LOG-3 | M | P | Log levels and text can be removed at build time to save space. |
-| LOG-4 | M | P | Logs never contain secrets: no PINs, keys or message payloads unless a debug build asks for them. |
-| LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| LOG-1 | M | P | The client reports events through the PAL's log function: event ID, severity and a few typed fields. Formatting is the PAL's job. | Done | `iotc_pal.h`, `test_log.c` |
+| LOG-2 | M | P | The events form a versioned log contract, so tests can rely on them (tiny-test-harness LOG-3, LOG-4). | Done | `test_log.c` |
+| LOG-3 | M | P | Log levels and text can be removed at build time to save space. | Done | `test_log.c`, `qemu_run.py` |
+| LOG-4 | M | P | Logs never contain secrets: no PINs, keys or message payloads unless a debug build asks for them. | Done | `test_forwarder.py` (`test_the_logs_hold_no_secrets`) |
+| LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. | Done | `iotc_stats()`, `test_connect.c` |
 
 ### 4.10 Registration and configuration
 
@@ -257,44 +265,44 @@ on the basis of the numbers.
 
 **The module and the topics**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| REG-1 | M | R | Registration and configuration are an optional module on top of the public API (API-1). The core doesn't depend on it, and a product with its own exchange leaves it out. Its code is measured as its own line beside MEM-2. |
-| REG-2 | M | R | The device's topics are `d2c/{serial}/...`, which it publishes to, and `c2d/{serial}/...`, which it subscribes to, with no product prefix. `{serial}` is the IDevID's subject serialNumber, read from the certificate (ID-10), never set separately. An IDevID whose subject has more than one serialNumber is refused, as it doesn't say which names the device (decided by the owner on 2026-12-08). |
-| REG-3 | M | R | Topics, payloads and the receive buffer are checked against each other before use: a topic over the cloud profile's limits (MQTT-10), or a registration that doesn't fit its buffer, fails at start with a clear error, not at every connection. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| REG-1 | M | R | Registration and configuration are an optional module on top of the public API (API-1). The core doesn't depend on it, and a product with its own exchange leaves it out. Its code is measured as its own line beside MEM-2. | Done | `mapsize.py`, `size_reg.c` |
+| REG-2 | M | R | The device's topics are `d2c/{serial}/...`, which it publishes to, and `c2d/{serial}/...`, which it subscribes to, with no product prefix. `{serial}` is the IDevID's subject serialNumber, read from the certificate (ID-10), never set separately. An IDevID whose subject has more than one serialNumber is refused, as it doesn't say which names the device (decided by the owner on 2026-12-08). | Done | `make_tokens.py`, `test_security.py` |
+| REG-3 | M | R | Topics, payloads and the receive buffer are checked against each other before use: a topic over the cloud profile's limits (MQTT-10), or a registration that doesn't fit its buffer, fails at start with a clear error, not at every connection. | Done | `test_reg.c` |
 
 **Registration**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| REG-4 | M | R | On every connection, the module subscribes to the topics it reads, `c2d/{serial}/register/ack` and `c2d/{serial}/config/+`, waits for both SUBACKs, and only then publishes the registration to `d2c/{serial}/register` with QoS 0. It doesn't subscribe to `c2d/{serial}/#`, which would overlap the application's topics (architecture, D-19). |
-| REG-5 | M | R | The module sends the registration again, with backoff, until the cloud acknowledges it on `c2d/{serial}/register/ack`. It uses one request ID for every resend on a connection: 32 random bits from the PAL's random source, new for each connection. |
-| REG-6 | M | R | An acknowledgement `stored` makes the device registered for the rest of the connection. `refused` is reported to the application with its reason; the module doesn't send again on that connection, and waits a configured long delay before registering on a later one. |
-| REG-7 | M | R | An acknowledgement with another request ID, or a second one for the same request, changes nothing, and is logged. |
-| REG-8 | M | R | The device keeps its states apart. Until the registration is acknowledged on the current connection, only the module's own messages are sent: an application publish fails at once with a clear error. The module tells the application when the device becomes registered, and every new connection starts again as not registered. A QoS 1 message published while registered and not yet acknowledged when the connection was lost is the exception: the resumed session sends it again before the new registration is acknowledged, as MQTT requires (decided by the owner on 2026-12-08; architecture, R-16). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| REG-4 | M | R | On every connection, the module subscribes to the topics it reads, `c2d/{serial}/register/ack` and `c2d/{serial}/config/+`, waits for both SUBACKs, and only then publishes the registration to `d2c/{serial}/register` with QoS 0. It doesn't subscribe to `c2d/{serial}/#`, which would overlap the application's topics (architecture, D-19). | Done | `test_reg.c`, `test_registration.py`, `test_security.py` |
+| REG-5 | M | R | The module sends the registration again, with backoff, until the cloud acknowledges it on `c2d/{serial}/register/ack`. It uses one request ID for every resend on a connection: 32 random bits from the PAL's random source, new for each connection. | Done | `test_reg.c` |
+| REG-6 | M | R | An acknowledgement `stored` makes the device registered for the rest of the connection. `refused` is reported to the application with its reason; the module doesn't send again on that connection, and waits a configured long delay before registering on a later one. | Done | `test_reg.c`, `test_security.py` |
+| REG-7 | M | R | An acknowledgement with another request ID, or a second one for the same request, changes nothing, and is logged. | Done | `test_reg.c` |
+| REG-8 | M | R | The device keeps its states apart. Until the registration is acknowledged on the current connection, only the module's own messages are sent: an application publish fails at once with a clear error. The module tells the application when the device becomes registered, and every new connection starts again as not registered. A QoS 1 message published while registered and not yet acknowledged when the connection was lost is the exception: the resumed session sends it again before the new registration is acknowledged, as MQTT requires (decided by the owner on 2026-12-08; architecture, R-16). | Done | `test_modules.c`, `test_reg.c`, `test_registration.py` |
 
 **The registration payload**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| REG-9 | M | R | The registration is a JSON object: its format version `v`, the request ID `req`, the `serial` (for the cloud to cross-check only), and sections. |
-| REG-10 | M | R | Each section is a name and a function that writes one JSON object into the registration. The client writes `client` (MQTT version, TLS version and the largest packet it can receive) and `config` (CFG-4); the PAL writes `platform` (such as model, firmware version, boot count and reason, as far as the platform knows them); the application can add its own. |
-| REG-11 | M | R | Sections write through a small JSON writer that escapes strings and refuses to write past its buffer, without `snprintf` or stdio (Q-11). A section that doesn't fit fails the registration with a clear error, naming the section. |
-| REG-12 | M | R | Received JSON, acknowledgements and configuration domains alike, is read with coreJSON, in place, without allocation. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| REG-9 | M | R | The registration is a JSON object: its format version `v`, the request ID `req`, the `serial` (for the cloud to cross-check only), and sections. | Done | `test_reg.c` |
+| REG-10 | M | R | Each section is a name and a function that writes one JSON object into the registration. The client writes `client` (MQTT version, TLS version and the largest packet it can receive) and `config` (CFG-4); the PAL writes `platform` (such as model, firmware version, boot count and reason, as far as the platform knows them); the application can add its own. | Done | `test_modules.c`, `test_reg.c`, `test_tls.c` |
+| REG-11 | M | R | Sections write through a small JSON writer that escapes strings and refuses to write past its buffer, without `snprintf` or stdio (Q-11). A section that doesn't fit fails the registration with a clear error, naming the section. | Done | `test_json_writer.c`, `test_reg.c` |
+| REG-12 | M | R | Received JSON, acknowledgements and configuration domains alike, is read with coreJSON, in place, without allocation. | Done | `test_json_reader.c` |
 
 **Configuration**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| CFG-1 | M | R | The cloud configures the device in domains. Each is a name, a version and a JSON object, sent on `c2d/{serial}/config/{domain}`. The device acknowledges each on `d2c/{serial}/config/{domain}/ack` with the version it applied, or a refusal and its reason. Both are QoS 0; the cloud sends again until it has the acknowledgement. |
-| CFG-2 | M | R | The client and the application register a handler for each domain they own. A handler checks the whole domain before applying any of it, and refuses it whole if any part is wrong. A domain no handler owns is refused as unknown, never ignored. |
-| CFG-3 | M | R | A setting that can't change on a live connection, such as the keep-alive, is applied from the next connection, and its acknowledgement says so. |
-| CFG-4 | M | R | The registration's `config` section reports, for each domain, the version the device has, so the cloud sends only what differs. The module treats these values as opaque, so they can later become hashes (CFG-7) without changing it. |
-| CFG-5 | M | R | In the first version, the device keeps no configuration across a restart: it starts on its built-in defaults, and reports version 0 for every domain. |
-| CFG-6 | S | R | Later, the device keeps its configuration across a restart, through a storage interface in the PAL, because resending every domain on every connection costs too much on many SIM data plans. A stored domain is checked like a received one before it is applied; a broken one is discarded, and the device falls back to its defaults and version 0. The first version's design leaves room for this. |
-| CFG-7 | C | R | For devices with many large configurations, the device reports a hash of each domain's content instead of a version, so the cloud can compare it with what it intends. |
-| CFG-8 | M | R | The client owns two domains: `debug`, with the log level for each module at run time, within what the build kept (LOG-3), and `mqtt`, with the keep-alive and the reconnect backoff's limits. |
-| CFG-9 | M | R | A domain must fit the device's receive buffer, or the device can't receive it (MQTT-8). The registration tells the cloud the limit (`client.max_packet`, REG-10), and the integrator's guide says the cloud must keep each domain within it (CLOUD-6). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| CFG-1 | M | R | The cloud configures the device in domains. Each is a name, a version and a JSON object, sent on `c2d/{serial}/config/{domain}`. The device acknowledges each on `d2c/{serial}/config/{domain}/ack` with the version it applied, or a refusal and its reason. Both are QoS 0; the cloud sends again until it has the acknowledgement. | Done | `test_reg.c`, `test_registration.py` |
+| CFG-2 | M | R | The client and the application register a handler for each domain they own. A handler checks the whole domain before applying any of it, and refuses it whole if any part is wrong. A domain no handler owns is refused as unknown, never ignored. | Done | `test_reg.c` |
+| CFG-3 | M | R | A setting that can't change on a live connection, such as the keep-alive, is applied from the next connection, and its acknowledgement says so. | Done | `test_reg.c`, `test_registration.py` |
+| CFG-4 | M | R | The registration's `config` section reports, for each domain, the version the device has, so the cloud sends only what differs. The module treats these values as opaque, so they can later become hashes (CFG-7) without changing it. | Done | `test_registration.py` |
+| CFG-5 | M | R | In the first version, the device keeps no configuration across a restart: it starts on its built-in defaults, and reports version 0 for every domain. | Done | `test_reg.c`, `test_registration.py` |
+| CFG-6 | S | R | Later, the device keeps its configuration across a restart, through a storage interface in the PAL, because resending every domain on every connection costs too much on many SIM data plans. A stored domain is checked like a received one before it is applied; a broken one is discarded, and the device falls back to its defaults and version 0. The first version's design leaves room for this. | Open |  |
+| CFG-7 | C | R | For devices with many large configurations, the device reports a hash of each domain's content instead of a version, so the cloud can compare it with what it intends. | Open |  |
+| CFG-8 | M | R | The client owns two domains: `debug`, with the log level for each module at run time, within what the build kept (LOG-3), and `mqtt`, with the keep-alive and the reconnect backoff's limits. | Done | `test_modules.c`, `test_reg.c`, `test_registration.py` |
+| CFG-9 | M | R | A domain must fit the device's receive buffer, or the device can't receive it (MQTT-8). The registration tells the cloud the limit (`client.max_packet`, REG-10), and the integrator's guide says the cloud must keep each domain within it (CLOUD-6). | Done | `test_registration.py` |
 
 ### 4.11 Forwarding
 
@@ -311,92 +319,92 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 
 **The module**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| FWD-1 | M | R | Forwarding is an optional module for Linux only, on the module interface (architecture, D-18). It isn't meant for low-power devices: FreeRTOS builds leave it out, and it doesn't count towards MEM-1 or MEM-2. |
-| FWD-2 | M | R | It forwards both ways: up and down rules. |
-| FWD-3 | M | P | It uses the device's one cloud connection, which it shares with the application and the other modules: one identity (ID-2), one session, one client ID (ID-10). |
-| FWD-4 | M | P | Its local connection is to a broker on the same host, through a Unix socket or TCP. Without TLS only to a Unix socket or a loopback address; to anything else, with TLS. TLS-4 stays as it is for the cloud. Connecting to it doesn't block (EVT-2): the local leg is our own, on coreMQTT's codec (architecture, section 11.2). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| FWD-1 | M | R | Forwarding is an optional module for Linux only, on the module interface (architecture, D-18). It isn't meant for low-power devices: FreeRTOS builds leave it out, and it doesn't count towards MEM-1 or MEM-2. | Done | The `fwd` preset; `scripts/size.sh fwd` |
+| FWD-2 | M | R | It forwards both ways: up and down rules. | Done | `test_fwd.c`, `test_forwarder.py` |
+| FWD-3 | M | P | It uses the device's one cloud connection, which it shares with the application and the other modules: one identity (ID-2), one session, one client ID (ID-10). | Done | `test_fwd.c`, `test_forwarder.py` |
+| FWD-4 | M | P | Its local connection is to a broker on the same host only, through a Unix socket or a loopback TCP address, without TLS. TLS-4 stays as it is for the cloud. Connecting to it doesn't block (EVT-2): the local leg is our own, on coreMQTT's codec (architecture, section 11.2). | Done | `test_fwd_linux.c`; `test_forwarder.py` (Unix socket and loopback TCP) |
 
 **Rules**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| FWD-5 | M | R | A rule is a direction, a source filter, which may have wildcards, and a target topic template. The forwarder never changes a payload. |
-| FWD-6 | M | P | A template is text with two kinds of placeholder: `{n}`, the n-th level of the source topic below its namespace (FWD-7), counted from 1; and `{#}`, the levels that the filter's `#` matched. Nothing more: no routing on the payload, and no scripts. |
-| FWD-7 | M | P | Each direction has a fixed **namespace** on each side, set locally by the integrator (FWD-26): by default the local `cloud/out/` up and `cloud/in/` down, and the cloud's `d2c/{serial}/fwd/` up and `c2d/{serial}/fwd/` down (REG-2). A rule's source filter and target template are written below them, so no rule can read or write outside them. |
-| FWD-8 | M | P | Rules are checked before use: filters and templates are well formed, a placeholder's level exists in every topic the filter can match, and the namespace with the template's fixed part fits the cloud profile's limits (MQTT-10). A target that is still invalid for a message, such as one that is too long, drops that message, counted, and stops nothing else. |
-| FWD-9 | M | P | Within a direction, no two rules' filters can match the same topic. Overlapping rules are refused, so each message has one rule and is sent once. A message in a namespace that no rule matches is dropped and counted. |
-| FWD-10 | M | P | Forwarding can't loop: the local up and down namespaces must not overlap, which is checked at start, so nothing the forwarder writes locally is read back. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| FWD-5 | M | R | A rule is a direction, a source filter, which may have wildcards, and a target topic template. The forwarder never changes a payload. | Done | `test_rules.c` |
+| FWD-6 | M | P | A template is text with two kinds of placeholder: `{n}`, the n-th level of the source topic below its namespace (FWD-7), counted from 1; and `{#}`, the levels that the filter's `#` matched. Nothing more: no routing on the payload, and no scripts. | Done | `test_rules.c`, `fuzz_rules.c` |
+| FWD-7 | M | P | Each direction has a fixed **namespace** on each side, set locally by the integrator (FWD-26): by default the local `cloud/out/` up and `cloud/in/` down, and the cloud's `d2c/{serial}/fwd/` up and `c2d/{serial}/fwd/` down (REG-2). A rule's source filter and target template are written below them, so no rule can read or write outside them. | Done | `test_rules.c`, `test_fwd_linux.c`, `test_forwarder.py` |
+| FWD-8 | M | P | Rules are checked before use: filters and templates are well formed, a placeholder's level exists in every topic the filter can match, and the namespace with the template's fixed part fits the cloud profile's limits (MQTT-10). A target that is still invalid for a message, such as one that is too long, drops that message, counted, and stops nothing else. | Done | `test_rules.c`, `fuzz_rules.c` |
+| FWD-9 | M | P | Within a direction, no two rules' filters can match the same topic. Overlapping rules are refused, so each message has one rule and is sent once. A message in a namespace that no rule matches is dropped and counted. | Done | `test_rules.c`, `fuzz_rules.c`, `test_forwarder.py` |
+| FWD-10 | M | P | Forwarding can't loop: the local up and down namespaces must not overlap, which is checked at start, so nothing the forwarder writes locally is read back. | Done | `test_forwarder.py` |
 
 **QoS, retained messages and properties**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| FWD-11 | M | R | A message keeps its publisher's QoS, but QoS 2 becomes 1: the forwarder subscribes with QoS 1 at most, and publishes at the QoS it received. |
-| FWD-12 | M | P | The retain flag is forwarded only if a rule asks for it. Subscriptions don't ask for retained messages again on a reconnect (MQTT 5's Retain Handling 1), so a reconnect doesn't forward old messages again. |
-| FWD-13 | S | P | With MQTT 5 on both sides, the content type, the payload format indicator and the message expiry (what is left of it) are passed on. Other properties, such as user properties, response topic and correlation data, are dropped. This needs properties in the client's publish API (architecture, section 11.7). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| FWD-11 | M | R | A message keeps its publisher's QoS, but QoS 2 becomes 1: the forwarder subscribes with QoS 1 at most, and publishes at the QoS it received. | Done | `test_fwd.c`, `test_forwarder.py` |
+| FWD-12 | M | P | The retain flag is forwarded only if a rule asks for it. Subscriptions don't ask for retained messages again on a reconnect (MQTT 5's Retain Handling 1), so a reconnect doesn't forward old messages again. | Done | `test_fwd.c`, `test_local_leg.c`, `test_session.c` |
+| FWD-13 | S | P | With MQTT 5 on both sides, the content type, the payload format indicator and the message expiry (what is left of it) are passed on. Other properties, such as user properties, response topic and correlation data, are dropped. This needs properties in the client's publish API (architecture, section 11.7). | Open | Needs properties in the client's API |
 
 **When one side is slower than the other**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. It acknowledges a QoS 1 message to the local broker only when the cloud has acknowledged it, or refused it for good, and its CONNECT sets Receive Maximum to its window, so in a stall the broker holds the rest (PoC-3, findings 36 and 38). It stays connected and keeps reading through any stall, so QoS 0 can't crowd QoS 1 out of the broker's queue (PoC-3, finding 43). On every local connection where the broker has no session for it, it subscribes again. The local broker then queues the messages within the settings of FWD-34 (PoC-3, question 1). |
-| FWD-15 | M | P | The forwarder holds a bounded number of up messages, its window, that it has read and the cloud hasn't acknowledged. None of them is acknowledged to the local broker, so a crash of the forwarder loses none: the broker sends them again, and the cloud may get up to a window of them twice (PoC-3, finding 36). The window sets the most QoS 1 messages it carries: about the window divided by the cloud's round trip (PoC-3, finding 12). So the window is configured from the rate the product must forward and the cloud's round trip, and the throughput it gives is reported. |
-| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message: not in the forwarder, not in the cloud's publish rate while QoS 1 messages wait, and not in the local broker, which drops QoS 0 first for a forwarder that keeps reading (PoC-3, finding 43) and queues none for one that is down (FWD-34). The forwarder drops QoS 0 while its window is full and for one round trip after (PoC-3, finding 13). QoS 0 messages have a small pool of buffers of their own, as the client keeps a message until it is sent (PoC-3, finding 31), and the forwarder reads a few small messages at a time, so the pool doesn't overflow in a steady stream (PoC-3, finding 39). |
-| FWD-17 | M | P | Down, the forwarder never stops reading the cloud connection, which the application and the other modules share. It holds messages for the local broker in a bounded buffer. When the buffer is full, it drops QoS 0 messages first, then the oldest QoS 1 message, and counts each drop. |
-| FWD-18 | M | P | The forwarder stays within the cloud profile's publish rate for one connection (CLOUD-2), such as AWS IoT Core's. Reaching the limit counts as a stall. |
-| FWD-19 | M | P | While the registration module holds the device's publishes (REG-8), or the cloud connection is down, up forwarding is stalled, not failed. |
-| FWD-20 | M | P | A message larger than the cloud's maximum packet (CONNACK) or the local broker's is dropped and counted. It is never cut short. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. It acknowledges a QoS 1 message to the local broker only when the cloud has acknowledged it, or refused it for good, and its CONNECT sets Receive Maximum to its window, so in a stall the broker holds the rest (PoC-3, findings 36 and 38). It stays connected and keeps reading through any stall, so QoS 0 can't crowd QoS 1 out of the broker's queue (PoC-3, finding 43). On every local connection where the broker has no session for it, it subscribes again. The local broker then queues the messages within the settings of FWD-34 (PoC-3, question 1). | Done | `test_forwarder.py` |
+| FWD-15 | M | P | The forwarder holds a bounded number of up messages, its window, that it has read and the cloud hasn't acknowledged. None of them is acknowledged to the local broker, so a crash of the forwarder loses none: the broker sends them again, and the cloud may get up to a window of them twice (PoC-3, finding 36). The window sets the most QoS 1 messages it carries: about the window divided by the cloud's round trip (PoC-3, finding 12). So the window is configured from the rate the product must forward and the cloud's round trip, and the throughput it gives is reported. | Done | `test_forwarder.py` |
+| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message: not in the forwarder, not in the cloud's publish rate while QoS 1 messages wait, and not in the local broker, which drops QoS 0 first for a forwarder that keeps reading (PoC-3, finding 43) and queues none for one that is down (FWD-34). The forwarder drops QoS 0 while its window is full and for one round trip after (PoC-3, finding 13). QoS 0 messages have a small pool of buffers of their own, as the client keeps a message until it is sent (PoC-3, finding 31), and the forwarder reads a few small messages at a time, so the pool doesn't overflow in a steady stream (PoC-3, finding 39). | Done | `test_fwd.c`, `test_forwarder.py` |
+| FWD-17 | M | P | Down, the forwarder never stops reading the cloud connection, which the application and the other modules share. It holds messages for the local broker in a bounded buffer. When the buffer is full, it drops QoS 0 messages first, then the oldest QoS 1 message, and counts each drop. | Done | `test_fwd.c` |
+| FWD-18 | M | P | The forwarder stays within the cloud profile's publish rate for one connection (CLOUD-2), such as AWS IoT Core's. Reaching the limit counts as a stall. | Done | `test_fwd.c`, `test_modules.c` |
+| FWD-19 | M | P | While the registration module holds the device's publishes (REG-8), or the cloud connection is down, up forwarding is stalled, not failed. | Done | `test_fwd.c`, `test_forwarder.py` |
+| FWD-20 | M | P | A message larger than the cloud's maximum packet (CONNACK) or the local broker's is dropped and counted. It is never cut short. | Done | `test_fwd.c` |
 
 **Remote configuration**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| FWD-25 | M | R | The cloud can configure the forwarder's rules remotely, as a configuration domain `fwd` (CFG-1), with its version reported in the registration (CFG-4) (decided by the owner on 2026-12-11). |
-| FWD-26 | M | P | Remotely set: the rules, with their options (retain, FWD-12). Set only locally, by the integrator: the local broker's address, credentials and session, the namespaces (FWD-7), the memory the forwarder may use (slots, the down buffer, the largest message), and the limits on the cloud connection (FWD-18, the most rules). The cloud can't point the forwarder at another broker, move its namespaces, or make it use more memory. |
-| FWD-27 | M | P | The local namespaces are the boundary of what may leave and enter the device: a local program opts in by publishing under the up namespace, and remote rules can't reach any other local topic. The local broker's access control lets the forwarder's user read only the up namespace and write only the down one, and the integrator's guide sets it so. Existing programs with fixed topic names are moved into the namespace by the broker's own remapping, not by the forwarder. |
-| FWD-28 | M | P | A received `fwd` domain is checked whole before any of it is applied (CFG-2): every check of FWD-6 to FWD-9 and the most rules (FWD-26). A refusal names the rule and the reason. |
-| FWD-29 | M | P | A change of rules never changes a subscription: the forwarder has one local subscription, to the up namespace, and one cloud subscription, to the down namespace, both made at start. A new rule set replaces the old one in one step, between two messages, so no message is lost to the change. Messages already in the forwarder keep the target their old rule gave them. |
-| FWD-30 | M | P | Each rule has a name that the configuration gives it, and its counters (FWD-21) follow the name across changes, so a changed rule keeps its history and a new one starts at zero. The diagnostics say which `fwd` version is in use. |
-| FWD-31 | M | P | Until the device keeps configuration across a restart (CFG-6), it starts with the rules in its local configuration file, as version 0, and the cloud sends the domain again after registration (CFG-4). Forwarding makes CFG-6 more valuable: without it, a restart forwards by the local rules until the cloud's arrive. |
-| FWD-32 | M | P | The `fwd` domain must fit the device's receive buffer (CFG-9). As the forwarder runs only on Linux, its builds can have a larger buffer than the constrained devices' default. |
-| FWD-33 | M | P | The local configuration is a JSON file. Its `fwd` member has the same format as the remote domain, and both are read with the same code (REG-12) and checked by the same JSON Schema in `api/` (D-17). Secrets, such as the local broker's password, are in a separate file that the configuration names. |
-| FWD-34 | M | P | The integrator's guide sets the local broker for the forwarder, as PoC-3 measured them for Mosquitto: persistence on; an autosave policy chosen for the product, between losing the queue in a broker crash and writing to flash on every change; queue limits (`max_queued_messages`, `max_queued_bytes`) for the longest stall the product must survive; and QoS 0 not queued for disconnected clients (`queue_qos0_messages false`). |
-| FWD-35 | M | P | The forwarder's build sets the client's QoS 1 slots (`IOTC_QOS1_SLOTS`) to at least the forwarder's window, as the client's default of 4 would limit it (PoC-3, finding 12). The server's Receive Maximum limits it too, and the forwarder reports when that is the smaller. The forwarder refuses to start with a window larger than the client's QoS 1 slots: past them, the extra messages could only wait in the forwarder, and on libmosquitto they were lost (PoC-3, finding 30). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| FWD-25 | M | R | The cloud can configure the forwarder's rules remotely, as a configuration domain `fwd` (CFG-1), with its version reported in the registration (CFG-4) (decided by the owner on 2026-12-11). | Done | `test_forwarder.py` |
+| FWD-26 | M | P | Remotely set: the rules, with their options (retain, FWD-12). Set only locally, by the integrator: the local broker's address, credentials and session, the namespaces (FWD-7), the memory the forwarder may use (slots, the down buffer, the largest message), and the limits on the cloud connection (FWD-18, the most rules). The cloud can't point the forwarder at another broker, move its namespaces, or make it use more memory. | Done | `fwd.schema.json`, `fwd-local.schema.json`, `test_fwd_linux.c` |
+| FWD-27 | M | P | The local namespaces are the boundary of what may leave and enter the device: a local program opts in by publishing under the up namespace, and remote rules can't reach any other local topic. The local broker's access control lets the forwarder's user read only the up namespace and write only the down one, and the integrator's guide sets it so. Existing programs with fixed topic names are moved into the namespace by the broker's own remapping, not by the forwarder. | Done | `test_rules.c`; the broker's access control (forwarder guide, section 4) |
+| FWD-28 | M | P | A received `fwd` domain is checked whole before any of it is applied (CFG-2): every check of FWD-6 to FWD-9 and the most rules (FWD-26). A refusal names the rule and the reason. | Done | `test_rules.c`, `test_forwarder.py` |
+| FWD-29 | M | P | A change of rules never changes a subscription: the forwarder has one local subscription, to the up namespace, and one cloud subscription, to the down namespace, both made at start. A new rule set replaces the old one in one step, between two messages, so no message is lost to the change. Messages already in the forwarder keep the target their old rule gave them. | Done | `test_fwd.c` |
+| FWD-30 | M | P | Each rule has a name that the configuration gives it, and its counters (FWD-21) follow the name across changes, so a changed rule keeps its history and a new one starts at zero. The diagnostics say which `fwd` version is in use. | Done | `test_reg.c` |
+| FWD-31 | M | P | Until the device keeps configuration across a restart (CFG-6), it starts with the rules in its local configuration file, as version 0, and the cloud sends the domain again after registration (CFG-4). Forwarding makes CFG-6 more valuable: without it, a restart forwards by the local rules until the cloud's arrive. | Done | `test_forwarder.py` |
+| FWD-32 | M | P | The `fwd` domain must fit the device's receive buffer (CFG-9). As the forwarder runs only on Linux, its builds can have a larger buffer than the constrained devices' default. | Done | `config/iotc_fwd_config.h`; forwarder guide, section 6 |
+| FWD-33 | M | P | The local configuration is a JSON file. Its `fwd` member has the same format as the remote domain, and both are read with the same code (REG-12) and checked by the same JSON Schema in `api/` (D-17). Secrets, such as the local broker's password, are in a separate file that the configuration names. | Done | `test_fwd_linux.c` |
+| FWD-34 | M | P | The integrator's guide sets the local broker for the forwarder, as PoC-3 measured them for Mosquitto: persistence on; an autosave policy chosen for the product, between losing the queue in a broker crash and writing to flash on every change; queue limits (`max_queued_messages`, `max_queued_bytes`) for the longest stall the product must survive; and QoS 0 not queued for disconnected clients (`queue_qos0_messages false`). | Done | `test_forwarder.py` |
+| FWD-35 | M | P | The forwarder's build sets the client's QoS 1 slots (`IOTC_QOS1_SLOTS`) to at least the forwarder's window, as the client's default of 4 would limit it (PoC-3, finding 12). The server's Receive Maximum limits it too, and the forwarder reports when that is the smaller. The forwarder refuses to start with a window larger than the client's QoS 1 slots: past them, the extra messages could only wait in the forwarder, and on libmosquitto they were lost (PoC-3, finding 30). | Done | `config/iotc_fwd_config.h`, `test_fwd.c` |
 
 **Diagnostics and tests**
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, no rule, an invalid target, too large, refused by the server). For each stall that lasts longer than a configured time, by default 100 ms, as shorter ones are frequent and mean nothing (PoC-3, finding 14): its start, end, length and cause. The time with the window full, the buffers' peaks, and the time from local receipt to the cloud's acknowledgement. What the local broker says about its own losses, as a hint, not a count: its drop counter's change during a stall, and a lost session when the forwarder reconnects. |
-| FWD-22 | M | P | Every rule, its counters and its stalls can be read at run time, so a support person can see why a message didn't arrive. |
-| FWD-23 | M | P | System tests run the forwarder against a real Mosquitto as the local broker and the harness's broker as the cloud. They cover the template forms, the QoS policy, a cloud that stalls (through the harness's proxy) with QoS 1 surviving it and QoS 0 drops counted, a restart of the forwarder, and rules that overlap or loop being refused. |
-| FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, PoC-3 shows it is feasible and chooses how to build it (section 6), and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds (decided by the owner on 2026-12-10 and 2026-12-11). |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, no rule, an invalid target, too large, refused by the server). For each stall that lasts longer than a configured time, by default 100 ms, as shorter ones are frequent and mean nothing (PoC-3, finding 14): its start, end, length and cause. The time with the window full, the buffers' peaks, and the time from local receipt to the cloud's acknowledgement. What the local broker says about its own losses, as a hint, not a count: a lost session when the forwarder reconnects. Brokers' drop counters aren't standard, so the forwarder doesn't read them. | Done | `test_fwd.c` |
+| FWD-22 | M | P | Every rule, its counters and its stalls can be read at run time, so a support person can see why a message didn't arrive. | Done | `iotc_fwd_stats()`, `test_fwd.c` |
+| FWD-23 | M | P | System tests run the forwarder against a real Mosquitto as the local broker and the harness's broker as the cloud. They cover the template forms, the QoS policy, a cloud that stalls (through the harness's proxy) with QoS 1 surviving it and QoS 0 drops counted, a restart of the forwarder, and rules that overlap or loop being refused. | Done | `test_forwarder.py` |
+| FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, PoC-3 shows it is feasible and chooses how to build it (section 6), and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds (decided by the owner on 2026-12-10 and 2026-12-11). | Done | PoC-3; architecture, section 11; Q-12 |
 
 ## 5. Quality requirements
 
 The numbers below are starting points. The first measurements on the
 reference devices (section 7) will replace them.
 
-| ID | Pri | Origin | Requirement |
-|---|---|---|---|
-| MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. |
-| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). |
-| MEM-3 | M | R | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, sized from its measured peak and the pool's own overhead (architecture, R-15). |
-| MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. |
-| MEM-5 | M | P | Stack depth is measured on the RTOS build, and the client's task stack size is documented. |
-| MEM-6 | M | P | The network stack's RAM is budgeted apart from MEM-1, because the integrator configures it and other code shares it, but it is never left out. The client documents what it needs from the stack (sockets, TCP window, MTU, select or poll). The RTOS build measures the smallest stack configuration that passes the system tests, and every report of MEM-1 gives "client plus network stack" beside it. |
-| PERF-1 | S | P | The time from starting to connect to CONNACK is measured on each reference device, split into DNS, TCP, TLS and MQTT. |
-| SEC-1 | M | P | Code that reads data from the network is covered by fuzz tests. coreMQTT and Mbed TLS are already fuzzed. |
-| SEC-2 | M | P | Random numbers for TLS come from a hardware source or the OS, never from a fixed seed. |
-| SEC-3 | M | P | A security policy (`SECURITY.md`) says how to report vulnerabilities, and the project follows the security releases of coreMQTT and Mbed TLS. |
-| CODE-1 | M | P | C99. Builds without warnings with GCC and Clang at `-Wall -Wextra -Werror`, and passes cppcheck and clang-tidy. |
-| CODE-2 | S | P | Follow MISRA C:2012 where it is practical, with documented deviations. |
-| CODE-3 | M | P | Builds with CMake. Each dependency's version is pinned. |
-| TEST-1 | M | P | The core is unit tested on the host with no hardware and no network. |
-| TEST-2 | M | P | System tests run with tiny-test-harness against the Linux build, and against the FreeRTOS build in QEMU, in CI. |
-| TEST-3 | S | P | The same system tests run on the hardware reference devices. |
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. | Done | `test_memory.py` (`check.sh firmware`). The 32 KiB target waits for TLS-9 |
+| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). | Partial | `scripts/size.sh`: the core, coreMQTT and PAL are 0.7 KB over, accepted for now (R-11) |
+| MEM-3 | M | R | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, sized from its measured peak and the pool's own overhead (architecture, R-15). | Done | Sizes set in `iotc_config.h`; the Mbed TLS pool (R-15) |
+| MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. | Done | `memory_report.py`, `test_memory.py` |
+| MEM-5 | M | P | Stack depth is measured on the RTOS build, and the client's task stack size is documented. | Done | At most 2,636 B (api-design.md, section 12) |
+| MEM-6 | M | P | The network stack's RAM is budgeted apart from MEM-1, because the integrator configures it and other code shares it, but it is never left out. The client documents what it needs from the stack (sockets, TCP window, MTU, select or poll). The RTOS build measures the smallest stack configuration that passes the system tests, and every report of MEM-1 gives "client plus network stack" beside it. | Done | `memory_report.py`, `test_memory.py` |
+| PERF-1 | S | P | The time from starting to connect to CONNACK is measured on each reference device, split into DNS, TCP, TLS and MQTT. | Postponed | Waits for hardware |
+| SEC-1 | M | P | Code that reads data from the network is covered by fuzz tests. coreMQTT and Mbed TLS are already fuzzed. | Done | `fuzz_local_leg.c`, `fuzz_rules.c` |
+| SEC-2 | M | P | Random numbers for TLS come from a hardware source or the OS, never from a fixed seed. | Done | `iotc_pal_linux.c`; on FreeRTOS the board's source, `test_entropy.c` in test builds only |
+| SEC-3 | M | P | A security policy (`SECURITY.md`) says how to report vulnerabilities, and the project follows the security releases of coreMQTT and Mbed TLS. | Done | `SECURITY.md` |
+| CODE-1 | M | P | C99. Builds without warnings with GCC and Clang at `-Wall -Wextra -Werror`, and passes cppcheck and clang-tidy. | Done | The `gcc`, `clang`, `cppcheck` and `tidy` steps of `check.sh` |
+| CODE-2 | S | P | Follow MISRA C:2012 where it is practical, with documented deviations. | Open |  |
+| CODE-3 | M | P | Builds with CMake. Each dependency's version is pinned. | Done | `scripts/fetch.sh`, `CMakeLists.txt` |
+| TEST-1 | M | P | The core is unit tested on the host with no hardware and no network. | Done | `tests/unit/` with the fake PAL (`check.sh unit`) |
+| TEST-2 | M | P | System tests run with tiny-test-harness against the Linux build, and against the FreeRTOS build in QEMU, in CI. | Done | `.github/workflows/check.yml` |
+| TEST-3 | S | P | The same system tests run on the hardware reference devices. | Postponed | Waits for hardware |
 
 **Memory budget** (decided after the spike, 2026-12-08). The
 spike's own client, with the default Mbed TLS configuration decided in
