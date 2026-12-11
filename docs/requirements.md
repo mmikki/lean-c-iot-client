@@ -342,8 +342,8 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
 | FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. In a stall it stops reading its local connection only briefly, to ride out a wait for a PUBACK; after a configured time, 1 s by default, it disconnects and keeps the session, so the broker queues for it as for any disconnected client. On every local connection where the broker has no session for it, it subscribes again. The local broker then queues the messages within the settings of FWD-34 (PoC-3, question 1). |
-| FWD-15 | M | P | The forwarder holds a bounded number of up messages that the local broker counts as delivered and the cloud hasn't acknowledged. That is what a crash of the forwarder can lose. The bound is configured and reported (architecture, section 11.3). |
-| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message, in the forwarder or, while it is disconnected, in the local broker (FWD-34). |
+| FWD-15 | M | P | The forwarder holds a bounded number of up messages, its window, that the local broker counts as delivered and the cloud hasn't acknowledged. That is what a crash of the forwarder can lose. The window also sets the most QoS 1 messages it carries: about the window divided by the cloud's round trip (PoC-3, finding 12). So the window is configured from the rate the product must forward and the cloud's round trip, and both the crash window and the throughput it gives are reported. |
+| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message: not in the forwarder, not in the cloud's publish rate while QoS 1 messages wait, and not in the local broker while the forwarder is disconnected (FWD-34). The forwarder drops QoS 0 while its window is full and for one round trip after (PoC-3, finding 13). |
 | FWD-17 | M | P | Down, the forwarder never stops reading the cloud connection, which the application and the other modules share. It holds messages for the local broker in a bounded buffer. When the buffer is full, it drops QoS 0 messages first, then the oldest QoS 1 message, and counts each drop. |
 | FWD-18 | M | P | The forwarder stays within the cloud profile's publish rate for one connection (CLOUD-2), such as AWS IoT Core's. Reaching the limit counts as a stall. |
 | FWD-19 | M | P | While the registration module holds the device's publishes (REG-8), or the cloud connection is down, up forwarding is stalled, not failed. |
@@ -363,12 +363,13 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-32 | M | P | The `fwd` domain must fit the device's receive buffer (CFG-9). As the forwarder runs only on Linux, its builds can have a larger buffer than the constrained devices' default. |
 | FWD-33 | M | P | The local configuration is a JSON file. Its `fwd` member has the same format as the remote domain, and both are read with the same code (REG-12) and checked by the same JSON Schema in `api/` (D-17). Secrets, such as the local broker's password, are in a separate file that the configuration names. |
 | FWD-34 | M | P | The integrator's guide sets the local broker for the forwarder, as PoC-3 measured them for Mosquitto: persistence on; an autosave policy chosen for the product, between losing the queue in a broker crash and writing to flash on every change; queue limits (`max_queued_messages`, `max_queued_bytes`) for the longest stall the product must survive; and QoS 0 not queued for disconnected clients (`queue_qos0_messages false`). |
+| FWD-35 | M | P | The forwarder's build sets the client's QoS 1 slots (`IOTC_QOS1_SLOTS`) to at least the forwarder's window, as the client's default of 4 would limit it (PoC-3, finding 12). The server's Receive Maximum limits it too, and the forwarder reports when that is the smaller. |
 
 **Diagnostics and tests**
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, no rule, an invalid target, too large, refused by the server). For each stall: its start, end, length and cause. The buffers' peaks, and the time from local receipt to the cloud's acknowledgement. What the local broker says about its own losses, as a hint, not a count: its drop counter's change during a stall, and a lost session when the forwarder reconnects. |
+| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, no rule, an invalid target, too large, refused by the server). For each stall that lasts longer than a configured time, by default 100 ms, as shorter ones are frequent and mean nothing (PoC-3, finding 14): its start, end, length and cause. The time with the window full, the buffers' peaks, and the time from local receipt to the cloud's acknowledgement. What the local broker says about its own losses, as a hint, not a count: its drop counter's change during a stall, and a lost session when the forwarder reconnects. |
 | FWD-22 | M | P | Every rule, its counters and its stalls can be read at run time, so a support person can see why a message didn't arrive. |
 | FWD-23 | M | P | System tests run the forwarder against a real Mosquitto as the local broker and the harness's broker as the cloud. They cover the template forms, the QoS policy, a cloud that stalls (through the harness's proxy) with QoS 1 surviving it and QoS 0 drops counted, a restart of the forwarder, and rules that overlap or loop being refused. |
 | FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, PoC-3 shows it is feasible and chooses how to build it (section 6), and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds (decided by the owner on 2026-12-10 and 2026-12-11). |
@@ -539,9 +540,10 @@ that exists:
 
 ### PoC-3: forwarding (in progress)
 
-**Status, 2026-12-11:** question 1 answered, feasible within the local
-broker's limits and settings ([poc/forwarding](../poc/forwarding/README.md));
-questions 2 to 5 open.
+**Status, 2026-12-11:** questions 1 and 2 answered
+([poc/forwarding](../poc/forwarding/README.md)): feasible within the local
+broker's limits and settings, and reconnects to the local broker cost
+about 1 ms and no messages. Questions 3 to 5 open.
 
 **Proposed on 2026-12-10, made a proof of concept on 2026-12-11.** The
 forwarding module (section 4.11) has high potential value, but whether it
