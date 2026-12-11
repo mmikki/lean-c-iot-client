@@ -43,6 +43,10 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
  * device's information. */
 iotc_pal_t *iotc_module_pal(const iotc_t *c);
 
+/* The client's MQTT buffer, for a module's work before the first step,
+ * when no connection uses it: NULL after. */
+uint8_t *iotc_module_scratch(iotc_t *c, size_t *len);
+
 /* The time of the step that is running, for hooks other than on_step. */
 uint32_t iotc_module_now(const iotc_t *c);
 

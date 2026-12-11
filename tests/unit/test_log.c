@@ -84,6 +84,7 @@ static void test_the_registrations_names_are_its_enums(void)
         { IOTC_REG_WHY_SUBSCRIBE_REFUSED, "subscribe_refused" },
         { IOTC_REG_WHY_NOT_REGISTERED, "not_registered" }, { IOTC_REG_WHY_CONFIG, "config" },
         { IOTC_REG_WHY_ACKS_FULL, "acks_full" },
+        { IOTC_REG_WHY_CRC, "crc" },
     };
     static const named_t cfg_results[] = {
         { IOTC_CFG_APPLIED, "applied" }, { IOTC_CFG_APPLIED_NEXT_CONNECTION, "applied_next_connection" },

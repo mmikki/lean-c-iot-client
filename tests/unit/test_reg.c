@@ -73,7 +73,7 @@ static iotc_reg_section_t sections[2] = {
     { "big", write_big, NULL },
 };
 static iotc_cfg_domain_t domains[IOTC_REG_DOMAINS_MAX + 1] = {
-    { "telemetry", check_ok, apply_nothing, NULL },
+    { "telemetry", check_ok, apply_nothing, NULL, false },
 };
 
 static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
@@ -267,10 +267,10 @@ static void test_init_refuses_names_and_handlers_the_contract_wont_take(void)
     static const char *const bad_sections[] = { "client", "config", "App", "9app", "a-b", "" };
     iotc_reg_section_t twice[2] = { { "app", write_app, NULL }, { "app", write_app, NULL } };
     iotc_cfg_domain_t bad_domains[] = {
-        { "mqtt", check_ok, apply_nothing, NULL },          /* the client's */
-        { "Telemetry", check_ok, apply_nothing, NULL },
-        { "telemetry", NULL, apply_nothing, NULL },
-        { "telemetry", check_ok, NULL, NULL },
+        { "mqtt", check_ok, apply_nothing, NULL, false },          /* the client's */
+        { "Telemetry", check_ok, apply_nothing, NULL, false },
+        { "telemetry", NULL, apply_nothing, NULL, false },
+        { "telemetry", check_ok, NULL, NULL, false },
     };
     iotc_reg_section_t s = { NULL, write_app, NULL };
     iotc_reg_section_t no_write = { "app", NULL, NULL };
@@ -303,14 +303,14 @@ static void test_init_refuses_names_and_handlers_the_contract_wont_take(void)
     for (size_t k = 0; k <= IOTC_REG_DOMAINS_MAX; k++) {
         static char names[IOTC_REG_DOMAINS_MAX + 1][8];
         snprintf(names[k], sizeof(names[k]), "d%u", (unsigned int)k);
-        domains[k] = (iotc_cfg_domain_t){ names[k], check_ok, apply_nothing, NULL };
+        domains[k] = (iotc_cfg_domain_t){ names[k], check_ok, apply_nothing, NULL, false };
     }
     rcfg.domains = domains;
     rcfg.n_domains = IOTC_REG_DOMAINS_MAX + 1U;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_reg_init(&reg, &client, &rcfg));
     rcfg.n_domains = IOTC_REG_DOMAINS_MAX;
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_reg_init(&reg, &client, &rcfg));
-    domains[0] = (iotc_cfg_domain_t){ "telemetry", check_ok, apply_nothing, NULL };
+    domains[0] = (iotc_cfg_domain_t){ "telemetry", check_ok, apply_nothing, NULL, false };
 }
 
 static void test_a_registration_that_cant_fit_fails_at_start_naming_its_section(void)
@@ -848,6 +848,215 @@ static void test_acknowledgements_wait_for_room_and_their_queue_has_a_limit(void
     TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
+/* --- Configuration kept across a restart (CFG-6) ------------------------------- */
+
+/* The device restarts: the PAL's store survives, nothing else. Then the
+ * test may change the module's configuration before restart_connect(). */
+static void restart_prepare(void)
+{
+    fake_store_t store = pal.store;
+
+    setUp();
+    pal.store = store;
+    reg_defaults();
+}
+
+static void restart_connect(void)
+{
+    after_init = attach_reg;
+    connected();
+}
+
+static void restart(void)
+{
+    restart_prepare();
+    restart_connect();
+}
+
+/* The config section of the next registration, after the SUBACKs. */
+static bool registers_versions(const char *expected)
+{
+    fake_publish_t p;
+
+    subacks();
+    p = registration();
+    return strstr((const char *)p.payload, expected) != NULL;
+}
+
+static void test_a_domain_applied_is_kept_and_applied_again_after_a_restart(void)
+{
+    size_t len = 0;
+    int i;
+
+    registered();
+    handle("telemetry", vectors_configDomain[0].json);   /* version 12, interval_s 60 */
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_FALSE(last_config()->restored);
+    handle("mqtt", vectors_configMqtt[0].json);          /* version 3, keep_alive_s 300 */
+    acked("mqtt", vectors_configAck[1].json);
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "telemetry", &len));
+    TEST_ASSERT_EQUAL_size_t(16U + strlen(vectors_configDomain[0].json), len);
+    TEST_ASSERT_EQUAL_MEMORY("IOTC\x01\0\0\0", fake_pal_record(&pal, "telemetry", &len), 8);
+
+    restart();
+    TEST_ASSERT_EQUAL_UINT(1, applied);
+    TEST_ASSERT_EQUAL_UINT32(60, interval_s);
+    TEST_ASSERT_EQUAL_STRING("12", applied_version);
+    TEST_ASSERT_EQUAL_UINT16(300, client.cfg.keep_alive_s);   /* from the first connection */
+    TEST_ASSERT_EQUAL_UINT(2, count_reg(IOTC_REG_EV_CONFIG));
+    TEST_ASSERT_TRUE(last_config()->restored);
+    TEST_ASSERT_EQUAL_STRING("telemetry", last_config()->domain);
+    TEST_ASSERT_EQUAL_INT(IOTC_CFG_APPLIED, last_config()->result);
+    i = fake_pal_find_log(&pal, "cfg.restored");
+    TEST_ASSERT_EQUAL_STRING("mqtt", fake_pal_log_str(&pal, i, "domain"));
+    TEST_ASSERT_EQUAL_STRING("applied_next_connection", fake_pal_log_str(&pal, i, "cfg_result"));
+    TEST_ASSERT_NULL(fake_pal_log_field(&pal, i, "why"));
+    TEST_ASSERT_TRUE(registers_versions("\"config\":{\"debug\":\"0\",\"mqtt\":\"3\",\"telemetry\":\"12\"}"));
+}
+
+static void test_the_debug_domain_and_a_domain_not_kept_are_not_kept(void)
+{
+    size_t len;
+
+    registered();
+    domains[0].not_kept = true;
+    handle("debug", vectors_configDebug[0].json);
+    acked("debug", vectors_configAck[0].json);
+    handle("telemetry", vectors_configDomain[0].json);
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    domains[0].not_kept = false;
+    TEST_ASSERT_NULL(fake_pal_record(&pal, "debug", &len));
+    TEST_ASSERT_NULL(fake_pal_record(&pal, "telemetry", &len));
+    TEST_ASSERT_EQUAL_UINT(0, pal.store.writes);
+
+    restart();
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_REG));
+}
+
+static void test_the_version_already_kept_is_not_written_again(void)
+{
+    registered();
+    handle("telemetry", vectors_configDomain[0].json);
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    handle("telemetry", vectors_configDomain[0].json);   /* the acknowledgement was lost */
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_UINT(1, pal.store.writes);
+    handle("telemetry", "{\"v\":1,\"version\":\"13\",\"settings\":{\"interval_s\":30}}");
+    acked("telemetry", "{\"v\":1,\"version\":\"13\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_UINT(2, pal.store.writes);
+
+    restart();   /* restored: kept, so the same version again isn't written either */
+    TEST_ASSERT_EQUAL_UINT32(30, interval_s);
+    (void)registers_versions("\"telemetry\":\"13\"");
+    ack(req, "stored", NULL);
+    handle("telemetry", "{\"v\":1,\"version\":\"13\",\"settings\":{\"interval_s\":30}}");
+    acked("telemetry", "{\"v\":1,\"version\":\"13\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_UINT(2, pal.store.writes);
+}
+
+/* Damaged records: each is erased, its domain left on its defaults at
+ * version 0, and the log says why. */
+static void test_a_damaged_record_is_erased_and_its_domain_starts_on_its_defaults(void)
+{
+    static uint8_t big[FAKE_PAL_RECORD];
+    size_t len = 0;
+    int i;
+
+    registered();
+    handle("telemetry", vectors_configDomain[0].json);
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "telemetry", &len));
+    memcpy(big, fake_pal_record(&pal, "telemetry", &len), len);
+    big[len - 2U] ^= 1U;                                     /* a write cut short */
+    fake_pal_put_record(&pal, "telemetry", big, len);
+    memset(big, 0, sizeof(big));
+    fake_pal_put_record(&pal, "mqtt", "{\"v\":1}", 7);       /* no header */
+
+    restart_prepare();
+    fake_pal_put_record(&pal, "debug", big, sizeof(big));    /* not kept: never read */
+    restart_connect();
+    TEST_ASSERT_EQUAL_UINT(0, applied);
+    TEST_ASSERT_EQUAL_UINT(0, count_reg(IOTC_REG_EV_CONFIG));
+    TEST_ASSERT_NULL(fake_pal_record(&pal, "telemetry", &len));
+    TEST_ASSERT_NULL(fake_pal_record(&pal, "mqtt", &len));
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "debug", &len));
+    i = fake_pal_find_log(&pal, "cfg.restored");
+    TEST_ASSERT_EQUAL_STRING("mqtt", fake_pal_log_str(&pal, i, "domain"));
+    TEST_ASSERT_EQUAL_STRING("refused", fake_pal_log_str(&pal, i, "cfg_result"));
+    TEST_ASSERT_EQUAL_STRING("invalid", fake_pal_log_str(&pal, i, "why"));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, pal.log[i].e.level);
+    i = fake_pal_find_log_from(&pal, "cfg.restored", i + 1);
+    TEST_ASSERT_EQUAL_STRING("telemetry", fake_pal_log_str(&pal, i, "domain"));
+    TEST_ASSERT_EQUAL_STRING("crc", fake_pal_log_str(&pal, i, "why"));
+    TEST_ASSERT_TRUE(registers_versions("\"config\":{\"debug\":\"0\",\"mqtt\":\"0\",\"telemetry\":\"0\"}"));
+
+    /* One larger than the client's buffer. */
+    fake_pal_put_record(&pal, "telemetry", big, sizeof(big));
+    restart();
+    TEST_ASSERT_EQUAL_STRING("too_large", fake_pal_log_str(&pal, fake_pal_find_log(&pal, "cfg.restored"), "why"));
+    TEST_ASSERT_NULL(fake_pal_record(&pal, "telemetry", &len));
+}
+
+static void test_a_kept_domain_its_handler_now_refuses_is_erased(void)
+{
+    size_t len;
+
+    registered();
+    handle("telemetry", vectors_configDomain[0].json);
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+
+    restart_prepare();
+    refuse_with = "interval too short";   /* as after a firmware update */
+    restart_connect();
+    TEST_ASSERT_EQUAL_UINT(0, applied);
+    TEST_ASSERT_TRUE(last_config()->restored);
+    TEST_ASSERT_EQUAL_INT(IOTC_CFG_REFUSED, last_config()->result);
+    TEST_ASSERT_EQUAL_STRING("12", last_config()->version);
+    TEST_ASSERT_EQUAL_STRING("interval too short", last_config()->reason);
+    TEST_ASSERT_NULL(fake_pal_record(&pal, "telemetry", &len));
+    TEST_ASSERT_EQUAL_STRING("refused", fake_pal_log_str(&pal, fake_pal_find_log(&pal, "cfg.restored"), "cfg_result"));
+    TEST_ASSERT_TRUE(registers_versions("\"telemetry\":\"0\""));
+}
+
+static void test_a_failed_write_still_applies_the_domain_and_is_logged(void)
+{
+    int i;
+
+    registered();
+    pal.store.write_fails = IOTC_E_INTERNAL;
+    handle("telemetry", vectors_configDomain[0].json);
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_UINT(1, applied);
+    i = fake_pal_find_log(&pal, "cfg.store_failed");
+    TEST_ASSERT_EQUAL_STRING("telemetry", fake_pal_log_str(&pal, i, "domain"));
+    TEST_ASSERT_EQUAL_INT32((int32_t)IOTC_E_INTERNAL, fake_pal_log_field(&pal, i, "error")->v.i32);
+
+    /* Not kept, so written again when it comes again. */
+    handle("telemetry", vectors_configDomain[0].json);
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_UINT(2, pal.store.writes);
+
+    restart();
+    TEST_ASSERT_EQUAL_UINT(0, applied);
+    TEST_ASSERT_TRUE(registers_versions("\"telemetry\":\"0\""));
+}
+
+static void test_without_storage_nothing_is_kept_or_logged(void)
+{
+    pal.store.none = true;
+    registered();
+    handle("telemetry", vectors_configDomain[0].json);
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "cfg.store_failed"));
+
+    restart_prepare();
+    pal.store.none = true;
+    restart_connect();
+    TEST_ASSERT_EQUAL_UINT(0, applied);
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "cfg.restored"));
+    TEST_ASSERT_TRUE(registers_versions("\"telemetry\":\"0\""));
+}
+
 static void test_the_state_is_logged(void)
 {
     registered();
@@ -885,6 +1094,13 @@ int main(void)
     RUN_TEST(test_the_applications_domain_and_its_version_in_the_next_registration);
     RUN_TEST(test_a_message_that_isnt_a_domain_is_ignored_or_refused);
     RUN_TEST(test_acknowledgements_wait_for_room_and_their_queue_has_a_limit);
+    RUN_TEST(test_a_domain_applied_is_kept_and_applied_again_after_a_restart);
+    RUN_TEST(test_the_debug_domain_and_a_domain_not_kept_are_not_kept);
+    RUN_TEST(test_the_version_already_kept_is_not_written_again);
+    RUN_TEST(test_a_damaged_record_is_erased_and_its_domain_starts_on_its_defaults);
+    RUN_TEST(test_a_kept_domain_its_handler_now_refuses_is_erased);
+    RUN_TEST(test_a_failed_write_still_applies_the_domain_and_is_logged);
+    RUN_TEST(test_without_storage_nothing_is_kept_or_logged);
     RUN_TEST(test_the_state_is_logged);
     return UNITY_END();
 }

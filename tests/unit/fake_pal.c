@@ -1,6 +1,8 @@
 #include "fake_pal.h"
 
 #include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "iotc_log_names.h"
@@ -269,4 +271,93 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
         iotc_json_str(w, "model", p->model);
     }
     return IOTC_OK;
+}
+
+/* --- Storage (CFG-6) ------------------------------------------------------------- */
+
+static int record_index(const iotc_pal_t *p, const char *name)
+{
+    for (int i = 0; i < FAKE_PAL_RECORDS; i++) {
+        if (p->store.records[i].name[0] != '\0' && strcmp(p->store.records[i].name, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+const uint8_t *fake_pal_record(const iotc_pal_t *p, const char *name, size_t *len)
+{
+    int i = record_index(p, name);
+
+    if (i < 0) {
+        return NULL;
+    }
+    *len = p->store.records[i].len;
+    return p->store.records[i].data;
+}
+
+void fake_pal_put_record(iotc_pal_t *p, const char *name, const void *data, size_t len)
+{
+    int i = record_index(p, name);
+
+    for (int k = 0; i < 0 && k < FAKE_PAL_RECORDS; k++) {
+        if (p->store.records[k].name[0] == '\0') {
+            i = k;
+        }
+    }
+    if (i < 0 || len > FAKE_PAL_RECORD || strlen(name) >= sizeof(p->store.records[0].name)) {
+        abort();   /* the test's mistake */
+    }
+    (void)snprintf(p->store.records[i].name, sizeof(p->store.records[i].name), "%s", name);
+    memcpy(p->store.records[i].data, data, len);
+    p->store.records[i].len = len;
+}
+
+iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size_t cap, size_t *len)
+{
+    int i = record_index(p, name);
+
+    *len = 0;
+    if (p->store.none || i < 0) {
+        return IOTC_E_NOT_FOUND;
+    }
+    if (p->store.records[i].len > cap) {
+        return IOTC_E_TOO_LARGE;
+    }
+    memcpy(buf, p->store.records[i].data, p->store.records[i].len);
+    *len = p->store.records[i].len;
+    return IOTC_OK;
+}
+
+iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n)
+{
+    uint8_t data[FAKE_PAL_RECORD] = { 0 };
+    size_t len = 0;
+
+    if (p->store.none) {
+        return IOTC_E_NOT_FOUND;
+    }
+    p->store.writes++;
+    if (p->store.write_fails != IOTC_OK) {
+        return p->store.write_fails;
+    }
+    for (size_t k = 0; k < n; k++) {
+        if (parts[k].len > sizeof(data) - len) {
+            return IOTC_E_TOO_LARGE;
+        }
+        memcpy(&data[len], parts[k].data, parts[k].len);
+        len += parts[k].len;
+    }
+    fake_pal_put_record(p, name, data, len);
+    return IOTC_OK;
+}
+
+void pal_store_erase(iotc_pal_t *p, const char *name)
+{
+    int i = record_index(p, name);
+
+    p->store.erases++;
+    if (i >= 0) {
+        memset(&p->store.records[i], 0, sizeof(p->store.records[i]));
+    }
 }

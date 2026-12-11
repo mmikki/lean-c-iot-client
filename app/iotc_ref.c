@@ -363,7 +363,7 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 static iotc_status_t start_registration(void)
 {
     static const iotc_reg_section_t sections[] = { { "app", write_app_section, NULL } };
-    static iotc_cfg_domain_t domains[2] = { { "telemetry", telemetry_check, telemetry_apply, NULL } };
+    static iotc_cfg_domain_t domains[2] = { { "telemetry", telemetry_check, telemetry_apply, NULL, false } };
     iotc_reg_config_t rc;
 
     memset(&rc, 0, sizeof(rc));

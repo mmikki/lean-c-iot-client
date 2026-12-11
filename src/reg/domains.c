@@ -212,8 +212,8 @@ static void mqtt_apply(void *ctx, const iotc_json_t *settings, const char *versi
 /* --- The table ------------------------------------------------------------------------ */
 
 const iotc_cfg_domain_t iotc_reg_own_domains[IOTC_REG_OWN_DOMAINS] = {
-    { "debug", debug_check, debug_apply, NULL },
-    { "mqtt", mqtt_check, mqtt_apply, NULL },
+    { "debug", debug_check, debug_apply, NULL, true },   /* a restart ends a flood of logs (CFG-6) */
+    { "mqtt", mqtt_check, mqtt_apply, NULL, false },
 };
 
 const iotc_cfg_domain_t *iotc_reg_domain(iotc_reg_t *r, size_t i, void **ctx)

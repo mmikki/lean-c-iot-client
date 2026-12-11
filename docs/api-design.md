@@ -337,6 +337,7 @@ typedef struct {
                            iotc_cfg_when_t *when, const char **reason);
     void          (*apply)(void *ctx, const iotc_json_t *settings, const char *version);
     void        *ctx;
+    bool         not_kept;   /* not kept across a restart (CFG-6, section 19) */
 } iotc_cfg_domain_t;
 
 typedef struct {
@@ -2483,7 +2484,18 @@ about 50 lines, which as an optional feature fall outside PAL-6's count.
 
 - **19a. The contract and the module:** the PAL interface, the fake
   PAL's store, `src/reg/store.c`, the log events, unit tests. The Linux
-  and FreeRTOS PALs get no-storage stubs.
+  and FreeRTOS PALs get no-storage stubs. **Done** on 2026-12-11:
+    - **The module:** `src/reg/store.c`, 160 lines. `config.c`'s parsing,
+      checking and applying became `iotc_reg_take()`, which a received
+      domain and a kept one share. The core gains
+      `iotc_module_scratch()`: the MQTT buffer, before the first step.
+    - **The forwarder's `fwd` domain is kept too,** as FWD-31 foresaw:
+      after a restart the cloud's rules apply at once, not the local
+      file's. Its docs change with 19b, when Linux keeps it.
+    - **Log events** `cfg.restored` (0x0307) and `cfg.store_failed`
+      (0x0308), and the reason `crc` (10).
+    - **Seven unit tests** in `test_reg.c`, over a store in the fake PAL
+      that a test carries across a restart.
 - **19b. The Linux PAL's files,** `iotc-ref --state-dir`, system tests,
   docs (CFG-6 Done, as far as Linux).
 - **19c. FreeRTOS's store,** with the Nucleo's flash layout (decision 4).
@@ -2503,8 +2515,9 @@ about 50 lines, which as an optional feature fall outside PAL-6's count.
      stays the way out of a log level that floods a UART or a disk. The
      cloud sends `debug` again after the registration if it still wants
      it. An application domain can opt out the same way, with a new last
-     field in `iotc_cfg_domain_t`: `bool volatile_`, false (kept) when
-     left out.
+     field in `iotc_cfg_domain_t`: `bool not_kept`, false (kept) when
+     left out. A table written positionally then needs the field, or
+     `-Wextra` warns of it.
    - Not chosen: `debug` kept too, which would also keep a level that was
      set to debug a boot.
 3. **Integrity.**

@@ -135,4 +135,22 @@ void pal_log(iotc_pal_t *p, const iotc_log_event_t *e);
  * knows none. */
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);
 
+/* --- Storage (CFG-6), optional ------------------------------------------------------- */
+
+/* Records the registration module keeps across a restart, one for each
+ * configuration domain, named by the domain: [a-z][a-z0-9_]{0,31}. The
+ * module checks each record it reads, so a PAL needn't make writes atomic.
+ * A PAL without storage gives IOTC_E_NOT_FOUND from both. */
+
+/* Read the record named name into buf: IOTC_E_NOT_FOUND if there is none,
+ * IOTC_E_TOO_LARGE if it doesn't fit cap. */
+iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size_t cap, size_t *len);
+
+/* Replace the record named name with the parts, one after the other. May
+ * block for as long as the medium takes. */
+iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n);
+
+/* Remove the record named name, if there is one. */
+void pal_store_erase(iotc_pal_t *p, const char *name);
+
 #endif /* IOTC_PAL_H */

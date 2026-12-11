@@ -8,7 +8,8 @@
  *
  * A domain arrives inside the client's read, where nothing can be sent, and
  * its payload is valid only there: it is handled at once, and its
- * acknowledgement waits for the module's step.
+ * acknowledgement waits for the module's step. A domain applied is kept
+ * through the PAL first, and applied again at the next start (store.c).
  */
 #include <string.h>
 
@@ -72,43 +73,31 @@ static void handled(iotc_reg_t *r, const char *domain, const char *version, iotc
     }
 }
 
-void iotc_reg_on_config(iotc_reg_t *r, const iotc_rx_msg_t *m)
+iotc_status_t iotc_reg_take(iotc_reg_t *r, const char *domain, const uint8_t *payload, size_t payload_len,
+                            iotc_reg_taken_t *t)
 {
-    char domain[IOTC_REG_NAME_MAX + 1];
-    char version[IOTC_REG_VERSION_MAX + 1];
-    size_t prefix = strlen(r->topic_config) - 1U;   /* c2d/{serial}/config/ */
-    size_t name_len = m->topic_len - prefix;
     iotc_json_t j;
     iotc_json_t settings;
     uint32_t v = 0;
     const char *s;
     size_t len;
     iotc_cfg_when_t when = IOTC_CFG_NOW;
-    const char *reason = NULL;
 
-    if (r->state != IOTC_REG_REGISTERED) {
-        iotc_reg_ignored(r, IOTC_REG_WHY_NOT_REGISTERED);   /* section 5.2 */
-        return;
-    }
-    /* The domain's name, which the acknowledgement's topic repeats, and the
-     * version, which it reports: without them, nothing can be answered. */
-    if (name_len > IOTC_REG_NAME_MAX) {
-        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
-        return;
-    }
-    memcpy(domain, m->topic + prefix, name_len);
-    domain[name_len] = '\0';
-    if (!iotc_reg_name_ok(domain) || iotc_json_parse(&j, (const char *)m->payload, m->payload_len) != IOTC_OK ||
+    t->index = -1;
+    t->reason = NULL;
+    t->result = IOTC_CFG_REFUSED;
+    /* The version, which the acknowledgement reports: without it, nothing
+     * can be answered. */
+    if (iotc_json_parse(&j, (const char *)payload, payload_len) != IOTC_OK ||
         iotc_json_get_str(&j, "version", &s, &len) != IOTC_OK || !version_ok(s, len)) {
-        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
-        return;
+        return IOTC_E_FORMAT;
     }
-    memcpy(version, s, len);
-    version[len] = '\0';
+    memcpy(t->version, s, len);
+    t->version[len] = '\0';
 
     if (iotc_json_get_u32(&j, "v", &v) != IOTC_OK || v != 1U || iotc_json_get_obj(&j, "settings", &settings) != IOTC_OK) {
-        handled(r, domain, version, IOTC_CFG_REFUSED, "not a configuration domain");
-        return;
+        t->reason = "not a configuration domain";
+        return IOTC_OK;
     }
     for (size_t i = 0; i < IOTC_REG_OWN_DOMAINS + r->cfg.n_domains; i++) {
         void *ctx;
@@ -117,17 +106,53 @@ void iotc_reg_on_config(iotc_reg_t *r, const iotc_rx_msg_t *m)
         if (strcmp(d->name, domain) != 0) {
             continue;
         }
+        t->index = (int)i;
         /* Checked whole, then applied (CFG-2). */
-        if (d->check(ctx, &settings, &when, &reason) != IOTC_OK) {
-            handled(r, domain, version, IOTC_CFG_REFUSED, reason != NULL ? reason : "refused");
-            return;
+        if (d->check(ctx, &settings, &when, &t->reason) != IOTC_OK) {
+            t->reason = t->reason != NULL ? t->reason : "refused";
+            return IOTC_OK;
         }
-        d->apply(ctx, &settings, version);
-        memcpy(r->version[i], version, len + 1U);   /* for the next registration (CFG-4) */
-        handled(r, domain, version, when == IOTC_CFG_NOW ? IOTC_CFG_APPLIED : IOTC_CFG_APPLIED_NEXT_CONNECTION, NULL);
+        d->apply(ctx, &settings, t->version);
+        t->result = when == IOTC_CFG_NOW ? IOTC_CFG_APPLIED : IOTC_CFG_APPLIED_NEXT_CONNECTION;
+        return IOTC_OK;
+    }
+    t->reason = "unknown domain";
+    return IOTC_OK;
+}
+
+void iotc_reg_on_config(iotc_reg_t *r, const iotc_rx_msg_t *m)
+{
+    char domain[IOTC_REG_NAME_MAX + 1];
+    size_t prefix = strlen(r->topic_config) - 1U;   /* c2d/{serial}/config/ */
+    size_t name_len = m->topic_len - prefix;
+    iotc_reg_taken_t t;
+
+    if (r->state != IOTC_REG_REGISTERED) {
+        iotc_reg_ignored(r, IOTC_REG_WHY_NOT_REGISTERED);   /* section 5.2 */
         return;
     }
-    handled(r, domain, version, IOTC_CFG_REFUSED, "unknown domain");
+    /* The domain's name, which the acknowledgement's topic repeats. */
+    if (name_len > IOTC_REG_NAME_MAX) {
+        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
+        return;
+    }
+    memcpy(domain, m->topic + prefix, name_len);
+    domain[name_len] = '\0';
+    if (!iotc_reg_name_ok(domain) || iotc_reg_take(r, domain, m->payload, m->payload_len, &t) != IOTC_OK) {
+        iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
+        return;
+    }
+    if (t.result != IOTC_CFG_REFUSED) {
+        size_t i = (size_t)t.index;
+
+        /* Kept before it is acknowledged (CFG-6); not again for the
+         * version already kept, which a lost acknowledgement sends again. */
+        if (!r->kept[i] || strcmp(r->version[i], t.version) != 0) {
+            iotc_reg_keep(r, i, m->payload, m->payload_len);
+        }
+        memcpy(r->version[i], t.version, strlen(t.version) + 1U);   /* for the next registration (CFG-4) */
+    }
+    handled(r, domain, t.version, t.result, t.reason);
 }
 
 /* d2c/{serial}/config/{domain}/ack */

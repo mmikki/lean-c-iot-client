@@ -49,7 +49,7 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 void size_reg_init(iotc_t *c)
 {
     static const iotc_reg_section_t sections[] = { { "app", app_section, NULL } };
-    static const iotc_cfg_domain_t domains[] = { { "telemetry", app_check, app_apply, NULL } };
+    static const iotc_cfg_domain_t domains[] = { { "telemetry", app_check, app_apply, NULL, false } };
     iotc_reg_config_t cfg;
 
     memset(&cfg, 0, sizeof(cfg));

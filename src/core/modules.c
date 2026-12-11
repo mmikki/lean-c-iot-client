@@ -131,6 +131,18 @@ iotc_pal_t *iotc_module_pal(const iotc_t *c)
     return c->pal;
 }
 
+/* Writable: the buffer is the client's, lent. */
+// cppcheck-suppress constParameterPointer
+uint8_t *iotc_module_scratch(iotc_t *c, size_t *len)
+{
+    if (c->stats.steps != 0U) {
+        *len = 0;
+        return NULL;
+    }
+    *len = sizeof(c->buffer);
+    return c->buffer;
+}
+
 uint32_t iotc_module_now(const iotc_t *c)
 {
     return c->now_ms;

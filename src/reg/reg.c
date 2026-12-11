@@ -533,6 +533,7 @@ iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *c
     }
     iotc_module_gate(c, &r->m, false);   /* until the cloud has stored the registration (REG-8) */
     r->state = IOTC_REG_OFFLINE;
+    iotc_reg_restore(r);   /* the domains kept before the restart (CFG-6) */
     return IOTC_OK;
 }
 

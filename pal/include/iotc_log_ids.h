@@ -45,6 +45,8 @@
     X(IOTC_LOG_REG_IGNORED, 0x0304, "reg.ignored") \
     X(IOTC_LOG_REG_FAILED, 0x0305, "reg.failed") \
     X(IOTC_LOG_CFG_HANDLED, 0x0306, "cfg.handled") \
+    X(IOTC_LOG_CFG_RESTORED, 0x0307, "cfg.restored") \
+    X(IOTC_LOG_CFG_STORE_FAILED, 0x0308, "cfg.store_failed") \
     X(IOTC_LOG_FWD_STARTED, 0x0401, "fwd.started") \
     X(IOTC_LOG_FWD_FAILED, 0x0402, "fwd.failed") \
     X(IOTC_LOG_FWD_RULES, 0x0403, "fwd.rules") \
@@ -218,6 +220,7 @@
     X(IOTC_VOCAB_REG_WHY, 7, "not_registered") \
     X(IOTC_VOCAB_REG_WHY, 8, "config") \
     X(IOTC_VOCAB_REG_WHY, 9, "acks_full") \
+    X(IOTC_VOCAB_REG_WHY, 10, "crc") \
     X(IOTC_VOCAB_CFG_RESULT, 0, "applied") \
     X(IOTC_VOCAB_CFG_RESULT, 1, "applied_next_connection") \
     X(IOTC_VOCAB_CFG_RESULT, 2, "refused") \
@@ -317,7 +320,8 @@ typedef enum {
     IOTC_REG_WHY_SUBSCRIBE_REFUSED, /* the server refused a subscription of the module's */
     IOTC_REG_WHY_NOT_REGISTERED,    /* a configuration domain before the acknowledgement */
     IOTC_REG_WHY_CONFIG,            /* iotc_reg_init()'s configuration */
-    IOTC_REG_WHY_ACKS_FULL          /* a domain's acknowledgement found no room to wait */
+    IOTC_REG_WHY_ACKS_FULL,         /* a domain's acknowledgement found no room to wait */
+    IOTC_REG_WHY_CRC                /* a stored domain's record is damaged (CFG-6) */
 } iotc_reg_why_t;
 
 #endif /* IOTC_LOG_IDS_H */

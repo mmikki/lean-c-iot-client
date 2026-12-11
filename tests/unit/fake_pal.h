@@ -12,6 +12,21 @@
 #define FAKE_PAL_LOG 64
 #define FAKE_PAL_LOG_FIELDS 8
 #define FAKE_PAL_LOG_STR 48
+#define FAKE_PAL_RECORDS 4
+#define FAKE_PAL_RECORD 1100
+
+/* The PAL's storage (CFG-6): records by name. A test copies it across a
+ * restart, as a device's flash survives one. */
+typedef struct {
+    bool none;                  /* no storage: IOTC_E_NOT_FOUND */
+    iotc_status_t write_fails;  /* if not IOTC_OK, what each write returns */
+    unsigned int writes, erases;
+    struct {
+        char name[40];
+        uint8_t data[FAKE_PAL_RECORD];
+        size_t len;
+    } records[FAKE_PAL_RECORDS];
+} fake_store_t;
 
 /* A logged event, with copies of its fields: the caller's live only during
  * pal_log(). A string longer than FAKE_PAL_LOG_STR - 1 is cut. */
@@ -65,6 +80,7 @@ struct iotc_pal {
     const char *model;          /* pal_device_info(): NULL writes nothing */
     iotc_status_t (*device_info)(iotc_json_writer_t *w);   /* if set, writes in model's place */
     void *(*pkcs11_wrap)(void *functions);   /* if set, pal_pkcs11() gives its list (p11_watch.h) */
+    fake_store_t store;
 };
 
 void fake_pal_init(iotc_pal_t *p);
@@ -79,5 +95,9 @@ const iotc_log_field_t *fake_pal_log_field(const iotc_pal_t *p, int i, const cha
 /* A string field of logged event i, or the name of a named one (a state,
  * a reason, ...), or "" if it has neither. */
 const char *fake_pal_log_str(const iotc_pal_t *p, int i, const char *key);
+/* The record named name, or NULL. */
+const uint8_t *fake_pal_record(const iotc_pal_t *p, const char *name, size_t *len);
+/* Put a record in the store as it is, as a test's damaged one. */
+void fake_pal_put_record(iotc_pal_t *p, const char *name, const void *data, size_t len);
 
 #endif /* FAKE_PAL_H */

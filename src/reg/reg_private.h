@@ -33,6 +33,23 @@ iotc_status_t iotc_reg_write(iotc_reg_t *r, size_t *len, const char **section);
  * client's read (CFG-1, CFG-2); and the acknowledgements, sent from the
  * module's step. */
 void iotc_reg_on_config(iotc_reg_t *r, const iotc_rx_msg_t *m);
+
+/* A domain's message parsed, checked and applied, if its handler takes it:
+ * IOTC_E_FORMAT if it has no version to answer with, else IOTC_OK and how
+ * it went. index is the domain's, -1 for an unknown one. */
+typedef struct {
+    char version[IOTC_REG_VERSION_MAX + 1];
+    iotc_cfg_result_t result;
+    const char *reason;         /* refused: static */
+    int index;
+} iotc_reg_taken_t;
+iotc_status_t iotc_reg_take(iotc_reg_t *r, const char *domain, const uint8_t *payload, size_t payload_len,
+                            iotc_reg_taken_t *t);
+
+/* store.c (CFG-6): keep domain i's message, if the domain is kept and the
+ * PAL can; and, in iotc_reg_init(), apply each domain the PAL kept. */
+void iotc_reg_keep(iotc_reg_t *r, size_t i, const uint8_t *msg, size_t len);
+void iotc_reg_restore(iotc_reg_t *r);
 void iotc_reg_send_acks(iotc_reg_t *r, uint32_t now);
 
 /* A log event from the module (iotc_module.h's iotc_log()), in reg.c. */

@@ -30,13 +30,16 @@ typedef enum {
  * and changes nothing; on refusal it sets *reason, a static string for the
  * acknowledgement. apply() applies what check() accepted, and can't fail;
  * version is the one the cloud sent, valid during the call, for a domain
- * that reports which it uses (FWD-30). */
+ * that reports which it uses (FWD-30). A domain applied is kept across a
+ * restart, if the PAL has storage, and applied again by iotc_reg_init()
+ * after the same check (CFG-6), unless not_kept is set. */
 typedef struct {
     const char *name;           /* common.schema.json, domainName */
     iotc_status_t (*check)(void *ctx, const iotc_json_t *settings,
                            iotc_cfg_when_t *when, const char **reason);
     void (*apply)(void *ctx, const iotc_json_t *settings, const char *version);
     void *ctx;
+    bool not_kept;              /* not kept across a restart (CFG-6) */
 } iotc_cfg_domain_t;
 
 typedef enum {
@@ -67,6 +70,7 @@ typedef struct {
     const char *version;        /* CONFIG */
     iotc_reg_event_type_t type;
     iotc_cfg_result_t result;   /* CONFIG */
+    bool restored;              /* CONFIG: a kept domain, at start (CFG-6) */
 } iotc_reg_event_t;
 
 typedef void (*iotc_reg_event_fn)(void *ctx, const iotc_reg_event_t *e);
@@ -143,6 +147,8 @@ typedef struct iotc_reg {
     /* Each domain's version, for the config section (CFG-4): "0" at
      * start (CFG-5). The client's two first. */
     char version[IOTC_REG_DOMAINS_ALL][IOTC_REG_VERSION_MAX + 1];
+    /* The version is the one kept in the PAL's store (CFG-6). */
+    bool kept[IOTC_REG_DOMAINS_ALL];
     /* The mqtt domain's defaults, for settings it leaves out: iotc_init()'s. */
     iotc_mqtt_settings_t builtin;
     /* Acknowledgements to send, oldest first (CFG-1). */
@@ -161,7 +167,8 @@ typedef struct iotc_reg {
  * and payloads fit (REG-3): IOTC_E_ARG for a configuration that can't
  * work, IOTC_E_TOO_LARGE for a topic or a registration that doesn't fit,
  * each with a reg.failed log event that names what. The application's
- * sections and domains are kept, not copied. */
+ * sections and domains are kept, not copied. Then applies each domain the
+ * PAL kept (CFG-6): the application's handlers must be ready. */
 iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *cfg);
 
 /* Any task. */

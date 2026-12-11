@@ -319,3 +319,30 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
     }
     return IOTC_OK;
 }
+
+/* --- Storage (CFG-6): none yet: files in step 19b ---------------------------------------------- */
+
+iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size_t cap, size_t *len)
+{
+    (void)p;
+    (void)name;
+    (void)buf;
+    (void)cap;
+    *len = 0;
+    return IOTC_E_NOT_FOUND;
+}
+
+iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n)
+{
+    (void)p;
+    (void)name;
+    (void)parts;
+    (void)n;
+    return IOTC_E_NOT_FOUND;
+}
+
+void pal_store_erase(iotc_pal_t *p, const char *name)
+{
+    (void)p;
+    (void)name;
+}
