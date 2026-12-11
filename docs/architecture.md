@@ -671,7 +671,7 @@ section 10.1; the owner picks what to take up, and in what order.
 | **The STM32C5 build, without running it** | The Nucleo's board port as far as it compiles: ST's STM32C5 drivers, startup, linker script and clocks, its size measured. The Ethernet driver and anything only the chip shows wait for the board. | Little can be checked before the board comes. |
 | **FWD-13:** MQTT 5 properties through the forwarder | Content type, payload format and message expiry passed on. | Properties in the client's API first. |
 | **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
-| **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | A design first: the interface, and where each platform stores it. |
+| **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | Planned, with the owner's decisions: api-design.md, section 19. FreeRTOS's store waits for the Nucleo. |
 
 **Done since:** the harness reads a board's compact log through a
 decoder (tiny-test-harness 0.9.0), and CONN-8, connecting through an HTTP

@@ -2360,3 +2360,161 @@ of the broker settings that the integrator's guide recommends.
    - The small devices' build is unchanged.
 5. **The order** of section 18.4: contracts first, then the client's
    additions, the leg, rules, the forwarder, and Linux last.
+
+## 19. Step 9: configuration kept across a restart (CFG-6)
+
+Planned on 2026-12-11, with the owner's decisions at the end.
+
+**Scope:** the registration module keeps each configuration domain it
+applies, and applies it again at the next start, checked as a received
+domain is (CFG-6). This needs a storage interface in the PAL contract;
+the Linux PAL implements it with files. FreeRTOS gets the interface but
+not yet a store (decision 4). CFG-5's behaviour stays for a PAL without
+storage, and for a device whose store holds nothing usable.
+
+### 19.1 What is stored
+
+A domain's message as received, behind a small header that the module
+writes and checks:
+
+| Bytes | What |
+|---|---|
+| 4 | magic `IOTC` |
+| 1 | the record's format, 1 |
+| 3 | reserved, 0 |
+| 4 | the message's length, little-endian |
+| 4 | CRC-32 (IEEE) of the message |
+| n | the message: `{"v":1,"version":"…","settings":{…}}`, as it came from `c2d/{serial}/config/{domain}` |
+
+One record per domain, named by the domain's name (at most 32 characters
+from `[a-z0-9_-]`, common.schema.json), so a PAL can use the name as a
+file name or a key. The version is inside the message, so the version
+and the settings it names are always written together.
+
+The CRC catches a write cut short by a power loss, which a PAL can then
+leave as it is. The PAL doesn't have to make writes atomic, but Linux's
+can, at no cost. The module's check catches the rest: a firmware
+update that changed a domain's rules, or a handler that no longer
+exists.
+
+### 19.2 The PAL's interface
+
+```c
+/* --- Storage (CFG-6), optional ------------------------------------------- */
+
+/* Read the record named name into buf. IOTC_E_NOT_FOUND if there is none,
+ * or the PAL has no storage; IOTC_E_TOO_LARGE if it doesn't fit cap. */
+iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size_t cap, size_t *len);
+
+/* Replace the record named name with the parts, in order. IOTC_E_NOT_FOUND
+ * if the PAL has no storage. May block for as long as the medium takes. */
+iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n);
+
+/* Remove the record named name, if there is one. */
+void pal_store_erase(iotc_pal_t *p, const char *name);
+```
+
+The record goes in as two parts, the header and the message, so neither
+the module nor the PAL needs a buffer for the whole of it. A PAL without
+storage implements the three functions in about six lines.
+
+### 19.3 In the module
+
+- **At start,** at the end of `iotc_reg_init()`, the module reads the
+  record for each domain it has, the client's and the application's.
+  The buffer is the client's MQTT receive buffer, unused before the
+  first connection. A domain can't be larger than that buffer
+  anyway (CFG-9), so this costs no RAM. A record that passes its CRC goes
+  through the same code as a received domain: it is parsed, checked and
+  applied. A domain that would apply from the next connection applies
+  now, because no connection has started yet. Its version is reported
+  in the registration (CFG-4).
+- **A record that fails,** whether on its CRC, its format or its
+  handler's check, is erased. The domain keeps its defaults and version
+  0, and the cloud sends it again after the registration (CFG-6). The
+  application's handlers must be ready to apply settings when
+  `iotc_reg_init()` is called.
+- **When a domain is applied,** inside the client's read, the module
+  writes its record before it queues the acknowledgement. So "applied"
+  means "kept", unless the write failed: the domain still applies, its
+  failure is logged, and the next start reports version 0, so the cloud
+  sends it again. A domain that arrives again with the version already
+  stored, because an acknowledgement was lost, is applied without being
+  written again. This spares the flash.
+- **What the application sees:** the event `IOTC_REG_EV_CONFIG`, with a
+  new field `restored`. It is true for a domain applied at start, and
+  for a stored domain refused there, whose `reason` is the handler's.
+- **Logs** (contract version 1, new numbers in module `reg`):
+  `cfg.restored` (info, or warn if discarded) with `domain`, `cfg_result`
+  and, when discarded, `why`: `crc`, `format` or the handler's refusal;
+  and `cfg.store_failed` (warn) with `domain` and `error`.
+- **Memory:** no new buffers. The header is 16 bytes on the stack, and
+  the code is perhaps 150 lines in a new `src/reg/store.c`.
+
+### 19.4 The Linux PAL
+
+`iotc_pal_linux_config_t` gains `state_dir`. Each record is the file
+`<state_dir>/<domain>.cfg`, written to a temporary file, flushed with
+`fsync()`, renamed over the old one, and the directory flushed, so a
+power loss leaves the old record or the new one. Without `state_dir`,
+the PAL has no storage. `iotc-ref` gains `--state-dir DIR`. This is
+about 50 lines, which as an optional feature fall outside PAL-6's count.
+
+### 19.5 Tests
+
+- **Unit,** with a store in the fake PAL:
+  - a stored domain applied at start, and its version registered;
+  - a record with a bad CRC, a record that doesn't parse, and a record
+    the handler refuses: each is erased, its domain keeps its defaults
+    and version 0, and the log says why;
+  - the same version again is not written;
+  - a failed write still applies the domain, logs the failure and
+    acknowledges "applied";
+  - a domain applied from the next connection applies at start;
+  - a PAL without storage behaves as CFG-5 says.
+- **System,** with `--state-dir`:
+  - the cloud sets `mqtt`'s keep-alive, the device restarts, its
+    registration reports the version, and its CONNECT carries the new
+    keep-alive without the cloud sending the domain again;
+  - a damaged file: the device starts on its defaults with version 0,
+    and the domain sent again is kept.
+
+### 19.6 Sub-steps
+
+- **19a. The contract and the module:** the PAL interface, the fake
+  PAL's store, `src/reg/store.c`, the log events, unit tests. The Linux
+  and FreeRTOS PALs get no-storage stubs.
+- **19b. The Linux PAL's files,** `iotc-ref --state-dir`, system tests,
+  docs (CFG-6 Done, as far as Linux).
+- **19c. FreeRTOS's store,** with the Nucleo's flash layout (decision 4).
+
+### 19.7 Decisions
+
+1. **When the record is written.**
+   - Decided: in the client's read, before the acknowledgement, as
+     section 19.3 says. It's simple and needs no buffer. A flash write
+     holds up the loop for as long as the medium takes, but a domain
+     arrives rarely, and only when its version changed.
+   - Not chosen: copy the domain and write it in the module's step. That
+     means a second buffer the size of the largest domain, to save
+     milliseconds in a rare event.
+2. **Which domains are kept.**
+   - Decided: every domain except the client's `debug`. A restart then
+     stays the way out of a log level that floods a UART or a disk. The
+     cloud sends `debug` again after the registration if it still wants
+     it. An application domain can opt out the same way, with a new last
+     field in `iotc_cfg_domain_t`: `bool volatile_`, false (kept) when
+     left out.
+   - Not chosen: `debug` kept too, which would also keep a level that was
+     set to debug a boot.
+3. **Integrity.**
+   - Decided: the module's header and CRC (section 19.1). The PAL's
+     part then stays small on any medium.
+   - Not chosen: a PAL contract that requires atomic writes, which each
+     flash driver would have to provide.
+4. **FreeRTOS.**
+   - Decided: no-storage stubs until the Nucleo's board port, where
+     the store's place in flash is decided along with the settings area
+     (architecture, section 10.3, flash wear).
+   - Not chosen: a store in QEMU now. Its memory doesn't survive a
+     restart of QEMU, so it would test little that the unit tests don't.

@@ -143,7 +143,7 @@ milestone 3, or the hardware reference devices).
 | PAL-3 | M | B | The PAL provides: a TCP socket (connect, send, receive, close, without blocking the core), a monotonic clock in milliseconds, a wait that returns when the socket is readable, a deadline passes or another task wakes the client, a source of random bytes for TLS, and log output. | Done | `iotc_pal.h`, `pal/linux/`, `pal/freertos/` |
 | PAL-4 | M | P | On FreeRTOS, the PAL works with at least one TCP/IP stack: lwIP or FreeRTOS-Plus-TCP (Q-6). | Done | FreeRTOS-Plus-TCP in QEMU (`tests/firmware/`) |
 | PAL-5 | S | P | A new platform, such as Zephyr or bare metal, needs only a new PAL, not changes to the core. | Open | No third PAL yet |
-| PAL-6 | M | P | The PAL is small enough to write in a day: the target is under 500 lines for each platform, excluding the TCP/IP stack. Counted are the PAL's own files; a board's flash areas and the test builds' entropy source are not. | Done | Linux 485 lines, FreeRTOS about 465 (2026-12-11) |
+| PAL-6 | M | P | The PAL is small enough to write in a day: the target is under 500 lines for each platform, excluding the TCP/IP stack. Counted are the PAL's own files, for the functions the contract requires. Not counted: a board's flash areas, the test builds' entropy source, and optional features a platform can leave out, such as Linux's HTTP CONNECT proxy (CONN-8) and storage (CFG-6). | Done | Lines of code without comments, 2026-12-11: Linux 485 for the contract, plus 273 for the proxy (`proxy.c` and its hooks); FreeRTOS 444 |
 
 ### 4.2 Connection
 
