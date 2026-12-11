@@ -156,6 +156,7 @@ static void test_connects_through_every_state_in_order(void)
     TEST_ASSERT_TRUE(connect.clean_start);
     TEST_ASSERT_EQUAL_UINT16(60, connect.keep_alive_s);
     TEST_ASSERT_EQUAL_STRING("SX100-000300", connect.client_id);
+    TEST_ASSERT_FALSE(connect.has_will);
 #if !IOTC_MQTT_V311
     TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_BUFFER, connect.max_packet);   /* MQTT-8 */
 #endif
@@ -670,6 +671,67 @@ static void test_backoff_defaults_apply_when_left_zero(void)
     TEST_ASSERT_TRUE(log_u32(fake_pal_find_log(&pal, "conn.failed"), "delay_ms") <= IOTC_BACKOFF_BASE_MS);
 }
 
+/* --- The will (MQTT-9) ------------------------------------------------------- */
+
+static const uint8_t OFFLINE[] = "offline";
+
+static void test_the_will_goes_in_connect(void)
+{
+    static const iotc_will_t will = {
+        "d2c/SX100-000300/status", OFFLINE, sizeof(OFFLINE) - 1U, 1, true,
+    };
+    fake_connect_t connect;
+
+    cfg.will = &will;
+    to_mqtt_connecting();
+    TEST_ASSERT_TRUE(fake_broker_read_connect(&pal, &connect));
+    TEST_ASSERT_EQUAL_UINT(pal.tx_len, connect.len);
+    TEST_ASSERT_TRUE(connect.has_will);
+    TEST_ASSERT_EQUAL_UINT8(1, connect.will_qos);
+    TEST_ASSERT_TRUE(connect.will_retain);
+    TEST_ASSERT_EQUAL_STRING("d2c/SX100-000300/status", connect.will_topic);
+    TEST_ASSERT_EQUAL_UINT16(7, connect.will_payload_len);
+    TEST_ASSERT_EQUAL_MEMORY("offline", connect.will_payload, 7);
+    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+static void test_an_empty_will_payload_is_a_will(void)
+{
+    static const iotc_will_t will = { "d2c/SX100-000300/status", NULL, 0, 0, false };
+    fake_connect_t connect;
+
+    cfg.will = &will;
+    to_mqtt_connecting();
+    TEST_ASSERT_TRUE(fake_broker_read_connect(&pal, &connect));
+    TEST_ASSERT_TRUE(connect.has_will);
+    TEST_ASSERT_EQUAL_UINT8(0, connect.will_qos);
+    TEST_ASSERT_FALSE(connect.will_retain);
+    TEST_ASSERT_EQUAL_UINT16(0, connect.will_payload_len);
+}
+
+static void test_a_will_that_cant_be_sent_fails_at_init(void)
+{
+    static uint8_t big[IOTC_MQTT_BUFFER];
+    const struct {
+        iotc_will_t will;
+        iotc_status_t status;
+    } cases[] = {
+        { { NULL, OFFLINE, 7, 0, false }, IOTC_E_ARG },
+        { { "", OFFLINE, 7, 0, false }, IOTC_E_ARG },
+        { { "d2c/+/status", OFFLINE, 7, 0, false }, IOTC_E_ARG },        /* a filter, not a topic */
+        { { "d2c/x/status", OFFLINE, 7, 2, false }, IOTC_E_ARG },        /* QoS 2 */
+        { { "d2c/x/status", NULL, 7, 0, false }, IOTC_E_ARG },
+        { { "d2c/x/status", big, sizeof(big), 0, false }, IOTC_E_TOO_LARGE },   /* CONNECT over the buffer */
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        cfg.will = &cases[i].will;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].status, iotc_init(&client, &cfg, &pal), "case");
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -696,6 +758,9 @@ int main(void)
     RUN_TEST(test_a_connection_closed_before_connack_is_lost);
     RUN_TEST(test_another_packet_instead_of_connack_is_refused);
     RUN_TEST(test_a_session_present_on_a_clean_start_is_refused);
+    RUN_TEST(test_the_will_goes_in_connect);
+    RUN_TEST(test_an_empty_will_payload_is_a_will);
+    RUN_TEST(test_a_will_that_cant_be_sent_fails_at_init);
     RUN_TEST(test_a_connack_longer_than_allowed_is_refused);
     RUN_TEST(test_tries_again_after_the_backoff_and_connects);
     RUN_TEST(test_backoff_delays_grow_to_the_maximum);

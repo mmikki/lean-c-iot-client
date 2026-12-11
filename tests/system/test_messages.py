@@ -1,6 +1,6 @@
 """Messages both ways, refusals, what a session keeps across connections,
-the keep-alive, and stopping (MQTT-1, MQTT-3 to MQTT-6, CONN-2, CONN-6,
-CONN-9, API-5)."""
+the keep-alive, the will, and stopping (MQTT-1, MQTT-3 to MQTT-6, MQTT-9,
+CONN-2, CONN-6, CONN-9, API-5)."""
 
 from __future__ import annotations
 
@@ -74,3 +74,23 @@ def test_sigterm_disconnects_and_exits_cleanly(device, link, mqtt_proxy):
     stopped = device.wait_for_log("app.stopped")
     assert stopped.get("connects") == 1
     assert stopped.get("state") == 0
+
+
+# --- The will (MQTT-9) ---------------------------------------------------------------
+
+STATUS = TELEMETRY.rsplit("/", 1)[0] + "/status"
+
+
+def test_the_will_is_published_when_the_device_is_killed(device, link, cloud):
+    device.start("--will", STATUS, "--publish-every", 60000)
+    device.wait_connected()
+    device.kill()
+    message = cloud.wait_for_publish(STATUS)
+    assert message.payload == b"offline" and message.qos == 1 and not message.retain
+
+
+def test_a_clean_stop_sends_no_will(device, link, cloud):
+    device.start("--will", STATUS, "--publish-every", 60000)
+    device.wait_connected()
+    device.stop()
+    cloud.expect_no_publish(STATUS, duration=2)

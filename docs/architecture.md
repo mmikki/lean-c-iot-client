@@ -660,6 +660,27 @@ token), and a Pi that neither its watchdog nor the power plug brings back.
 with per-port power switching. A network-controlled power plug is
 optional.
 
+### 10.4 Work that needs no hardware
+
+Listed on 2026-12-11, while the hardware waits for the owner. None blocks
+section 10.1; the owner picks what to take up, and in what order.
+
+| Item | What it is | Needs |
+|---|---|---|
+| **A decoder for a board's serial log** | A tiny-test-harness change: a decoder setting in `[dut.serial]`, so a board DUT reads the compact log from its port. The Nucleo could then be a `board` DUT, with power cycling through uhubctl (section 10.3). | The owner's review and merge, in the harness. |
+| **The STM32C5 build, without running it** | The Nucleo's board port as far as it compiles: ST's STM32C5 drivers, startup, linker script and clocks, its size measured. The Ethernet driver and anything only the chip shows wait for the board. | Little can be checked before the board comes. |
+| **CONN-8:** an HTTP CONNECT proxy on Linux | Connect through a proxy, for networks that allow only that. | |
+| **FWD-13:** MQTT 5 properties through the forwarder | Content type, payload format and message expiry passed on. | Properties in the client's API first. |
+| **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
+| **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | A design first: the interface, and where each platform stores it. |
+
+**Decisions for the owner** that could be taken without the hardware:
+
+| Decision | The question | What waits for it |
+|---|---|---|
+| **R-17:** MQTT 3.1.1 clones | Should a 3.1.1 connection that the server closes soon after CONNACK, again and again, count as refused, so the device waits the long delay? | The change in the connection's backoff. |
+| **The settings area's flash wear** on the Nucleo | The areas in RAM, written by the debugger after reset as QEMU loads them, or the seed apart from the settings (section 10.3). | The board port's memory layout, and the area addresses in `tests/firmware/area.py`. |
+
 ## 11. The forwarding module
 
 **Decided on 2026-12-11: to be built** (Q-12). The owner's reasons: a

@@ -11,7 +11,7 @@
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
- *            [--forwarder FILE]
+ *            [--forwarder FILE] [--will TOPIC]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
@@ -29,6 +29,10 @@
  * IOTC_E_GATED (REG-8), which the application logs. Without --register, a
  * product without the module. --reg-ack-timeout sets the first wait for
  * the cloud's acknowledgement (10 s by default).
+ *
+ * --will TOPIC sets a will (MQTT-9): "offline", at QoS 1, not retained,
+ * which the server publishes to TOPIC if the connection ends without a
+ * DISCONNECT, as when the process is killed.
  *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
@@ -503,9 +507,10 @@ int main(int argc, char **argv)
         { "model", required_argument, NULL, 'M' }, { "register", no_argument, NULL, 'r' },
         { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
         { "command-serial", required_argument, NULL, 'C' }, { "forwarder", required_argument, NULL, 'F' },
-        { NULL, 0, NULL, 0 },
+        { "will", required_argument, NULL, 'W' }, { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
+    static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
     iotc_pal_linux_config_t pc;
     iotc_config_t cfg;
     struct sigaction sa;
@@ -567,6 +572,10 @@ int main(int argc, char **argv)
         case 'S': telemetry_serial = optarg; break;
         case 'C': command_serial = optarg; break;
         case 'F': forwarder = optarg; break;
+        case 'W':
+            will.topic = optarg;
+            cfg.will = &will;
+            break;
         default: return config_error("unknown option: see app/iotc_ref.c");
         }
     }

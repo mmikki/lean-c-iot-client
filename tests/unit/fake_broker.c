@@ -173,16 +173,38 @@ bool fake_broker_read_connect(const iotc_pal_t *p, fake_connect_t *out)
     out->version = b[pos++];
     flags = b[pos++];
     out->clean_start = (flags & 0x02U) != 0U;
-    if ((flags & 0xFDU) != 0U) {
-        return false;   /* a will, a user name or a password: not sent yet */
+    out->has_will = (flags & 0x04U) != 0U;
+    out->will_qos = (uint8_t)((flags >> 3) & 0x03U);
+    out->will_retain = (flags & 0x20U) != 0U;
+    if ((flags & 0xC1U) != 0U || (!out->has_will && (flags & 0x38U) != 0U)) {
+        return false;   /* a user name or a password: never sent; or will flags without a will */
     }
     if (!u16(b, end, &pos, &out->keep_alive_s) || (V5 && !properties(b, end, &pos, out)) ||
-        !u16(b, end, &pos, &id_len) || pos + id_len != end || id_len >= sizeof(out->client_id)) {
+        !u16(b, end, &pos, &id_len) || pos + id_len > end || id_len >= sizeof(out->client_id)) {
         return false;
     }
     memcpy(out->client_id, &b[pos], id_len);
     out->client_id[id_len] = '\0';
-    return true;
+    pos += id_len;
+    if (out->has_will) {
+        uint32_t props = 0;
+        uint16_t topic_len;
+
+        /* MQTT 5's will properties, which the client sends none of. */
+        if ((V5 && (!varint(b, end, &pos, &props) || props != 0U)) || !u16(b, end, &pos, &topic_len) ||
+            pos + topic_len > end || topic_len >= sizeof(out->will_topic)) {
+            return false;
+        }
+        memcpy(out->will_topic, &b[pos], topic_len);
+        out->will_topic[topic_len] = '\0';
+        pos += topic_len;
+        if (!u16(b, end, &pos, &out->will_payload_len) || pos + out->will_payload_len > end) {
+            return false;
+        }
+        out->will_payload = &b[pos];
+        pos += out->will_payload_len;
+    }
+    return pos == end;
 }
 
 /* --- The broker's other packets ---------------------------------------------- */

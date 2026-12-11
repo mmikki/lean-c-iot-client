@@ -120,18 +120,18 @@ MQTTStatus_t iotc_mqtt_conn_start(iotc_t *c)
 
     memset(&c->conn, 0, sizeof(c->conn));
 #if IOTC_MQTT_V311
-    status = MQTT_GetConnectPacketSize(&c->connect_info, NULL, &remaining, &size);
+    status = MQTT_GetConnectPacketSize(&c->connect_info, c->will, &remaining, &size);
 #else
-    status = MQTT_GetConnectPacketSize(&c->connect_info, NULL, &c->connect_props, NULL, &remaining, &size);
+    status = MQTT_GetConnectPacketSize(&c->connect_info, c->will, &c->connect_props, NULL, &remaining, &size);
 #endif
     if (status == MQTTSuccess && size > ctx->networkBuffer.size) {
         status = MQTTNoMemory;
     }
     if (status == MQTTSuccess) {
 #if IOTC_MQTT_V311
-        status = MQTT_SerializeConnect(&c->connect_info, NULL, remaining, &ctx->networkBuffer);
+        status = MQTT_SerializeConnect(&c->connect_info, c->will, remaining, &ctx->networkBuffer);
 #else
-        status = MQTT_SerializeConnect(&c->connect_info, NULL, &c->connect_props, NULL, remaining,
+        status = MQTT_SerializeConnect(&c->connect_info, c->will, &c->connect_props, NULL, remaining,
                                        &ctx->networkBuffer);
 #endif
     }
@@ -240,9 +240,9 @@ MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
     replay.tx_discard = c->conn.connect_len;
     n->replay = &replay;
 #if IOTC_MQTT_V311
-    status = MQTT_Connect(&c->mqtt, &c->connect_info, NULL, 0U, session_present);
+    status = MQTT_Connect(&c->mqtt, &c->connect_info, c->will, 0U, session_present);
 #else
-    status = MQTT_Connect(&c->mqtt, &c->connect_info, NULL, 0U, session_present, &c->connect_props, NULL);
+    status = MQTT_Connect(&c->mqtt, &c->connect_info, c->will, 0U, session_present, &c->connect_props, NULL);
 #endif
     n->replay = NULL;
     if (status == MQTTSuccess && (replay.tx_discard != 0U || replay.rx_pos != replay.rx_len)) {

@@ -171,7 +171,7 @@ milestone 3, or the hardware reference devices).
 | MQTT-6 | M | P | After reconnecting to a persistent session, resend unacknowledged QoS 1 messages, with the DUP flag set. If the service has lost the session, the client subscribes again by itself. | Done | `test_reg.c`, `test_resume.c`, `test_session.c` |
 | MQTT-7 | M | P | The application chooses a clean or a persistent session. | Done | `test_connect.c`, `test_resume.c` |
 | MQTT-8 | M | P | A received message larger than the receive buffer is discarded and reported, and the connection stays up where the protocol allows. | Done | `test_connect.c`, `test_session.c`, `test_registration.py` |
-| MQTT-9 | S | P | Support the will message and retained messages. | Partial | Retained: `test_session.c`. The will is declared (`iotc_will_t`) but not sent |
+| MQTT-9 | S | P | Support the will message and retained messages. | Done | `test_connect.c`, `test_session.c`, `test_messages.py` |
 | MQTT-10 | M | P | Check topic names, filters and the client ID against MQTT's rules, and against the cloud profile's limits (CLOUD-2), before sending. | Done | `test_profile.c` |
 
 ### 4.4 TLS

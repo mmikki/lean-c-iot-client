@@ -141,6 +141,8 @@ struct iotc {
     struct NetworkContext net;
     MQTTContext_t mqtt;
     MQTTConnectInfo_t connect_info;
+    MQTTPublishInfo_t will_info;    /* cfg.will's, for CONNECT (MQTT-9) */
+    const MQTTPublishInfo_t *will;  /* &will_info, or NULL */
 #if !IOTC_MQTT_V311
     MQTTPropBuilder_t connect_props;
     uint8_t connect_props_buf[16];  /* maximum packet size, problem information, session expiry */

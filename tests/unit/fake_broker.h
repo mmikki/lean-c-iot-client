@@ -89,6 +89,12 @@ typedef struct {
     uint32_t session_expiry_s;
     uint32_t max_packet;            /* 0: not sent */
     bool request_problem_info;      /* as MQTT 5 reads it: 1 when not sent */
+    bool has_will;                  /* MQTT-9 */
+    uint8_t will_qos;
+    bool will_retain;
+    char will_topic[128];
+    const uint8_t *will_payload;
+    uint16_t will_payload_len;
     size_t len;                     /* the whole packet */
 } fake_connect_t;
 

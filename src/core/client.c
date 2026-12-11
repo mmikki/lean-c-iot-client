@@ -40,11 +40,58 @@ static iotc_status_t check_config(const iotc_config_t *cfg, const iotc_profile_t
     if (cfg->backoff.base_ms > cfg->backoff.max_ms) {
         return IOTC_E_ARG;
     }
+    /* The will, as a publish of its own: a topic the device may publish
+     * to, QoS 0 or 1, a payload within the profile's (MQTT-9, MQTT-10). */
+    if (cfg->will != NULL) {
+        const iotc_will_t *w = cfg->will;
+
+        if (w->topic == NULL || !iotc_topic_name_ok(profile, w->topic, strlen(w->topic)) || w->qos > 1U ||
+            (w->payload == NULL && w->payload_len != 0U)) {
+            return IOTC_E_ARG;
+        }
+        if (w->payload_len > profile->payload_max || w->payload_len > UINT16_MAX) {
+            return IOTC_E_TOO_LARGE;
+        }
+    }
     /* Deadlines must stay within 2^31 ms of now (iotc_time.h). */
     if (cfg->backoff.max_ms > INT32_MAX || cfg->backoff.refused_ms > INT32_MAX || cfg->backoff.stable_ms > INT32_MAX) {
         return IOTC_E_ARG;
     }
     return IOTC_OK;
+}
+
+/* The will in CONNECT (MQTT-9). The CONNECT with it must fit the buffer
+ * it is built in and the send queue, or no connection could start: that
+ * fails here, IOTC_E_TOO_LARGE, not at every connection (as ID-12). */
+static iotc_status_t will_init(iotc_t *c)
+{
+    const iotc_will_t *w = c->cfg.will;
+#if IOTC_MQTT_V311
+    size_t remaining = 0;
+    size_t size = 0;
+#else
+    uint32_t remaining = 0;
+    uint32_t size = 0;
+#endif
+    MQTTStatus_t status;
+
+    memset(&c->will_info, 0, sizeof(c->will_info));
+    c->will_info.qos = w->qos == 1U ? MQTTQoS1 : MQTTQoS0;
+    c->will_info.retain = w->retain;
+    c->will_info.pTopicName = w->topic;
+    c->will_info.topicNameLength = (uint16_t)strlen(w->topic);
+    c->will_info.pPayload = w->payload;
+    c->will_info.payloadLength = w->payload_len;
+    c->will = &c->will_info;
+#if IOTC_MQTT_V311
+    status = MQTT_GetConnectPacketSize(&c->connect_info, c->will, &remaining, &size);
+#else
+    status = MQTT_GetConnectPacketSize(&c->connect_info, c->will, &c->connect_props, NULL, &remaining, &size);
+#endif
+    if (status != MQTTSuccess) {
+        return IOTC_E_ARG;
+    }
+    return size > sizeof(c->buffer) || size > IOTC_TX_QUEUE ? IOTC_E_TOO_LARGE : IOTC_OK;
 }
 
 #if !IOTC_MQTT_V311
@@ -162,6 +209,12 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     c->connect_info.keepAliveSeconds = c->cfg.keep_alive_s;
     c->connect_info.pClientIdentifier = c->cfg.client_id;
     c->connect_info.clientIdentifierLength = (uint16_t)strlen(c->cfg.client_id);
+    if (c->cfg.will != NULL) {
+        status = will_init(c);
+        if (status != IOTC_OK) {
+            return status;
+        }
+    }
 
     c->state = IOTC_IDLE;
     c->now_ms = pal_now_ms(pal);

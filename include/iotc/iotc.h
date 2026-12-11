@@ -55,7 +55,14 @@ typedef struct {
     uint32_t refused_ms;        /* after a refusal that retrying won't fix */
 } iotc_backoff_t;
 
-/* The will message (MQTT-9). */
+/* The will message (MQTT-9): what the server publishes for the device
+ * when its connection ends without a DISCONNECT, such as a lost link. Sent
+ * in every CONNECT; iotc_disconnect()'s DISCONNECT discards it. The
+ * client keeps the pointer: the will, its topic and its payload must
+ * outlive the client. iotc_init() checks it as a publish (MQTT-10), and
+ * that CONNECT with it fits the buffer: IOTC_E_ARG or IOTC_E_TOO_LARGE.
+ * With the registration module, the server sends it whether or not the
+ * device was registered. */
 typedef struct {
     const char *topic;
     const uint8_t *payload;
