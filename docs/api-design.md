@@ -2017,22 +2017,25 @@ flowchart TB
 | `api/schemas/` | the `fwd` domain, and the local file (FWD-33) | |
 | `api/asyncapi.yaml` | `d2c/{serial}/fwd/#` and `c2d/{serial}/fwd/#`, as opaque payloads | |
 
-### 18.2 The API, a sketch
+### 18.2 The API
+
+Written in step 8a: `include/iotc/iotc_fwd.h` and
+`include/iotc/iotc_fwd_linux.h`. In short:
 
 ```c
 typedef struct {
     const char *broker;              /* "unix:/run/mosquitto/mqtt.sock" or "127.0.0.1:1883" (FWD-4) */
     const char *client_id;           /* default "iotc-forwarder" */
     const char *username, *password; /* or NULL; never logged */
-    uint16_t keep_alive_s;
+    uint16_t keep_alive_s;           /* default 60 */
     uint32_t session_expiry_s;       /* default 7 days (FWD-14) */
     iotc_fwd_namespaces_t ns;        /* FWD-7; defaults as in architecture 11.6 */
-    uint16_t window;                 /* up slots: at most IOTC_QOS1_SLOTS (FWD-35) */
-    size_t down_buffer;              /* bytes (FWD-17) */
-    size_t max_message;              /* within the client's buffers (FWD-20) */
-    uint16_t max_rules;
+    uint16_t window;                 /* default 16; at most IOTC_QOS1_SLOTS (FWD-15, FWD-35) */
+    uint32_t down_buffer;            /* default 256 KB (FWD-17) */
+    uint32_t max_message;            /* default 16 KB; within the client's buffers (FWD-20) */
+    uint16_t max_rules;              /* default 32 (FWD-26) */
     uint16_t publish_per_s;          /* FWD-18 */
-    uint16_t app_reserved_slots;     /* FR-6 */
+    uint16_t app_reserved_slots;     /* default 1 (FR-6) */
     uint32_t stall_report_ms;        /* default 100 (FWD-21) */
 } iotc_fwd_config_t;
 
@@ -2046,19 +2049,28 @@ iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *c
 
 /* The rules: the local file's, as version 0 (FWD-31), checked as the
  * remote domain is. */
-iotc_status_t iotc_fwd_set_rules(iotc_fwd_t *f, const iotc_json_t *fwd, const char **reason);
+iotc_status_t iotc_fwd_set_rules(iotc_fwd_t *f, const iotc_json_t *fwd,
+                                 iotc_fwd_why_t *why, const char **rule);
 
 /* The remote domain, for iotc_reg_config_t's domains (FWD-25). */
-const iotc_cfg_domain_t *iotc_fwd_domain(iotc_fwd_t *f);
+const iotc_cfg_domain_t *iotc_fwd_domain(const iotc_fwd_t *f);
+
+/* The local leg's bytes go through a transport that the platform gives:
+ * open, connected, send, recv, close, and watch, which tells the loop's
+ * wait what to wait for. */
+iotc_status_t iotc_fwd_start(iotc_fwd_t *f, const iotc_fwd_transport_t *t);
 
 /* Any task: counters for each rule, and the stalls (FWD-21, FWD-22). */
 void iotc_fwd_stats(const iotc_fwd_t *f, iotc_fwd_stats_t *out);
 size_t iotc_fwd_rule_stats(const iotc_fwd_t *f, iotc_fwd_rule_stats_t *out, size_t n);
 
-/* Linux: open the local socket and give it to the PAL's wait
- * (fwd_linux.c). Read the local file into a config and the rules. */
-iotc_status_t iotc_fwd_linux_start(iotc_fwd_t *f, iotc_pal_t *pal);
-iotc_status_t iotc_fwd_linux_load(const char *path, iotc_fwd_config_t *cfg, ...);
+/* Linux (fwd_linux.c): the transport over a Unix or loopback socket that
+ * the PAL's wait watches, and the local file read into a config and the
+ * rules. */
+iotc_status_t iotc_fwd_linux_transport(iotc_fwd_linux_t *l, iotc_pal_t *pal,
+                                       const iotc_fwd_config_t *cfg, iotc_fwd_transport_t *out);
+iotc_status_t iotc_fwd_linux_load(const char *path, char *buf, size_t len,
+                                  iotc_fwd_config_t *cfg, iotc_json_t *fwd, iotc_fwd_why_t *why);
 ```
 
 **Choices in it:**
@@ -2076,6 +2088,13 @@ iotc_status_t iotc_fwd_linux_load(const char *path, iotc_fwd_config_t *cfg, ...)
 - **The local leg has no I/O.** `fwd.c` drives it with bytes, and
   `fwd_linux.c` moves the bytes. A FreeRTOS port would replace only
   `fwd_linux.c`.
+- **The transport is a table of functions,** not a Linux start call. The
+  portable module calls only the table, so the unit tests give it a fake
+  transport, and a port gives its own. Linux's is
+  `iotc_fwd_linux_transport()`.
+- **Refusals are an enum,** `iotc_fwd_why_t`, with the rule's name when
+  one rule is at fault. The same values are the `fwd_why` vocabulary of
+  the log (`log-events.md`).
 
 ### 18.3 What the client and the PAL gain
 
@@ -2122,7 +2141,9 @@ One commit each, every check passing:
   - a fuzz target, run briefly by `scripts/check.sh` (SEC-1).
 - **8d. Rules:** parsing the rules from JSON and checking them (FWD-5 to
   FWD-10, FWD-28), and building target topics. Unit tests for each check
-  and each refusal, and a fuzz target for the rule set.
+  and each refusal, and a fuzz target for the rule set. The JSON reader
+  gains a walk over an array's members, which the `rules` array needs,
+  with its own unit tests.
 - **8e. The forwarder:**
   - up: slots, the acknowledgement after the cloud's, republishing after
     `IOTC_PUB_FAILED`, messages kept across a local reconnect, the QoS 0

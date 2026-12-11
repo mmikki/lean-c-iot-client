@@ -5,7 +5,8 @@ info:
   version: 1.0.0
   description: |
     The MQTT interface between a device running lean-c-iot-client's
-    registration module (REG-1) and the cloud. It is written from the
+    registration module (REG-1), and optionally its forwarding module
+    (FWD-1), and the cloud. It is written from the
     **device's** point of view: `send` is device to cloud, `receive` is
     cloud to device.
 
@@ -21,7 +22,17 @@ info:
     payload: the server allows a device only the topics with its own serial
     number (CLOUD-2, CLOUD-6).
 
-    **Delivery.** Every message here is QoS 0 and not retained. Delivery is
+    **Forwarding** (FWD-2). With the forwarding module, messages that local
+    programs publish under the local up namespace go to
+    `d2c/{serial}/fwd/...`, and the cloud's messages to
+    `c2d/{serial}/fwd/...` go to the local down namespace. The forwarder
+    holds one subscription for them, `c2d/{serial}/fwd/#` (FWD-29). Their
+    payloads are the local programs' and the cloud application's, untouched
+    (FWD-5), and their QoS is the publisher's, QoS 2 becoming 1 (FWD-11).
+    The rules come from the `fwd` configuration domain.
+
+    **Delivery.** Every message here is QoS 0 and not retained, except the
+    forwarded ones. Delivery is
     made safe by the application's own acknowledgements instead: the sender
     sends again until it has one, and the receiver handles a resend
     idempotently (client-plan.md, section 4.1).
@@ -92,8 +103,9 @@ channels:
     title: Configuration domain
     description: |
       One configuration domain (CFG-1). The client owns `debug` and `mqtt`
-      (CFG-8). The application owns the others, and documents their
-      settings in its own interface document.
+      (CFG-8), and the forwarding module `fwd` (FWD-25). The application
+      owns the others, and documents their settings in its own interface
+      document.
     parameters:
       serial:
         $ref: '#/components/parameters/serial'
@@ -104,6 +116,8 @@ channels:
         $ref: '#/components/messages/configDebug'
       configMqtt:
         $ref: '#/components/messages/configMqtt'
+      configFwd:
+        $ref: '#/components/messages/configFwd'
       configDomain:
         $ref: '#/components/messages/configDomain'
 
@@ -118,6 +132,38 @@ channels:
     messages:
       configAck:
         $ref: '#/components/messages/configAck'
+
+  forwardUp:
+    address: 'd2c/{serial}/fwd/{path}'
+    title: Forwarded up
+    description: |
+      A message a local program published under the local up namespace,
+      forwarded by a rule (FWD-5, FWD-6). `fwd/` is the default namespace;
+      the integrator may set another within `d2c/{serial}/` (FWD-7).
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+      path:
+        $ref: '#/components/parameters/path'
+    messages:
+      forwarded:
+        $ref: '#/components/messages/forwarded'
+
+  forwardDown:
+    address: 'c2d/{serial}/fwd/{path}'
+    title: Forwarded down
+    description: |
+      A message for local programs, forwarded by a rule to the local down
+      namespace (FWD-5, FWD-6). `fwd/` is the default namespace; the
+      integrator may set another within `c2d/{serial}/` (FWD-7).
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+      path:
+        $ref: '#/components/parameters/path'
+    messages:
+      forwarded:
+        $ref: '#/components/messages/forwarded'
 
 operations:
   sendRegistration:
@@ -172,12 +218,42 @@ operations:
     messages:
       - $ref: '#/channels/configDomain/messages/configDebug'
       - $ref: '#/channels/configDomain/messages/configMqtt'
+      - $ref: '#/channels/configDomain/messages/configFwd'
       - $ref: '#/channels/configDomain/messages/configDomain'
     reply:
       channel:
         $ref: '#/channels/configAck'
       messages:
         - $ref: '#/channels/configAck/messages/configAck'
+
+  sendForwarded:
+    action: send
+    channel:
+      $ref: '#/channels/forwardUp'
+    title: Forward up
+    summary: A local program's message, renamed by a rule, at its own QoS.
+    description: |
+      QoS 1 is acknowledged to the local broker only once the cloud has
+      acknowledged it, so a crash of the forwarder loses none, and the
+      cloud may get up to the forwarder's window of them twice (FWD-15).
+      QoS 0 may be dropped while the cloud stalls (FWD-16). Nothing is sent
+      before the registration is acknowledged (FWD-19). The retain flag is
+      kept only if the rule asks (FWD-12).
+    messages:
+      - $ref: '#/channels/forwardUp/messages/forwarded'
+
+  receiveForwarded:
+    action: receive
+    channel:
+      $ref: '#/channels/forwardDown'
+    title: Forward down
+    summary: The cloud's message for local programs, renamed by a rule.
+    description: |
+      The forwarder subscribes to `c2d/{serial}/fwd/#` with QoS 1 (FWD-29),
+      and keeps a message in a bounded buffer until the local broker has
+      it. A full buffer drops QoS 0 first, then the oldest QoS 1 (FWD-17).
+    messages:
+      - $ref: '#/channels/forwardDown/messages/forwarded'
 
 components:
   parameters:
@@ -195,7 +271,14 @@ components:
       examples:
         - debug
         - mqtt
+        - fwd
         - telemetry
+    path:
+      description: |
+        The rest of a forwarded message's topic: one or more levels, made by
+        a rule's template (FWD-6).
+      examples:
+        - telemetry/7
 
   messages:
     registration:
@@ -261,6 +344,37 @@ components:
       examples:
         - name: slower-keep-alive
           payload: { v: 1, version: '3', settings: { keep_alive_s: 300 } }
+
+    configFwd:
+      name: configFwd
+      title: 'Configuration domain: fwd'
+      summary: The forwarding module's rules (FWD-25).
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          allOf:
+            - $ref: './schemas/config-domain.schema.json'
+            - properties:
+                settings:
+                  $ref: './schemas/domains/fwd.schema.json'
+      examples:
+        - name: two-rules
+          payload: { v: 1, version: '4', settings: { rules: [ { name: telemetry, dir: up, from: 'sensors/+/data', to: 'telemetry/{1}' }, { name: commands, dir: down, from: 'cmd/#', to: 'actuators/{#}' } ] } }
+        - name: forwarding-off
+          payload: { v: 1, version: '5', settings: { rules: [] } }
+
+    forwarded:
+      name: forwarded
+      title: A forwarded message
+      summary: Opaque to the forwarder, which never reads or changes it (FWD-5).
+      contentType: application/octet-stream
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          description: Any payload. The example is a local program's JSON, but the forwarder doesn't care.
+      examples:
+        - name: telemetry
+          payload: { temperature: 21.5 }
 
     configDomain:
       name: configDomain

@@ -19,7 +19,8 @@
 #define IOTC_LOG_MODULES(X) \
     X(IOTC_LOG_MODULE_CORE, 1, "core") \
     X(IOTC_LOG_MODULE_IDENTITY, 2, "identity") \
-    X(IOTC_LOG_MODULE_REG, 3, "reg")
+    X(IOTC_LOG_MODULE_REG, 3, "reg") \
+    X(IOTC_LOG_MODULE_FWD, 4, "fwd")
 
 /* Events: the module in the high byte. */
 #define IOTC_LOG_EVENTS(X) \
@@ -42,7 +43,15 @@
     X(IOTC_LOG_REG_ACK, 0x0303, "reg.ack") \
     X(IOTC_LOG_REG_IGNORED, 0x0304, "reg.ignored") \
     X(IOTC_LOG_REG_FAILED, 0x0305, "reg.failed") \
-    X(IOTC_LOG_CFG_HANDLED, 0x0306, "cfg.handled")
+    X(IOTC_LOG_CFG_HANDLED, 0x0306, "cfg.handled") \
+    X(IOTC_LOG_FWD_STARTED, 0x0401, "fwd.started") \
+    X(IOTC_LOG_FWD_FAILED, 0x0402, "fwd.failed") \
+    X(IOTC_LOG_FWD_RULES, 0x0403, "fwd.rules") \
+    X(IOTC_LOG_FWD_LOCAL, 0x0404, "fwd.local") \
+    X(IOTC_LOG_FWD_SESSION_LOST, 0x0405, "fwd.session_lost") \
+    X(IOTC_LOG_FWD_STALL, 0x0406, "fwd.stall") \
+    X(IOTC_LOG_FWD_DROPPED, 0x0407, "fwd.dropped") \
+    X(IOTC_LOG_FWD_WINDOW, 0x0408, "fwd.window")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -56,7 +65,13 @@
     X(IOTC_VOCAB_REG_STATE, 7, "reg_state") \
     X(IOTC_VOCAB_REG_RESULT, 8, "reg_result") \
     X(IOTC_VOCAB_REG_WHY, 9, "reg_why") \
-    X(IOTC_VOCAB_CFG_RESULT, 10, "cfg_result")
+    X(IOTC_VOCAB_CFG_RESULT, 10, "cfg_result") \
+    X(IOTC_VOCAB_FWD_WHY, 11, "fwd_why") \
+    X(IOTC_VOCAB_LOCAL_STATE, 12, "local_state") \
+    X(IOTC_VOCAB_LOCAL_WHY, 13, "local_why") \
+    X(IOTC_VOCAB_STALL_CAUSE, 14, "stall_cause") \
+    X(IOTC_VOCAB_FWD_DIR, 15, "fwd_dir") \
+    X(IOTC_VOCAB_FWD_DROP, 16, "fwd_drop")
 
 /* Field keys, shared by every module. */
 #define IOTC_LOG_KEYS(X) \
@@ -89,14 +104,26 @@
     X(IOTC_KEY_WHY, 27, "why", IOTC_VOCAB_REG_WHY) \
     X(IOTC_KEY_SECTION, 28, "section", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_DOMAIN, 29, "domain", IOTC_VOCAB_NONE) \
-    X(IOTC_KEY_CFG_RESULT, 30, "cfg_result", IOTC_VOCAB_CFG_RESULT)
+    X(IOTC_KEY_CFG_RESULT, 30, "cfg_result", IOTC_VOCAB_CFG_RESULT) \
+    X(IOTC_KEY_WINDOW, 31, "window", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_RULES, 32, "rules", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_RULE_SET, 33, "rule_set", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_RULE, 34, "rule", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_FWD_WHY, 35, "fwd_why", IOTC_VOCAB_FWD_WHY) \
+    X(IOTC_KEY_LOCAL_STATE, 36, "local_state", IOTC_VOCAB_LOCAL_STATE) \
+    X(IOTC_KEY_LOCAL_WHY, 37, "local_why", IOTC_VOCAB_LOCAL_WHY) \
+    X(IOTC_KEY_CAUSE, 38, "cause", IOTC_VOCAB_STALL_CAUSE) \
+    X(IOTC_KEY_HELD, 39, "held", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_DIR, 40, "dir", IOTC_VOCAB_FWD_DIR) \
+    X(IOTC_KEY_FWD_DROP, 41, "fwd_drop", IOTC_VOCAB_FWD_DROP)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
  * DETAIL and ID_CHECK iotc_detail_t and iotc_id_check_t below;
  * MQTT_STATUS follows coreMQTT 5.0.2's MQTTStatus_t; REG_STATE
  * iotc_reg_state_t, CFG_RESULT iotc_cfg_result_t, and REG_WHY
- * iotc_reg_why_t below. The unit tests check
+ * iotc_reg_why_t below; the FWD_ and LOCAL_ ones and STALL_CAUSE follow
+ * iotc_fwd.h's enums. The unit tests check
  * them against the enums. */
 #define IOTC_LOG_VALUES(X) \
     X(IOTC_VOCAB_STATE, 0, "idle") \
@@ -190,7 +217,45 @@
     X(IOTC_VOCAB_REG_WHY, 9, "acks_full") \
     X(IOTC_VOCAB_CFG_RESULT, 0, "applied") \
     X(IOTC_VOCAB_CFG_RESULT, 1, "applied_next_connection") \
-    X(IOTC_VOCAB_CFG_RESULT, 2, "refused")
+    X(IOTC_VOCAB_CFG_RESULT, 2, "refused") \
+    X(IOTC_VOCAB_FWD_WHY, 0, "invalid") \
+    X(IOTC_VOCAB_FWD_WHY, 1, "filter") \
+    X(IOTC_VOCAB_FWD_WHY, 2, "template") \
+    X(IOTC_VOCAB_FWD_WHY, 3, "placeholder") \
+    X(IOTC_VOCAB_FWD_WHY, 4, "overlap") \
+    X(IOTC_VOCAB_FWD_WHY, 5, "too_long") \
+    X(IOTC_VOCAB_FWD_WHY, 6, "too_many") \
+    X(IOTC_VOCAB_FWD_WHY, 7, "duplicate") \
+    X(IOTC_VOCAB_FWD_WHY, 8, "namespace") \
+    X(IOTC_VOCAB_FWD_WHY, 9, "window") \
+    X(IOTC_VOCAB_FWD_WHY, 10, "memory") \
+    X(IOTC_VOCAB_FWD_WHY, 11, "message_size") \
+    X(IOTC_VOCAB_FWD_WHY, 12, "build") \
+    X(IOTC_VOCAB_LOCAL_STATE, 0, "idle") \
+    X(IOTC_VOCAB_LOCAL_STATE, 1, "connecting") \
+    X(IOTC_VOCAB_LOCAL_STATE, 2, "subscribing") \
+    X(IOTC_VOCAB_LOCAL_STATE, 3, "ready") \
+    X(IOTC_VOCAB_LOCAL_WHY, 0, "none") \
+    X(IOTC_VOCAB_LOCAL_WHY, 1, "closed") \
+    X(IOTC_VOCAB_LOCAL_WHY, 2, "socket") \
+    X(IOTC_VOCAB_LOCAL_WHY, 3, "protocol") \
+    X(IOTC_VOCAB_LOCAL_WHY, 4, "refused") \
+    X(IOTC_VOCAB_LOCAL_WHY, 5, "too_large") \
+    X(IOTC_VOCAB_LOCAL_WHY, 6, "overrun") \
+    X(IOTC_VOCAB_LOCAL_WHY, 7, "timeout") \
+    X(IOTC_VOCAB_LOCAL_WHY, 8, "server") \
+    X(IOTC_VOCAB_STALL_CAUSE, 0, "slots_full") \
+    X(IOTC_VOCAB_STALL_CAUSE, 1, "gated") \
+    X(IOTC_VOCAB_STALL_CAUSE, 2, "disconnected") \
+    X(IOTC_VOCAB_STALL_CAUSE, 3, "rate") \
+    X(IOTC_VOCAB_FWD_DIR, 0, "up") \
+    X(IOTC_VOCAB_FWD_DIR, 1, "down") \
+    X(IOTC_VOCAB_FWD_DROP, 0, "qos0_stall") \
+    X(IOTC_VOCAB_FWD_DROP, 1, "buffer_full") \
+    X(IOTC_VOCAB_FWD_DROP, 2, "no_rule") \
+    X(IOTC_VOCAB_FWD_DROP, 3, "bad_target") \
+    X(IOTC_VOCAB_FWD_DROP, 4, "too_large") \
+    X(IOTC_VOCAB_FWD_DROP, 5, "refused")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;

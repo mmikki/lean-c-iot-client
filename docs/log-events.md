@@ -82,6 +82,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 1 | `core` |
 | 2 | `identity` |
 | 3 | `reg`: the registration module (REG-1), when the product has it |
+| 4 | `fwd`: the forwarding module (FWD-1), when the product has it |
 
 ## Events of the core (module `core`)
 
@@ -121,6 +122,25 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 
 | 0x0306 | `cfg.handled` | info, or warn if refused | `domain`; `cfg_result` | A configuration domain was handled (CFG-1, CFG-2): applied, applied from the next connection, or refused. Its acknowledgement follows. The settings and the reason aren't logged: the application has them, in `IOTC_REG_EV_CONFIG`. |
 
+## Events of the forwarding module (module `fwd`)
+
+Diagnostics are the forwarder's main value (FWD-21, FWD-22; architecture,
+section 11.8). Its counters, which `iotc_fwd_stats()` and
+`iotc_fwd_rule_stats()` give, count every message. The events say what
+changed. Topics and payloads are never logged: they are the local
+programs' data.
+
+| ID | Name | Level | Fields | When |
+|---|---|---|---|---|
+| 0x0401 | `fwd.started` | info | `window`; `bytes`: the memory given; `limit`: the largest message | `iotc_fwd_init()` accepted its configuration. |
+| 0x0402 | `fwd.failed` | error | `fwd_why`; `limit`, with `window`: the client's QoS 1 slots, with `message_size`: the client's buffer, with `memory`: the bytes needed | `iotc_fwd_init()` refused its configuration (FWD-35, FWD-10, FWD-20). |
+| 0x0403 | `fwd.rules` | info, or warn if refused | `rule_set`: the version, `0` for the local file's (FWD-31); `rules`: how many; `cfg_result`: `applied` or `refused`; if refused, `fwd_why` and `rule`, the first rule to blame, if one is | A rule set was checked whole (FWD-28) and applied between two messages (FWD-29), or refused, the old one staying. |
+| 0x0404 | `fwd.local` | info, or warn when the connection ended with a `local_why` other than `none` | `local_state`; `local_why`; `session_present`, in `ready` | The local connection enters a state (FWD-21). |
+| 0x0405 | `fwd.session_lost` | warn | none | CONNACK says the local broker has no session for the forwarder, after one it had: what the broker queued is gone, as a hint of its losses (FWD-21). The forwarder subscribes again. |
+| 0x0406 | `fwd.stall` | info | `cause`; `ms`: its length; `held`: QoS 1 messages in the window at its end | Up forwarding stalled for longer than `stall_report_ms` and has gone on again (FWD-21). Shorter stalls are only counted (`window_full_ms`). |
+| 0x0407 | `fwd.dropped` | debug | `dir`; `fwd_drop`; `rule`: the rule's name, empty for `no_rule`; `bytes`: the payload's | A message was dropped (FWD-21). Debug, as a stall can drop thousands: the counters count them all. |
+| 0x0408 | `fwd.window` | warn | `window`; `limit`: the cloud's Receive Maximum | The cloud allows fewer QoS 1 messages in flight than the window, which then can't be used in full (FWD-35). |
+
 ## Field keys
 
 | Key | Name | Type |
@@ -155,6 +175,17 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 28 | `section` | string |
 | 29 | `domain` | string |
 | 30 | `cfg_result` | a configuration result |
+| 31 | `window` | number |
+| 32 | `rules` | number |
+| 33 | `rule_set` | string |
+| 34 | `rule` | string |
+| 35 | `fwd_why` | a forwarder reason |
+| 36 | `local_state` | a local connection state |
+| 37 | `local_why` | a local connection reason |
+| 38 | `cause` | a stall cause |
+| 39 | `held` | number |
+| 40 | `dir` | a direction |
+| 41 | `fwd_drop` | a drop reason |
 
 ## Vocabularies
 
@@ -208,6 +239,34 @@ domain's acknowledgement found its queue (`IOTC_REG_ACK_QUEUE`) full.
 
 **Configuration results**, as `iotc_cfg_result_t`: 0 `applied`,
 1 `applied_next_connection`, 2 `refused`.
+
+**Forwarder reasons**, as `iotc_fwd_why_t`: 0 `invalid`: not as the
+schema has it; 1 `filter`; 2 `template`; 3 `placeholder`: a placeholder's
+level isn't in every topic the filter matches; 4 `overlap`: two rules of a
+direction can match one topic; 5 `too_long`: a target exceeds the
+profile's limit; 6 `too_many`: more than `max_rules`; 7 `duplicate`: two
+rules with one name; 8 `namespace`: a namespace isn't valid, or the local
+two overlap; 9 `window`: larger than the client's QoS 1 slots;
+10 `memory`: less memory than `iotc_fwd_memory()`; 11 `message_size`:
+`max_message` exceeds the client's buffers; 12 `build`: not the client's
+MQTT 5 build.
+
+**Local connection states**, as `iotc_fwd_local_state_t`: 0 `idle`,
+1 `connecting`, 2 `subscribing`, 3 `ready`.
+
+**Local connection reasons**, as `iotc_fwd_local_why_t`: 0 `none`,
+1 `closed`: by the broker; 2 `socket`; 3 `protocol`: a packet malformed or
+not allowed then; 4 `refused`: CONNACK or SUBACK; 5 `too_large`;
+6 `overrun`: more unacknowledged than Receive Maximum; 7 `timeout`: no
+CONNACK, SUBACK or PINGRESP in time; 8 `server`: the broker's DISCONNECT.
+
+**Stall causes**, as `iotc_fwd_stall_t`: 0 `slots_full`, 1 `gated`,
+2 `disconnected`, 3 `rate`.
+
+**Directions**, as `iotc_fwd_dir_t`: 0 `up`, 1 `down`.
+
+**Drop reasons**, as `iotc_fwd_drop_t`: 0 `qos0_stall`, 1 `buffer_full`,
+2 `no_rule`, 3 `bad_target`, 4 `too_large`, 5 `refused`.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,

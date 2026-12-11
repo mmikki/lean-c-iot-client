@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "fixture.h"
+#include "iotc/iotc_fwd.h"
 #include "iotc/iotc_reg.h"
 #include "iotc_log_compact.h"
 #include "iotc_log_json.h"
@@ -94,6 +95,49 @@ static void test_the_registrations_names_are_its_enums(void)
     names_are(IOTC_KEY_WHY, whys, COUNT(whys));
     names_are(IOTC_KEY_RESULT, results, COUNT(results));
     names_are(IOTC_KEY_CFG_RESULT, cfg_results, COUNT(cfg_results));
+}
+
+static void test_the_forwarders_names_are_its_enums(void)
+{
+    static const named_t whys[] = {
+        { IOTC_FWD_WHY_INVALID, "invalid" }, { IOTC_FWD_WHY_FILTER, "filter" },
+        { IOTC_FWD_WHY_TEMPLATE, "template" }, { IOTC_FWD_WHY_PLACEHOLDER, "placeholder" },
+        { IOTC_FWD_WHY_OVERLAP, "overlap" }, { IOTC_FWD_WHY_TOO_LONG, "too_long" },
+        { IOTC_FWD_WHY_TOO_MANY, "too_many" }, { IOTC_FWD_WHY_DUPLICATE, "duplicate" },
+        { IOTC_FWD_WHY_NAMESPACE, "namespace" }, { IOTC_FWD_WHY_WINDOW, "window" },
+        { IOTC_FWD_WHY_MEMORY, "memory" }, { IOTC_FWD_WHY_MESSAGE_SIZE, "message_size" },
+        { IOTC_FWD_WHY_BUILD, "build" },
+    };
+    static const named_t states[] = {
+        { IOTC_FWD_LOCAL_IDLE, "idle" }, { IOTC_FWD_LOCAL_CONNECTING, "connecting" },
+        { IOTC_FWD_LOCAL_SUBSCRIBING, "subscribing" }, { IOTC_FWD_LOCAL_READY, "ready" },
+    };
+    static const named_t local_whys[] = {
+        { IOTC_FWD_LOCAL_WHY_NONE, "none" }, { IOTC_FWD_LOCAL_WHY_CLOSED, "closed" },
+        { IOTC_FWD_LOCAL_WHY_SOCKET, "socket" }, { IOTC_FWD_LOCAL_WHY_PROTOCOL, "protocol" },
+        { IOTC_FWD_LOCAL_WHY_REFUSED, "refused" }, { IOTC_FWD_LOCAL_WHY_TOO_LARGE, "too_large" },
+        { IOTC_FWD_LOCAL_WHY_OVERRUN, "overrun" }, { IOTC_FWD_LOCAL_WHY_TIMEOUT, "timeout" },
+        { IOTC_FWD_LOCAL_WHY_SERVER, "server" },
+    };
+    static const named_t causes[] = {
+        { IOTC_FWD_STALL_SLOTS_FULL, "slots_full" }, { IOTC_FWD_STALL_GATED, "gated" },
+        { IOTC_FWD_STALL_DISCONNECTED, "disconnected" }, { IOTC_FWD_STALL_RATE, "rate" },
+    };
+    static const named_t dirs[] = { { IOTC_FWD_UP, "up" }, { IOTC_FWD_DOWN, "down" } };
+    static const named_t drops[] = {
+        { IOTC_FWD_DROP_QOS0_STALL, "qos0_stall" }, { IOTC_FWD_DROP_BUFFER_FULL, "buffer_full" },
+        { IOTC_FWD_DROP_NO_RULE, "no_rule" }, { IOTC_FWD_DROP_BAD_TARGET, "bad_target" },
+        { IOTC_FWD_DROP_TOO_LARGE, "too_large" }, { IOTC_FWD_DROP_REFUSED, "refused" },
+    };
+
+    TEST_ASSERT_EQUAL(IOTC_FWD_DROPS, COUNT(drops));
+    TEST_ASSERT_EQUAL(IOTC_FWD_STALLS, COUNT(causes));
+    names_are(IOTC_KEY_FWD_WHY, whys, COUNT(whys));
+    names_are(IOTC_KEY_LOCAL_STATE, states, COUNT(states));
+    names_are(IOTC_KEY_LOCAL_WHY, local_whys, COUNT(local_whys));
+    names_are(IOTC_KEY_CAUSE, causes, COUNT(causes));
+    names_are(IOTC_KEY_DIR, dirs, COUNT(dirs));
+    names_are(IOTC_KEY_FWD_DROP, drops, COUNT(drops));
 }
 
 /* coreMQTT's own names: its MQTT_Status_strerror() misses two. */
@@ -277,6 +321,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_states_reasons_and_operations_are_named_as_their_enums);
     RUN_TEST(test_the_registrations_names_are_its_enums);
+    RUN_TEST(test_the_forwarders_names_are_its_enums);
     RUN_TEST(test_coremqtt_statuses_are_named_as_its_enum);
     RUN_TEST(test_every_number_and_name_is_its_own);
     RUN_TEST(test_compact_records_are_as_the_decoder_expects);
