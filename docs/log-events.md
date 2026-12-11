@@ -258,7 +258,9 @@ MQTT 5 build.
 1 `closed`: by the broker; 2 `socket`; 3 `protocol`: a packet malformed or
 not allowed then; 4 `refused`: CONNACK or SUBACK; 5 `too_large`;
 6 `overrun`: more unacknowledged than Receive Maximum; 7 `timeout`: no
-CONNACK, SUBACK or PINGRESP in time; 8 `server`: the broker's DISCONNECT.
+CONNACK, SUBACK or PINGRESP in time; 8 `server`: the broker's DISCONNECT;
+9 `limits`: the broker's limits leave the forwarder nothing, as a Maximum
+QoS of 0.
 
 **Stall causes**, as `iotc_fwd_stall_t`: 0 `slots_full`, 1 `gated`,
 2 `disconnected`, 3 `rate`.

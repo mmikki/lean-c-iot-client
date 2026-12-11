@@ -1,4 +1,5 @@
 # Build and test environment for lean-c-iot-client: GCC and Clang (CODE-1),
+# with Clang's runtime for libFuzzer and the sanitizers (SEC-1),
 # CMake and Ninja (CODE-3), cppcheck and clang-tidy (CODE-1), Python
 # with jsonschema for the device–cloud contract (api/check_api.py, D-17);
 # Jinja2, which Mbed TLS needs to generate its PSA driver dispatch; and for
@@ -22,7 +23,7 @@ FROM docker.io/library/debian:trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       build-essential clang clang-tidy cppcheck cmake ninja-build git ca-certificates \
+       build-essential clang libclang-rt-19-dev clang-tidy cppcheck cmake ninja-build git ca-certificates \
        python3 python3-jsonschema python3-yaml python3-jinja2 \
        pkg-config libp11-kit-dev softhsm2 opensc openssl python3-cryptography libc-ares-dev mosquitto \
        python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \

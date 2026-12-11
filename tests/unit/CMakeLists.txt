@@ -165,3 +165,12 @@ add_library(header_checks OBJECT ${header_checks})
 target_include_directories(header_checks PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/pal/include)
 target_link_libraries(header_checks PRIVATE coremqtt)
 target_compile_options(header_checks PRIVATE ${IOTC_WARNINGS})
+
+# The forwarder's local leg, on bytes alone (api-design.md, section 18.4).
+if(IOTC_FWD)
+    add_executable(test_local_leg test_local_leg.c)
+    target_link_libraries(test_local_leg PRIVATE iotc_fwd unity)
+    target_include_directories(test_local_leg PRIVATE ${PROJECT_SOURCE_DIR}/src/fwd)
+    target_compile_options(test_local_leg PRIVATE ${IOTC_WARNINGS})
+    add_test(NAME test_local_leg COMMAND test_local_leg)
+endif()

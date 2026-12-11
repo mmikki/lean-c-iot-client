@@ -8,12 +8,13 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
-    { "name": "gcc", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc" } },
-    { "name": "clang", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang" } },
+    { "name": "gcc", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "IOTC_FWD": "ON" } },
+    { "name": "clang", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_FWD": "ON" } },
     { "name": "gcc311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "IOTC_MQTT_V311": "ON" } },
     { "name": "clang311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_MQTT_V311": "ON" } },
     { "name": "release", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_BUILD_TYPE": "MinSizeRel", "IOTC_BUILD_TESTS": "OFF" } },
-    { "name": "measure", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_BUILD_TYPE": "MinSizeRel", "IOTC_BUILD_TESTS": "OFF", "IOTC_MEASURE": "ON" } }
+    { "name": "measure", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_BUILD_TYPE": "MinSizeRel", "IOTC_BUILD_TESTS": "OFF", "IOTC_MEASURE": "ON" } },
+    { "name": "fuzz", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_BUILD_TYPE": "RelWithDebInfo", "IOTC_FWD": "ON", "IOTC_FUZZ": "ON", "CMAKE_C_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined" } }
   ],
   "buildPresets": [
     { "name": "gcc", "configurePreset": "gcc" },
@@ -21,7 +22,8 @@
     { "name": "gcc311", "configurePreset": "gcc311" },
     { "name": "clang311", "configurePreset": "clang311" },
     { "name": "release", "configurePreset": "release", "targets": ["iotc"] },
-    { "name": "measure", "configurePreset": "measure", "targets": ["iotc-ref"] }
+    { "name": "measure", "configurePreset": "measure", "targets": ["iotc-ref"] },
+    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg"] }
   ],
   "testPresets": [
     { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },

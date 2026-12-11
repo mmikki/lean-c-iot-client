@@ -1,0 +1,21 @@
+# Fuzz targets (SEC-1), one file each, with its corpus of seeds in
+# corpus/<name>. With IOTC_FUZZ (the fuzz preset) each is a libFuzzer
+# program, which scripts/check.sh runs briefly. Otherwise each is built
+# with standalone.c, and runs its seeds as a unit test.
+function(iotc_fuzz name)
+    add_executable(${name} ${name}.c)
+    target_link_libraries(${name} PRIVATE ${ARGN})
+    target_compile_options(${name} PRIVATE ${IOTC_WARNINGS})
+    if(IOTC_FUZZ)
+        target_link_options(${name} PRIVATE -fsanitize=fuzzer)
+    else()
+        target_sources(${name} PRIVATE standalone.c)
+        target_compile_definitions(${name} PRIVATE _POSIX_C_SOURCE=200809L)   # opendir(); C99 hides it
+        add_test(NAME ${name} COMMAND ${name} ${CMAKE_CURRENT_SOURCE_DIR}/corpus/${name})
+    endif()
+endfunction()
+
+if(IOTC_FWD)
+    iotc_fuzz(fuzz_local_leg iotc_fwd)
+    target_include_directories(fuzz_local_leg PRIVATE ${PROJECT_SOURCE_DIR}/src/fwd)
+endif()

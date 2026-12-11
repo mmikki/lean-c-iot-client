@@ -64,7 +64,8 @@ typedef enum {
     IOTC_FWD_LOCAL_WHY_TOO_LARGE,   /* a packet larger than the forwarder takes */
     IOTC_FWD_LOCAL_WHY_OVERRUN,     /* more unacknowledged than Receive Maximum */
     IOTC_FWD_LOCAL_WHY_TIMEOUT,     /* no CONNACK, SUBACK or PINGRESP in time */
-    IOTC_FWD_LOCAL_WHY_SERVER       /* the broker's DISCONNECT */
+    IOTC_FWD_LOCAL_WHY_SERVER,      /* the broker's DISCONNECT */
+    IOTC_FWD_LOCAL_WHY_LIMITS       /* the broker's limits leave the forwarder nothing: Maximum QoS 0 */
 } iotc_fwd_local_why_t;
 
 /* Why a configuration or a rule set was refused (fwd.rules, fwd.failed). */

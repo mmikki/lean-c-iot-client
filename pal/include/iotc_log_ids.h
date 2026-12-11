@@ -244,6 +244,7 @@
     X(IOTC_VOCAB_LOCAL_WHY, 6, "overrun") \
     X(IOTC_VOCAB_LOCAL_WHY, 7, "timeout") \
     X(IOTC_VOCAB_LOCAL_WHY, 8, "server") \
+    X(IOTC_VOCAB_LOCAL_WHY, 9, "limits") \
     X(IOTC_VOCAB_STALL_CAUSE, 0, "slots_full") \
     X(IOTC_VOCAB_STALL_CAUSE, 1, "gated") \
     X(IOTC_VOCAB_STALL_CAUSE, 2, "disconnected") \

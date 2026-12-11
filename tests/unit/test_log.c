@@ -117,7 +117,7 @@ static void test_the_forwarders_names_are_its_enums(void)
         { IOTC_FWD_LOCAL_WHY_SOCKET, "socket" }, { IOTC_FWD_LOCAL_WHY_PROTOCOL, "protocol" },
         { IOTC_FWD_LOCAL_WHY_REFUSED, "refused" }, { IOTC_FWD_LOCAL_WHY_TOO_LARGE, "too_large" },
         { IOTC_FWD_LOCAL_WHY_OVERRUN, "overrun" }, { IOTC_FWD_LOCAL_WHY_TIMEOUT, "timeout" },
-        { IOTC_FWD_LOCAL_WHY_SERVER, "server" },
+        { IOTC_FWD_LOCAL_WHY_SERVER, "server" }, { IOTC_FWD_LOCAL_WHY_LIMITS, "limits" },
     };
     static const named_t causes[] = {
         { IOTC_FWD_STALL_SLOTS_FULL, "slots_full" }, { IOTC_FWD_STALL_GATED, "gated" },

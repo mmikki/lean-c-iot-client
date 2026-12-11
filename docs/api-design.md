@@ -2148,6 +2148,34 @@ One commit each, every check passing:
     Maximum;
   - unit tests on bytes;
   - a fuzz target, run briefly by `scripts/check.sh` (SEC-1).
+
+  Done in `src/fwd/local_leg.c`, with these choices:
+  - **Its memory is the caller's:** the receive and send buffers and the
+    down packet IDs. The receive buffer's size is the Maximum Packet Size
+    the leg announces. The send buffer holds a whole down publish, which
+    is copied into it, as coreMQTT's codec writes one packet at a time.
+  - **Down QoS 1 publishes keep their IDs** until the broker's PUBACK.
+    After a reconnect that kept the session, the forwarder sends them
+    again, with DUP set, in the order first sent and before any new one;
+    the leg refuses any other order. Without the session they are
+    forgotten, and go again as new ones.
+  - **The broker's limits are kept:** its Server Keep Alive replaces ours;
+    a publish larger than its Maximum Packet Size, or retained when it has
+    no retain, is refused, for the forwarder to drop; its Receive Maximum
+    holds QoS 1 back. A broker whose Maximum QoS is 0 is of no use: the
+    connection ends with the new reason `limits`.
+  - **The subscription asks for Retain Handling 1** (FWD-12) and Retain As
+    Published, so a rule decides on the flag.
+  - **The session's state is reported first,** as soon as CONNACK is read,
+    before anything that may end the connection. The fuzz target found
+    the bug this prevents: a new session whose SUBSCRIBE was too large for
+    the broker ended the connection without saying that the down
+    publishes in flight were forgotten.
+  - **Fuzzing:** `tests/fuzz/fuzz_local_leg.c` checks the leg's packet IDs
+    against what the forwarder would track, beyond the sanitizers. With
+    the `fuzz` preset it runs under libFuzzer, ASan and UBSan; in the
+    other builds it runs its seeds, `tests/fuzz/corpus/`, as a unit test.
+    After the fix, 3.7 million inputs in two minutes found nothing.
 - **8d. Rules:** parsing the rules from JSON and checking them (FWD-5 to
   FWD-10, FWD-28), and building target topics. Unit tests for each check
   and each refusal, and a fuzz target for the rule set. The JSON reader

@@ -18,6 +18,7 @@ option(IOTC_FWD "The forwarding module, Linux and MQTT 5 only (FWD-1; api-design
 if(IOTC_FWD AND (IOTC_MQTT_V311 OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     message(FATAL_ERROR "IOTC_FWD needs Linux and the MQTT 5 build (api-design.md, section 18.5)")
 endif()
+option(IOTC_FUZZ "Build the fuzz targets for libFuzzer, with Clang (SEC-1; the fuzz preset)" OFF)
 
 # CODE-1: no warnings, with GCC and Clang. Applied to our code only, never
 # to third_party/.
@@ -196,6 +197,15 @@ target_include_directories(iotc_reg PUBLIC include pal/include)
 target_link_libraries(iotc_reg PUBLIC iotc_json coremqtt)
 target_compile_options(iotc_reg PRIVATE ${IOTC_WARNINGS})
 
+# The forwarding module (api-design.md, section 18): portable, but built
+# only for Linux.
+if(IOTC_FWD)
+    add_library(iotc_fwd STATIC src/fwd/local_leg.c)
+    target_include_directories(iotc_fwd PRIVATE src/fwd)
+    target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_reg)
+    target_compile_options(iotc_fwd PRIVATE ${IOTC_WARNINGS})
+endif()
+
 # The Linux PAL (architecture, section 7), with c-ares for name resolution
 # (D-13): Debian's, as a Linux device's would be.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -221,4 +231,7 @@ endif()
 if(IOTC_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests/unit)
+endif()
+if(IOTC_BUILD_TESTS OR IOTC_FUZZ)
+    add_subdirectory(tests/fuzz)
 endif()
