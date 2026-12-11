@@ -1,8 +1,9 @@
 # PoC-3: forwarding
 
-Status, 2026-12-11: **questions 1, 2 and 5 answered** (feasibility,
-Mosquitto in a stall; how often the forwarder reconnects; the bridge with
-a PKCS#11 key). Questions 3 and 4 are still open. PoC-3 is planned in
+Status, 2026-12-11: **questions 1, 2, 4 and 5 answered** (feasibility,
+Mosquitto in a stall; how often the forwarder reconnects; the forwarder
+against Mosquitto's bridge; the bridge with a PKCS#11 key). Question 3
+is still open. PoC-3 is planned in
 [requirements.md](../../docs/requirements.md), section 6, and the design
 it checks is in [architecture.md](../../docs/architecture.md), section 11.
 
@@ -312,3 +313,126 @@ takes three things:
 
 And it makes the bridge the device's only cloud connection. Question 4
 runs the stall scenarios against this bridge, with these settings.
+
+## Question 4: Mosquitto's bridge and the forwarder under the same faults
+
+[`compare_check.py`](compare_check.py) runs both behind
+tiny-test-harness's TCP proxy, which holds, drops or refuses the cloud
+connection on cue. Both forward `cloud/out/X` from a local Mosquitto to
+`d2c/SN-0001/fwd/X` on a "cloud" Mosquitto, over mutual TLS. The two
+paths:
+
+- **bridge:** Mosquitto's own bridge, with question 5's settings:
+  notifications off, and no remote UNSUBSCRIBE.
+- **forwarder:** [`fwd_model.py`](fwd_model.py), a model of the
+  forwarder as designed, in its own process, because the module isn't
+  built yet. Its local leg is paho, driven like libmosquitto's external
+  loop. Its cloud leg is paho standing in for the iotc client, with an
+  MQTT 5 persistent session. It follows the stall policy of architecture
+  section 11.3.
+
+Both have:
+- a window of 20 QoS 1 messages in flight (Mosquitto's
+  `max_inflight_messages`);
+- a keep-alive of 10 s;
+- reconnects after 1 to 10 s;
+- the same local broker settings: persistence on, and a queue that
+  doesn't overflow, except in outage-40.
+
+Both use key files; question 5 covers the token. A local program
+publishes 100 QoS 1 and 100 QoS 0 messages a second, and a cloud
+application records what arrives.
+
+```sh
+scripts/podman.sh sh -c 'cd poc/forwarding && python3 compare_check.py [SCENARIO ...] [--only bridge|forwarder]'
+```
+
+### Results
+
+In the fault scenarios the fault starts 5 s in. "Lost" counts QoS 1
+messages that never arrived; the forwarder model's QoS 0 drops are its
+policy (FWD-16).
+
+| Scenario | Fault | Bridge: QoS 1 | Forwarder: QoS 1 | Bridge: QoS 0 | Forwarder: QoS 0 | QoS 1 latency, median / longest (bridge; forwarder) |
+|---|---|---|---|---|---|---|
+| none | none | 3000/3000 | 3000/3000 | 3000/3000 | 3000/3000 | 0.02 / 0.07 s; 0.03 / 0.09 s |
+| hold-5 | the cloud silent for 5 s, the connection kept | 3000/3000 | 3000/3000 | 3000/3000 | 2515/3000 | 0.02 / 5.1 s; 0.04 / 5.0 s |
+| hold-30 | silent for 30 s: the keep-alive ends the connection | 4500/4500, 3 twice | 4500/4500, 1 twice | 2383/4500 | 1493/4500 | 7.7 / 30 s; 10.4 / 30 s |
+| outage-20 | dropped, and refused for 20 s | 3500/3500 | 3500/3500 | 1416/3500 | 991/3500 | 3.5 / 21 s; 9.5 / 25 s |
+| outage-40 | refused for 40 s, with a queue of 1000 | **1759/5500** | **2013/5500** | 747/5500 | 992/5500 | 39 / 48 s; 36 / 45 s |
+| broker-crash | outage, the local broker killed at 15 s, default autosave | **2503/3500** | **2501/3500** | 675/3360 | 994/3359 | 5.9 / 18 s; 3.9 / 25 s |
+| broker-crash-saved | as above, the broker saving on every change | 3500/3500, **140 out of order** | 3500/3500 | 1309/3360 | 995/3360 | 6.8 / 22 s; 10.0 / 25 s |
+| forwarder-crash | outage, the forwarding component killed at 15 s (for the bridge, the broker) | **2498/3500** | 3500/3500 | 933/3360 | 887/3500 | 3.3 / 16 s; 10.9 / 26 s |
+
+Every scenario had caught up by the time publishing ended.
+
+### Findings
+
+20. **In stalls and outages, both keep every QoS 1 message,** as long as
+    the local broker's queue holds the backlog (hold-30, outage-20).
+    Neither reorders; each sent one to three twice after a lost
+    connection, as QoS 1 allows.
+21. **Past the queue, both lose the same way** (outage-40). The broker
+    keeps the oldest messages and drops the newest. How many arrived
+    depends on when each happened to reconnect after the outage, by its
+    backoff, not on the design.
+22. **The forwarder's own crash costs at most its window; the bridge's
+    crash is the broker's.** Killing the forwarder lost 0 to 5 QoS 1
+    messages across runs: those in flight to the cloud when it died
+    (FWD-15). Killing the bridge means killing the broker, which lost
+    the whole backlog, about 1000, with the default autosave.
+23. **A broker crash costs both the same, if the forwarder checks its
+    session.** A broker that restarts without its state has lost the
+    forwarder's session and subscription. The bridge's subscription is
+    part of the broker's configuration, so it is back at once. **The
+    first model lost 2507 instead of 997:** it was disconnected for the
+    stall, didn't notice, and everything published until the cloud came
+    back had no subscriber. The model now reconnects every 5 s while
+    disconnected for a stall, to check its session and subscribe again.
+    With that, both lost only the backlog from before the crash (997 and
+    999). Up to 5 s of messages after a restart can still be lost if the
+    check comes late; a shorter period costs one local reconnect each
+    time.
+24. **Saving on every change keeps everything through a broker crash, for
+    both,** but the bridge sent 140 of its backlog out of order after
+    the restart. The forwarder kept the order.
+25. **The bridge is quicker after an outage.** Its median latency in
+    outage-20 was 3.5 s against the forwarder's 9.5 s. The forwarder
+    disconnects locally during a stall, so after the cloud is back it
+    first reconnects locally, and then drains the backlog through its
+    window. The longest latencies were alike.
+26. **QoS 0 shows the two policies.** The forwarder drops QoS 0 during a
+    stall, as designed (FWD-16). The bridge sent all of it into the held
+    connection (hold-5). That is partly the proxy's doing, as it buffers
+    without limit. A real network would fill the socket's buffer, and
+    then QoS 0 would count against the queue of a bridge that is still
+    connected. That is finding 3's crowding, which the bridge can't
+    avoid by disconnecting. Measuring it needs a proxy that bounds its
+    buffer: to do.
+27. **What this test doesn't show:**
+    - registration's gate (REG-8), the cloud's rate limit (FWD-18) and
+      diagnostics, which the bridge doesn't have at all;
+    - the bridge with a PKCS#11 key and its caveats, from question 5;
+    - and the real client: the forwarder here is a model.
+
+### What this means for the comparison
+
+On keeping QoS 1 messages through a stall, **the bridge is as good as
+the forwarder.** It is better in two ways: it is quicker after an
+outage, and its subscription survives a broker restart by itself. The
+forwarder is better in three:
+- its own crash costs a few messages, not the broker's backlog;
+- it keeps the order after a broker restart;
+- its QoS 0 policy can protect QoS 1, where finding 26 suggests the
+  bridge's can't.
+
+So the case for building the forwarder doesn't rest on delivery. It
+rests on what the bridge can't do:
+- registration's gate;
+- the cloud's rate limit;
+- diagnostics;
+- one connection shared with the client;
+- and fewer workarounds for the key (question 5).
+
+**The design gets one change from this:** while disconnected for a stall,
+the forwarder checks its local session every few seconds (finding 23).
