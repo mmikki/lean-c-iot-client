@@ -12,7 +12,7 @@
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
  *            [--forwarder FILE] [--will TOPIC]
- *            [--proxy HOST:PORT] [--proxy-auth-file FILE]
+ *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
@@ -38,6 +38,10 @@
  * --proxy connects through an HTTP CONNECT proxy (CONN-8), and
  * --proxy-auth-file gives its Basic credentials, "user:password" on the
  * file's first line, kept off the command line as the PIN is.
+ *
+ * --state-dir DIR keeps the configuration domains the device applies in
+ * DIR, one file each, and applies them again at the next start (CFG-6):
+ * every domain but debug. Without it, each start is on the defaults.
  *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
@@ -351,8 +355,8 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
         break;
     case IOTC_REG_EV_CONFIG:
         app_log(e->result == IOTC_CFG_REFUSED ? "warn" : "info", "config",
-                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u", e->domain, e->version,
-                (int)e->result, every);
+                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u,\"restored\":%s", e->domain,
+                e->version, (int)e->result, every, e->restored ? "true" : "false");
         break;
     case IOTC_REG_EV_UNREGISTERED:
         app_log("info", "unregistered", "");
@@ -530,7 +534,8 @@ int main(int argc, char **argv)
         { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
         { "command-serial", required_argument, NULL, 'C' }, { "forwarder", required_argument, NULL, 'F' },
         { "will", required_argument, NULL, 'W' }, { "proxy", required_argument, NULL, 'X' },
-        { "proxy-auth-file", required_argument, NULL, 'U' }, { NULL, 0, NULL, 0 },
+        { "proxy-auth-file", required_argument, NULL, 'U' }, { "state-dir", required_argument, NULL, 'D' },
+        { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -599,6 +604,7 @@ int main(int argc, char **argv)
         case 'F': forwarder = optarg; break;
         case 'X': pc.proxy = optarg; break;
         case 'U': proxy_auth_file = optarg; break;
+        case 'D': pc.state_dir = optarg; break;
         case 'W':
             will.topic = optarg;
             cfg.will = &will;
@@ -639,6 +645,7 @@ int main(int argc, char **argv)
     (void)sigaction(SIGTERM, &sa, NULL);
     (void)sigaction(SIGINT, &sa, NULL);
 
+    every_default = every;   /* before start_registration(), which applies a kept telemetry domain (CFG-6) */
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
 #ifdef IOTC_REF_MEASURE
@@ -657,7 +664,6 @@ int main(int argc, char **argv)
         app_log("error", "init_failed", "\"status\":\"%s\"", iotc_status_name(status));
         return 1;
     }
-    every_default = every;
     (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry",
                    telemetry_serial != NULL ? telemetry_serial : iotc_serial(&client));
     (void)snprintf(reply_topic, sizeof(reply_topic), "d2c/%s/reply", iotc_serial(&client));

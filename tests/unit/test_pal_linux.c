@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -341,6 +342,53 @@ static void test_the_device_info_has_the_model(void)
     TEST_ASSERT_EQUAL_size_t(17, len);
 }
 
+/* --- Storage (CFG-6) --------------------------------------------------------------- */
+
+static void test_without_a_state_dir_nothing_is_stored(void)
+{
+    uint8_t buf[8];
+    size_t len = 1;
+    iotc_blob_t part = { (const uint8_t *)"x", 1 };
+
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_write(&pal, "mqtt", &part, 1));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read(&pal, "mqtt", buf, sizeof(buf), &len));
+    TEST_ASSERT_EQUAL_size_t(0, len);
+    pal_store_erase(&pal, "mqtt");
+}
+
+static void test_a_record_is_a_file_written_whole_read_back_and_erased(void)
+{
+    char dir[] = "/tmp/iotc-store-XXXXXX";
+    char path[64];
+    uint8_t buf[16];
+    size_t len = 0;
+    const iotc_blob_t parts[2] = { { (const uint8_t *)"head", 4 }, { (const uint8_t *)"body", 4 } };
+    const iotc_blob_t again = { (const uint8_t *)"new", 3 };
+
+    TEST_ASSERT_NOT_NULL(mkdtemp(dir));
+    pal.cfg.state_dir = dir;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read(&pal, "mqtt", buf, sizeof(buf), &len));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_write(&pal, "mqtt", parts, 2));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_read(&pal, "mqtt", buf, sizeof(buf), &len));
+    TEST_ASSERT_EQUAL_size_t(8, len);
+    TEST_ASSERT_EQUAL_MEMORY("headbody", buf, 8);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, pal_store_read(&pal, "mqtt", buf, 4, &len));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_write(&pal, "mqtt", &again, 1));   /* replaced, not appended */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_read(&pal, "mqtt", buf, sizeof(buf), &len));
+    TEST_ASSERT_EQUAL_MEMORY("new", buf, len);
+    (void)snprintf(path, sizeof(path), "%s/mqtt.tmp", dir);
+    TEST_ASSERT_NOT_EQUAL_INT(0, access(path, F_OK));   /* renamed over the record */
+
+    /* Names other than the contract's would be paths. */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, pal_store_write(&pal, "../mqtt", parts, 2));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read(&pal, "../mqtt", buf, sizeof(buf), &len));
+
+    pal_store_erase(&pal, "mqtt");
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read(&pal, "mqtt", buf, sizeof(buf), &len));
+    pal.cfg.state_dir = NULL;
+    TEST_ASSERT_EQUAL_INT(0, rmdir(dir));   /* nothing left behind */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -361,5 +409,7 @@ int main(void)
     RUN_TEST(test_the_token_library_is_loaded_by_path);
     RUN_TEST(test_the_log_is_a_json_line_on_its_fd);
     RUN_TEST(test_the_device_info_has_the_model);
+    RUN_TEST(test_without_a_state_dir_nothing_is_stored);
+    RUN_TEST(test_a_record_is_a_file_written_whole_read_back_and_erased);
     return UNITY_END();
 }

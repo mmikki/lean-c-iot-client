@@ -42,6 +42,9 @@ typedef struct {
     /* "user:password" for the proxy's Basic authentication, or NULL.
      * A secret: never logged (LOG-4). */
     const char *proxy_auth;
+    /* Where the PAL keeps the configuration domains across a restart
+     * (CFG-6): a directory, one file for each domain. NULL: no storage. */
+    const char *state_dir;
 } iotc_pal_linux_config_t;
 
 /* The PAL's state. Its fields are the PAL's own. */

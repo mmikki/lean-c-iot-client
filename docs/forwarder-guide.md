@@ -270,7 +270,9 @@ a version.
 - **Counters follow the rules' names.** A rule that keeps its name in the
   next set keeps its counts.
 - **The local file's rules are version `"0"`.** The cloud's replace them.
-  After a restart, the file's apply again until the cloud sends a set.
+  After a restart, the device applies the cloud's set it kept, if the
+  PAL keeps configuration (on Linux, `iotc-ref --state-dir`, CFG-6);
+  otherwise the file's apply again until the cloud sends a set.
 
 The cloud must keep a domain within the size the device reports, in its
 registration's `client.max_packet`. In the `fwd` build that is about

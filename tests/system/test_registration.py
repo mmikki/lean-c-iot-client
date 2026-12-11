@@ -1,6 +1,7 @@
-"""Registration and configuration (REG-4 to REG-8, CFG-1 to CFG-5, CFG-8,
+"""Registration and configuration (REG-4 to REG-8, CFG-1 to CFG-6, CFG-8,
 MQTT-8; client-plan.md, section 8): iotc-ref --register against the cloud
-handler, through Mosquitto with the test-broker's access rules."""
+handler, through Mosquitto with the test-broker's access rules, and the
+domains kept across a restart with --state-dir."""
 
 from __future__ import annotations
 
@@ -167,3 +168,43 @@ def test_a_publish_to_another_devices_topic_is_refused(device, link, cloud):
         device.wait_for_log("app.published", result=2, reason_code=0x87)
         device.wait_for_log("mqtt.refused", operation="publish", reason_code=0x87)
     cloud.expect_no_publish(other, duration=1)
+
+
+# --- Configuration kept across a restart (CFG-6) ------------------------------------------
+
+
+def test_the_domains_applied_are_kept_across_a_restart(device, link, mqtt_proxy, handler, tmp_path):
+    """The cloud sends nothing after the restart: the device registers the
+    versions it kept, and its first CONNECT has the kept keep-alive."""
+    state = tmp_path / "state"
+    state.mkdir()
+    device.start(*REGISTERING, "--state-dir", state)
+    assert handler.register()["config"] == {"debug": "0", "mqtt": "0", "telemetry": "0"}
+    handler.configure("mqtt", "3", {"keep_alive_s": 300})
+    assert handler.config_ack("mqtt")["result"] == "applied_next_connection"
+    handler.configure("telemetry", "12", {"enabled": True, "interval_s": 2})
+    assert handler.config_ack("telemetry")["result"] == "applied"
+    handler.configure("debug", "7", {"level": {"default": "info"}})
+    assert handler.config_ack("debug")["result"] == "applied"
+    assert sorted(p.name for p in state.iterdir()) == ["mqtt.cfg", "telemetry.cfg"]  # debug isn't kept
+    assert device.stop().code == 0
+
+    device.start(*REGISTERING, "--state-dir", state)
+    device.wait_for_log("cfg.restored", domain="mqtt", cfg_result="applied_next_connection")
+    device.wait_for_log("app.config", domain="telemetry", version="12", every_ms=2000, restored=True)
+    assert handler.register()["config"] == {"debug": "0", "mqtt": "3", "telemetry": "12"}
+    mqtt_proxy.wait_for_packet("CONNECT", sender="client", where={"keep_alive": 300})
+
+
+def test_a_damaged_record_is_erased_and_the_domain_sent_again_is_kept(device, link, handler, tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "mqtt.cfg").write_bytes(b"IOTC\x01\x00\x00\x00 cut short")
+    device.start(*REGISTERING, "--state-dir", state)
+
+    device.wait_for_log("cfg.restored", domain="mqtt", cfg_result="refused", why="invalid")
+    assert not (state / "mqtt.cfg").exists()
+    assert handler.register()["config"]["mqtt"] == "0"
+    handler.configure("mqtt", "3", {"keep_alive_s": 300})
+    assert handler.config_ack("mqtt")["result"] == "applied_next_connection"
+    assert (state / "mqtt.cfg").read_bytes()[:4] == b"IOTC"

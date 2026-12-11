@@ -218,7 +218,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pkg_check_modules(CARES REQUIRED IMPORTED_TARGET libcares)
     find_package(Threads REQUIRED)
-    add_library(iotc_pal_linux STATIC pal/linux/iotc_pal_linux.c pal/linux/proxy.c pal/linux/resolver.c)
+    add_library(iotc_pal_linux STATIC pal/linux/iotc_pal_linux.c pal/linux/proxy.c pal/linux/resolver.c pal/linux/store.c)
     target_include_directories(iotc_pal_linux PUBLIC pal/linux)
     target_link_libraries(iotc_pal_linux PUBLIC iotc_json iotc_log_json PRIVATE PkgConfig::CARES Threads::Threads
                           ${CMAKE_DL_LIBS})

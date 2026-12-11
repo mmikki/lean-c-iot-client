@@ -2497,7 +2497,19 @@ about 50 lines, which as an optional feature fall outside PAL-6's count.
     - **Seven unit tests** in `test_reg.c`, over a store in the fake PAL
       that a test carries across a restart.
 - **19b. The Linux PAL's files,** `iotc-ref --state-dir`, system tests,
-  docs (CFG-6 Done, as far as Linux).
+  docs (CFG-6 Done, as far as Linux). **Done** on 2026-12-11:
+    - **`pal/linux/store.c`,** 132 lines, apart from the PAL's own count
+      (PAL-6). A name outside the contract's characters is refused, so
+      it can't be a path.
+    - **`iotc-ref --state-dir DIR`.** Found on the way: `iotc-ref` set the
+      telemetry domain's default after `iotc_reg_init()`, so a kept
+      domain without `interval_s` would have stopped telemetry. Now set
+      before.
+    - **Tests:** the store in `test_pal_linux.c`; in
+      `test_registration.py`, the domains kept across a restart (the first
+      CONNECT has the kept keep-alive, and the cloud sends nothing) and a
+      damaged record; in `test_forwarder.py`, the cloud's rules kept.
+    - **CFG-6 is Partial:** done on Linux, FreeRTOS's store to come.
 - **19c. FreeRTOS's store,** with the Nucleo's flash layout (decision 4).
 
 ### 19.7 Decisions

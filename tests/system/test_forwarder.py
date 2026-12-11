@@ -298,6 +298,29 @@ def test_the_cloud_changes_the_rules_and_a_bad_set_is_refused(device, tmp_path, 
     assert counts["up_forwarded"] == 2
 
 
+def test_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_broker, sensor, cloud, handler):
+    """FWD-31 with CFG-6: after a restart the cloud's set forwards at once,
+    not the local file's, before the cloud sends anything."""
+    state = tmp_path / "state"
+    state.mkdir()
+    options = ("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"), "--state-dir", state)
+    device.start(*options)
+    handler.register()
+    wait_ready(device)
+    handler.configure("fwd", "6", {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#",
+                                              "to": "all/{#}"}]})  # fmt: skip
+    assert handler.config_ack("fwd")["result"] == "applied"
+    device.stop()
+
+    device.start(*options)
+    device.wait_for_log("cfg.restored", domain="fwd", cfg_result="applied")
+    assert handler.register()["config"]["fwd"] == "6"
+    wait_ready(device)
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
+    assert receive(cloud, UP + "all/t1/data", 1) == [1]
+    assert stats(device)["rule_set"] == "6"
+
+
 # --- Logs ---------------------------------------------------------------------------------
 
 
