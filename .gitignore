@@ -4,3 +4,5 @@
 __pycache__/
 .vscode/
 /.containerfile-built
+# tiny-test-harness's journal, when a test run doesn't set TTH_JOURNAL
+harness.db
