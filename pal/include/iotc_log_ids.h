@@ -20,7 +20,8 @@
     X(IOTC_LOG_MODULE_CORE, 1, "core") \
     X(IOTC_LOG_MODULE_IDENTITY, 2, "identity") \
     X(IOTC_LOG_MODULE_REG, 3, "reg") \
-    X(IOTC_LOG_MODULE_FWD, 4, "fwd")
+    X(IOTC_LOG_MODULE_FWD, 4, "fwd") \
+    X(IOTC_LOG_MODULE_PAL, 5, "pal")
 
 /* Events: the module in the high byte. */
 #define IOTC_LOG_EVENTS(X) \
@@ -51,7 +52,8 @@
     X(IOTC_LOG_FWD_SESSION_LOST, 0x0405, "fwd.session_lost") \
     X(IOTC_LOG_FWD_STALL, 0x0406, "fwd.stall") \
     X(IOTC_LOG_FWD_DROPPED, 0x0407, "fwd.dropped") \
-    X(IOTC_LOG_FWD_WINDOW, 0x0408, "fwd.window")
+    X(IOTC_LOG_FWD_WINDOW, 0x0408, "fwd.window") \
+    X(IOTC_LOG_PROXY_REPLY, 0x0501, "proxy.reply")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -115,7 +117,8 @@
     X(IOTC_KEY_CAUSE, 38, "cause", IOTC_VOCAB_STALL_CAUSE) \
     X(IOTC_KEY_HELD, 39, "held", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_DIR, 40, "dir", IOTC_VOCAB_FWD_DIR) \
-    X(IOTC_KEY_FWD_DROP, 41, "fwd_drop", IOTC_VOCAB_FWD_DROP)
+    X(IOTC_KEY_FWD_DROP, 41, "fwd_drop", IOTC_VOCAB_FWD_DROP) \
+    X(IOTC_KEY_HTTP_STATUS, 42, "http_status", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;

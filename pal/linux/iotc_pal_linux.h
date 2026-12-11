@@ -26,6 +26,7 @@
 #include "iotc_pal.h"
 
 #define IOTC_PAL_DNS_FDS 4      /* c-ares's sockets watched at once */
+#define IOTC_PAL_PROXY_BUF 768  /* the CONNECT request, then the proxy's reply header */
 
 typedef struct {
     const char *dns_servers;    /* "ip:port,...": the client's own DNS servers, DNS only; NULL: the system's */
@@ -33,6 +34,14 @@ typedef struct {
     uint32_t dns_tries;         /* 0: c-ares's default */
     const char *model;          /* pal_device_info()'s model, or NULL */
     int log_fd;                 /* where the log goes: 0 means stderr */
+    /* An HTTP CONNECT proxy (CONN-8): "host:port", "[v6]:port", or NULL
+     * for none. The PAL resolves and connects to the proxy, and asks it
+     * for a tunnel to the client's host and port, which the proxy
+     * resolves. TLS then runs through the tunnel, end to end. */
+    const char *proxy;
+    /* "user:password" for the proxy's Basic authentication, or NULL.
+     * A secret: never logged (LOG-4). */
+    const char *proxy_auth;
 } iotc_pal_linux_config_t;
 
 /* The PAL's state. Its fields are the PAL's own. */
@@ -53,9 +62,21 @@ struct iotc_pal {
         short events;
     } dns_fds[IOTC_PAL_DNS_FDS];
     unsigned int n_dns_fds;
+    /* The HTTP CONNECT proxy (CONN-8). */
+    struct {
+        char host[256];         /* empty: no proxy */
+        uint16_t port;
+        const char *target;     /* the client's host, as pal_resolve_start() got it */
+        uint16_t target_port;
+        int phase;              /* proxy.c */
+        size_t len;             /* in buf: the request, then the reply */
+        size_t sent;
+        char buf[IOTC_PAL_PROXY_BUF];
+    } proxy;
 };
 
-/* IOTC_OK, or IOTC_E_INTERNAL with the reason on stderr. */
+/* IOTC_OK; IOTC_E_ARG for a proxy that can't work, or IOTC_E_INTERNAL;
+ * the reason on stderr. */
 iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *cfg);
 void iotc_pal_linux_free(iotc_pal_t *p);
 

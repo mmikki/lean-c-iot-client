@@ -12,6 +12,7 @@
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
  *            [--forwarder FILE] [--will TOPIC]
+ *            [--proxy HOST:PORT] [--proxy-auth-file FILE]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
@@ -33,6 +34,10 @@
  * --will TOPIC sets a will (MQTT-9): "offline", at QoS 1, not retained,
  * which the server publishes to TOPIC if the connection ends without a
  * DISCONNECT, as when the process is killed.
+ *
+ * --proxy connects through an HTTP CONNECT proxy (CONN-8), and
+ * --proxy-auth-file gives its Basic credentials, "user:password" on the
+ * file's first line, kept off the command line as the PIN is.
  *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
@@ -491,6 +496,23 @@ static uint32_t number(const char *s)
     return (uint32_t)strtoul(s, NULL, 10);
 }
 
+/* A secret's file: its first line, without its line ending. */
+static bool read_secret(const char *path, char *buf, size_t cap)
+{
+    FILE *f = fopen(path, "r");
+    size_t n;
+
+    if (f == NULL) {
+        return false;
+    }
+    n = fread(buf, 1, cap - 1U, f);
+    (void)fclose(f);
+    buf[n] = '\0';
+    n = strcspn(buf, "\r\n");
+    buf[n] = '\0';
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     static const struct option options[] = {
@@ -507,7 +529,8 @@ int main(int argc, char **argv)
         { "model", required_argument, NULL, 'M' }, { "register", no_argument, NULL, 'r' },
         { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
         { "command-serial", required_argument, NULL, 'C' }, { "forwarder", required_argument, NULL, 'F' },
-        { "will", required_argument, NULL, 'W' }, { NULL, 0, NULL, 0 },
+        { "will", required_argument, NULL, 'W' }, { "proxy", required_argument, NULL, 'X' },
+        { "proxy-auth-file", required_argument, NULL, 'U' }, { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -516,6 +539,8 @@ int main(int argc, char **argv)
     struct sigaction sa;
     const char *pin_file = NULL;
     char pin[128] = "";
+    const char *proxy_auth_file = NULL;
+    char proxy_auth[256] = "";
     uint32_t next = 0, next_publish = 0, stop_by = 0;
     bool stopping = false;
     bool registering = false;
@@ -572,6 +597,8 @@ int main(int argc, char **argv)
         case 'S': telemetry_serial = optarg; break;
         case 'C': command_serial = optarg; break;
         case 'F': forwarder = optarg; break;
+        case 'X': pc.proxy = optarg; break;
+        case 'U': proxy_auth_file = optarg; break;
         case 'W':
             will.topic = optarg;
             cfg.will = &will;
@@ -589,18 +616,16 @@ int main(int argc, char **argv)
     }
 #endif
     if (pin_file != NULL) {
-        FILE *f = fopen(pin_file, "r");
-        size_t n = f != NULL ? fread(pin, 1, sizeof(pin) - 1U, f) : 0U;
-
-        if (f == NULL) {
+        if (!read_secret(pin_file, pin, sizeof(pin))) {
             return config_error("can't read the --pin-file");
         }
-        (void)fclose(f);
-        while (n > 0U && (pin[n - 1U] == '\n' || pin[n - 1U] == '\r')) {
-            n--;
-        }
-        pin[n] = '\0';
         cfg.identity.pin = pin;
+    }
+    if (proxy_auth_file != NULL) {
+        if (!read_secret(proxy_auth_file, proxy_auth, sizeof(proxy_auth))) {
+            return config_error("can't read the --proxy-auth-file");
+        }
+        pc.proxy_auth = proxy_auth;
     }
 
 #ifdef IOTC_REF_MEASURE

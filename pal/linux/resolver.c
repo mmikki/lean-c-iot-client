@@ -143,6 +143,10 @@ int pal_resolve_start(iotc_pal_t *p, const char *host)
         ares_cancel(p->dns);
     }
     memset(&p->dns_addr, 0, sizeof(p->dns_addr));
+    if (p->proxy.host[0] != '\0') {
+        p->proxy.target = host;   /* the proxy resolves it (CONN-8) */
+        host = p->proxy.host;
+    }
     if (inet_pton(AF_INET, host, p->dns_addr.addr) == 1) {
         p->dns_addr.family = 4;
         p->dns_state = DONE;

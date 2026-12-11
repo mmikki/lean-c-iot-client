@@ -1,15 +1,18 @@
 """Connecting: TLS with the IDevID from a factory token, trust both ways,
-the device's own DNS server, a refused CONNACK, and the backoff while the
-broker is gone (CONN-1 to CONN-5, CONN-9, TLS-1 to TLS-5, ID-1, EVT-5)."""
+the device's own DNS server, a refused CONNACK, the backoff while the
+broker is gone, and an HTTP CONNECT proxy (CONN-1 to CONN-5, CONN-8, CONN-9,
+TLS-1 to TLS-5, ID-1, EVT-5)."""
 
 from __future__ import annotations
 
+import base64
 import ssl
 
 import pytest
 from conftest import (
     BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS, SERIAL, TELEMETRY, V311,
 )  # fmt: skip
+from connect_proxy import ConnectProxy  # pytest puts this directory on sys.path
 from tiny_test_harness.mqtt_codec import Packet
 
 
@@ -101,3 +104,56 @@ def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker)
         assert delay <= min(BACKOFF_BASE_MS << n, BACKOFF_MAX_MS), (earlier, delays)
     broker.start()
     device.wait_connected()
+
+
+# --- Through an HTTP CONNECT proxy (CONN-8) -----------------------------------------------
+
+
+def test_connects_through_an_http_connect_proxy(device, link, broker, cloud, journal):
+    """The proxy looks broker.test up itself: the device asks for the name
+    and the port, and TLS runs end to end through the tunnel."""
+    with ConnectProxy(journal, {"broker.test": "127.0.0.1"}) as proxy:
+        device.start("--host", "broker.test", "--proxy", f"127.0.0.1:{proxy.port}", "--publish-every", 200)
+
+        device.wait_for_log("proxy.reply", http_status=200)
+        device.wait_connected()
+        assert proxy.requests() == [{"method": "CONNECT", "target": f"broker.test:{link.port}",
+                                     "host": f"broker.test:{link.port}", "with_credentials": False,
+                                     "status": 200}]  # fmt: skip
+        assert link.wait_for_client_hello().server_name == "broker.test"
+        assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 0}
+
+
+def test_authenticates_to_the_proxy_without_logging_the_credentials(device, link, broker, journal, tmp_path):
+    """Basic credentials from a file (CONN-8); the journal removes a
+    registered secret and marks the record, so a leak shows as the mark
+    (LOG-4)."""
+    credentials = "device:proxy-secret-4b2f"
+    journal.add_secret(credentials, "proxy credentials")
+    journal.add_secret(base64.b64encode(credentials.encode()).decode(), "proxy credentials, encoded")
+    secret = tmp_path / "proxy.auth"
+    secret.write_text(credentials + "\n")
+    with ConnectProxy(journal, credentials=credentials) as proxy:
+        device.start("--proxy", f"127.0.0.1:{proxy.port}", "--proxy-auth-file", secret)
+
+        device.wait_connected()
+        assert [r["status"] for r in proxy.requests()] == [200]
+        assert proxy.requests()[0]["with_credentials"]
+    for r in journal.records():
+        if r.channel == device.name:
+            assert "removed" not in r.attributes, f"the credentials in the device's {r.type}"
+
+
+@pytest.mark.parametrize("status", [403, 407])
+def test_a_refusing_proxy_is_a_failed_connection(device, link, broker, journal, status):
+    """Without credentials, a proxy that wants them answers 407; either
+    refusal fails the attempt, and the device tries again after its backoff."""
+    with ConnectProxy(journal, credentials="device:x", refuse=403 if status == 403 else None) as proxy:
+        device.start("--proxy", f"127.0.0.1:{proxy.port}")
+
+        device.wait_for_log("proxy.reply", http_status=status)
+        failed = device.wait_for_log("conn.failed", timeout=10)
+        assert failed.get("state") == "tcp_connecting"
+        device.wait_for_log("proxy.reply", http_status=status, timeout=10)  # and again, after the backoff
+        device.expect_no_log("tcp.connected", duration=0.5)  # logged only once the tunnel is up
+        assert {r["status"] for r in proxy.requests()} == {status}

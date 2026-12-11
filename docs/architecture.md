@@ -600,10 +600,11 @@ analysis, the system tests and the firmware tests in QEMU.
     the same newline on the console. Its tests run it on a
     pseudo-terminal with a fake probe-rs.
   - **The DUT file,** [`boards/nucleo-c5a3zg/dut.toml`](../boards/nucleo-c5a3zg/dut.toml),
-    is a `process`, as QEMU's is, running `serial_run.py`: the
-    harness's `[dut.serial]` has no decoder for the compact log. So
-    power cycling through uhubctl, which needs a `board` DUT, waits for a
-    decoder setting in the harness. The bench names its probe and port
+    is a `process`, as QEMU's is, running `serial_run.py`. The harness
+    reads a compact log on a `board` DUT's port since 0.9.0, but a
+    `board` DUT has no exit code to wait for, so the owner kept the
+    `process` DUT. Power cycling through uhubctl, which needs a `board`
+    DUT, is then the runner's to do, if the bench needs it. The bench names its probe and port
     in its environment (`PROBE_RS_PROBE`, `IOTC_BENCH_PORT`).
   - **The exit code:** the board's `board_exit()` prints `board: exit N`
     on the console, where QEMU's uses semihosting, and the runner exits
@@ -667,12 +668,16 @@ section 10.1; the owner picks what to take up, and in what order.
 
 | Item | What it is | Needs |
 |---|---|---|
-| **A decoder for a board's serial log** | A tiny-test-harness change: a decoder setting in `[dut.serial]`, so a board DUT reads the compact log from its port. The Nucleo could then be a `board` DUT, with power cycling through uhubctl (section 10.3). | The owner's review and merge, in the harness. |
 | **The STM32C5 build, without running it** | The Nucleo's board port as far as it compiles: ST's STM32C5 drivers, startup, linker script and clocks, its size measured. The Ethernet driver and anything only the chip shows wait for the board. | Little can be checked before the board comes. |
-| **CONN-8:** an HTTP CONNECT proxy on Linux | Connect through a proxy, for networks that allow only that. | |
 | **FWD-13:** MQTT 5 properties through the forwarder | Content type, payload format and message expiry passed on. | Properties in the client's API first. |
 | **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
 | **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | A design first: the interface, and where each platform stores it. |
+
+**Done since:** the harness reads a board's compact log through a
+decoder (tiny-test-harness 0.9.0), and CONN-8, connecting through an HTTP
+CONNECT proxy on Linux. The Nucleo stays a process DUT, through
+`serial_run.py`, which the owner chose: a `board` DUT has no exit code to
+wait for, and the QEMU tests rely on one.
 
 **Decisions for the owner** that could be taken without the hardware:
 

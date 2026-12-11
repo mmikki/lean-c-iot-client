@@ -19,6 +19,7 @@
 
 #include "iotc/iotc_json.h"
 #include "iotc_log_json.h"
+#include "proxy.h"
 #include "resolver.h"
 
 iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *cfg)
@@ -30,6 +31,10 @@ iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *
     }
     p->sock = -1;
     p->watch_fd = -1;
+    if (iotc_pal_proxy_init(p) != IOTC_OK) {
+        (void)fprintf(stderr, "iotc_pal_linux: the proxy is not host:port, or its credentials not user:password\n");
+        return IOTC_E_ARG;
+    }
     p->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (p->wake_fd < 0 || pthread_mutex_init(&p->lock, NULL) != 0) {
         (void)fprintf(stderr, "iotc_pal_linux: %s\n", strerror(errno));
@@ -62,6 +67,10 @@ int pal_sock_connect(iotc_pal_t *p, const iotc_addr_t *a, uint16_t port)
     int one = 1;
 
     pal_sock_close(p);
+    if (p->proxy.host[0] != '\0') {
+        iotc_pal_proxy_connecting(p, port);   /* a tunnel to port, through the proxy (CONN-8) */
+        port = p->proxy.port;
+    }
     memset(&ss, 0, sizeof(ss));
     if (a->family == 4) {
         struct sockaddr_in *in = (struct sockaddr_in *)&ss;
@@ -101,13 +110,16 @@ int pal_sock_connect_poll(iotc_pal_t *p)
     if (p->sock < 0) {
         return IOTC_PAL_ERROR;
     }
+    if (p->proxy.host[0] != '\0' && !iotc_pal_proxy_tcp_phase(p)) {
+        return iotc_pal_proxy_connect_poll(p);   /* connected to the proxy: the tunnel */
+    }
     if (poll(&fd, 1, 0) == 0) {
         return IOTC_PAL_PENDING;
     }
     if (getsockopt(p->sock, SOL_SOCKET, SO_ERROR, &error, &len) != 0 || error != 0) {
         return IOTC_PAL_ERROR;
     }
-    return 0;
+    return p->proxy.host[0] != '\0' ? iotc_pal_proxy_connect_poll(p) : 0;
 }
 
 static int sock_error(void)
@@ -149,6 +161,7 @@ void pal_sock_close(iotc_pal_t *p)
         (void)close(p->sock);   /* Linux sends what is queued, then FIN */
         p->sock = -1;
     }
+    iotc_pal_proxy_closed(p);
 }
 
 /* --- Time, waiting and waking ------------------------------------------------------ */
@@ -184,6 +197,7 @@ void pal_wait(iotc_pal_t *p, uint32_t deadline_ms, unsigned int want)
     fds[n].fd = p->wake_fd;
     fds[n].events = POLLIN;
     n++;
+    want = iotc_pal_proxy_want(p, want);   /* the proxy's exchange, while it lasts (CONN-8) */
     if (p->sock >= 0 && want != 0U) {
         fds[n].fd = p->sock;
         fds[n].events = poll_events(want);

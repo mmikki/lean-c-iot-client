@@ -83,6 +83,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 2 | `identity` |
 | 3 | `reg`: the registration module (REG-1), when the product has it |
 | 4 | `fwd`: the forwarding module (FWD-1), when the product has it |
+| 5 | `pal`: the platform layer, for what only it sees |
 
 ## Events of the core (module `core`)
 
@@ -141,6 +142,15 @@ programs' data.
 | 0x0407 | `fwd.dropped` | debug | `dir`; `fwd_drop`; `rule`: the rule's name, empty for `no_rule`; `bytes`: the payload's | A message was dropped (FWD-21). Debug, as a stall can drop thousands: the counters count them all. |
 | 0x0408 | `fwd.window` | warn | `window`; `limit`: the cloud's Receive Maximum | The cloud allows fewer QoS 1 messages in flight than the window, which then can't be used in full (FWD-35). |
 
+## Events of the platform layer (module `pal`)
+
+Written by the Linux PAL straight to its log, at every runtime level:
+the PAL doesn't see the core's level, and its events are rare.
+
+| ID | Name | Level | Fields | When |
+|---|---|---|---|---|
+| 0x0501 | `proxy.reply` | info if 200, else warn | `http_status`: the proxy's, 0 if the reply wasn't HTTP or didn't fit `IOTC_PAL_PROXY_BUF` | The HTTP CONNECT proxy answered (CONN-8). Anything but 200 fails the attempt in `tcp_connecting`. The credentials are never logged. |
+
 ## Field keys
 
 | Key | Name | Type |
@@ -186,6 +196,7 @@ programs' data.
 | 39 | `held` | number |
 | 40 | `dir` | a direction |
 | 41 | `fwd_drop` | a drop reason |
+| 42 | `http_status` | number |
 
 ## Vocabularies
 
