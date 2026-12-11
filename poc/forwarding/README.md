@@ -138,6 +138,35 @@ reproducible with the command above.
   only as a hint (finding 5), with a `session_present = false` after a
   stall counted as "the broker lost the session".
 
+### Added on 2026-12-11: the stall of our own local leg (noack)
+
+Our own local leg (question 3, option C) stalls differently. It keeps
+reading, and acknowledges no QoS 1 message until the cloud has it, with
+Receive Maximum set to its window. The `noack` mode plays that: paho's
+`manual_ack` holds the PUBACKs back during the stall, with Receive
+Maximum 16, and they are sent when the stall ends.
+
+| Scenario | Mode | Published (QoS 1 / QoS 0) | Broker settings | QoS 1 arrived | QoS 0 arrived | Broker's drops |
+|---|---|---|---|---|---|---|
+| noack-defaults | noack | 500 / 500 | defaults | 500 | 500 | 0 |
+| noack-queue-full | noack | 500 / 0 | queue 100 | **132** | n/a | 368 |
+| noack-qos0-crowding | noack | 50 / 500 | queue 100 | 50 | 500 | 0 |
+| noack-qos0-flood-mixed (4 runs) | noack | 50 / 2000, 10 KB | queue 100 | **50, every run** | 677 to 722 | 1278 to 1323 |
+| noack-qos0-flood-2k (4 runs) | noack | 50 / 2000, 2 KB | queue 100 | **50, every run** | 1528 to 1699 | 301 to 472 |
+| noack-keepalive | noack, keep-alive 5 s, 10 s stall | 50 / 50 | defaults | 50 | 50 | 0 |
+
+43. **A forwarder that keeps reading needs no local disconnect.** The
+    flood that cost the read mode 30 of 50 QoS 1 messages (finding 3)
+    cost the noack mode none, in four runs out of four, and so did the
+    same flood with 2 KB messages, the client's largest. The broker held
+    the QoS 1 backlog behind Receive Maximum. When the socket couldn't
+    take the QoS 0 flood, the broker dropped QoS 0, as FWD-16 wants. The
+    queue limit itself is as hard as before (noack-queue-full: 16 in
+    flight and the queue kept, the rest dropped). The keep-alive runs on
+    through the stall. So the design drops the 1 s local disconnect,
+    the session check while disconnected (finding 23, FR-9), and the
+    remote stall settings (architecture, section 11.3).
+
 ## Question 2: how often does the forwarder reconnect, and at what cost?
 
 [`churn_check.py`](churn_check.py) models the forwarder as designed

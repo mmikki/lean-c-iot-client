@@ -535,8 +535,7 @@ The work queue, in order. Each step needs the one before it.
      retain handling, and the server's Receive Maximum;
    - from the Linux PAL, the hook for one more descriptor in its wait;
    - for the local leg, our own on coreMQTT (section 11.2): the down
-     direction, the MQTT 3.1.1 build, and whether a long stall still
-     needs a local disconnect (section 11.3).
+     direction and the MQTT 3.1.1 build.
 
 ### 10.2 Postponed
 
@@ -783,20 +782,16 @@ behaves in each way the forwarder can stall
   (FWD-16; PoC-3, finding 13). The forwarder reads a few small messages
   at a time, so the client sends between reads and the pool doesn't
   overflow in a steady stream (PoC-3, finding 39).
-- **Open: a local disconnect in a long stall.** With libmosquitto, the
-  forwarder had to stop reading in a stall. While it was connected and
-  not reading, Mosquitto counted QoS 0 for it against
-  `max_queued_messages`, so a burst of QoS 0 could push QoS 1 out: 20 MB
-  of QoS 0 beside 50 QoS 1, with a queue of 100, lost 30 of them (PoC-3,
-  finding 3). That is why the first design disconnected after 1 s.
-  - Our leg keeps reading. So whether the broker still queues QoS 0 for
-    it, behind a full Receive Maximum, decides whether the disconnect is
-    needed.
-  - PoC-3's tight-queue scenario showed no crowding at the sizes the
-    client can publish (finding 38). A `stall_check.py` scenario that
-    reads but doesn't acknowledge settles it before the module is built.
-  - If no disconnect is needed, the 1 s disconnect and the 5 s session
-    check below go away, and FR-9 with them.
+- **No local disconnect in a long stall** (decided from PoC-3,
+  finding 43). With libmosquitto, the forwarder had to stop reading in a
+  stall. While it was connected and not reading, Mosquitto counted QoS 0
+  for it against `max_queued_messages`, so a burst of QoS 0 could push
+  QoS 1 out: 20 MB of QoS 0 beside 50 QoS 1, with a queue of 100, lost 30
+  of them (finding 3). That is why the first design disconnected after
+  1 s. Our leg keeps reading, and the same flood lost no QoS 1, in four
+  runs out of four. Mosquitto dropped QoS 0 instead, which is FWD-16's
+  policy. So the forwarder stays connected through any stall: no
+  disconnect threshold, and no session check while disconnected.
 
 **The persistent local session.** All of this needs a fixed client ID, no
 clean start, and a long session expiry (`clean_session = false` with MQTT
@@ -804,15 +799,12 @@ clean start, and a long session expiry (`clean_session = false` with MQTT
 throws away the broker's queue for it. A broker that restarts without its
 database loses the session too, subscription included, so the forwarder
 subscribes again on every connection where CONNACK says no session is
-present (finding 8). If the forwarder disconnects in a long stall
-(above, **Open**), it can't see that while disconnected, and the broker
-would queue nothing for it until the stall ends: in PoC-3 that lost
-everything published after the restart (finding 23). Then, while
-disconnected for a stall, the forwarder **reconnects every few seconds**,
-5 by default, to check its session and subscribe again if it is gone,
-and disconnects again. A forwarder that stays connected sees a broker
-restart as a lost connection, and finds the session gone at once. A stalled forwarder that the broker
-disconnects for its keep-alive loses nothing more (finding 6).
+present (finding 8). The forwarder stays connected through a stall, so it
+sees a broker restart as a lost connection, reconnects, and finds the
+session gone at once. A forwarder that disconnected in a stall couldn't,
+and lost everything published after the restart until its next check
+(finding 23): one more reason not to disconnect. A stalled forwarder keeps
+its keep-alive going, as it keeps reading (finding 43).
 
 **The broker's limits and settings** (FWD-34). Within the broker's
 limits, nothing is lost. Past them, Mosquitto drops new messages for our
@@ -954,8 +946,7 @@ has two pieces of configuration (FWD-26):
 - **The local file**, which only the integrator writes. It holds what
   touches the host's safety, and default rules.
 - **The remote domain `fwd`** (FWD-25), which the cloud sends like any
-  other configuration domain (CFG-1). It holds the rules and the stall
-  setting.
+  other configuration domain (CFG-1). It holds the rules.
 
 Both are JSON, and the file's `fwd` member has the remote domain's format,
 so one reader and one schema handle both (FWD-33).
@@ -1013,8 +1004,7 @@ version (CFG-1):
       "from": "stats/#", "to": "stats/{#}", "retain": true },
     { "name": "commands", "dir": "down",
       "from": "cmd/#", "to": "actuators/{#}" }
-  ],
-  "stall": { "disconnect_after_ms": 1000, "session_check_s": 5 }
+  ]
 }
 ```
 
@@ -1024,7 +1014,8 @@ With the default namespaces, a local publish to
 `c2d/{serial}/fwd/cmd/valve/open` reaches local programs as
 `cloud/in/actuators/valve/open`. An empty `rules` list turns forwarding
 off without touching the local session. A rule has four required
-members and one optional one; the domain has two.
+members and one optional one; the domain has one. The stall settings of
+the first draft went with the local disconnect (section 11.3).
 
 **Applying a new version** (FWD-28 to FWD-30): check the whole domain, then
 swap the rule table between two messages. No subscription changes.
@@ -1179,7 +1170,7 @@ face the network with OpenSSL and pkcs11-provider. With our own local leg
 
 | ID | Risk | What we do |
 |---|---|---|
-| FR-1 | The local broker drops QoS 1 messages past its limits, or in a crash between autosaves, and still acknowledges them to the publisher, so the loss shows only as a hint (PoC-3, findings 2, 5 and 8). | The integrator's guide sets the broker (FWD-34); the forwarder reports the hints (FWD-21). QoS 0 crowding QoS 1 out, measured in PoC-3 for a forwarder that stops reading: our leg keeps reading; whether it still needs the 1 s disconnect is **Open** (section 11.3). |
+| FR-1 | The local broker drops QoS 1 messages past its limits, or in a crash between autosaves, and still acknowledges them to the publisher, so the loss shows only as a hint (PoC-3, findings 2, 5 and 8). | The integrator's guide sets the broker (FWD-34); the forwarder reports the hints (FWD-21). QoS 0 crowding QoS 1 out, measured in PoC-3 for a forwarder that stops reading, doesn't happen to our leg, which keeps reading (finding 43). |
 | FR-2 | Stalls that hover around the disconnect threshold make the forwarder reconnect to the local broker again and again. | **Retired** on 2026-12-11: a reconnect costs about 1 ms and no messages, even at 36 a minute (PoC-3, finding 10). |
 | FR-3 | Head-of-line blocking: one stall stops every up rule (section 11.3). | Accepted in the first design: every rule goes to the same cloud connection, so a stall is shared anyway, except for the rate limit. |
 | FR-4 | The crash window loses up to the window of QoS 1 messages, and the window must be at least the forwarded rate times the cloud's round trip (section 11.3). | **Retired** on 2026-12-11: our own local leg acknowledges only what the cloud has, so a crash loses nothing and sends up to a window twice (PoC-3, finding 36). libmosquitto, the fallback, has no manual acknowledgement in 2.0 or 2.1 (finding 37). |
@@ -1187,6 +1178,6 @@ face the network with OpenSSL and pkcs11-provider. With our own local leg
 | FR-6 | The forwarder's traffic starves the application's publishes of the client's QoS 1 slots or of the profile's publish rate. | Proposed: the forwarder leaves `app_reserved_slots` free and stays within its own `publish_per_s` (section 11.6, gap 3). |
 | FR-7 | A remote rule set reads local topics that should stay on the device. | **Retired** on 2026-12-11: rules reach only the local namespaces, and the broker's access control says the same (section 11.5). |
 | FR-8 | Unsubscribing from a local filter during a stall throws away what the broker queued for it. | **Retired** on 2026-12-11: a change of rules changes no subscription (section 11.5). |
-| FR-9 | A local broker that restarts without its state, while the forwarder is disconnected for a stall, queues nothing for the forwarder until its next session check. | Check every 5 s by default (section 11.3; PoC-3, finding 23): the loss is at most that long a stretch of messages. A shorter period costs a local reconnect each time. Goes away if the forwarder no longer disconnects in a stall (section 11.3, **Open**). |
+| FR-9 | A local broker that restarts without its state, while the forwarder is disconnected for a stall, queues nothing for the forwarder until its next session check. | **Retired** on 2026-12-11: the forwarder no longer disconnects in a stall, so it sees a restart at once (section 11.3; PoC-3, finding 43). |
 | FR-10 | OpenSSL in the forwarder's process, through Debian's libmosquitto, beside the client's Mbed TLS: about 7 MB of code, and a second TLS library to keep up to date. | **Retired** on 2026-12-11: the local leg is our own, on coreMQTT, with no new library (section 11.2). It comes back only with the fallback. |
 | FR-11 | Our own local leg is new protocol code on the path that carries QoS 1, and has met fewer faults than libmosquitto. | Built for testing from the start: no I/O, unit tests on bytes, a fuzz target (SEC-1), and the system tests with the faults PoC-3 used. libmosquitto stays the measured fallback (section 11.2). |

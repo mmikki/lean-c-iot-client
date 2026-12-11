@@ -9,7 +9,11 @@ stall modes are:
 
 - read:       it doesn't call the client's loop, so nothing is read;
 - disconnect: it disconnects cleanly and keeps its session;
-- drop:       it closes the socket without a word, as a crash would.
+- drop:       it closes the socket without a word, as a crash would;
+- noack:      it keeps reading but acknowledges no QoS 1 message, with
+              Receive Maximum 16, as our own local leg does while the
+              cloud is away (architecture, section 11.3). paho's
+              manual_ack holds the PUBACKs back.
 
 During the stall a publisher sends QoS 1 and QoS 0 messages, interleaved.
 Then the forwarder resumes, reads until the broker goes quiet, and the
@@ -44,7 +48,7 @@ QUIET_S = 2.0               # the broker is drained after this long with nothing
 class Scenario:
     name: str
     what: str
-    mode: str                           # read, disconnect or drop
+    mode: str                           # read, disconnect, drop or noack
     qos1: int                           # QoS 1 messages published in the stall
     qos0: int                           # QoS 0 messages, interleaved
     payload: int = 100                  # bytes each
@@ -87,6 +91,18 @@ SCENARIOS = [
              payload=10_000),
     Scenario("read-qos0-flood-mixed", "not reading, 20 MB of QoS 0 beside 50 QoS 1, small queue", "read", 50, 2000,
              payload=10_000, broker={"max_queued_messages": 100}),
+    # Our own local leg: reading on, QoS 1 held back by Receive Maximum.
+    Scenario("noack-defaults", "reading, no QoS 1 acknowledged, Mosquitto's defaults", "noack", 500, 500),
+    Scenario("noack-queue-full", "reading, no QoS 1 acknowledged, more than max_queued_messages", "noack",
+             500, 0, broker={"max_queued_messages": 100}),
+    Scenario("noack-qos0-crowding", "reading, no QoS 1 acknowledged, QoS 0 beside QoS 1, small queue", "noack",
+             50, 500, broker={"max_queued_messages": 100}),
+    Scenario("noack-qos0-flood-mixed", "reading, no QoS 1 acknowledged, 20 MB of QoS 0 beside 50 QoS 1, "
+             "small queue", "noack", 50, 2000, payload=10_000, broker={"max_queued_messages": 100}),
+    Scenario("noack-qos0-flood-2k", "reading, no QoS 1 acknowledged, 2 KB QoS 0 (the client's largest) beside "
+             "50 QoS 1, small queue", "noack", 50, 2000, payload=2000, broker={"max_queued_messages": 100}),
+    Scenario("noack-keepalive", "reading, no QoS 1 acknowledged for longer than 1.5 x keep-alive", "noack",
+             50, 50, keep_alive=5, stall_s=10),
 ]
 
 
@@ -144,12 +160,15 @@ def client(cid: str, **kw) -> mqtt.Client:
                        protocol=mqtt.MQTTv5, **kw)
 
 
-def connect(c: mqtt.Client, port: int, keep_alive: int = 60, persistent: bool = False) -> bool:
+def connect(c: mqtt.Client, port: int, keep_alive: int = 60, persistent: bool = False,
+            receive_max: int = 0) -> bool:
     """Connect, stepping the loop by hand; returns the CONNACK's session present."""
     props = None
     if persistent:
         props = Properties(PacketTypes.CONNECT)
         props.SessionExpiryInterval = 7 * 24 * 3600
+        if receive_max:
+            props.ReceiveMaximum = receive_max
     result = {}
     c.on_connect = lambda cl, ud, flags, rc, p: result.update(rc=rc, present=flags.session_present)
     c.connect("127.0.0.1", port, keep_alive, clean_start=not persistent, properties=props)
@@ -169,30 +188,51 @@ class Received:
     last: float = 0.0
 
 
+WINDOW = 16                 # the noack mode's Receive Maximum
+
+
 class Forwarder:
-    def __init__(self, port: int, keep_alive: int):
+    def __init__(self, port: int, keep_alive: int, mode: str = "read"):
         self.port, self.keep_alive = port, keep_alive
+        self.noack = mode == "noack"
+        self.holding = False            # noack: QoS 1 not acknowledged now
+        self.held: list[int] = []
         self.got = Received()
+        self.q0_in_stall = 0
         self.c = self._new()
 
     def _new(self) -> mqtt.Client:
-        c = client(FWD_ID)
+        c = client(FWD_ID, manual_ack=self.noack)
         c.on_message = self._message
         return c
+
+    def _connect(self) -> bool:
+        return connect(self.c, self.port, self.keep_alive, persistent=True,
+                       receive_max=WINDOW if self.noack else 0)
 
     def _message(self, cl, ud, msg) -> None:
         kind, seq = msg.payload[:12].decode().split(":")[:2]
         (self.got.qos1 if kind == "q1" else self.got.qos0).append(int(seq))
         self.got.dups += msg.dup
         self.got.last = time.monotonic()
+        if self.holding and msg.qos == 0:
+            self.q0_in_stall += 1
+        if self.noack and msg.qos == 1:
+            if self.holding:
+                self.held.append(msg.mid)
+            else:
+                cl.ack(msg.mid, msg.qos)
 
     def start(self) -> None:
-        connect(self.c, self.port, self.keep_alive, persistent=True)
+        self._connect()
         self.c.subscribe(FILTER, qos=1)
         for _ in range(20):
             self.c.loop(0.05)
 
     def stall(self, mode: str) -> None:
+        if mode == "noack":
+            self.holding = True
+            self.c.loop_start()             # keeps reading through the stall
         if mode == "disconnect":
             self.c.disconnect()
             self.c.loop(0.1)
@@ -201,25 +241,33 @@ class Forwarder:
     def resume(self, mode: str) -> dict:
         """Read until the broker is quiet; returns what the resume saw."""
         info = {}
+        if mode == "noack":
+            self.c.loop_stop()
+            info["held_in_stall"] = len(self.held)
+            info["qos0_read_in_stall"] = self.q0_in_stall
+            self.holding = False
+            for mid in self.held:           # the cloud is back: acknowledge
+                self.c.ack(mid, 1)
+            self.held.clear()
         if mode in ("disconnect", "drop") or not self.c.is_connected():
             if mode == "drop":
                 self.c.socket().close()                 # unread data thrown away, no DISCONNECT
             self.c = self._new()
-            info["session_present"] = connect(self.c, self.port, self.keep_alive, persistent=True)
+            info["session_present"] = self._connect()
         else:
             # Did the broker drop us while we weren't reading? Read once to see.
             self.c.loop(0.05)
             if not self.c.is_connected():
                 info["dropped_by_broker"] = True
                 self.c = self._new()
-                info["session_present"] = connect(self.c, self.port, self.keep_alive, persistent=True)
+                info["session_present"] = self._connect()
         self.got.last = time.monotonic()
         while time.monotonic() - self.got.last < QUIET_S:
             self.c.loop(0.05)
             if not self.c.is_connected():
                 info["dropped_by_broker"] = True
                 self.c = self._new()
-                info["session_present"] = connect(self.c, self.port, self.keep_alive, persistent=True)
+                info["session_present"] = self._connect()
         return info
 
 
@@ -273,7 +321,7 @@ def run(s: Scenario) -> dict:
         broker = Broker(work, s.broker)
         broker.start()
         try:
-            fwd = Forwarder(broker.port, s.keep_alive)
+            fwd = Forwarder(broker.port, s.keep_alive, s.mode)
             fwd.start()
             sys_ = Sys(broker.port)
             before = sys_.snapshot()
