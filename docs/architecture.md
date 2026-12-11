@@ -735,8 +735,13 @@ clean start, and a long session expiry (`clean_session = false` with MQTT
 throws away the broker's queue for it. A broker that restarts without its
 database loses the session too, subscription included, so the forwarder
 subscribes again on every connection where CONNACK says no session is
-present (finding 8). A stalled forwarder that the broker disconnects for
-its keep-alive loses nothing more (finding 6).
+present (finding 8). While it is disconnected for a stall, it can't see
+that, and the broker would queue nothing for it until the stall ends: in
+PoC-3 that lost everything published after the restart (finding 23). So
+while disconnected for a stall, the forwarder **reconnects every few
+seconds**, 5 by default, to check its session and subscribe again if it
+is gone, and disconnects again. A stalled forwarder that the broker
+disconnects for its keep-alive loses nothing more (finding 6).
 
 **The broker's limits and settings** (FWD-34). Within the broker's
 limits, nothing is lost. Past them, Mosquitto drops new messages for our
@@ -936,7 +941,7 @@ version (CFG-1):
     { "name": "commands", "dir": "down",
       "from": "cmd/#", "to": "actuators/{#}" }
   ],
-  "stall": { "disconnect_after_ms": 1000 }
+  "stall": { "disconnect_after_ms": 1000, "session_check_s": 5 }
 }
 ```
 
@@ -1042,30 +1047,46 @@ application.
 
 ### 11.10 The alternatives and the criteria
 
-The comparison (Q-12) is made **after** PoC-3, on measurements. Below
-are the criteria and what we know before it; every "to check" is answered
-by PoC-3 or the documentation before the owner decides.
+The comparison (Q-12) rests on PoC-3's measurements. Mosquitto's bridge
+was measured against a model of the forwarder, under the same faults and
+with the same settings (PoC-3, questions 4 and 5). The other
+alternatives are judged from their documentation; "to check" marks what
+nobody has looked at yet.
 
 | Criterion | This module | Mosquitto's bridge | Another edge broker's bridge (such as NanoMQ) | AWS IoT Greengrass |
 |---|---|---|---|---|
-| One cloud identity, key in PKCS#11, one connection with the application | Yes, by design | Its own connection, so a second session for the same identity unless the application goes through the broker. Key through an OpenSSL engine (`bridge_keyform engine`): to check with OpenSSL 3 | To check | Its own identity and stack, AWS only |
+| The IDevID's key in PKCS#11 | Yes, by design (ID-1) | **Yes, measured,** through OpenSSL 3's pkcs11-provider, but: its key cache must be off, or the bridge can't sign on a reconnect; Mosquitto then crashes on exit with SoftHSM2 (after saving its database); the token's PIN goes in OpenSSL's configuration (findings 15, 17, 18) | To check | Its own identity and stack, AWS only |
+| One connection with the device's identity | Shares the client's connection with the application and registration | Its own connection with the same client ID, so the client can't be connected at the same time (R-17): everything goes through the local broker (finding 19) | To check | Its own connection |
 | Registration's gate (REG-8) | Yes | No: forwards as soon as it connects | No | Its own provisioning |
-| The profile's limits, such as publish rate | Yes (FWD-18) | No publish rate limit known: to check | To check | Yes, for AWS |
-| QoS 1 through a stall | Within the local broker's limits and persistence, measured (PoC-3); at most `slots` lost on a crash of the forwarder | The broker queues for the bridge itself, with persistence: likely better at a crash. To measure | Some keep an offline cache on disk: to check | Spooler with limits: to check |
-| QoS 0 dropped first, counted | Yes, in the forwarder; the broker drops QoS 0 for the disconnected session, uncounted (PoC-3) | Broker's queue rules: to measure | To check | To check |
+| The profile's limits, such as publish rate | Yes (FWD-18) | No publish rate limit | To check | Yes, for AWS |
+| Cloud policy | Publishes only to its namespace | Publishes its state to `$SYS/...` and sends UNSUBSCRIBE by default, which a policy refuses: both must be turned off (finding 16) | To check | n/a |
+| QoS 1 through stalls and outages | All kept within the broker's queue, measured | All kept within the broker's queue, measured; **quicker after an outage** (median 3.5 s against 9.5 s) (findings 20, 25) | Some keep an offline cache on disk: to check | Spooler with limits: to check |
+| A crash of the forwarding component | Loses at most its window: 0 to 5 measured (finding 22) | It is the broker's crash: lost the whole backlog, about 1000, with the default autosave | To check | To check |
+| A crash of the local broker | Loses the backlog before the crash, like the bridge, if it checks its session while disconnected (finding 23) | Loses the backlog before the crash; its subscription is back at once | To check | n/a |
+| Order after a broker restart | Kept | 140 of the backlog out of order (finding 24) | To check | To check |
+| QoS 0 in a stall | Dropped and counted, so it can't crowd QoS 1 (FWD-16) | Keeps sending into the stalled connection; likely crowds QoS 1 out of the queue once the socket is full: to measure (finding 26) | To check | To check |
 | Topic rewriting | Templates with levels, inside fixed namespaces | Prefixes only (`topic` with local and remote prefix) | Usually prefixes or a rule engine | Mapping by topic filter |
+| Remote configuration | Yes (FWD-25) | No: the broker's configuration file, changed on the device | To check | Through AWS |
 | Diagnostics | Per rule, stalls, latency (section 11.8) | Connection state on a notification topic, and `$SYS` | To check | CloudWatch, AWS only |
-| Size and dependencies | The client, the module, libmosquitto | Nothing beyond the broker the device already runs | A second broker, or a replacement for Mosquitto | Java runtime and a large footprint |
+| Size and dependencies | The client, the module, libmosquitto | Nothing beyond the broker the device already runs, plus pkcs11-provider | A second broker, or a replacement for Mosquitto | Java runtime and a large footprint |
 | Maintenance | Ours | Upstream's | Upstream's | AWS's |
 | Cloud lock-in | None | None | None | AWS |
 
-What this table already shows: Mosquitto's bridge is the strong
-alternative, since the device runs Mosquitto anyway and the broker's own
-queue protects QoS 1 better at a crash. The module's case rests on one
-identity on one connection, registration's gate, the profile's limits, and
-diagnostics. If PoC-3 shows the bridge can use the PKCS#11 key and a
-second session is acceptable to the cloud, the case narrows to the gate,
-the limits and the diagnostics.
+**What the measurements show.** On delivery the bridge is as good as
+the forwarder, and in places better. It is quicker after an outage, and
+its subscription needs no checking after a broker restart. The
+forwarder's crash costs far less than the bridge's, and it keeps the
+order, but those are second-order. So the case for building the module
+**doesn't rest on delivery.** It rests on what the bridge can't do:
+- hold the device's messages until registration is acknowledged;
+- stay within the cloud's rate limit;
+- report per rule, per stall and per message what happened;
+- take its rules from the cloud, within the integrator's limits;
+- share one connection with the client, instead of replacing it;
+- use the token's key without workarounds.
+
+Whether that is worth building and maintaining is the owner's decision
+(Q-12), after PoC-3's question 3 says what the local leg costs.
 
 ### 11.11 Open risks
 
@@ -1079,3 +1100,4 @@ the limits and the diagnostics.
 | FR-6 | The forwarder's traffic starves the application's publishes of the client's QoS 1 slots or of the profile's publish rate. | Proposed: the forwarder leaves `app_reserved_slots` free and stays within its own `publish_per_s` (section 11.6, gap 3). |
 | FR-7 | A remote rule set reads local topics that should stay on the device. | **Retired** on 2026-12-11: rules reach only the local namespaces, and the broker's access control says the same (section 11.5). |
 | FR-8 | Unsubscribing from a local filter during a stall throws away what the broker queued for it. | **Retired** on 2026-12-11: a change of rules changes no subscription (section 11.5). |
+| FR-9 | A local broker that restarts without its state, while the forwarder is disconnected for a stall, queues nothing for the forwarder until its next session check. | Check every 5 s by default (section 11.3; PoC-3, finding 23): the loss is at most that long a stretch of messages. A shorter period costs a local reconnect each time. |

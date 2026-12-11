@@ -341,7 +341,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. In a stall it stops reading its local connection only briefly, to ride out a wait for a PUBACK; after a configured time, 1 s by default, it disconnects and keeps the session, so the broker queues for it as for any disconnected client. On every local connection where the broker has no session for it, it subscribes again. The local broker then queues the messages within the settings of FWD-34 (PoC-3, question 1). |
+| FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. In a stall it stops reading its local connection only briefly, to ride out a wait for a PUBACK; after a configured time, 1 s by default, it disconnects and keeps the session, so the broker queues for it as for any disconnected client. On every local connection where the broker has no session for it, it subscribes again; and while disconnected for a stall, it reconnects briefly every few seconds, 5 by default, to find out, as a broker that restarted without its state would otherwise queue nothing for it until the stall ends (PoC-3, finding 23). The local broker then queues the messages within the settings of FWD-34 (PoC-3, question 1). |
 | FWD-15 | M | P | The forwarder holds a bounded number of up messages, its window, that the local broker counts as delivered and the cloud hasn't acknowledged. That is what a crash of the forwarder can lose. The window also sets the most QoS 1 messages it carries: about the window divided by the cloud's round trip (PoC-3, finding 12). So the window is configured from the rate the product must forward and the cloud's round trip, and both the crash window and the throughput it gives are reported. |
 | FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message: not in the forwarder, not in the cloud's publish rate while QoS 1 messages wait, and not in the local broker while the forwarder is disconnected (FWD-34). The forwarder drops QoS 0 while its window is full and for one round trip after (PoC-3, finding 13). |
 | FWD-17 | M | P | Down, the forwarder never stops reading the cloud connection, which the application and the other modules share. It holds messages for the local broker in a bounded buffer. When the buffer is full, it drops QoS 0 messages first, then the oldest QoS 1 message, and counts each drop. |
@@ -540,10 +540,16 @@ that exists:
 
 ### PoC-3: forwarding (in progress)
 
-**Status, 2026-12-11:** questions 1 and 2 answered
-([poc/forwarding](../poc/forwarding/README.md)): feasible within the local
-broker's limits and settings, and reconnects to the local broker cost
-about 1 ms and no messages. Questions 3 to 5 open.
+**Status, 2026-12-11:** questions 1, 2, 4 and 5 answered
+([poc/forwarding](../poc/forwarding/README.md)):
+- feasible within the local broker's limits and settings;
+- reconnects to the local broker cost about 1 ms and no messages;
+- Mosquitto's bridge keeps QoS 1 through stalls as well as the
+  forwarder does;
+- the bridge can use a PKCS#11 key through OpenSSL 3's pkcs11-provider,
+  with caveats.
+
+Question 3, the local leg, is open.
 
 **Proposed on 2026-12-10, made a proof of concept on 2026-12-11.** The
 forwarding module (section 4.11) has high potential value, but whether it
@@ -663,4 +669,4 @@ The working assumptions apply until we have answers.
 | Q-9 | Must a PKCS#11 PIN be supported, and where is it stored? | A TPM or SoftHSM2 needs a PIN. Many secure elements don't. | The PIN comes from the PAL's configuration and is never logged. |
 | Q-10 | Licence? | Must suit coreMQTT (MIT) and Mbed TLS (Apache-2.0). | Apache-2.0, as in tiny-test-harness. |
 | Q-11 | Does MEM-2's "everything" count the C library? | newlib-nano adds 14.3 KB to the spike's client, mostly `snprintf` and stdio, string functions, `gmtime_r` and `malloc` (spike, finding 9). It depends on the platform, and other code on the device shares it. Counted, the client with TLS 1.2 would be about 99.6 KB, over 96 KiB. | **Answered:** not counted, and reported beside MEM-2. The client avoids `snprintf` and stdio in its own code, so it doesn't pull them in. |
-| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Open,** answered after PoC-3 (section 6) and the comparison (architecture, section 11.10). The owner expects a well-designed module to bring more value, but decides only once the comparison is done. |
+| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Open,** for the owner's decision once PoC-3's question 3 is answered (architecture, section 11.10). PoC-3 found that Mosquitto's bridge keeps QoS 1 through stalls as well as the forwarder would, and can use a PKCS#11 key. So the case for building rests not on delivery but on what the bridge can't do: registration's gate, the cloud's rate limit, diagnostics, one connection shared with the client, and the key without workarounds. The owner expects a well-designed module to bring more value. |
