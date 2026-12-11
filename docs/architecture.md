@@ -527,7 +527,8 @@ The work queue, in order. Each step needs the one before it.
    4.11), proposed on 2026-12-10 while the hardware is on its way:
    review the design, run PoC-3 (requirements, section 6), compare with
    the alternatives (Q-12), and let the owner decide whether to build
-   it.
+   it. Design and PoC-3 done on 2026-12-11; the decision (Q-12) is the
+   owner's.
 
 ### 10.2 Postponed
 
@@ -670,12 +671,33 @@ The forwarder needs an MQTT client for the local broker. The options:
 | **B. libmosquitto with its external loop** | Made for this: `mosquitto_socket()`, `mosquitto_loop_read()`, `mosquitto_loop_write()`, `mosquitto_loop_misc()` and `mosquitto_want_write()` fit our loop; MQTT 5 with No Local and Retain Handling; Unix sockets; optional TLS. It is on every Linux distribution (Debian: 2.0.21). Its licence, EPL-2.0 or EDL-1.0, allows it beside Apache-2.0 code. | A second MQTT stack, with its own memory allocation and its own logs. It acknowledges a QoS 1 message itself, before the forwarder has it in the cloud: 2.0.21 has no manual acknowledgement. **Open:** whether a later version adds one. |
 | **C. Our own small client on coreMQTT over a plain socket** | One MQTT library. | Most of A's work without A's reuse. It can't defer the PUBACK either: coreMQTT sends it when the receive callback returns. |
 
-**Proposed: B.** The local leg runs on a capable Linux device, where a
-second library costs little, and libmosquitto already does what A would
-need changing for. The loop waits on both sockets: the Linux PAL gets a way
-to watch one more file descriptor, used only by the forwarder. **Open:**
-the exact form of that hook, measured in PoC-3 (requirements,
-section 6, question 3).
+**Chosen from PoC-3: B** (question 3). A prototype with the real client
+on the cloud side and libmosquitto 2.0 on the local side forwarded every
+QoS 1 message, in order, through a cloud stall, in one loop and one
+`poll()` (finding 28). What it costs and needs:
+
+- **Code and memory.** libmosquitto is 104 KB of code and a few KB of
+  heap. But Debian's build links OpenSSL, about 7 MB of code in the
+  process beside the client's Mbed TLS, shared with a Mosquitto broker on
+  the same device. A libmosquitto built without TLS would avoid it, at
+  the cost of building it ourselves (finding 33).
+- **A hook in the Linux PAL:** one more descriptor in `pal_wait()`'s
+  `poll()`, with its events given back, used only by the forwarder
+  (section 11.7).
+- **Reading stops exactly.** libmosquitto delivers at most one message
+  per `mosquitto_loop_read()`, so a forwarder that stops reading when its
+  last slot is taken never reads a message it has no slot for
+  (finding 29).
+- **A blocking connect.** libmosquitto 2.0 has no asynchronous MQTT 5
+  connect. To a Unix socket or loopback it returns at once, so the
+  forwarder accepts it there as an exception to EVT-2 (FWD-4,
+  finding 32).
+
+A was measured from the code: it adds no code and about 5 KB of RAM, but
+needs a per-client transport with plain TCP in release builds (a change to
+TLS-4), an optional identity, a PAL for two clients with Unix sockets, and
+log events that say which client (finding 34). That is too much change to
+the constrained client for a feature only Linux needs.
 
 Neither A, B nor C can hold back the local PUBACK until the cloud's has
 come. So a message the forwarder has read is, for the local broker,
@@ -702,7 +724,9 @@ behaves in each way the forwarder can stall
 ([poc/forwarding](../poc/forwarding/README.md)), and the design follows it:
 
 - The forwarder **keeps reading** the local socket as long as it has a
-  free slot. A QoS 0 message never takes a slot. It is dropped and
+  free slot. A QoS 0 message never takes a slot: it has a small pool of
+  buffers of its own, as the client keeps a message by reference until
+  it is sent (PoC-3, finding 31). It is dropped and
   counted while the slots are full and for one round trip after, so it
   doesn't spend the cloud's publish rate while QoS 1 messages wait in the
   broker (FWD-16; PoC-3, finding 13).
@@ -1005,7 +1029,13 @@ management and no state to migrate between versions.
   cloud profile (CLOUD-2). The server's Receive Maximum isn't reported
   yet; the forwarder needs it to report its effective window (FWD-35).
 - **Larger QoS 1 slots** in the forwarder's build: `IOTC_QOS1_SLOTS` is
-  already a build setting (FWD-35).
+  already a build setting (FWD-35). The forwarder refuses to start with a
+  window larger than them: with 4 slots and a window of 16, PoC-3 lost
+  798 of 2000 messages (finding 30).
+- **A hook in the Linux PAL** for one more descriptor in `pal_wait()`'s
+  `poll()`, with its events given back: libmosquitto's socket
+  (section 11.2). PoC-3's prototype waits itself, with the PAL's fields
+  and `resolver.h`.
 - **Not needed:** D-19's subscription rework, as the forwarder holds one
   fixed subscription (section 11.5).
 
@@ -1086,7 +1116,8 @@ order, but those are second-order. So the case for building the module
 - use the token's key without workarounds.
 
 Whether that is worth building and maintaining is the owner's decision
-(Q-12), after PoC-3's question 3 says what the local leg costs.
+(Q-12). PoC-3's question 3 measured the local leg's cost: libmosquitto,
+with OpenSSL in the process, and a hook in the Linux PAL (section 11.2).
 
 ### 11.11 Open risks
 
@@ -1101,3 +1132,4 @@ Whether that is worth building and maintaining is the owner's decision
 | FR-7 | A remote rule set reads local topics that should stay on the device. | **Retired** on 2026-12-11: rules reach only the local namespaces, and the broker's access control says the same (section 11.5). |
 | FR-8 | Unsubscribing from a local filter during a stall throws away what the broker queued for it. | **Retired** on 2026-12-11: a change of rules changes no subscription (section 11.5). |
 | FR-9 | A local broker that restarts without its state, while the forwarder is disconnected for a stall, queues nothing for the forwarder until its next session check. | Check every 5 s by default (section 11.3; PoC-3, finding 23): the loss is at most that long a stretch of messages. A shorter period costs a local reconnect each time. |
+| FR-10 | OpenSSL in the forwarder's process, through Debian's libmosquitto, beside the client's Mbed TLS: about 7 MB of code, and a second TLS library to keep up to date. | Shared with the local Mosquitto's pages on the same device. If it matters, libmosquitto built without TLS (PoC-3, finding 33). |

@@ -479,7 +479,7 @@ With the client's default of 4 QoS 1 slots, the same steady run lost 798
 of 2000 QoS 1 messages. `iotc_publish()` refused them (`IOTC_E_FULL`)
 after libmosquitto had already acknowledged them to the local broker.
 
-| Cost | libmosquitto (option A) |
+| Cost | libmosquitto (option B in architecture section 11.2) |
 |---|---|
 | The prototype's own code | 3.9 KB (`fwd_proto.c`; up only, without rules or diagnostics) |
 | libmosquitto's code | 104 KB, a shared library |
@@ -489,7 +489,7 @@ after libmosquitto had already acknowledged them to the local broker.
 | The client (`sizeof(iotc_t)`) | 4.8 KB with 4 QoS 1 slots, 5.8 KB with 16 |
 | The slots | the window × (topic + largest message): 16 × 4.3 KB here |
 
-### A second `iotc_t` (option B), from the code
+### A second `iotc_t` (option A in architecture section 11.2), from the code
 
 A second client in the same task is allowed (`iotc.h`, `iotc_step()`), and
 it would add no code: about 5 KB of RAM, plus a receive buffer big enough

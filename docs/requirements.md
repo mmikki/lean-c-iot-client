@@ -316,7 +316,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-1 | M | R | Forwarding is an optional module for Linux only, on the module interface (architecture, D-18). It isn't meant for low-power devices: FreeRTOS builds leave it out, and it doesn't count towards MEM-1 or MEM-2. |
 | FWD-2 | M | R | It forwards both ways: up and down rules. |
 | FWD-3 | M | P | It uses the device's one cloud connection, which it shares with the application and the other modules: one identity (ID-2), one session, one client ID (ID-10). |
-| FWD-4 | M | P | Its local connection is to a broker on the same host, through a Unix socket or TCP. Without TLS only to a Unix socket or a loopback address; to anything else, with TLS. TLS-4 stays as it is for the cloud. |
+| FWD-4 | M | P | Its local connection is to a broker on the same host, through a Unix socket or TCP. Without TLS only to a Unix socket or a loopback address; to anything else, with TLS. TLS-4 stays as it is for the cloud. Connecting to it may block, which EVT-2 otherwise forbids, as libmosquitto 2.0 has no asynchronous MQTT 5 connect; to a Unix socket or loopback it returns at once (PoC-3, finding 32). |
 
 **Rules**
 
@@ -343,7 +343,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 |---|---|---|---|
 | FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. In a stall it stops reading its local connection only briefly, to ride out a wait for a PUBACK; after a configured time, 1 s by default, it disconnects and keeps the session, so the broker queues for it as for any disconnected client. On every local connection where the broker has no session for it, it subscribes again; and while disconnected for a stall, it reconnects briefly every few seconds, 5 by default, to find out, as a broker that restarted without its state would otherwise queue nothing for it until the stall ends (PoC-3, finding 23). The local broker then queues the messages within the settings of FWD-34 (PoC-3, question 1). |
 | FWD-15 | M | P | The forwarder holds a bounded number of up messages, its window, that the local broker counts as delivered and the cloud hasn't acknowledged. That is what a crash of the forwarder can lose. The window also sets the most QoS 1 messages it carries: about the window divided by the cloud's round trip (PoC-3, finding 12). So the window is configured from the rate the product must forward and the cloud's round trip, and both the crash window and the throughput it gives are reported. |
-| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message: not in the forwarder, not in the cloud's publish rate while QoS 1 messages wait, and not in the local broker while the forwarder is disconnected (FWD-34). The forwarder drops QoS 0 while its window is full and for one round trip after (PoC-3, finding 13). |
+| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message: not in the forwarder, not in the cloud's publish rate while QoS 1 messages wait, and not in the local broker while the forwarder is disconnected (FWD-34). The forwarder drops QoS 0 while its window is full and for one round trip after (PoC-3, finding 13). QoS 0 messages have a small pool of buffers of their own, as the client keeps a message until it is sent (PoC-3, finding 31). |
 | FWD-17 | M | P | Down, the forwarder never stops reading the cloud connection, which the application and the other modules share. It holds messages for the local broker in a bounded buffer. When the buffer is full, it drops QoS 0 messages first, then the oldest QoS 1 message, and counts each drop. |
 | FWD-18 | M | P | The forwarder stays within the cloud profile's publish rate for one connection (CLOUD-2), such as AWS IoT Core's. Reaching the limit counts as a stall. |
 | FWD-19 | M | P | While the registration module holds the device's publishes (REG-8), or the cloud connection is down, up forwarding is stalled, not failed. |
@@ -363,7 +363,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-32 | M | P | The `fwd` domain must fit the device's receive buffer (CFG-9). As the forwarder runs only on Linux, its builds can have a larger buffer than the constrained devices' default. |
 | FWD-33 | M | P | The local configuration is a JSON file. Its `fwd` member has the same format as the remote domain, and both are read with the same code (REG-12) and checked by the same JSON Schema in `api/` (D-17). Secrets, such as the local broker's password, are in a separate file that the configuration names. |
 | FWD-34 | M | P | The integrator's guide sets the local broker for the forwarder, as PoC-3 measured them for Mosquitto: persistence on; an autosave policy chosen for the product, between losing the queue in a broker crash and writing to flash on every change; queue limits (`max_queued_messages`, `max_queued_bytes`) for the longest stall the product must survive; and QoS 0 not queued for disconnected clients (`queue_qos0_messages false`). |
-| FWD-35 | M | P | The forwarder's build sets the client's QoS 1 slots (`IOTC_QOS1_SLOTS`) to at least the forwarder's window, as the client's default of 4 would limit it (PoC-3, finding 12). The server's Receive Maximum limits it too, and the forwarder reports when that is the smaller. |
+| FWD-35 | M | P | The forwarder's build sets the client's QoS 1 slots (`IOTC_QOS1_SLOTS`) to at least the forwarder's window, as the client's default of 4 would limit it (PoC-3, finding 12). The server's Receive Maximum limits it too, and the forwarder reports when that is the smaller. The forwarder refuses to start with a window larger than the client's QoS 1 slots: past them, messages it has already taken from the local broker would be lost (PoC-3, finding 30). |
 
 **Diagnostics and tests**
 
@@ -540,16 +540,18 @@ that exists:
 
 ### PoC-3: forwarding (in progress)
 
-**Status, 2026-12-11:** questions 1, 2, 4 and 5 answered
+**Status, 2026-12-11: done.** All five questions are answered
 ([poc/forwarding](../poc/forwarding/README.md)):
 - feasible within the local broker's limits and settings;
 - reconnects to the local broker cost about 1 ms and no messages;
+- the local leg is libmosquitto's external loop, in the client's loop,
+  measured in a prototype with the real client;
 - Mosquitto's bridge keeps QoS 1 through stalls as well as the
   forwarder does;
 - the bridge can use a PKCS#11 key through OpenSSL 3's pkcs11-provider,
   with caveats.
 
-Question 3, the local leg, is open.
+Q-12 is ready for the owner's decision (architecture, section 11.10).
 
 **Proposed on 2026-12-10, made a proof of concept on 2026-12-11.** The
 forwarding module (section 4.11) has high potential value, but whether it
@@ -669,4 +671,4 @@ The working assumptions apply until we have answers.
 | Q-9 | Must a PKCS#11 PIN be supported, and where is it stored? | A TPM or SoftHSM2 needs a PIN. Many secure elements don't. | The PIN comes from the PAL's configuration and is never logged. |
 | Q-10 | Licence? | Must suit coreMQTT (MIT) and Mbed TLS (Apache-2.0). | Apache-2.0, as in tiny-test-harness. |
 | Q-11 | Does MEM-2's "everything" count the C library? | newlib-nano adds 14.3 KB to the spike's client, mostly `snprintf` and stdio, string functions, `gmtime_r` and `malloc` (spike, finding 9). It depends on the platform, and other code on the device shares it. Counted, the client with TLS 1.2 would be about 99.6 KB, over 96 KiB. | **Answered:** not counted, and reported beside MEM-2. The client avoids `snprintf` and stdio in its own code, so it doesn't pull them in. |
-| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Open,** for the owner's decision once PoC-3's question 3 is answered (architecture, section 11.10). PoC-3 found that Mosquitto's bridge keeps QoS 1 through stalls as well as the forwarder would, and can use a PKCS#11 key. So the case for building rests not on delivery but on what the bridge can't do: registration's gate, the cloud's rate limit, diagnostics, one connection shared with the client, and the key without workarounds. The owner expects a well-designed module to bring more value. |
+| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Open, ready for the owner's decision:** PoC-3 is done (architecture, section 11.10). PoC-3 found that Mosquitto's bridge keeps QoS 1 through stalls as well as the forwarder would, and can use a PKCS#11 key. So the case for building rests not on delivery but on what the bridge can't do: registration's gate, the cloud's rate limit, diagnostics, one connection shared with the client, and the key without workarounds. The owner expects a well-designed module to bring more value. |
