@@ -12,7 +12,8 @@
  * IOTC_EV_DISCONNECTED with the server's reason and the delay before the
  * next attempt (CONN-5, MQTT-1). The delay grows with jitter, and starts
  * again from its base after a stable connection (CONN-3). After a refusal
- * that retrying won't fix, it is the refused delay (CONN-9).
+ * that retrying won't fix, it is the refused delay (CONN-9), and with MQTT
+ * 3.1.1 after a connection closed soon after CONNACK, again (R-17).
  */
 #include <string.h>
 
@@ -116,14 +117,46 @@ static uint32_t next_delay(iotc_t *c, bool stable)
     return delay;
 }
 
+/* MQTT 3.1.1 (R-17): a connection lost soon after CONNACK, again and
+ * again, is a refusal the server can't name, as when a clone takes the
+ * session or a policy breach closes it. Counted in a row: a connection
+ * that lasted, or the application's end, starts the count again. MQTT 5's
+ * server says why it closes (CONN-9). */
+#if IOTC_MQTT_V311
+static void count_early_close(iotc_t *c, iotc_reason_t why, bool was_connected, iotc_detail_t *detail)
+{
+    bool early = IOTC_EARLY_CLOSES > 0 && was_connected && why == IOTC_REASON_LOST &&
+                 c->now_ms - c->up_ms < (uint32_t)IOTC_EARLY_CLOSE_MS;
+
+    if (!early) {
+        if (was_connected || why == IOTC_REASON_APP) {
+            c->early_closes = 0;
+        }
+        return;
+    }
+    if (c->early_closes < UINT8_MAX) {
+        c->early_closes++;
+    }
+    if (c->early_closes >= (uint8_t)IOTC_EARLY_CLOSES) {
+        iotc_conn_refused(c);
+        *detail = IOTC_DETAIL_EARLY_CLOSE;
+    }
+}
+#endif
+
 /* The attempt or the connection ended: close, tell the session and the
  * application, and move to backoff, or to idle when the application asked. */
 static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t status)
 {
     bool was_connected = c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING;
     bool stable = was_connected && c->now_ms - c->up_ms >= c->cfg.backoff.stable_ms;
-    uint32_t delay = why == IOTC_REASON_APP ? 0U : next_delay(c, stable);
+    uint32_t delay;
     iotc_event_t e;
+
+#if IOTC_MQTT_V311
+    count_early_close(c, why, was_connected, &detail);
+#endif
+    delay = why == IOTC_REASON_APP ? 0U : next_delay(c, stable);
 
     if (was_connected) {
         count_connected(c);

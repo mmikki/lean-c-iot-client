@@ -62,6 +62,7 @@ static void test_states_reasons_and_operations_are_named_as_their_enums(void)
         { IOTC_DETAIL_PUBACK_TIMEOUT, "puback_timeout" }, { IOTC_DETAIL_SUBACK_TIMEOUT, "suback_timeout" },
         { IOTC_DETAIL_UNSUBACK_TIMEOUT, "unsuback_timeout" }, { IOTC_DETAIL_APP, "app" },
         { IOTC_DETAIL_MQTT, "mqtt" },
+        { IOTC_DETAIL_EARLY_CLOSE, "early_close" },
     };
 
     names_are(IOTC_KEY_STATE, states, COUNT(states));

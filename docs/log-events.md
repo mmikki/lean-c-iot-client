@@ -216,7 +216,10 @@ dates, or a certificate that isn't for a TLS server.
 2 `error`, 3 `start`, 4 `socket`, 5 `send`, 6 `handshake`, 7 `refused`,
 8 `pingresp`, 9 `disconnect`, 10 `puback_timeout`, 11 `suback_timeout`,
 12 `unsuback_timeout`, 13 `app`, 14 `mqtt`: coreMQTT failed, and `status`
-says how.
+says how; 15 `early_close`: MQTT 3.1.1 only, the server closed the
+connection within `IOTC_EARLY_CLOSE_MS` of CONNACK, `IOTC_EARLY_CLOSES`
+times in a row, so the attempt counts as refused and `delay_ms` is the
+refused delay (architecture, R-17).
 
 **Operations**, as `iotc_operation_t`: 0 `publish`, 1 `subscribe`,
 2 `unsubscribe`.

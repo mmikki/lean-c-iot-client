@@ -157,7 +157,7 @@ milestone 3, or the hardware reference devices).
 | CONN-6 | M | P | The application can disconnect cleanly, and the client then sends DISCONNECT. | Done | `test_resume.c`, `test_messages.py` |
 | CONN-7 | S | P | Connect over port 443 with the ALPN name the cloud service needs, such as `x-amzn-mqtt-ca` for AWS IoT Core, for networks that allow only HTTPS. | Done | `test_tls.c` |
 | CONN-8 | S | P | Connect through an HTTP CONNECT proxy on Linux. | Done | `pal/linux/proxy.c`; `test_connection.py`: through a proxy, with Basic credentials never logged, and refused |
-| CONN-9 | M | R | A refused operation is reported to the application with its reason code and reason string: a refused subscription (SUBACK 0x87 or 0x80), a refused publish, or a disconnect that follows one. The client then doesn't reconnect at once: it backs off as after a refused connection, so a device that isn't allowed something never loops at the cloud's cost. | Done | `test_resume.c`, `test_connection.py`, `test_messages.py` |
+| CONN-9 | M | R | A refused operation is reported to the application with its reason code and reason string: a refused subscription (SUBACK 0x87 or 0x80), a refused publish, or a disconnect that follows one. The client then doesn't reconnect at once: it backs off as after a refused connection, so a device that isn't allowed something never loops at the cloud's cost. | Done | `test_resume.c`, `test_connection.py`, `test_messages.py`; with MQTT 3.1.1, repeated closes soon after CONNACK count as refused (architecture, R-17) |
 
 ### 4.3 MQTT
 

@@ -111,6 +111,7 @@ struct iotc {
     bool refused;               /* a refusal that retrying won't fix (CONN-9) ... */
     uint32_t refused_at_ms;     /* ... at this time */
     uint32_t up_ms;             /* when the connection came up: CONNECTED entered */
+    uint8_t early_closes;       /* MQTT 3.1.1: closed soon after CONNACK, in a row (R-17) */
     uint32_t connected_ms;      /* connected time not yet counted in stats.connected_s */
     iotc_server_reason_t server;    /* the server's reason for ending the connection */
     char server_string[IOTC_REASON_STRING_MAX];

@@ -83,10 +83,11 @@ static void test_the_backoff_keeps_growing_without_a_stable_connection(void)
 
     connected();
     for (int i = 0; i < 4; i++) {
+        pal.now_ms += IOTC_EARLY_CLOSE_MS;   /* not an early close (R-17) */
         lose();
         reconnect(false);
     }
-    pal.now_ms += 1000U;
+    pal.now_ms += IOTC_EARLY_CLOSE_MS;
     v = next_random();
     lose();
     TEST_ASSERT_EQUAL_UINT32(v % (cfg.backoff.max_ms + 1U), retry_in());
@@ -338,6 +339,98 @@ static void test_a_server_going_down_is_retried_with_the_normal_backoff(void)
     (void)settle();
     TEST_ASSERT_EQUAL_UINT8(0x8B, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.server.code);
     TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+}
+#endif
+
+/* --- Early closes (R-17) ---------------------------------------------------- */
+
+#if IOTC_MQTT_V311
+/* The last conn.failed's detail. */
+static const char *failed_detail(void)
+{
+    int i = -1;
+    int at;
+
+    while ((at = fake_pal_find_log_from(&pal, "conn.failed", i + 1)) >= 0) {
+        i = at;
+    }
+    return fake_pal_log_str(&pal, i, "detail");
+}
+
+static void test_closed_soon_after_connack_again_and_again_waits_the_refused_delay(void)
+{
+    connected();
+    for (int i = 1; i < IOTC_EARLY_CLOSES; i++) {
+        lose();
+        TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.max_ms);
+        TEST_ASSERT_EQUAL_STRING("mqtt", failed_detail());
+        reconnect(false);
+    }
+    lose();   /* the last in a row: a refusal 3.1.1 can't name */
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
+    TEST_ASSERT_EQUAL_STRING("early_close", failed_detail());
+
+    reconnect(false);   /* still closing early: the long delay again */
+    lose();
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+}
+
+static void test_a_connection_that_lasts_starts_the_count_again(void)
+{
+    connected();
+    for (int i = 1; i < IOTC_EARLY_CLOSES; i++) {
+        lose();
+        reconnect(false);
+    }
+    pal.now_ms += IOTC_EARLY_CLOSE_MS;   /* this one lasted */
+    lose();
+    reconnect(false);
+    for (int i = 1; i < IOTC_EARLY_CLOSES; i++) {
+        lose();
+        TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.max_ms);
+        reconnect(false);
+    }
+}
+
+static void test_the_applications_disconnect_starts_the_count_again_and_failed_attempts_dont_count(void)
+{
+    connected();
+    for (int i = 1; i < IOTC_EARLY_CLOSES; i++) {
+        lose();
+        reconnect(false);
+    }
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    pal.now_ms += 2000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
+    TEST_ASSERT_EQUAL_UINT8(0, client.early_closes);
+
+    /* A TCP attempt that fails between early closes neither counts nor
+     * starts the count again: only connections do. */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    (void)settle();
+    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    lose();
+    pal.rx_closed = false;
+    pal.connect_result = IOTC_PAL_ERROR;
+    pal.now_ms = client.deadline_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_EQUAL_UINT8(1, client.early_closes);
+}
+#else
+static void test_with_mqtt5_early_closes_keep_the_normal_backoff(void)
+{
+    connected();
+    for (int i = 0; i < IOTC_EARLY_CLOSES + 1; i++) {   /* MQTT 5's server says why it closes */
+        lose();
+        TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.max_ms);
+        reconnect(false);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0, client.early_closes);
 }
 #endif
 
@@ -777,6 +870,13 @@ int main(void)
 #if !IOTC_MQTT_V311
     RUN_TEST(test_the_servers_disconnect_reports_its_reason);
     RUN_TEST(test_a_server_going_down_is_retried_with_the_normal_backoff);
+#endif
+#if IOTC_MQTT_V311
+    RUN_TEST(test_closed_soon_after_connack_again_and_again_waits_the_refused_delay);
+    RUN_TEST(test_a_connection_that_lasts_starts_the_count_again);
+    RUN_TEST(test_the_applications_disconnect_starts_the_count_again_and_failed_attempts_dont_count);
+#else
+    RUN_TEST(test_with_mqtt5_early_closes_keep_the_normal_backoff);
 #endif
     RUN_TEST(test_a_resumed_session_resends_unacknowledged_publishes);
     RUN_TEST(test_a_lost_session_publishes_again_and_subscribes_again);

@@ -85,6 +85,19 @@
 #define IOTC_REFUSED_DELAY_MS 600000
 #endif
 
+/* MQTT 3.1.1 only (R-17): a connection the server closes within
+ * IOTC_EARLY_CLOSE_MS of CONNACK, IOTC_EARLY_CLOSES times in a row, counts
+ * as refused, and the device waits the refused delay. 3.1.1 has no reason
+ * code, so a clone that takes the session, or a server that closes the
+ * connection for a policy breach, looks like a lost connection. 0 closes:
+ * never. */
+#ifndef IOTC_EARLY_CLOSE_MS
+#define IOTC_EARLY_CLOSE_MS 10000
+#endif
+#ifndef IOTC_EARLY_CLOSES
+#define IOTC_EARLY_CLOSES 3
+#endif
+
 /* How long iotc_disconnect() waits for DISCONNECT to go out (CONN-6). */
 #ifndef IOTC_DISCONNECT_TIMEOUT_MS
 #define IOTC_DISCONNECT_TIMEOUT_MS 1000

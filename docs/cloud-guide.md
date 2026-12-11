@@ -230,8 +230,9 @@ this monitoring.** Watch for:
 - **A serial mismatch** between a registration and its topic (section 3).
 - **Clones:** two connections with one identity, which take the session
   from each other. With MQTT 5 each then waits the long delay. With
-  MQTT 3.1.1 they keep reconnecting at the normal backoff, at your cost
-  (architecture, R-17). On AWS IoT Core, the lifecycle events show
+  MQTT 3.1.1 each waits it after the third connection closed within
+  10 s (architecture, R-17), so a pair still connects about twelve
+  times an hour. On AWS IoT Core, the lifecycle events show
   them as disconnects for `DUPLICATE_CLIENTID`.
 - **Traffic before registration,** other than a resumed session's QoS 1
   (section 3).

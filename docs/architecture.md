@@ -475,7 +475,7 @@ proposals.
 | R-14 | The cloud service presents a server certificate chain signed with RSA, which the default configuration cannot verify: it has no RSA (D-15). AWS IoT Core's endpoints chain to Amazon Root CA 1 (RSA) or Root CA 3 (ECC) (TLS-7). | Find out in milestone 3 which chain AWS IoT Core presents to a client that offers only ECDSA. If RSA is needed, measure RSA verification alone (no RSA keys or signing) against MEM-2. |
 | R-15 | Mbed TLS's fixed pool needs more than its measured peak. The spike counted the bytes Mbed TLS asked for (30.0 KB at the peak), not what `MBEDTLS_MEMORY_BUFFER_ALLOC_C` needs for them: each block's header, and fragmentation over many reconnects. | Measure the smallest pool that passes the system tests and MEM-4's reconnects, in the client build. The memory budget (requirements, section 5) holds 35 KiB for it. **Retired** in step 7e: on QEMU's Cortex-M4, the peak with block headers is at most 33.5 KB (TLS 1.3, with a server that sends an intermediate CA). It is the same after 1,000 reconnects. The owner set the pool to 38 KiB (2026-12-09; api-design.md, section 17). |
 | R-16 | A QoS 1 message resent on a resumed session reaches the cloud before the new connection's registration is acknowledged, past the gate (REG-8). It was published while the device was registered, but a cloud that refused the device in between, or that ties each message to the current registration, still receives it. Found in step 6d's system tests. | **Accepted by the owner on 2026-12-08:** REG-8 allows it. If a cloud service can't take it, the core holds resends until the module opens the gate, or the module asks for a clean session after a refusal. The gated-reconnect test uses QoS 0, so it doesn't depend on this. |
-| R-17 | Two devices with the same identity, such as a cloned IDevID, take the session from each other. With MQTT 5 the server says so (DISCONNECT 0x8E, session taken over), and each waits the refused delay (CONN-9). With MQTT 3.1.1 the server just closes the connection, which looks lost, so they reconnect at the normal backoff and keep replacing each other, at the cloud's cost. Found in the security tests (api-design.md, section 16). | The cloud's monitoring sees it and shuts the identity out (CLOUD-6). If that isn't enough: a 3.1.1 connection that the server closes soon after CONNACK, again and again, could count as refused. |
+| R-17 | Two devices with the same identity, such as a cloned IDevID, take the session from each other. With MQTT 5 the server says so (DISCONNECT 0x8E, session taken over), and each waits the refused delay (CONN-9). With MQTT 3.1.1 the server just closes the connection, which looks lost, so they reconnect at the normal backoff and keep replacing each other, at the cloud's cost. Found in the security tests (api-design.md, section 16). | The cloud's monitoring sees it and shuts the identity out (CLOUD-6). **Decided by the owner on 2026-12-11:** the device protects itself too. With MQTT 3.1.1, a connection the server closes within 10 s of CONNACK, three times in a row, counts as refused, and the device waits the refused delay (`IOTC_EARLY_CLOSE_MS`, `IOTC_EARLY_CLOSES`; `conn.failed` with detail `early_close`). The same covers a malfunction, such as a server that closes the connection for a policy breach. |
 
 ## 10. Next steps
 
@@ -673,8 +673,9 @@ section 10.1; the owner picks what to take up, and in what order.
 | **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
 | **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | Done on Linux (api-design.md, section 19). FreeRTOS's store waits for the Nucleo. |
 
-**Done since:** the harness reads a board's compact log through a
-decoder (tiny-test-harness 0.9.0), and CONN-8, connecting through an HTTP
+**Done since:** R-17, decided and built: with MQTT 3.1.1, early closes
+again and again wait the refused delay. The harness reads a board's
+compact log through a decoder (tiny-test-harness 0.9.0), and CONN-8, connecting through an HTTP
 CONNECT proxy on Linux. The Nucleo stays a process DUT, through
 `serial_run.py`, which the owner chose: a `board` DUT has no exit code to
 wait for, and the QEMU tests rely on one.
@@ -683,7 +684,6 @@ wait for, and the QEMU tests rely on one.
 
 | Decision | The question | What waits for it |
 |---|---|---|
-| **R-17:** MQTT 3.1.1 clones | Should a 3.1.1 connection that the server closes soon after CONNACK, again and again, count as refused, so the device waits the long delay? | The change in the connection's backoff. |
 | **The settings area's flash wear** on the Nucleo | The areas in RAM, written by the debugger after reset as QEMU loads them, or the seed apart from the settings (section 10.3). | The board port's memory layout, and the area addresses in `tests/firmware/area.py`. |
 
 ## 11. The forwarding module

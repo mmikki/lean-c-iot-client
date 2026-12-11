@@ -168,6 +168,7 @@
     X(IOTC_VOCAB_DETAIL, 12, "unsuback_timeout") \
     X(IOTC_VOCAB_DETAIL, 13, "app") \
     X(IOTC_VOCAB_DETAIL, 14, "mqtt") \
+    X(IOTC_VOCAB_DETAIL, 15, "early_close") \
     X(IOTC_VOCAB_OPERATION, 0, "publish") \
     X(IOTC_VOCAB_OPERATION, 1, "subscribe") \
     X(IOTC_VOCAB_OPERATION, 2, "unsubscribe") \
@@ -287,7 +288,8 @@ typedef enum {
     IOTC_DETAIL_SUBACK_TIMEOUT,
     IOTC_DETAIL_UNSUBACK_TIMEOUT,
     IOTC_DETAIL_APP,
-    IOTC_DETAIL_MQTT    /* coreMQTT failed: the field status says how */
+    IOTC_DETAIL_MQTT,   /* coreMQTT failed: the field status says how */
+    IOTC_DETAIL_EARLY_CLOSE   /* MQTT 3.1.1: closed soon after CONNACK, again: refused (R-17) */
 } iotc_detail_t;
 
 /* What opening the identity found wrong (ID-12; architecture, section
