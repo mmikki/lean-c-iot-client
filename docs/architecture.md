@@ -582,13 +582,42 @@ analysis, the system tests and the firmware tests in QEMU.
   TPM's token, as the SoftHSM2 fixtures do, so the token needs setting up
   only once. Nothing is installed between runs.
 - **Driving the Nucleo** over its USB cable:
-  - **Flashing and reset:** OpenOCD or probe-rs through the ST-LINK, with
-    no buttons. Which of them supports the STM32C5 is checked first, since
-    the chip is new.
-  - **Serial log:** the ST-LINK's virtual COM port (`/dev/ttyACM*`, found
-    by its serial number). A runner like `tests/firmware/qemu_run.py`
-    decodes the same compact log, and stops the firmware with the same
-    newline on the console.
+  - **Flashing and reset:** probe-rs through the ST-LINK, with no
+    buttons. Checked on 2026-12-11: probe-rs has the STM32C5 family,
+    the board's STM32C5A3ZGT6 included, since 2026-09-21 (its pull
+    request 4015), but not yet in a release (0.32.0 is from 2026-07-22),
+    so the bench builds it from a pinned commit (`cargo install --git
+    https://github.com/probe-rs/probe-rs --rev <commit> probe-rs-tools
+    --locked`). Its open issue 4832, a failed connection to an STM32C5,
+    is with the Raspberry Pi Debug Probe, not an ST-LINK. OpenOCD isn't
+    ready: of ST's patches only the generic `stldr` flash loader is
+    merged (Gerrit 9697); the STM32C5 target file and flash driver are
+    still in review (9699, 10013).
+  - **Serial log:** the ST-LINK's virtual COM port, found by its serial
+    number. [`tests/firmware/serial_run.py`](../tests/firmware/serial_run.py),
+    the runner `qemu_run.py` is for QEMU, flashes and resets with
+    probe-rs, decodes the same compact log, and stops the firmware with
+    the same newline on the console. Its tests run it on a
+    pseudo-terminal with a fake probe-rs.
+  - **The DUT file,** [`boards/nucleo-c5a3zg/dut.toml`](../boards/nucleo-c5a3zg/dut.toml),
+    is a `process`, as QEMU's is, running `serial_run.py`: the
+    harness's `[dut.serial]` has no decoder for the compact log. So
+    power cycling through uhubctl, which needs a `board` DUT, waits for a
+    decoder setting in the harness. The bench names its probe and port
+    in its environment (`PROBE_RS_PROBE`, `IOTC_BENCH_PORT`).
+  - **The exit code:** the board's `board_exit()` prints `board: exit N`
+    on the console, where QEMU's uses semihosting, and the runner exits
+    with N. So the tests that need `exit` run on the board too.
+  - **Flash wear:** the runner writes an image only if the flash doesn't
+    have it yet. But the tests flash a new settings area at every start,
+    with a new random seed, so a sector is erased at each start. At
+    10,000 cycles a sector, as is usual for STM32 flash (to check for the
+    STM32C5), that is a few months of busy test runs. The board port
+    decides: the areas in RAM, written by the debugger after reset as
+    QEMU loads them, or the seed apart from the settings.
+  - **Still QEMU's:** the area addresses (`tests/firmware/area.py`) and
+    the reference firmware's network (10.0.2.15, with the gateway and
+    DNS server at 10.0.2.2). The board port sets the board's.
   - **Settings and token areas:** written by the flasher at their fixed
     addresses. The tests already flash them with `flash(area, address)`,
     which for QEMU becomes a `-device loader`.
@@ -598,11 +627,10 @@ analysis, the system tests and the firmware tests in QEMU.
     host.
 - **Harness work** (requirements, section 8; harness LOG-1, DEV-4 to
   DEV-6): built. The firmware tests take the DUT from a `[dut]` file,
-  QEMU's by default (`boards/mps2-an386/dut.toml`). The Nucleo gets its
-  own file: probe-rs or OpenOCD commands for flashing and reset, uhubctl
-  for power, and its VCP as `[dut.serial]`, with the compact log decoded
-  there. Tests that need what QEMU alone gives, such as the firmware's
-  exit code (`exit`), say so with `needs`.
+  QEMU's by default (`boards/mps2-an386/dut.toml`). The Nucleo has its
+  own, `boards/nucleo-c5a3zg/dut.toml`, run by `serial_run.py` (above).
+  Tests that need a capability, such as the firmware's exit code
+  (`exit`), say so with `needs`.
 
 **Recovery without a person:**
 
