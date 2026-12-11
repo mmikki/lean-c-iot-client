@@ -523,6 +523,11 @@ The work queue, in order. Each step needs the one before it.
 5. **Measure on the reference devices:** the longest step (EVT-4, R-8),
    and that their IDevID and CA certificates fit the 2 KiB send buffer
    (R-13).
+6. **Design the forwarding module** (section 11; requirements, section
+   4.11), proposed on 2026-12-10 while the hardware is on its way:
+   review the design, run the forwarding spike (requirements, section 6),
+   compare with the alternatives (Q-12), and let the owner decide whether
+   to build it. If so, the subscription rework of D-19 comes first.
 
 ### 10.2 Postponed
 
@@ -617,3 +622,328 @@ token), and a Pi that neither its watchdog nor the power plug brings back.
 **Also to buy:** a USB Ethernet adapter or a small switch, and a USB hub
 with per-port power switching. A network-controlled power plug is
 optional.
+
+## 11. The forwarding module (design in progress)
+
+**Proposed on 2026-12-10, not accepted.** The requirements are in
+[requirements.md](requirements.md), section 4.11 (FWD-1 to FWD-32).
+Nothing is built until the owner has reviewed this design and the
+comparison in section 11.10 shows that building it is worth it (Q-12). The
+open points are marked **Open**; the forwarding spike (requirements,
+section 6) answers most of them.
+
+### 11.1 Where it runs
+
+The forwarder is a module (D-18) on the device's one cloud connection,
+in the client's loop, on Linux only (FWD-1). It shares the connection with
+the application and the other modules (FWD-3), so it doesn't need a second
+cloud identity, session or client ID, and registration's gate (REG-8)
+applies to it as to everything else (FWD-19).
+
+```mermaid
+flowchart LR
+    P1[Local program] --> LB[(Local broker)]
+    P2[Local program] --> LB
+    LB <-->|local leg| F[Forwarder module]
+    subgraph Process[One process, one loop]
+        F <--> C[iotc client]
+        A[Application] <--> C
+        R[Registration module] <--> C
+    end
+    C <-->|mutual TLS, IDevID| Cloud[(Cloud)]
+```
+
+It is a library like the rest of the client (Q-4). A small program that
+runs the client, registration and the forwarder from a configuration
+file is the reference for integrators. It is the first place where a
+daemon is justified (Q-4): the forwarder's whole job is to serve other
+programs. **Open:** whether that program is part of the deliverable or
+only an example.
+
+### 11.2 The local leg
+
+The forwarder needs an MQTT client for the local broker. The options:
+
+| Option | For | Against |
+|---|---|---|
+| **A. A second `iotc_t`** | One MQTT stack and one log vocabulary; MQTT 5 and 3.1.1 as for the cloud. Several clients may share a task, if they are all stepped from it (`iotc.h`, `iotc_step()`). | The client is TLS only (TLS-4), with its fixed slots and buffers sized for small devices. The PAL's wait (`pal_wait()`) watches one socket, so the loop would need to wait on two. Registration's and the client's own assumptions (one identity from the token, ID-10) don't fit a local connection. |
+| **B. libmosquitto with its external loop** | Made for this: `mosquitto_socket()`, `mosquitto_loop_read()`, `mosquitto_loop_write()`, `mosquitto_loop_misc()` and `mosquitto_want_write()` fit our loop; MQTT 5 with No Local and Retain Handling; Unix sockets; optional TLS. It is on every Linux distribution (Debian: 2.0.21). Its licence, EPL-2.0 or EDL-1.0, allows it beside Apache-2.0 code. | A second MQTT stack, with its own memory allocation and its own logs. It acknowledges a QoS 1 message itself, before the forwarder has it in the cloud: 2.0.21 has no manual acknowledgement. **Open:** whether a later version adds one. |
+| **C. Our own small client on coreMQTT over a plain socket** | One MQTT library. | Most of A's work without A's reuse. It can't defer the PUBACK either: coreMQTT sends it when the receive callback returns. |
+
+**Proposed: B.** The local leg runs on a capable Linux device, where a
+second library costs little, and libmosquitto already does what A would
+need changing for. The loop waits on both sockets: the Linux PAL gets a way
+to watch one more file descriptor, used only by the forwarder. **Open:**
+the exact form of that hook, measured in the spike (requirements,
+section 6, question 3).
+
+Neither A, B nor C can hold back the local PUBACK until the cloud's has
+come. So a message the forwarder has read is, for the local broker,
+delivered. Everything in section 11.3 follows from that.
+
+### 11.3 Up: local to cloud
+
+For each message from the local broker:
+
+1. Find its rule (FWD-9). No rule: it can't happen, since the forwarder
+   subscribes only to its rules' filters, but it is counted if it does.
+2. Build the target topic from the template (FWD-6) and check it (FWD-8).
+3. Copy topic and payload into one of the forwarder's **slots**, because
+   `iotc_publish()` keeps the message by reference until its
+   `IOTC_EV_PUBLISHED` event.
+4. Publish it to the cloud at the QoS it came with (FWD-11).
+5. Free the slot on `IOTC_EV_PUBLISHED`: acknowledged, refused (counted)
+   or failed (sent again after the next connection, as below).
+
+**The stall.** The cloud is stalled when `iotc_publish()` says the
+client's QoS 1 slots are full (`IOTC_E_FULL`), when the gate is closed
+(`IOTC_E_GATED`), when the connection is down, or when the forwarder has
+used the profile's publish rate (FWD-18). While stalled:
+
+- The forwarder **keeps reading** the local socket as long as it has a
+  free slot. A QoS 0 message that arrives during a stall is dropped and
+  counted (FWD-16): it never takes a slot.
+- When a QoS 1 message takes the **last free slot**, the forwarder **stops
+  reading** the local socket: it doesn't call `mosquitto_loop_read()`, and
+  the loop doesn't wait for the socket to be readable. Messages back up in
+  three places: the kernel's socket buffer, then the broker's in-flight
+  window (Mosquitto's `max_inflight_messages`, 20 by default), which stops
+  it sending QoS 1 messages we haven't acknowledged, then the broker's
+  queue for our session (`max_queued_messages`, `max_queued_bytes`), on
+  disk with persistence (FWD-14).
+- If the stall lasts longer than a configured time, well inside the local
+  keep-alive, the forwarder **disconnects** from the local broker and
+  keeps its session. Nothing is then connected to time out, and by default
+  Mosquitto queues only QoS 1 for a disconnected client, so QoS 0 drops
+  out at the broker, as FWD-16 wants. Unread messages in the socket buffer
+  are thrown away with the connection: QoS 1 ones were never
+  acknowledged, so the broker sends them again, with DUP, when the session
+  resumes.
+- When the stall ends and slots free up, it reads again, or reconnects
+  and resumes the session.
+
+All of this needs a **persistent local session**: a fixed client ID, no
+clean start, and a long session expiry (`clean_session = false` with MQTT
+3.1.1). Without it, a restart of the forwarder or a lost local connection
+throws away the broker's queue for it.
+
+Within the broker's limits nothing is lost. Past them, Mosquitto drops new
+messages for our session, QoS 1 included, and still acknowledges them to
+the publisher, so neither the publisher nor the forwarder is told. The
+forwarder reads Mosquitto's `$SYS` drop counter to report them (FWD-14),
+and the integrator's guide sizes the limits for the longest stall the
+product must survive.
+
+So the forwarder holds at most `slots` messages that the local broker
+counts as delivered and the cloud hasn't acknowledged. That is the
+**crash window** (FWD-15): a crash or restart of the forwarder can lose at
+most that many QoS 1 messages. A small number of slots, such as 8, keeps
+the window small and is still more than the client's QoS 1 slots
+(`IOTC_QOS1_SLOTS`, 4 by default). The number of slots and the largest
+message set the forwarder's memory, which is allocated once at start.
+
+A failed publish (`IOTC_PUB_FAILED`, such as the session lost with a clean
+start) keeps its slot and is published again when the connection is back.
+The client's resumed session sends unacknowledged QoS 1 messages again
+itself (MQTT-6); the forwarder doesn't, so nothing is sent twice by both.
+
+**Open:**
+
+- Whether QoS 0 messages crowd QoS 1 out of the broker's queue for a
+  client that is connected but doesn't read (spike, question 1). The
+  disconnect after a configured time bounds how long that can last.
+- `$SYS/broker/publish/messages/dropped` counts the whole broker's drops,
+  not our session's. Whether Mosquitto says more, such as through a
+  plugin, is to check.
+- One stalled rule stops every up rule, since they share the local
+  connection. That is the head-of-line blocking that keeps the design
+  simple. Per-rule pausing would need a connection per rule.
+
+### 11.4 Down: cloud to local
+
+The cloud connection is never paused (FWD-17): the application and the
+other modules read from it too, and coreMQTT sends the cloud's PUBACK when
+the forwarder's callback returns. So down, the forwarder:
+
+1. Finds the rule, builds the target, and copies the message into a
+   bounded down buffer, which counts in bytes and messages.
+2. Publishes it to the local broker. libmosquitto copies it, so the
+   forwarder counts what it has handed over and not yet had acknowledged
+   (`on_publish`), and treats that as part of the buffer, because
+   libmosquitto's own queue has no limit.
+3. When the buffer is full, drops QoS 0 messages first, then the oldest
+   QoS 1 message, each counted.
+
+A QoS 1 message down is safe only as far as the down buffer: the cloud
+can't send it again once acknowledged. The local broker runs on the same
+host, so it stalls only when it is down or overloaded; then losing messages
+is reported, not hidden.
+
+**Down rules need wildcard subscriptions** under `c2d/{serial}/`, which
+overlap the application's and registration's exact ones. D-19 names
+forwarding as one of the triggers to rework subscriptions: one
+`c2d/{serial}/#` subscription, and handlers registered by topic. **That
+rework comes before the forwarder.**
+
+### 11.5 Rules, checked at start
+
+Rules come from configuration and are all checked before the first
+connection (FWD-7 to FWD-10, REG-3): filters and templates well formed,
+targets under the device's namespace, no overlap within a direction, and
+no loop between directions. Two MQTT filters overlap when one topic can
+match both. That is decided level by level: `+` matches any single
+level, `#` any rest, and literal levels must be equal. A rule set the
+forwarder refuses stops it at start with an error that names both rules.
+
+### 11.6 Remote configuration
+
+The rules are a configuration domain, `fwd` (FWD-25), handled like any
+other (CFG-1, CFG-2): the forwarder registers a handler for it, reports
+its version in the registration (CFG-4), and acknowledges each version on
+`d2c/{serial}/config/fwd/ack`. An example:
+
+```json
+{
+  "rules": [
+    { "name": "telemetry", "dir": "up",
+      "from": "sensors/+/data", "to": "d2c/{serial}/telemetry/{1}" },
+    { "name": "commands", "dir": "down",
+      "from": "c2d/{serial}/cmd/#", "to": "actuators/{#}" }
+  ],
+  "stall_disconnect_s": 30
+}
+```
+
+**What the cloud may change, and what it may not** (FWD-26, FWD-27). The
+cloud sets the rules and the stall settings. The integrator sets, in the
+local configuration, everything that touches the host's safety: the
+local broker and its credentials, the memory the forwarder may use, and
+**which local topics remote rules may read and write**. That limit
+matters: a remote rule `#` up would otherwise send every local topic to
+the cloud, which is fine for a trusted cloud but leaves the device's
+local data as safe as the cloud's configuration service. The local
+broker's access control for the forwarder's user repeats the same
+filters, so a mistake in the forwarder doesn't open them.
+
+**Checking** (FWD-28). The whole domain is checked before anything
+changes: section 11.5's checks, the integrator's limits, the number of
+rules, and the number of cloud subscriptions it needs against the
+profile's limit. One bad rule refuses the version, and the
+acknowledgement names it.
+
+**Applying on live connections** (FWD-29). The handler computes what
+changes:
+
+1. Subscribe to the new rules' filters, locally and in the cloud, and wait
+   for the SUBACKs. A refused subscription refuses the version and undoes
+   the ones already made.
+2. Switch the rule table. Messages already in a slot or the down buffer
+   keep the target their old rule gave them.
+3. Unsubscribe from the filters only the old rules needed.
+
+Subscribing first means a moment where both rule sets could match: a
+message then goes by the table in use when it arrives, once. **Open:**
+whether unsubscribing from a local filter throws away messages the broker
+has queued for it in our session, which would lose them on a change while
+stalled. If so, the forwarder applies a change only when not stalled, or
+keeps the old filter until its queue is empty.
+
+**Names and history** (FWD-30). The counters belong to a rule's name, so
+the cloud can change a rule's target without losing its history, and the
+diagnostics say which version produced them.
+
+**After a restart** (FWD-31). Until CFG-6 stores configuration, the
+forwarder starts with the rules in its local configuration as version 0,
+and the cloud sends `fwd` again after registration. With down rules, a
+restart briefly forwards by the local rules. CFG-6 is worth more with
+forwarding.
+
+**Size** (FWD-32). A rule set of a few dozen rules is a few KB of JSON.
+On Linux the receive buffer can be sized for it; the registration's
+`client.max_packet` tells the cloud the limit (CFG-9).
+
+**Depends on:** the subscription rework of D-19 (section 11.4), since
+rules come and go at run time, and changing subscriptions in the client
+on a live connection, which `iotc_subscribe()` and `iotc_unsubscribe()`
+already do.
+
+### 11.7 What the client's API needs
+
+- **Properties.** `iotc_msg_t` and `iotc_rx_msg_t` carry no MQTT 5
+  properties. Passing content type, payload format indicator and expiry
+  (FWD-13) needs optional fields in both, which is a change to the public
+  contract first (D-17).
+- **Retain handling and No Local** on `iotc_sub_t`, for down rules
+  (FWD-12) and for symmetry with the local side.
+- **The connection's limits:** the server's maximum packet is already in
+  `IOTC_EV_CONNECTED` (FWD-20). The profile's publish rate comes from the
+  cloud profile (CLOUD-2).
+- **The subscription rework** of D-19 (section 11.4).
+
+### 11.8 Diagnostics
+
+Diagnostics are the module's main value over a plain bridge (FWD-21,
+FWD-22). Each is a log event in the log contract (LOG-2), so the system
+tests can check them, and a counter the application can read:
+
+- for each rule: forwarded, and dropped by reason;
+- each stall's start and end, with its cause (slots full, gated,
+  disconnected, rate) and its length;
+- the peak of the slots in use and of the down buffer;
+- the time from local receipt to the cloud's PUBACK: the latest, the
+  longest, and a coarse histogram;
+- the local connection's state, separate from the cloud's.
+
+**Open:** whether the forwarder publishes a summary to the cloud itself,
+such as `d2c/{serial}/fwd/stats` every few minutes, or leaves that to the
+application.
+
+### 11.9 Duplicates and order
+
+- A QoS 1 message may arrive twice at the cloud, as with any QoS 1 sender:
+  after a lost PUBACK, the resumed session sends it again (MQTT-6).
+- Up, messages from one local publisher on one rule keep their order,
+  since the forwarder reads in order and publishes in order on one
+  connection. A message that failed and is sent again after a reconnect
+  can arrive after newer ones; the spike measures how often.
+- Drops of QoS 0 messages are gaps, not reordering.
+
+### 11.10 The alternatives and the criteria
+
+The comparison (Q-12) is made **after** the spike, on measurements. Below
+are the criteria and what we know before it; every "to check" is answered
+by the spike or the documentation before the owner decides.
+
+| Criterion | This module | Mosquitto's bridge | Another edge broker's bridge (such as NanoMQ) | AWS IoT Greengrass |
+|---|---|---|---|---|
+| One cloud identity, key in PKCS#11, one connection with the application | Yes, by design | Its own connection, so a second session for the same identity unless the application goes through the broker. Key through an OpenSSL engine (`bridge_keyform engine`): to check with OpenSSL 3 | To check | Its own identity and stack, AWS only |
+| Registration's gate (REG-8) | Yes | No: forwards as soon as it connects | No | Its own provisioning |
+| The profile's limits, such as publish rate | Yes (FWD-18) | No publish rate limit known: to check | To check | Yes, for AWS |
+| QoS 1 through a stall | Within the local broker's limits; at most `slots` lost on a crash | The broker queues for the bridge itself, with persistence: likely better at a crash. To measure | Some keep an offline cache on disk: to check | Spooler with limits: to check |
+| QoS 0 dropped first, counted | Yes | Broker's queue rules: to measure | To check | To check |
+| Topic rewriting | Templates with levels and `{serial}` | Prefixes only (`topic` with local and remote prefix) | Usually prefixes or a rule engine | Mapping by topic filter |
+| Diagnostics | Per rule, stalls, latency (section 11.8) | Connection state on a notification topic, and `$SYS` | To check | CloudWatch, AWS only |
+| Size and dependencies | The client, the module, libmosquitto | Nothing beyond the broker the device already runs | A second broker, or a replacement for Mosquitto | Java runtime and a large footprint |
+| Maintenance | Ours | Upstream's | Upstream's | AWS's |
+| Cloud lock-in | None | None | None | AWS |
+
+What this table already shows: Mosquitto's bridge is the strong
+alternative, since the device runs Mosquitto anyway and the broker's own
+queue protects QoS 1 better at a crash. The module's case rests on one
+identity on one connection, registration's gate, the profile's limits, and
+diagnostics. If the spike shows the bridge can use the PKCS#11 key and a
+second session is acceptable to the cloud, the case narrows to the gate,
+the limits and the diagnostics.
+
+### 11.11 Open risks
+
+| ID | Risk | What we do |
+|---|---|---|
+| FR-1 | The local broker drops QoS 1 messages past its limits and still acknowledges them to the publisher, so a stall longer than the limits allow loses messages that only the broker's counters show. | The integrator's guide sizes the limits; the forwarder reports the broker's drops (FWD-14). Spike, question 1. |
+| FR-2 | Stalls that hover around the disconnect threshold make the forwarder reconnect to the local broker again and again. | Spike, question 2. A longer threshold, or a hold-off before reconnecting. |
+| FR-3 | Head-of-line blocking: one stall stops every up rule (section 11.3). | Accepted in the first design: every rule goes to the same cloud connection, so a stall is shared anyway, except for the rate limit. |
+| FR-4 | The crash window loses up to `slots` QoS 1 messages. | Keep it small, report it (FWD-15). A manual acknowledgement in libmosquitto would close it: check later versions. |
+| FR-5 | The cloud refuses a second session for the same identity, which the bridge alternative would need. | Affects only the comparison: the module shares the client's connection. |
+| FR-6 | The forwarder's traffic starves the application's publishes of the client's QoS 1 slots. | **Open:** reserve slots for the application, or give the forwarder a share of the publish rate. |
+| FR-7 | A remote rule set reads local topics that should stay on the device. | The integrator's limits and the local broker's access control (FWD-27, section 11.6). |
+| FR-8 | Unsubscribing from a local filter during a stall throws away what the broker queued for it. | Section 11.6: apply changes only when not stalled, or keep the old filter until its queue is empty. To check in the spike. |
