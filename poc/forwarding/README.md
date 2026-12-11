@@ -1,9 +1,9 @@
 # PoC-3: forwarding
 
-Status, 2026-12-11: **questions 1, 2, 4 and 5 answered** (feasibility,
-Mosquitto in a stall; how often the forwarder reconnects; the forwarder
-against Mosquitto's bridge; the bridge with a PKCS#11 key). Question 3
-is still open. PoC-3 is planned in
+Status, 2026-12-11: **all five questions answered**: feasibility
+(Mosquitto in a stall), how often the forwarder reconnects, the local leg
+(libmosquitto in the client's loop), the forwarder against Mosquitto's
+bridge, and the bridge with a PKCS#11 key. PoC-3 is planned in
 [requirements.md](../../docs/requirements.md), section 6, and the design
 it checks is in [architecture.md](../../docs/architecture.md), section 11.
 
@@ -436,3 +436,138 @@ rests on what the bridge can't do:
 
 **The design gets one change from this:** while disconnected for a stall,
 the forwarder checks its local session every few seconds (finding 23).
+
+## Question 3: the local leg, libmosquitto or a second `iotc_t`?
+
+### libmosquitto, in a prototype
+
+[`leg/fwd_proto.c`](leg/fwd_proto.c) is a forwarder for the up direction
+only. It has the real client on the cloud side and libmosquitto 2.0.21 on
+the local side, in one loop and one `poll()`. Left out, because question
+3 doesn't need them:
+- rules beyond one prefix;
+- the local disconnect in a long stall;
+- the session check;
+- the diagnostics.
+
+[`leg/test_leg.py`](leg/test_leg.py) runs it with the system tests'
+fixtures:
+- the IDevID in a SoftHSM2 token;
+- the cloud broker with its access rules, behind the harness's TCP proxy;
+- a real local Mosquitto, reached over its Unix socket.
+
+A local program publishes 200 QoS 1 and 200 QoS 0 messages a second, of
+about 110 bytes, for 10 s. The test runs once without a fault, and once
+with the cloud held for 5 s.
+
+```sh
+scripts/podman.sh sh -c 'apt-get update -qq && apt-get install -y -qq libmosquitto-dev &&
+  cmake -S poc/forwarding/leg -B build/fwd-proto -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel &&
+  cmake --build build/fwd-proto && cd poc/forwarding/leg && python3 -m pytest -q -s -p no:cacheprovider'
+```
+
+**Results** (window 16, the client built with 16 QoS 1 slots, MinSizeRel,
+x86-64):
+
+| | Steady | Cloud held for 5 s |
+|---|---|---|
+| QoS 1 arrived | 2000/2000, in order, none twice | 2000/2000, in order, none twice |
+| QoS 1 read past the window | 0 | 0 |
+| Messages per `mosquitto_loop_read()` | at most 1 | at most 1 |
+
+With the client's default of 4 QoS 1 slots, the same steady run lost 798
+of 2000 QoS 1 messages. `iotc_publish()` refused them (`IOTC_E_FULL`)
+after libmosquitto had already acknowledged them to the local broker.
+
+| Cost | libmosquitto (option A) |
+|---|---|
+| The prototype's own code | 3.9 KB (`fwd_proto.c`; up only, without rules or diagnostics) |
+| libmosquitto's code | 104 KB, a shared library |
+| What libmosquitto brings into the process | Debian's build links OpenSSL: libssl (1.0 MB of code) and libcrypto (6.0 MB), shared with a Mosquitto broker on the same device |
+| libmosquitto's heap | 1.7 KB for its client, about 7.4 KB at the peak while forwarding |
+| The program, against the reference application | 270 KB of code against 287 KB: the prototype leaves out registration and its JSON |
+| The client (`sizeof(iotc_t)`) | 4.8 KB with 4 QoS 1 slots, 5.8 KB with 16 |
+| The slots | the window × (topic + largest message): 16 × 4.3 KB here |
+
+### A second `iotc_t` (option B), from the code
+
+A second client in the same task is allowed (`iotc.h`, `iotc_step()`), and
+it would add no code: about 5 KB of RAM, plus a receive buffer big enough
+for local messages. But the client is built for one connection to one
+cloud. Making a second one a local leg would need:
+
+1. **A plain transport in release builds, chosen per client.** The
+   transport is chosen at link time, one per program
+   (`src/core/transport.h`). The TLS transport's state is static, and
+   the plain one is linked only into unit tests, because TLS-4 forbids a
+   release without certificate checks. A per-client transport, with plain
+   TCP allowed only to a Unix socket or loopback, changes TLS-4.
+2. **No identity.** `iotc_init()` opens the IDevID's token. The identity
+   is static too, one per program (`src/core/identity.h`).
+3. **A PAL that serves two clients.** The Linux PAL is one client per PAL,
+   and its `pal_wait()` polls that client's socket. Two clients need one
+   wait for both sockets, and the PAL needs Unix sockets.
+4. **Log events that say which client.** The log contract (LOG-2) has no
+   instance field. Two clients' `conn.state` events would be
+   indistinguishable.
+5. **Larger buffers for one instance.** The receive buffer is a build
+   setting sized for small devices (MQTT-8), and the same for both
+   clients.
+
+Neither option can hold back the local PUBACK until the cloud's: coreMQTT
+sends it when the callback returns, and so does libmosquitto 2.0 (section
+11.2 of the architecture).
+
+### Findings
+
+28. **libmosquitto fits the client's loop.** One `poll()` waits for the
+    PAL's descriptors and libmosquitto's socket. The loop calls
+    `mosquitto_loop_read()`, `mosquitto_loop_write()` and
+    `mosquitto_loop_misc()` beside `iotc_step()`. All QoS 1 arrived, in
+    order, through a 5 s cloud hold. The Linux PAL needs one hook: a way
+    to add a descriptor to `pal_wait()`'s `poll()`, and get its events
+    back. The prototype waits itself, with the PAL's fields and
+    `resolver.h`.
+29. **Stopping reading is exact.** libmosquitto delivered at most one
+    message for each `mosquitto_loop_read()`. So the forwarder never
+    reads a message it has no slot for, as long as it stops when the last
+    slot is taken.
+30. **The window must not exceed the client's QoS 1 slots, or messages
+    are lost.** With 4 client slots and a window of 16, 798 of 2000 QoS 1
+    messages were lost. That confirms FWD-35. The forwarder should refuse
+    to start with a window larger than `IOTC_QOS1_SLOTS`, rather than
+    lose messages at run time.
+31. **QoS 0 needs buffers too.** `iotc_publish()` keeps a QoS 0 message by
+    reference until it is sent (`IOTC_PUB_SENT`). So QoS 0 needs a small
+    pool of its own, separate from the QoS 1 slots, so it still never
+    takes one (FWD-16).
+32. **libmosquitto 2.0's MQTT 5 connect blocks.** There is no
+    asynchronous MQTT 5 connect, only `mosquitto_connect_bind_v5()`. To a
+    Unix socket or loopback it returns at once, but it is a blocking call
+    in the loop (EVT-2), which the design must accept for the local leg
+    or avoid.
+33. **The cost is mostly OpenSSL.** libmosquitto is 104 KB of code and a
+    few KB of heap. But Debian's build links OpenSSL, about 7 MB of code
+    in the process beside the client's own Mbed TLS. On a device that
+    runs Mosquitto, those pages are shared with the broker. A libmosquitto
+    built without TLS (`WITH_TLS=no`) would avoid it, at the cost of
+    building it ourselves.
+34. **A second `iotc_t` costs little memory and no code, but changes the
+    core.** It needs a per-client transport with plain TCP in release
+    builds (a change to TLS-4), an optional identity, a PAL for two
+    clients with Unix sockets, and instance-aware log events. That is a
+    lot of change to the constrained client, for a feature that only
+    Linux needs.
+
+### What this means for the design
+
+**libmosquitto for the local leg** (option B in architecture section
+11.2). It works in the client's loop as designed, and it keeps the
+forwarder's needs out of the core. The design gets:
+- **a PAL hook** for one more descriptor in `pal_wait()`, Linux only;
+- **a start-up check** that the window is no larger than the client's
+  QoS 1 slots (FWD-35);
+- **a QoS 0 pool**, separate from the QoS 1 slots (FWD-16);
+- **an accepted exception to EVT-2** for libmosquitto's blocking
+  connect, to a Unix socket or loopback only;
+- **a note in the integrator's guide** on OpenSSL in the process.
