@@ -1006,7 +1006,7 @@ version (CFG-1):
 {
   "rules": [
     { "name": "telemetry", "dir": "up",
-      "from": "sensors/+/data", "to": "telemetry/{1}" },
+      "from": "sensors/+/data", "to": "telemetry/{2}" },
     { "name": "stats", "dir": "up",
       "from": "stats/#", "to": "stats/{#}", "retain": true },
     { "name": "commands", "dir": "down",

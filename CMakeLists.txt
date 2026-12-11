@@ -200,7 +200,7 @@ target_compile_options(iotc_reg PRIVATE ${IOTC_WARNINGS})
 # The forwarding module (api-design.md, section 18): portable, but built
 # only for Linux.
 if(IOTC_FWD)
-    add_library(iotc_fwd STATIC src/fwd/local_leg.c)
+    add_library(iotc_fwd STATIC src/fwd/local_leg.c src/fwd/rules.c)
     target_include_directories(iotc_fwd PRIVATE src/fwd)
     target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_reg)
     target_compile_options(iotc_fwd PRIVATE ${IOTC_WARNINGS})

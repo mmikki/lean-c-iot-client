@@ -23,7 +23,7 @@
     { "name": "clang311", "configurePreset": "clang311" },
     { "name": "release", "configurePreset": "release", "targets": ["iotc"] },
     { "name": "measure", "configurePreset": "measure", "targets": ["iotc-ref"] },
-    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg"] }
+    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg", "fuzz_rules"] }
   ],
   "testPresets": [
     { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },

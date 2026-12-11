@@ -102,7 +102,7 @@ iotc_status_t iotc_json_get_bool(const iotc_json_t *j, const char *path, bool *v
     return IOTC_OK;
 }
 
-iotc_status_t iotc_json_get_obj(const iotc_json_t *j, const char *path, iotc_json_t *out)
+static iotc_status_t get_of(const iotc_json_t *j, const char *path, JSONTypes_t want, iotc_json_t *out)
 {
     const char *v;
     size_t n;
@@ -111,12 +111,22 @@ iotc_status_t iotc_json_get_obj(const iotc_json_t *j, const char *path, iotc_jso
     if (s != IOTC_OK) {
         return s;
     }
-    if (type != JSONObject) {
+    if (type != want) {
         return IOTC_E_FORMAT;
     }
     out->buf = v;
     out->len = n;
     return IOTC_OK;
+}
+
+iotc_status_t iotc_json_get_obj(const iotc_json_t *j, const char *path, iotc_json_t *out)
+{
+    return get_of(j, path, JSONObject, out);
+}
+
+iotc_status_t iotc_json_get_arr(const iotc_json_t *j, const char *path, iotc_json_t *out)
+{
+    return get_of(j, path, JSONArray, out);
 }
 
 iotc_status_t iotc_json_each(const iotc_json_t *j, iotc_json_member_fn fn, void *ctx)
@@ -133,6 +143,31 @@ iotc_status_t iotc_json_each(const iotc_json_t *j, iotc_json_member_fn fn, void 
         }
         iotc_json_t value = { pair.value, pair.valueLength };
         iotc_status_t s = fn(ctx, pair.key, pair.keyLength, &value, type_of(pair.jsonType));
+        if (s != IOTC_OK) {
+            return s;
+        }
+    }
+}
+
+iotc_status_t iotc_json_items(const iotc_json_t *arr, iotc_json_item_fn fn, void *ctx)
+{
+    size_t start = 0, next = 0;
+    size_t index = 0;
+    JSONPair_t pair;
+
+    if (arr->len == 0U || arr->buf[0] != '[') {
+        return IOTC_E_FORMAT;
+    }
+    for (;;) {
+        JSONStatus_t r = JSON_Iterate(arr->buf, arr->len, &start, &next, &pair);
+        if (r == JSONNotFound) {
+            return IOTC_OK;
+        }
+        if (r != JSONSuccess || pair.key != NULL) {
+            return IOTC_E_FORMAT;
+        }
+        iotc_json_t value = { pair.value, pair.valueLength };
+        iotc_status_t s = fn(ctx, index++, &value, type_of(pair.jsonType));
         if (s != IOTC_OK) {
             return s;
         }

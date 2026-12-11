@@ -28,16 +28,16 @@
           "enum": ["up", "down"]
         },
         "from": {
-          "description": "A topic filter below the source namespace: levels separated by '/', each a non-empty literal without '+' or '#', or '+'; '#' only as the last level (FWD-5).",
+          "description": "A topic filter below the source namespace: levels separated by '/', each a non-empty literal without '+' or '#', or '+'; '#' only as the last level (FWD-5). No braces, backslashes or control characters: the device doesn't decode JSON escapes.",
           "type": "string",
           "maxLength": 256,
-          "pattern": "^(([^/+#{}]+|\\+)/)*([^/+#{}]+|\\+|#)$"
+          "pattern": "^(([^/+#{}\\\\\\u0000-\\u001f]+|\\+)/)*([^/+#{}\\\\\\u0000-\\u001f]+|\\+|#)$"
         },
         "to": {
-          "description": "A template below the target namespace (FWD-6): literal text without '+' or '#', and the placeholders {n}, the source's n-th level below its namespace from 1, and {#}, the levels the filter's '#' matched. No empty levels.",
+          "description": "A template below the target namespace (FWD-6): literal text without '+' or '#', and the placeholders {n}, the source's n-th level below its namespace from 1, and {#}, the levels the filter's '#' matched, possibly none. No empty levels, backslashes or control characters.",
           "type": "string",
           "maxLength": 256,
-          "pattern": "^([^/+#{}]|\\{([1-9][0-9]?|#)\\})+(/([^/+#{}]|\\{([1-9][0-9]?|#)\\})+)*$"
+          "pattern": "^([^/+#{}\\\\\\u0000-\\u001f]|\\{([1-9][0-9]?|#)\\})+(/([^/+#{}\\\\\\u0000-\\u001f]|\\{([1-9][0-9]?|#)\\})+)*$"
         },
         "retain": {
           "description": "Forward the retain flag (FWD-12). Without it, a message is forwarded without retain.",
@@ -51,7 +51,7 @@
   "examples": [
     {
       "rules": [
-        { "name": "telemetry", "dir": "up", "from": "sensors/+/data", "to": "telemetry/{1}" },
+        { "name": "telemetry", "dir": "up", "from": "sensors/+/data", "to": "telemetry/{2}" },
         { "name": "stats", "dir": "up", "from": "stats/#", "to": "stats/{#}", "retain": true },
         { "name": "commands", "dir": "down", "from": "cmd/#", "to": "actuators/{#}" }
       ]

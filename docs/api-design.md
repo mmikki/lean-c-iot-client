@@ -2181,6 +2181,36 @@ One commit each, every check passing:
   and each refusal, and a fuzz target for the rule set. The JSON reader
   gains a walk over an array's members, which the `rules` array needs,
   with its own unit tests.
+
+  Done in `src/fwd/rules.c`, with these choices:
+  - **The JSON reader** gains `iotc_json_get_arr()` and
+    `iotc_json_items()`, which walk an array's items as
+    `iotc_json_each()` walks an object's members.
+  - **A rule set is the caller's memory,** a table of `max_rules` rules
+    with their strings copied in, about 560 bytes each. The forwarder
+    keeps two, the one in use and the one being checked, and swaps them
+    between two messages (FWD-29).
+  - **Every refusal is one `iotc_fwd_why_t`,** with the rule's name when
+    one rule is at fault, and the set is refused whole (FWD-28). A member
+    the schema doesn't know, or one given twice, is refused, as proposed
+    in architecture section 11.6, gap 1.
+  - **Strings are taken as written.** The reader doesn't decode JSON
+    escapes, so a string with a backslash or a control character is
+    refused, and the schema's patterns now say so.
+  - **The fixed part's check** (FWD-8) builds the template with each
+    placeholder as one character, and the forwarder checks it below the
+    target namespace, as a topic, against the cloud profile.
+  - **`{n}` is the source topic's n-th level,** as FWD-6 has it, not the
+    n-th wildcard. The examples had `telemetry/{1}` for
+    `sensors/+/data`, which gives `telemetry/sensors`: they now have
+    `{2}`.
+  - **`{#}` may be no level,** as `#` matches its parent too: `stats/#`
+    matches `stats`, and `stats/{#}` gives `stats/`. The forwarder checks
+    each target as a topic, and drops one that isn't (FWD-8).
+  - **Fuzzing:** `tests/fuzz/fuzz_rules.c` takes a rule set and topics,
+    and checks that no topic matches two rules of a direction and that
+    no target holds a wildcard. 15.8 million inputs in two minutes found
+    nothing.
 - **8e. The forwarder:**
   - up: slots, the acknowledgement after the cloud's, republishing after
     `IOTC_PUB_FAILED`, messages kept across a local reconnect, the QoS 0

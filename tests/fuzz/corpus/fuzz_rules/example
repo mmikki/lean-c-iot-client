@@ -1,0 +1,6 @@
+{"rules":[{"name":"telemetry","dir":"up","from":"sensors/+/data","to":"telemetry/{2}"},{"name":"stats","dir":"up","from":"stats/#","to":"stats/{#}","retain":true},{"name":"commands","dir":"down","from":"cmd/#","to":"actuators/{#}"}]}
+sensors/7/data
+stats
+stats/a/b
+cmd/valve/open
+sensors//data

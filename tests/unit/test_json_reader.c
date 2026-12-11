@@ -136,6 +136,75 @@ static void test_each_stops_at_the_first_refusal(void)
     TEST_ASSERT_EQUAL_INT(0, none.n);
 }
 
+/* Arrays (iotc_json_items()): the forwarder's rules are one. */
+typedef struct {
+    size_t indexes[8];
+    iotc_json_type_t types[8];
+    char names[64];
+    size_t names_len;
+    int n;
+    int stop_at;
+} items_t;
+
+static iotc_status_t item(void *ctx, size_t index, const iotc_json_t *value, iotc_json_type_t type)
+{
+    items_t *it = ctx;
+    const char *name;
+    size_t len;
+
+    if (it->n == it->stop_at) {
+        return IOTC_E_ARG;
+    }
+    it->indexes[it->n] = index;
+    it->types[it->n++] = type;
+    if (type == IOTC_JSON_OBJECT && iotc_json_get_str(value, "name", &name, &len) == IOTC_OK) {
+        TEST_ASSERT_TRUE(it->names_len + len + 2U <= sizeof(it->names));
+        memcpy(&it->names[it->names_len], name, len);
+        it->names_len += len;
+        it->names[it->names_len++] = ',';
+        it->names[it->names_len] = '\0';
+    }
+    return IOTC_OK;
+}
+
+static void test_items_walks_an_array_in_order_and_reads_its_objects(void)
+{
+    items_t it = { { 0 }, { IOTC_JSON_NULL }, "", 0, 0, -1 };
+    iotc_json_t arr;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK,
+                          parse("{\"rules\":[{\"name\":\"a\",\"x\":[1]},2,\"s\",{\"name\":\"b\"},[],null]}"));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_arr(&j, "rules", &arr));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_items(&arr, item, &it));
+    TEST_ASSERT_EQUAL_INT(6, it.n);
+    TEST_ASSERT_EQUAL_size_t(5, it.indexes[5]);
+    TEST_ASSERT_EQUAL_INT(IOTC_JSON_OBJECT, it.types[0]);
+    TEST_ASSERT_EQUAL_INT(IOTC_JSON_NUMBER, it.types[1]);
+    TEST_ASSERT_EQUAL_INT(IOTC_JSON_STRING, it.types[2]);
+    TEST_ASSERT_EQUAL_INT(IOTC_JSON_ARRAY, it.types[4]);
+    TEST_ASSERT_EQUAL_INT(IOTC_JSON_NULL, it.types[5]);
+    TEST_ASSERT_EQUAL_STRING("a,b,", it.names);   /* the first object's "x" isn't mistaken for an item */
+}
+
+static void test_items_refuses_what_isnt_an_array_and_stops_at_a_refusal(void)
+{
+    items_t it = { { 0 }, { IOTC_JSON_NULL }, "", 0, 0, 1 };
+    iotc_json_t arr;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, parse("{\"a\":[1,2,3],\"o\":{\"k\":1},\"e\":[]}"));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_FORMAT, iotc_json_get_arr(&j, "o", &arr));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, iotc_json_get_arr(&j, "missing", &arr));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_FORMAT, iotc_json_items(&j, item, &it));   /* an object */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_arr(&j, "a", &arr));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_json_items(&arr, item, &it));
+    TEST_ASSERT_EQUAL_INT(1, it.n);
+    it.n = 0;
+    it.stop_at = -1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_arr(&j, "e", &arr));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_items(&arr, item, &it));
+    TEST_ASSERT_EQUAL_INT(0, it.n);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -145,5 +214,7 @@ int main(void)
     RUN_TEST(test_u32_takes_whole_numbers_in_range_only);
     RUN_TEST(test_each_walks_every_member_in_order_with_its_type);
     RUN_TEST(test_each_stops_at_the_first_refusal);
+    RUN_TEST(test_items_walks_an_array_in_order_and_reads_its_objects);
+    RUN_TEST(test_items_refuses_what_isnt_an_array_and_stops_at_a_refusal);
     return UNITY_END();
 }

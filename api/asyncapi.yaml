@@ -359,7 +359,7 @@ components:
                   $ref: './schemas/domains/fwd.schema.json'
       examples:
         - name: two-rules
-          payload: { v: 1, version: '4', settings: { rules: [ { name: telemetry, dir: up, from: 'sensors/+/data', to: 'telemetry/{1}' }, { name: commands, dir: down, from: 'cmd/#', to: 'actuators/{#}' } ] } }
+          payload: { v: 1, version: '4', settings: { rules: [ { name: telemetry, dir: up, from: 'sensors/+/data', to: 'telemetry/{2}' }, { name: commands, dir: down, from: 'cmd/#', to: 'actuators/{#}' } ] } }
         - name: forwarding-off
           payload: { v: 1, version: '5', settings: { rules: [] } }
 
