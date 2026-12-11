@@ -626,7 +626,7 @@ optional.
 ## 11. The forwarding module (design in progress)
 
 **Proposed on 2026-12-10, not accepted.** The requirements are in
-[requirements.md](requirements.md), section 4.11 (FWD-1 to FWD-33).
+[requirements.md](requirements.md), section 4.11 (FWD-1 to FWD-34).
 Nothing is built until the owner has reviewed this design and the
 comparison in section 11.10 shows that building it is worth it (Q-12). The
 open points are marked **Open**; PoC-3 (requirements,
@@ -697,66 +697,84 @@ For each message from the local broker:
 **The stall.** The cloud is stalled when `iotc_publish()` says the
 client's QoS 1 slots are full (`IOTC_E_FULL`), when the gate is closed
 (`IOTC_E_GATED`), when the connection is down, or when the forwarder has
-used the profile's publish rate (FWD-18). While stalled:
+used the profile's publish rate (FWD-18). PoC-3 measured how Mosquitto
+behaves in each way the forwarder can stall
+([poc/forwarding](../poc/forwarding/README.md)), and the design follows it:
 
 - The forwarder **keeps reading** the local socket as long as it has a
   free slot. A QoS 0 message that arrives during a stall is dropped and
   counted (FWD-16): it never takes a slot.
 - When a QoS 1 message takes the **last free slot**, the forwarder **stops
-  reading** the local socket: it doesn't call `mosquitto_loop_read()`, and
-  the loop doesn't wait for the socket to be readable. Messages back up in
-  three places: the kernel's socket buffer, then the broker's in-flight
-  window (Mosquitto's `max_inflight_messages`, 20 by default), which stops
-  it sending QoS 1 messages we haven't acknowledged, then the broker's
-  queue for our session (`max_queued_messages`, `max_queued_bytes`), on
-  disk with persistence (FWD-14).
-- If the stall lasts longer than a configured time, well inside the local
-  keep-alive, the forwarder **disconnects** from the local broker and
-  keeps its session. Nothing is then connected to time out, and by default
-  Mosquitto queues only QoS 1 for a disconnected client, so QoS 0 drops
-  out at the broker, as FWD-16 wants. Unread messages in the socket buffer
-  are thrown away with the connection: QoS 1 ones were never
-  acknowledged, so the broker sends them again, with DUP, when the session
-  resumes.
+  reading**: it doesn't call `mosquitto_loop_read()`, and the loop doesn't
+  wait for the socket to be readable. That rides out a short wait for a
+  PUBACK, without a reconnect.
+- If the stall lasts longer than a configured time, **1 s by default**,
+  the forwarder **disconnects** from the local broker and keeps its
+  session. The broker then queues for it as for any disconnected client.
 - When the stall ends and slots free up, it reads again, or reconnects
   and resumes the session.
 
-All of this needs a **persistent local session**: a fixed client ID, no
+**Why disconnect so soon.** While the forwarder is connected and doesn't
+read, Mosquitto counts QoS 0 messages for it against
+`max_queued_messages`, so a burst of QoS 0 can push QoS 1 out: 20 MB of
+QoS 0 beside 50 QoS 1, with a queue of 100, lost 30 of them (PoC-3,
+finding 3). For a disconnected session, Mosquitto queues no QoS 0 by
+default, and every QoS 1 message within the limits arrived, in order
+(finding 4). Disconnecting also throws away nothing that matters: the QoS 1
+messages left unread in the socket were never acknowledged, and the broker
+sends them again with DUP when the session resumes (finding 7). A
+reconnect to a local broker, over a Unix socket and without TLS, is cheap.
+PoC-3, question 2, measures how often stalls make it reconnect.
+
+**The persistent local session.** All of this needs a fixed client ID, no
 clean start, and a long session expiry (`clean_session = false` with MQTT
 3.1.1). Without it, a restart of the forwarder or a lost local connection
-throws away the broker's queue for it.
+throws away the broker's queue for it. A broker that restarts without its
+database loses the session too, subscription included, so the forwarder
+subscribes again on every connection where CONNACK says no session is
+present (finding 8). A stalled forwarder that the broker disconnects for
+its keep-alive loses nothing more (finding 6).
 
-Within the broker's limits nothing is lost. Past them, Mosquitto drops new
-messages for our session, QoS 1 included, and still acknowledges them to
-the publisher, so neither the publisher nor the forwarder is told. The
-forwarder reads Mosquitto's `$SYS` drop counter to report them (FWD-14),
-and the integrator's guide sizes the limits for the longest stall the
-product must survive.
+**The broker's limits and settings** (FWD-34). Within the broker's
+limits, nothing is lost. Past them, Mosquitto drops new messages for our
+session, QoS 1 included, and still acknowledges them to the publisher, so
+neither the publisher nor the forwarder is told (finding 2). What survives
+a crash of the broker depends on its persistence: with the default
+autosave, every 30 minutes, a crash lost the whole queue and the session;
+saving on every change kept everything, at the cost of writing the whole
+database each time (finding 8). These are the integrator's choices, and
+the integrator's guide explains them:
 
-So the forwarder holds at most `slots` messages that the local broker
-counts as delivered and the cloud hasn't acknowledged. That is the
-**crash window** (FWD-15): a crash or restart of the forwarder can lose at
-most that many QoS 1 messages. A small number of slots, such as 8, keeps
-the window small and is still more than the client's QoS 1 slots
-(`IOTC_QOS1_SLOTS`, 4 by default). The number of slots and the largest
-message set the forwarder's memory, which is allocated once at start.
+| Setting | Why |
+|---|---|
+| `persistence true` | The queue survives a restart of the broker. |
+| `autosave_interval`, `autosave_on_changes` | How much a broker crash may lose, against how often the broker writes to flash. |
+| `max_queued_messages`, `max_queued_bytes` | Sized for the longest stall the product must survive; they also bound the broker's memory. |
+| `queue_qos0_messages false` (the default) | With it on, QoS 0 took the queue and 40 of 50 QoS 1 messages were lost (finding 4). |
+
+**What the forwarder can know of the broker's losses** is a hint, not a
+count (FWD-21). `$SYS/broker/publish/messages/dropped` is for the whole
+broker, and it doesn't count QoS 0 dropped for a disconnected session
+(finding 5). The forwarder reports its change during each stall, and a
+session that is gone when it reconnects.
+
+**The crash window.** The forwarder holds at most `slots` messages that
+the local broker counts as delivered and the cloud hasn't acknowledged.
+That is what a crash or restart of the forwarder can lose (FWD-15). A
+small number of slots, such as 8, keeps the window small and is still
+more than the client's QoS 1 slots (`IOTC_QOS1_SLOTS`, 4 by default). The
+number of slots and the largest message set the forwarder's memory, which
+is allocated once at start.
 
 A failed publish (`IOTC_PUB_FAILED`, such as the session lost with a clean
 start) keeps its slot and is published again when the connection is back.
 The client's resumed session sends unacknowledged QoS 1 messages again
 itself (MQTT-6); the forwarder doesn't, so nothing is sent twice by both.
 
-**Open:**
-
-- Whether QoS 0 messages crowd QoS 1 out of the broker's queue for a
-  client that is connected but doesn't read (PoC-3, question 1). The
-  disconnect after a configured time bounds how long that can last.
-- `$SYS/broker/publish/messages/dropped` counts the whole broker's drops,
-  not our session's. Whether Mosquitto says more, such as through a
-  plugin, is to check.
-- One stalled rule stops every up rule, since they share the local
-  connection. That is the head-of-line blocking that keeps the design
-  simple. Per-rule pausing would need a connection per rule.
+**Head-of-line blocking.** One stalled rule stops every up rule, since
+they share the local connection. That keeps the design simple, and every
+rule goes to the same cloud connection, so a stall is shared anyway,
+except for the rate limit (FR-3).
 
 ### 11.4 Down: cloud to local
 
@@ -896,7 +914,7 @@ version (CFG-1):
     { "name": "commands", "dir": "down",
       "from": "cmd/#", "to": "actuators/{#}" }
   ],
-  "stall": { "disconnect_after_s": 30 }
+  "stall": { "disconnect_after_ms": 1000 }
 }
 ```
 
@@ -973,7 +991,11 @@ tests can check them, and a counter the application can read:
 - the peak of the slots in use and of the down buffer;
 - the time from local receipt to the cloud's PUBACK: the latest, the
   longest, and a coarse histogram;
-- the local connection's state, separate from the cloud's.
+- the local connection's state, separate from the cloud's, with its
+  reconnects;
+- the local broker's losses, as a hint: its drop counter's change during
+  each stall, and a session gone when the forwarder reconnects
+  (section 11.3).
 
 **Open:** whether the forwarder publishes a summary to the cloud itself,
 such as `d2c/{serial}/fwdstat` every few minutes, or leaves that to the
@@ -1000,8 +1022,8 @@ by PoC-3 or the documentation before the owner decides.
 | One cloud identity, key in PKCS#11, one connection with the application | Yes, by design | Its own connection, so a second session for the same identity unless the application goes through the broker. Key through an OpenSSL engine (`bridge_keyform engine`): to check with OpenSSL 3 | To check | Its own identity and stack, AWS only |
 | Registration's gate (REG-8) | Yes | No: forwards as soon as it connects | No | Its own provisioning |
 | The profile's limits, such as publish rate | Yes (FWD-18) | No publish rate limit known: to check | To check | Yes, for AWS |
-| QoS 1 through a stall | Within the local broker's limits; at most `slots` lost on a crash | The broker queues for the bridge itself, with persistence: likely better at a crash. To measure | Some keep an offline cache on disk: to check | Spooler with limits: to check |
-| QoS 0 dropped first, counted | Yes | Broker's queue rules: to measure | To check | To check |
+| QoS 1 through a stall | Within the local broker's limits and persistence, measured (PoC-3); at most `slots` lost on a crash of the forwarder | The broker queues for the bridge itself, with persistence: likely better at a crash. To measure | Some keep an offline cache on disk: to check | Spooler with limits: to check |
+| QoS 0 dropped first, counted | Yes, in the forwarder; the broker drops QoS 0 for the disconnected session, uncounted (PoC-3) | Broker's queue rules: to measure | To check | To check |
 | Topic rewriting | Templates with levels, inside fixed namespaces | Prefixes only (`topic` with local and remote prefix) | Usually prefixes or a rule engine | Mapping by topic filter |
 | Diagnostics | Per rule, stalls, latency (section 11.8) | Connection state on a notification topic, and `$SYS` | To check | CloudWatch, AWS only |
 | Size and dependencies | The client, the module, libmosquitto | Nothing beyond the broker the device already runs | A second broker, or a replacement for Mosquitto | Java runtime and a large footprint |
@@ -1020,8 +1042,8 @@ the limits and the diagnostics.
 
 | ID | Risk | What we do |
 |---|---|---|
-| FR-1 | The local broker drops QoS 1 messages past its limits and still acknowledges them to the publisher, so a stall longer than the limits allow loses messages that only the broker's counters show. | The integrator's guide sizes the limits; the forwarder reports the broker's drops (FWD-14). PoC-3, question 1. |
-| FR-2 | Stalls that hover around the disconnect threshold make the forwarder reconnect to the local broker again and again. | PoC-3, question 2. A longer threshold, or a hold-off before reconnecting. |
+| FR-1 | The local broker drops QoS 1 messages past its limits, or in a crash between autosaves, and still acknowledges them to the publisher, so the loss shows only as a hint (PoC-3, findings 2, 5 and 8). | The integrator's guide sets the broker (FWD-34); the forwarder reports the hints (FWD-21). QoS 0 crowding QoS 1 out, measured in PoC-3, is avoided by disconnecting after 1 s (section 11.3). |
+| FR-2 | Stalls that hover around the disconnect threshold make the forwarder reconnect to the local broker again and again. The local connection dropping for its keep-alive costs nothing more (PoC-3, finding 6). | PoC-3, question 2. A longer threshold, or a hold-off before reconnecting. |
 | FR-3 | Head-of-line blocking: one stall stops every up rule (section 11.3). | Accepted in the first design: every rule goes to the same cloud connection, so a stall is shared anyway, except for the rate limit. |
 | FR-4 | The crash window loses up to `slots` QoS 1 messages. | Keep it small, report it (FWD-15). A manual acknowledgement in libmosquitto would close it: check later versions. |
 | FR-5 | The cloud refuses a second session for the same identity, which the bridge alternative would need. | Affects only the comparison: the module shares the client's connection. |

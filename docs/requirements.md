@@ -341,9 +341,9 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. In a stall it stops reading its local connection; if the stall lasts longer than a configured time, it disconnects and keeps the session. The local broker then queues the messages, within the limits and persistence the integrator sets for it, which the integrator's guide explains. The forwarder reports the broker's own drops where the broker publishes them, such as Mosquitto's `$SYS` counters. |
+| FWD-14 | M | R | Up, a QoS 1 message isn't lost because the cloud is slow, away or holds the device's messages, as long as the local broker can keep it. The forwarder holds a persistent session with the local broker: a fixed client ID, no clean start, and a long session expiry. In a stall it stops reading its local connection only briefly, to ride out a wait for a PUBACK; after a configured time, 1 s by default, it disconnects and keeps the session, so the broker queues for it as for any disconnected client. On every local connection where the broker has no session for it, it subscribes again. The local broker then queues the messages within the settings of FWD-34 (PoC-3, question 1). |
 | FWD-15 | M | P | The forwarder holds a bounded number of up messages that the local broker counts as delivered and the cloud hasn't acknowledged. That is what a crash of the forwarder can lose. The bound is configured and reported (architecture, section 11.3). |
-| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message in the forwarder. |
+| FWD-16 | M | R | Up, QoS 0 messages may be dropped while the cloud stalls, and every drop the forwarder makes is counted for its rule. A QoS 0 message never takes the place of a QoS 1 message, in the forwarder or, while it is disconnected, in the local broker (FWD-34). |
 | FWD-17 | M | P | Down, the forwarder never stops reading the cloud connection, which the application and the other modules share. It holds messages for the local broker in a bounded buffer. When the buffer is full, it drops QoS 0 messages first, then the oldest QoS 1 message, and counts each drop. |
 | FWD-18 | M | P | The forwarder stays within the cloud profile's publish rate for one connection (CLOUD-2), such as AWS IoT Core's. Reaching the limit counts as a stall. |
 | FWD-19 | M | P | While the registration module holds the device's publishes (REG-8), or the cloud connection is down, up forwarding is stalled, not failed. |
@@ -362,12 +362,13 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-31 | M | P | Until the device keeps configuration across a restart (CFG-6), it starts with the rules in its local configuration file, as version 0, and the cloud sends the domain again after registration (CFG-4). Forwarding makes CFG-6 more valuable: without it, a restart forwards by the local rules until the cloud's arrive. |
 | FWD-32 | M | P | The `fwd` domain must fit the device's receive buffer (CFG-9). As the forwarder runs only on Linux, its builds can have a larger buffer than the constrained devices' default. |
 | FWD-33 | M | P | The local configuration is a JSON file. Its `fwd` member has the same format as the remote domain, and both are read with the same code (REG-12) and checked by the same JSON Schema in `api/` (D-17). Secrets, such as the local broker's password, are in a separate file that the configuration names. |
+| FWD-34 | M | P | The integrator's guide sets the local broker for the forwarder, as PoC-3 measured them for Mosquitto: persistence on; an autosave policy chosen for the product, between losing the queue in a broker crash and writing to flash on every change; queue limits (`max_queued_messages`, `max_queued_bytes`) for the longest stall the product must survive; and QoS 0 not queued for disconnected clients (`queue_qos0_messages false`). |
 
 **Diagnostics and tests**
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, no rule, an invalid target, too large, refused by the server). For each stall: its start, end, length and cause. The buffers' peaks, and the time from local receipt to the cloud's acknowledgement. |
+| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, no rule, an invalid target, too large, refused by the server). For each stall: its start, end, length and cause. The buffers' peaks, and the time from local receipt to the cloud's acknowledgement. What the local broker says about its own losses, as a hint, not a count: its drop counter's change during a stall, and a lost session when the forwarder reconnects. |
 | FWD-22 | M | P | Every rule, its counters and its stalls can be read at run time, so a support person can see why a message didn't arrive. |
 | FWD-23 | M | P | System tests run the forwarder against a real Mosquitto as the local broker and the harness's broker as the cloud. They cover the template forms, the QoS policy, a cloud that stalls (through the harness's proxy) with QoS 1 surviving it and QoS 0 drops counted, a restart of the forwarder, and rules that overlap or loop being refused. |
 | FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, PoC-3 shows it is feasible and chooses how to build it (section 6), and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds (decided by the owner on 2026-12-10 and 2026-12-11). |
@@ -536,7 +537,11 @@ that exists:
 | Eclipse Paho Embedded C | A small MQTT client with its own transport hooks. |
 | wolfMQTT with wolfSSL | A complete alternative stack with PKCS#11 support. It needs a commercial licence for closed products. |
 
-### PoC-3: forwarding (planned)
+### PoC-3: forwarding (in progress)
+
+**Status, 2026-12-11:** question 1 answered, feasible within the local
+broker's limits and settings ([poc/forwarding](../poc/forwarding/README.md));
+questions 2 to 5 open.
 
 **Proposed on 2026-12-10, made a proof of concept on 2026-12-11.** The
 forwarding module (section 4.11) has high potential value, but whether it
