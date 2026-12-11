@@ -84,6 +84,7 @@ out (REG-1) and tested on its own with a fake client (section 9).
 | Identity | (internal) | `src/identity/` | no | ID-1 to ID-12 |
 | JSON | `include/iotc/iotc_json.h` | `src/json/` | with registration | REG-11, REG-12 |
 | Registration and configuration | `include/iotc/iotc_reg.h` | `src/reg/` | yes | REG-1 to REG-12, CFG-1 to CFG-9 |
+| Forwarding (section 18) | `include/iotc/iotc_fwd.h` | `src/fwd/` | yes, Linux only | FWD-1 to FWD-35 |
 | PAL | `pal/include/iotc_pal.h` | `pal/linux/`, `pal/freertos/` | one per platform | PAL-1 to PAL-6 |
 
 ## 3. Who calls what, and from where
@@ -1955,3 +1956,228 @@ R-8) waits for the hardware (architecture, section 10.1, item 5).
 3. **The firmware tests** as their own suite, `tests/firmware/`, sharing
    the system tests' fixtures.
 4. **The pool's margin** is decided in 7e, from the figures.
+
+## 18. Step 8: the forwarding module
+
+Planned on 2026-12-11, with the owner's decisions at the end. It plans
+architecture section 11 (requirements, section 4.11: FWD-1 to FWD-35), on
+what PoC-3 measured ([poc/forwarding](../poc/forwarding/README.md)).
+
+**Scope:**
+- the optional module of architecture section 11 on Linux (FWD-1): both
+  directions, rules and their checks, the remote domain `fwd`, the local
+  configuration file, diagnostics;
+- our own local leg on coreMQTT's codec (architecture, section 11.2);
+- what the client and the Linux PAL must gain for it;
+- the reference program, and system tests against a real Mosquitto
+  (FWD-23).
+
+Not in this step:
+- MQTT 5 properties passed on (FWD-13, a "should");
+- configuration kept across a restart (CFG-6, FWD-31).
+
+### 18.1 Layers
+
+The module is built so that what can be portable is, as the owner asked:
+a high-end FreeRTOS device should be able to use it one day. Only the
+bottom layer knows Linux.
+
+```mermaid
+flowchart TB
+    App["Reference program or application"]
+    subgraph Fwd["Forwarding module, src/fwd/"]
+        API["iotc_fwd.h: init, attach, rules, stats"]
+        Core["fwd.c: up slots, QoS 0 pool, down buffer,<br/>ack after the cloud's, rate, stalls"]
+        Rules["rules.c: filters, templates, overlap,<br/>namespaces; the fwd domain"]
+        Leg["local_leg.c: local MQTT 5 client,<br/>no I/O, coreMQTT's codec"]
+        Linux["fwd_linux.c: the local socket,<br/>the PAL hook, the configuration file"]
+    end
+    Client["The client: iotc.h, iotc_module.h"]
+    Reg["Registration: iotc_reg.h, domain fwd"]
+    PAL["Linux PAL: pal_wait() with one more descriptor"]
+    App --> API
+    API --> Core
+    Core --> Rules
+    Core --> Leg
+    Core --> Client
+    Rules --> Reg
+    Linux --> Leg
+    Linux --> PAL
+    App --> Linux
+```
+
+| File | What | Portable |
+|---|---|---|
+| `include/iotc/iotc_fwd.h` | the module's API and its complete type, as `iotc_reg.h` gives registration's | yes |
+| `src/fwd/local_leg.c` | from PoC-3's `local_leg.c`: CONNECT, SUBSCRIBE, PUBLISH both ways, PUBACK both ways, keep-alive, Receive Maximum, the broker's CONNACK limits | yes |
+| `src/fwd/rules.c` | rules from JSON: filters, templates `{n}` and `{#}`, overlap, namespaces, loops (FWD-5 to FWD-10, FWD-28); building a target topic | yes |
+| `src/fwd/fwd.c` | the module on `iotc_module.h`: up (slots, acknowledgement after the cloud's, QoS 0 pool, rate, gate), down (bounded buffer, drops), stalls, counters, log events | yes |
+| `src/fwd/fwd_linux.c` | the local socket (Unix or loopback TCP, non-blocking), the PAL hook, reading the local configuration file | Linux |
+| `docs/log-events.md` | a log module `fwd` and its events | |
+| `api/schemas/` | the `fwd` domain, and the local file (FWD-33) | |
+| `api/asyncapi.yaml` | `d2c/{serial}/fwd/#` and `c2d/{serial}/fwd/#`, as opaque payloads | |
+
+### 18.2 The API, a sketch
+
+```c
+typedef struct {
+    const char *broker;              /* "unix:/run/mosquitto/mqtt.sock" or "127.0.0.1:1883" (FWD-4) */
+    const char *client_id;           /* default "iotc-forwarder" */
+    const char *username, *password; /* or NULL; never logged */
+    uint16_t keep_alive_s;
+    uint32_t session_expiry_s;       /* default 7 days (FWD-14) */
+    iotc_fwd_namespaces_t ns;        /* FWD-7; defaults as in architecture 11.6 */
+    uint16_t window;                 /* up slots: at most IOTC_QOS1_SLOTS (FWD-35) */
+    size_t down_buffer;              /* bytes (FWD-17) */
+    size_t max_message;              /* within the client's buffers (FWD-20) */
+    uint16_t max_rules;
+    uint16_t publish_per_s;          /* FWD-18 */
+    uint16_t app_reserved_slots;     /* FR-6 */
+    uint32_t stall_report_ms;        /* default 100 (FWD-21) */
+} iotc_fwd_config_t;
+
+/* Before the first step. The memory is the caller's, sized by
+ * iotc_fwd_memory(): the module allocates nothing. Checks the
+ * configuration whole, and refuses a window larger than the client's
+ * QoS 1 slots (FWD-35). */
+size_t iotc_fwd_memory(const iotc_fwd_config_t *cfg);
+iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *cfg,
+                            void *mem, size_t mem_len);
+
+/* The rules: the local file's, as version 0 (FWD-31), checked as the
+ * remote domain is. */
+iotc_status_t iotc_fwd_set_rules(iotc_fwd_t *f, const iotc_json_t *fwd, const char **reason);
+
+/* The remote domain, for iotc_reg_config_t's domains (FWD-25). */
+const iotc_cfg_domain_t *iotc_fwd_domain(iotc_fwd_t *f);
+
+/* Any task: counters for each rule, and the stalls (FWD-21, FWD-22). */
+void iotc_fwd_stats(const iotc_fwd_t *f, iotc_fwd_stats_t *out);
+size_t iotc_fwd_rule_stats(const iotc_fwd_t *f, iotc_fwd_rule_stats_t *out, size_t n);
+
+/* Linux: open the local socket and give it to the PAL's wait
+ * (fwd_linux.c). Read the local file into a config and the rules. */
+iotc_status_t iotc_fwd_linux_start(iotc_fwd_t *f, iotc_pal_t *pal);
+iotc_status_t iotc_fwd_linux_load(const char *path, iotc_fwd_config_t *cfg, ...);
+```
+
+**Choices in it:**
+- **Up publishes go through `iotc_publish()`, not
+  `iotc_module_publish()`.** Registration's gate must hold the forwarder
+  as it holds the application (FWD-19): `IOTC_E_GATED` is a stall, and
+  the message stays in its slot. A module's publish would pass the gate.
+- **Down, one `iotc_sub_t`** on `c2d/{serial}/fwd/#` (FWD-29). Its
+  callback copies the message into the down buffer, as the client's
+  receive buffer is valid only during the call.
+- **The memory is the caller's.** The configuration decides the slots and
+  the down buffer at start (architecture, section 11.3). The module gets
+  one block and allocates nothing, as the core does (MEM-3). The reference
+  program allocates that block once. On FreeRTOS it could be static.
+- **The local leg has no I/O.** `fwd.c` drives it with bytes, and
+  `fwd_linux.c` moves the bytes. A FreeRTOS port would replace only
+  `fwd_linux.c`.
+
+### 18.3 What the client and the PAL gain
+
+From architecture section 11.7, minus the properties (FWD-13):
+- **Retain handling on `iotc_sub_t`** (FWD-12): a field for MQTT 5's
+  Retain Handling and Retain As Published, defaulting to today's
+  behaviour.
+- **The server's Receive Maximum** in `IOTC_EV_CONNECTED` and
+  `iotc_module_conn_info()`. The forwarder reports when it is smaller
+  than its window (FWD-35).
+- **The Linux PAL's extra descriptor:**
+  `iotc_pal_linux_watch(pal, fd, events)`. `pal_wait()` adds it to its
+  `poll()`, so the wait ends when the local socket is ready. The module's
+  `on_step` then reads and writes without blocking. No events need to be
+  handed back. One descriptor is enough. It is in `iotc_pal_linux.h`,
+  not `iotc_pal.h`, as only Linux needs it.
+- **A build for the forwarder:** a CMake option that builds `src/fwd/` on
+  Linux and sets `IOTC_QOS1_SLOTS`, `IOTC_MQTT_BUFFER` and
+  `IOTC_TX_QUEUE` for larger messages (FWD-32, FWD-35). The defaults for
+  small devices stay as they are.
+
+Each is a change to a public contract, so it comes first, with its tests
+(D-17).
+
+### 18.4 Sub-steps
+
+One commit each, every check passing:
+- **8a. Contracts:**
+  - `iotc_fwd.h`;
+  - the `fwd` domain's and the local file's JSON Schemas, with examples;
+  - the AsyncAPI channels;
+  - the `fwd` log events in `log-events.md`;
+  - a CMake option `IOTC_FWD`, building nothing yet.
+- **8b. The client and the PAL:** section 18.3, with unit tests:
+  - retain handling;
+  - Receive Maximum;
+  - the PAL's watch, in `test_pal_linux.c`.
+- **8c. The local leg:** PoC-3's `local_leg.c`, completed:
+  - the down direction: QoS 0 and 1 publishes, packet IDs, resending with
+    DUP after a reconnect, PUBACK read;
+  - the broker's Server Keep Alive, Maximum Packet Size and Receive
+    Maximum;
+  - unit tests on bytes;
+  - a fuzz target, run briefly by `scripts/check.sh` (SEC-1).
+- **8d. Rules:** parsing the rules from JSON and checking them (FWD-5 to
+  FWD-10, FWD-28), and building target topics. Unit tests for each check
+  and each refusal, and a fuzz target for the rule set.
+- **8e. The forwarder:**
+  - up: slots, the acknowledgement after the cloud's, republishing after
+    `IOTC_PUB_FAILED`, messages kept across a local reconnect, the QoS 0
+    pool, the rate limit, the gate as a stall;
+  - down: the buffer and its drops;
+  - stalls, counters, log events, and the domain applied between two
+    messages (FWD-29, FWD-30).
+
+  Unit tests use the fake PAL and the fake broker for the cloud, and the
+  leg's bytes for the local side.
+- **8f. Linux:**
+  - `fwd_linux.c`;
+  - the local file (FWD-33);
+  - the reference program, the `--forwarder FILE` option of `iotc-ref`
+    (decision 3);
+  - system tests from PoC-3's scenarios in `tests/system/`, against a real
+    Mosquitto: templates, QoS policy, a held cloud, a killed forwarder,
+    a restarted local broker, the flood, refused rule sets (FWD-23).
+- **8g. The integrator's guide and figures:**
+  - the broker's settings (FWD-34) and the window's sizing (FWD-15);
+  - the module's code and memory, measured as its own line, not in MEM-1
+    or MEM-2 (FWD-1).
+
+**Tests carried over from PoC-3:** the leg's unit tests and fuzz target,
+`test_leg.py`'s scenarios, and `stall_check.py`'s `noack` mode as a check
+of the broker settings that the integrator's guide recommends.
+
+### 18.5 Decisions
+
+**Decided by the owner on 2026-12-11,** each as recommended:
+
+1. **MQTT 5 only, for both legs.** The forwarder builds only with the
+   client's MQTT 5 build. The local leg needs Receive Maximum, which MQTT
+   3.1.1 doesn't have, and a 3.1.1 leg would need coreMQTT 2.3.1's other
+   codec API (PoC-3, finding 42). Mosquitto has spoken MQTT 5 since 1.6
+   (2019).
+   - Decided: yes.
+   - Not chosen: a 3.1.1 leg that relies on the broker's
+     `max_inflight_messages` for its window.
+2. **The memory is the caller's,** one block sized by
+   `iotc_fwd_memory()` (section 18.2).
+   - Decided: yes, so the library never allocates, and a FreeRTOS port
+     can use a static block.
+   - Not chosen: `malloc()` once in `iotc_fwd_init()`, which is simpler
+     but Linux-minded.
+3. **The reference program.** Architecture section 11.1 left open whether
+   a forwarding program is part of what we deliver.
+   - Decided: `iotc-ref` gains `--forwarder FILE`. It is the
+     reference that integrators copy and that the system tests run, not a
+     separate daemon to maintain.
+4. **The largest message.** The forwarder's build sets the client's
+   buffers. The local file's `max_message` must fit within them, and is
+   refused at start if it doesn't.
+   - Decided defaults for that build: 16 KB messages, a window of 16 and
+     a 256 KB down buffer, so about 300 KB in all.
+   - The small devices' build is unchanged.
+5. **The order** of section 18.4: contracts first, then the client's
+   additions, the leg, rules, the forwarder, and Linux last.

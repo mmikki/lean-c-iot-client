@@ -529,7 +529,8 @@ The work queue, in order. Each step needs the one before it.
    the alternatives (Q-12), and let the owner decide whether to build
    it. Done on 2026-12-11: the owner decided to build it.
 7. **Plan the forwarding module's implementation,** as api-design.md
-   plans the client's: its API and configuration, the open points of
+   plans the client's. Planned in api-design.md, section 18, and the
+   owner's decisions there, on 2026-12-11. It needed: its API and configuration, the open points of
    section 11, and the order. What it needs first:
    - from the client, the API gaps of section 11.7: MQTT 5 properties,
      retain handling, and the server's Receive Maximum;
@@ -667,8 +668,8 @@ It is a library like the rest of the client (Q-4). A small program that
 runs the client, registration and the forwarder from a configuration
 file is the reference for integrators. It is the first place where a
 daemon is justified (Q-4): the forwarder's whole job is to serve other
-programs. **Open:** whether that program is part of the deliverable or
-only an example.
+programs. **Decided on 2026-12-11:** that program is the reference
+application, `iotc-ref --forwarder FILE` (api-design.md, section 18.5).
 
 ### 11.2 The local leg
 
@@ -726,7 +727,8 @@ a prototype instead of an estimate:
    - the protocol code is ours to maintain, and it is on the path that
      carries QoS 1;
    - libmosquitto's maturity is worth something;
-   - the MQTT 3.1.1 build needs a decision (**Open**, finding 42).
+   - it needs the client's MQTT 5 build (decided on 2026-12-11,
+     api-design.md, section 18.5).
 
    The first two are why the leg is built for testing from the start, with
    no I/O, unit tests and a fuzz target, and why B stays the fallback.
@@ -736,8 +738,8 @@ a prototype instead of an estimate:
   IDs, resending with DUP after a reconnect, and reading PUBACK;
 - honouring what CONNACK says: Server Keep Alive, and the broker's
   Maximum Packet Size and Receive Maximum;
-- the MQTT 3.1.1 build, or a rule that the forwarder needs the MQTT 5
-  build (**Open**);
+- the MQTT 5 build only: decided on 2026-12-11 (api-design.md,
+  section 18.5);
 - tests for a restart of the local broker, and for a keep-alive timeout
   outside the unit tests.
 
