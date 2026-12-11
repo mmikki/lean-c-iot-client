@@ -2543,3 +2543,134 @@ about 50 lines, which as an optional feature fall outside PAL-6's count.
      (architecture, section 10.3, flash wear).
    - Not chosen: a store in QEMU now. Its memory doesn't survive a
      restart of QEMU, so it would test little that the unit tests don't.
+
+## 20. Step 10: MQTT 5 properties, and the forwarder passing them on (FWD-13)
+
+Planned on 2026-12-12, with the owner's decisions at the end.
+
+**Scope:** three of MQTT 5's publish properties in the client's API, sent
+and received: the content type, the payload format indicator and the
+message expiry interval (architecture, section 11.7). Then the forwarder
+passes them on, both ways (FWD-13). Other properties, such as user
+properties, the response topic and correlation data, stay out of the API,
+and the forwarder drops them, as FWD-13 says.
+
+### 20.1 The API
+
+```c
+/* MQTT 5's publish properties the client knows (FWD-13). */
+typedef struct {
+    const char *content_type;   /* UTF-8, not terminated; NULL: none */
+    uint16_t content_type_len;  /* at most IOTC_CONTENT_TYPE_MAX */
+    uint8_t payload_format;     /* 0: bytes (none sent), 1: UTF-8 */
+    uint32_t expiry_s;          /* 0: none */
+} iotc_props_t;
+
+typedef struct {
+    ...                         /* as now */
+    const iotc_props_t *props;  /* NULL: none. Kept as the payload is, until IOTC_EV_PUBLISHED */
+} iotc_msg_t;
+
+typedef struct {
+    ...                         /* as now */
+    const iotc_props_t *props;  /* NULL when the message has none; valid during the call */
+} iotc_rx_msg_t;
+```
+
+A pointer keeps both structs as they are for code that knows no
+properties, and a zeroed `iotc_msg_t` sends none. The caller's memory
+lives as long as the payload's, so the client copies nothing, as it
+copies no topic or payload.
+
+- **Checks** in `iotc_publish()`: the content type is well-formed UTF-8
+  without U+0000, as MQTT requires (MQTT 5, 1.5.4), and fits
+  `IOTC_CONTENT_TYPE_MAX`. The payload format is 0 or 1. The payload of
+  format 1 isn't checked: that is the sender's word, as MQTT has it.
+  The properties count in every size check.
+- **Sending:** the properties are built on the stack for each PUBLISH,
+  including a resend, with coreMQTT's property builder.
+- **Receiving:** the three are read from coreMQTT's deserialized
+  PUBLISH. A message with none of them gives `props` NULL.
+- **The expiry counts down** (decision 3): the client notes the time of
+  `iotc_publish()`, and each PUBLISH it sends, a resend too, carries
+  what is left. A publish that runs out before it goes ends with a new
+  result, `IOTC_PUB_EXPIRED`, and is never sent.
+
+### 20.2 The forwarder
+
+- **Up:** the local leg reads the three properties from the local
+  broker's PUBLISH. The window keeps them with the message: the content
+  type in the slot, up to `IOTC_CONTENT_TYPE_MAX`. The forwarder gives
+  them to `iotc_module_publish()`, with the expiry less the time the
+  message waited in the window; a message whose expiry ran out there is
+  dropped and counted (`up_expired`).
+- **Down:** `iotc_rx_msg_t`'s properties go into the down buffer with
+  the message. The local leg sends them with the PUBLISH, the expiry less
+  the time the message waited in the buffer; one that ran out is
+  dropped and counted (`down_expired`).
+- **Anything else** the broker or the cloud adds is dropped, as now.
+- **Memory:** `iotc_fwd_memory()` grows by `IOTC_CONTENT_TYPE_MAX` and
+  8 bytes for each window slot. Down, the properties take room in the
+  buffer only when a message has them.
+
+### 20.3 Tests
+
+- **Unit, client** (`test_session.c`, `test_resume.c`): the three
+  properties in the PUBLISH's bytes, read by the fake broker; none when
+  `props` is NULL; the expiry less the time waited, on a resend too; a
+  publish that ran out fails with `IOTC_PUB_EXPIRED` unsent; checks
+  refused (bad UTF-8, too long, format 2); received properties given,
+  and `props` NULL without them; the MQTT 3.1.1 build (decision 2).
+- **Unit, forwarder** (`test_local_leg.c`, `test_fwd.c`): properties
+  read and sent by the leg, kept in the window and the down buffer, the
+  expiry less the wait, expired messages dropped and counted.
+- **System** (`test_forwarder.py`): a sensor publishes with the three
+  properties and a user property; the cloud receives the three and not
+  the user property; and the other way. This needs properties in the
+  harness's `MqttClient` (decision 5).
+
+### 20.4 Sub-steps
+
+- **20a. The client:** the API, sending, receiving, the expiry, unit
+  tests, docs (api-design.md, section 4.3, and a new requirement,
+  MQTT-11, for the properties in the API, if the owner wants one).
+- **20b. The harness:** properties in `MqttClient`'s publish and in the
+  messages it receives, in tiny-test-harness (decision 5).
+- **20c. The forwarder:** both ways, unit and system tests, FWD-13 Done.
+
+### 20.5 Decisions
+
+1. **The properties as a pointer to a struct.**
+   - Decided: `const iotc_props_t *props` in both message structs, as
+     section 20.1 shows.
+   - Not chosen: the fields inline in `iotc_msg_t`. Simpler to fill in,
+     but every message, and every QoS 1 slot, grows by 16 bytes for
+     properties most products never use.
+2. **The MQTT 3.1.1 build.**
+   - Decided: `iotc_publish()` refuses properties with `IOTC_E_ARG`, as
+     `iotc_subscribe()` refuses retain handling there. A product that
+     sets them learns at once that they can't go.
+   - Not chosen: ignore them, which makes the same code work in both
+     builds but loses the content type and the expiry unseen.
+3. **The expiry.**
+   - Decided: counted down from `iotc_publish()`, as MQTT has a server
+     do (MQTT 5, 3.3.2.3.3), and a publish that runs out before it
+     goes fails with `IOTC_PUB_EXPIRED`. This is what "what is left of
+     it" in FWD-13 needs, and it stops a reconnect from sending stale
+     messages.
+   - Not chosen: the expiry sent as given, on every send. Simpler, but a
+     message held through a long disconnect claims more life than it
+     has.
+4. **The content type's limit.**
+   - Decided: `IOTC_CONTENT_TYPE_MAX`, a build setting, 64 by default
+     and 128 in the forwarder's build. Up, a longer content type from the
+     local broker: the message goes without it, and is counted
+     (`up_props_dropped`), rather than lost.
+   - Not chosen: dropping the message, which loses data for a label.
+5. **The harness.**
+   - Decided: properties in tiny-test-harness's `MqttClient`, in a
+     harness release (0.10.0), as other test needs went into it. Other
+     projects testing MQTT 5 devices can use it too.
+   - Not chosen: paho-mqtt directly in this repository's tests, beside
+     the harness's client. Faster, but a second way to talk to the
+     broker in the tests, with its own journaling.
