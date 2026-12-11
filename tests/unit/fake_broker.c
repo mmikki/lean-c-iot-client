@@ -325,6 +325,58 @@ void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, 
     send_packet(p, (uint8_t)(0x30U | (uint8_t)(qos << 1)), body, n + len);
 }
 
+#if !IOTC_MQTT_V311
+void fake_broker_publish_props(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                               uint16_t packet_id, const char *content_type, int payload_format, uint32_t expiry_s,
+                               bool user_prop)
+{
+    static uint8_t body[FAKE_PAL_BUF];
+    uint8_t props[160];
+    size_t topic_len = strlen(topic);
+    size_t n = 0;
+    size_t k = 0;
+
+    if (payload_format >= 0) {
+        props[k++] = 0x01;
+        props[k++] = (uint8_t)payload_format;
+    }
+    if (expiry_s != 0U) {
+        props[k++] = 0x02;
+        for (int i = 3; i >= 0; i--) {
+            props[k++] = (uint8_t)(expiry_s >> (8 * i));
+        }
+    }
+    if (user_prop) {   /* "k": "v" */
+        static const uint8_t up[] = { 0x26, 0, 1, 'k', 0, 1, 'v' };
+        memcpy(&props[k], up, sizeof(up));
+        k += sizeof(up);
+    }
+    if (content_type != NULL) {
+        size_t c = strlen(content_type);
+        props[k++] = 0x03;
+        props[k++] = (uint8_t)(c >> 8);
+        props[k++] = (uint8_t)c;
+        for (size_t i = 0; i < c; i++) {   /* a string's bytes, not terminated */
+            props[k++] = (uint8_t)content_type[i];
+        }
+    }
+    body[n++] = (uint8_t)(topic_len >> 8);
+    body[n++] = (uint8_t)topic_len;
+    for (size_t i = 0; i < topic_len; i++) {
+        body[n++] = (uint8_t)topic[i];
+    }
+    if (qos > 0U) {
+        body[n++] = (uint8_t)(packet_id >> 8);
+        body[n++] = (uint8_t)packet_id;
+    }
+    body[n++] = (uint8_t)k;   /* under 128: one byte */
+    memcpy(&body[n], props, k);
+    n += k;
+    memcpy(&body[n], payload, len);
+    send_packet(p, (uint8_t)(0x30U | (uint8_t)(qos << 1)), body, n + len);
+}
+#endif
+
 void fake_broker_pingresp(iotc_pal_t *p)
 {
     send_packet(p, 0xD0, NULL, 0);
@@ -371,6 +423,56 @@ static bool skip_props(const uint8_t *b, size_t end, size_t *pos)
     return true;
 }
 
+/* A PUBLISH's properties (MQTT 5, 3.3.2.3), the three the client knows
+ * read, the rest counted. */
+static bool publish_props(const uint8_t *b, size_t end, size_t *pos, fake_publish_t *out)
+{
+    uint32_t len;
+    size_t stop;
+
+    out->payload_format = -1;
+    out->expiry_s = -1;
+    if (!V5) {
+        return true;
+    }
+    if (!varint(b, end, pos, &len) || *pos + len > end) {
+        return false;
+    }
+    stop = *pos + len;
+    while (*pos < stop) {
+        uint8_t id = b[(*pos)++];
+        uint16_t n = 0;
+        uint32_t v = 0;
+
+        switch (id) {
+        case 0x01:   /* Payload Format Indicator */
+            if (*pos >= stop) {
+                return false;
+            }
+            out->payload_format = b[(*pos)++];
+            break;
+        case 0x02:   /* Message Expiry Interval */
+            if (!u32(b, stop, pos, &v)) {
+                return false;
+            }
+            out->expiry_s = v;
+            break;
+        case 0x03:   /* Content Type */
+            if (!u16(b, stop, pos, &n) || *pos + n > stop || n >= sizeof(out->content_type)) {
+                return false;
+            }
+            memcpy(out->content_type, &b[*pos], n);
+            out->content_type[n] = '\0';
+            out->has_content_type = true;
+            *pos += n;
+            break;
+        default:
+            return false;   /* the client sends no other */
+        }
+    }
+    return true;
+}
+
 bool fake_broker_parse_publish(const fake_packet_t *k, fake_publish_t *out)
 {
     size_t pos = 0;
@@ -391,7 +493,7 @@ bool fake_broker_parse_publish(const fake_packet_t *k, fake_publish_t *out)
     if (out->qos > 0U && !u16(k->body, k->len, &pos, &out->packet_id)) {
         return false;
     }
-    if (!skip_props(k->body, k->len, &pos)) {
+    if (!publish_props(k->body, k->len, &pos, out)) {
         return false;
     }
     out->payload = &k->body[pos];

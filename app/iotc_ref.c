@@ -221,6 +221,7 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
         return;
     }
     memcpy(s->payload, payload, len);
+    memset(&m, 0, sizeof(m));   /* no properties, and whatever iotc_msg_t gains later */
     m.topic = topic;
     m.topic_len = (uint16_t)strlen(topic);
     m.payload = s->payload;

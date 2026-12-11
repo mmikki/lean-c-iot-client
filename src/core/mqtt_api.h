@@ -41,19 +41,64 @@ static inline MQTTStatus_t iotc_mqttv_within(MQTTStatus_t status, size_t total, 
 }
 #endif
 
-/* A PUBLISH's whole size; MQTTBadParameter if larger than max. */
-static inline MQTTStatus_t iotc_mqttv_publish_size(const MQTTPublishInfo_t *info, uint32_t max, uint32_t *size)
+/* A publish's properties (FWD-13): MQTT 5's, built for one PUBLISH; none
+ * in MQTT 3.1.1, where iotc_publish() refuses them. */
+typedef struct {
+#if IOTC_MQTT_V311
+    uint8_t none;
+#else
+    MQTTPropBuilder_t builder;
+    uint8_t buf[IOTC_CONTENT_TYPE_MAX + 16U];   /* 2 + 5 + 3 + the content type */
+    bool used;
+#endif
+} iotc_mqttv_props_t;
+
+/* Build p's properties with this expiry, 0 for none. */
+static inline MQTTStatus_t iotc_mqttv_props(iotc_mqttv_props_t *out, const iotc_props_t *p, uint32_t expiry_s)
+{
+#if IOTC_MQTT_V311
+    (void)p;
+    (void)expiry_s;
+    out->none = 0;
+    return MQTTSuccess;
+#else
+    MQTTStatus_t status = MQTTSuccess;
+
+    out->used = false;
+    if (p == NULL || (p->content_type == NULL && p->payload_format == 0U && expiry_s == 0U)) {
+        return MQTTSuccess;
+    }
+    status = MQTTPropertyBuilder_Init(&out->builder, out->buf, sizeof(out->buf));
+    if (status == MQTTSuccess && p->payload_format == 1U) {
+        status = MQTTPropAdd_PayloadFormat(&out->builder, true, NULL);
+    }
+    if (status == MQTTSuccess && expiry_s != 0U) {
+        status = MQTTPropAdd_MessageExpiry(&out->builder, expiry_s, NULL);
+    }
+    if (status == MQTTSuccess && p->content_type != NULL) {
+        status = MQTTPropAdd_ContentType(&out->builder, p->content_type, p->content_type_len, NULL);
+    }
+    out->used = status == MQTTSuccess;
+    return status;
+#endif
+}
+
+/* A PUBLISH's whole size, with its properties; MQTTBadParameter if larger
+ * than max. */
+static inline MQTTStatus_t iotc_mqttv_publish_size(const MQTTPublishInfo_t *info, const iotc_mqttv_props_t *props,
+                                                   uint32_t max, uint32_t *size)
 {
 #if IOTC_MQTT_V311
     size_t remaining = 0;
     size_t total = 0;
     MQTTStatus_t status = MQTT_GetPublishPacketSize(info, &remaining, &total);
 
+    (void)props;
     return iotc_mqttv_within(status, total, max, size);
 #else
     uint32_t remaining = 0;
 
-    return MQTT_GetPublishPacketSize(info, NULL, &remaining, size, max);
+    return MQTT_GetPublishPacketSize(info, props->used ? &props->builder : NULL, &remaining, size, max);
 #endif
 }
 
@@ -89,12 +134,14 @@ static inline MQTTStatus_t iotc_mqttv_sub_size(const MQTTSubscribeInfo_t *info, 
 #endif
 }
 
-static inline MQTTStatus_t iotc_mqttv_publish(MQTTContext_t *ctx, const MQTTPublishInfo_t *info, uint16_t id)
+static inline MQTTStatus_t iotc_mqttv_publish(MQTTContext_t *ctx, const MQTTPublishInfo_t *info, uint16_t id,
+                                              const iotc_mqttv_props_t *props)
 {
 #if IOTC_MQTT_V311
+    (void)props;
     return MQTT_Publish(ctx, info, id);
 #else
-    return MQTT_Publish(ctx, info, id, NULL);
+    return MQTT_Publish(ctx, info, id, props->used ? &props->builder : NULL);
 #endif
 }
 

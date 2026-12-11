@@ -64,6 +64,7 @@ iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = IOTC_CMD_PUBLISH;
     cmd.u.msg = *msg;
+    cmd.taken_ms = c->now_ms;
     pal_lock(c->pal);
     taken = iotc_publish_take(c, msg->qos, &cmd.id);
     pal_unlock(c->pal);

@@ -137,6 +137,8 @@ bool iotc_topic_name_ok(const iotc_profile_t *p, const char *t, size_t len);
 bool iotc_topic_filter_ok(const iotc_profile_t *p, const char *f, size_t len);
 /* A publish's checks: IOTC_OK, or what iotc_publish() returns for it. */
 iotc_status_t iotc_publish_check(const iotc_t *c, const iotc_msg_t *m);
+/* Well-formed UTF-8 without U+0000 (MQTT 5, 1.5.4). */
+bool iotc_utf8_ok(const uint8_t *s, size_t len);
 /* Under the lock: an id, and a QoS 1 place; false if none is free. */
 bool iotc_publish_take(iotc_t *c, uint8_t qos, uint32_t *id);
 /* Give back a QoS 1 place taken but not used. Takes the lock. */

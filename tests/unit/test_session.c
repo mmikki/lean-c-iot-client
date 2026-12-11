@@ -674,6 +674,137 @@ static void test_a_message_too_large_is_dropped_when_it_arrives_in_pieces(void)
     TEST_ASSERT_EQUAL_STRING("c2d/small", rx[0].topic);
 }
 
+/* --- MQTT 5's properties (FWD-13) ------------------------------------------- */
+
+#if !IOTC_MQTT_V311
+static void test_a_publishs_properties_are_sent(void)
+{
+    static const iotc_props_t props = { "application/json", 16, 1, 60 };
+    fake_publish_t p;
+
+    connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));   /* none */
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_INT(-1, p.payload_format);
+    TEST_ASSERT_EQUAL_INT64(-1, p.expiry_s);
+    TEST_ASSERT_FALSE(p.has_content_type);
+
+    msg.props = &props;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_INT(1, p.payload_format);
+    TEST_ASSERT_EQUAL_INT64(60, p.expiry_s);
+    TEST_ASSERT_EQUAL_STRING("application/json", p.content_type);
+    TEST_ASSERT_EQUAL_MEMORY(payload, p.payload, msg.payload_len);
+}
+
+static void test_the_expiry_counts_down_and_a_publish_that_ran_out_isnt_sent(void)
+{
+    static const iotc_props_t props = { NULL, 0, 0, 10 };
+    fake_publish_t p;
+
+    cfg.clean_session = false;   /* the session keeps QoS 1 publishes to send again */
+    cfg.session_expiry_s = 3600;
+    connected();
+    msg.props = &props;
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    pal.now_ms += 3500U;   /* waited in the queue */
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_INT64(7, p.expiry_s);   /* what is left, in whole seconds */
+    TEST_ASSERT_EQUAL_INT(-1, p.payload_format);
+
+    /* Sent again after a reconnect: less again. */
+    lose();
+    pal.now_ms += 3000U;
+    reconnect(true);
+    p = sent_publish();
+    TEST_ASSERT_TRUE(p.dup);
+    TEST_ASSERT_TRUE(p.expiry_s <= 4);
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+
+    /* One that runs out while the connection is down. */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    pal.now_ms += 11000U;
+    reconnect(true);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_EXPIRED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+
+    /* And one that runs out in the queue: QoS 0. */
+    msg.qos = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    pal.now_ms += 10000U;
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_EXPIRED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+}
+
+static void test_properties_are_checked_at_once(void)
+{
+    static const char long_type[IOTC_CONTENT_TYPE_MAX + 1] = { 0 };
+    static const struct {
+        const char *type;
+        uint16_t len;
+        uint8_t format;
+        iotc_status_t expected;
+    } cases[] = {
+        { "text/plain", 10, 2, IOTC_E_ARG },                       /* format 2 */
+        { "a\xC0\xAF", 3, 1, IOTC_E_ARG },                        /* an overlong '/' */
+        { "a\0b", 3, 1, IOTC_E_ARG },                              /* U+0000 */
+        { "\xED\xA0\x80", 3, 1, IOTC_E_ARG },                     /* a surrogate */
+        { "\xE2\x82", 2, 1, IOTC_E_ARG },                          /* cut short */
+        { long_type, IOTC_CONTENT_TYPE_MAX + 1, 1, IOTC_E_ARG },   /* too long */
+        { "t\xC3\xA9l\xC3\xA9metrie/\xF0\x9F\x8C\xA1", 17, 1, IOTC_OK },   /* accents and an emoji */
+    };
+    static iotc_props_t props;   /* the fixture's msg keeps a pointer to it */
+
+    connected();
+    msg.props = &props;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memset(&props, 0, sizeof(props));
+        props.content_type = cases[i].type;
+        props.content_type_len = cases[i].len;
+        props.payload_format = cases[i].format;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].expected, iotc_publish(&client, &msg, NULL), cases[i].type);
+    }
+}
+
+static void test_a_received_messages_properties_are_given(void)
+{
+    iotc_sub_t s = sub_on("c2d/SX100-000300/#", 1);
+
+    connected();
+    subscribed(&s);
+    fake_broker_publish_props(&pal, "c2d/SX100-000300/cmd", "x", 1, 0, 0, "text/plain", 1, 30, true);
+    fake_broker_publish(&pal, "c2d/SX100-000300/cmd", "y", 1, 0, 0);
+    fake_broker_publish_props(&pal, "c2d/SX100-000300/cmd", "z", 1, 0, 0, NULL, -1, 0, true);   /* another only */
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(3, n_rx);
+    TEST_ASSERT_TRUE(rx[0].has_props);
+    TEST_ASSERT_EQUAL_STRING("text/plain", rx[0].content_type);
+    TEST_ASSERT_EQUAL_UINT8(1, rx[0].payload_format);
+    TEST_ASSERT_EQUAL_UINT32(30, rx[0].expiry_s);
+    TEST_ASSERT_FALSE(rx[1].has_props);
+    TEST_ASSERT_FALSE(rx[2].has_props);
+}
+#else
+static void test_the_mqtt311_build_refuses_properties(void)
+{
+    static const iotc_props_t props = { NULL, 0, 0, 60 };
+
+    connected();
+    msg.props = &props;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_publish(&client, &msg, NULL));
+}
+#endif
+
 /* --- Bounded steps (EVT-3) ----------------------------------------------------------- */
 
 static void test_a_step_reads_a_bounded_amount(void)
@@ -769,6 +900,14 @@ static void test_commands_queued_by_callbacks_wait_for_the_next_step(void)
 int main(void)
 {
     UNITY_BEGIN();
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_publishs_properties_are_sent);
+    RUN_TEST(test_the_expiry_counts_down_and_a_publish_that_ran_out_isnt_sent);
+    RUN_TEST(test_properties_are_checked_at_once);
+    RUN_TEST(test_a_received_messages_properties_are_given);
+#else
+    RUN_TEST(test_the_mqtt311_build_refuses_properties);
+#endif
     RUN_TEST(test_a_qos0_publish_is_sent_and_reported_sent);
     RUN_TEST(test_a_qos1_publish_is_acknowledged_by_its_puback);
 #if !IOTC_MQTT_V311

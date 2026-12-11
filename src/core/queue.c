@@ -131,10 +131,75 @@ void iotc_queue_pop(iotc_t *c)
 
 /* --- The calls ---------------------------------------------------------------- */
 
+/* Well-formed UTF-8 without U+0000, as MQTT 5 requires of its strings
+ * (1.5.4): no overlong forms, surrogates, or code points past U+10FFFF. */
+bool iotc_utf8_ok(const uint8_t *s, size_t len)
+{
+    size_t i = 0;
+
+    while (i < len) {
+        uint8_t b = s[i];
+        size_t more;
+        uint32_t cp;
+
+        if (b == 0U) {
+            return false;
+        }
+        if (b < 0x80U) {
+            i++;
+            continue;
+        }
+        if (b >= 0xC2U && b <= 0xDFU) {
+            more = 1U;
+            cp = b & 0x1FU;
+        } else if (b >= 0xE0U && b <= 0xEFU) {
+            more = 2U;
+            cp = b & 0x0FU;
+        } else if (b >= 0xF0U && b <= 0xF4U) {
+            more = 3U;
+            cp = b & 0x07U;
+        } else {
+            return false;
+        }
+        if (len - i <= more) {
+            return false;
+        }
+        for (size_t k = 1; k <= more; k++) {
+            if ((s[i + k] & 0xC0U) != 0x80U) {
+                return false;
+            }
+            cp = (cp << 6) | (s[i + k] & 0x3FU);
+        }
+        if ((more == 2U && cp < 0x800U) || (more == 3U && (cp < 0x10000U || cp > 0x10FFFFU)) ||
+            (cp >= 0xD800U && cp <= 0xDFFFU)) {
+            return false;
+        }
+        i += more + 1U;
+    }
+    return true;
+}
+
+/* MQTT 5's properties (FWD-13): none in the MQTT 3.1.1 build. */
+static bool props_ok(const iotc_props_t *p)
+{
+    if (p == NULL) {
+        return true;
+    }
+    if (IOTC_MQTT_V311) {
+        return false;
+    }
+    if (p->content_type != NULL &&
+        (p->content_type_len > IOTC_CONTENT_TYPE_MAX ||
+         !iotc_utf8_ok((const uint8_t *)p->content_type, p->content_type_len))) {
+        return false;
+    }
+    return p->payload_format <= 1U;
+}
+
 iotc_status_t iotc_publish_check(const iotc_t *c, const iotc_msg_t *m)
 {
     if (m == NULL || !iotc_topic_name_ok(c->cfg.profile, m->topic, m->topic_len) || m->qos > 1U ||
-        (m->payload == NULL && m->payload_len != 0U)) {
+        (m->payload == NULL && m->payload_len != 0U) || !props_ok(m->props)) {
         return IOTC_E_ARG;
     }
     if (m->payload_len > c->cfg.profile->payload_max || !iotc_publish_fits(c, m)) {
@@ -180,6 +245,7 @@ iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id)
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = IOTC_CMD_PUBLISH;
     cmd.u.msg = *m;
+    cmd.taken_ms = pal_now_ms(c->pal);   /* the expiry counts from here (FWD-13) */
 
     pal_lock(c->pal);
     if (c->gated != 0U) {

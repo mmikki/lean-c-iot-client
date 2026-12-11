@@ -125,11 +125,11 @@ int main(void)
     iotc_module_gate(&client, &mod, false);
     (void)iotc_connect(&client);
     {
-        iotc_msg_t m = { "r", 1, (const uint8_t *)"x", 1, 1, false };
+        iotc_msg_t m = { "r", 1, (const uint8_t *)"x", 1, 1, false, NULL };
         (void)iotc_module_publish(&client, &mod, &m, &next);
     }
     {
-        iotc_msg_t m = { "t", 1, (const uint8_t *)"x", 1, 1, false };
+        iotc_msg_t m = { "t", 1, (const uint8_t *)"x", 1, 1, false, NULL };
         (void)iotc_publish(&client, &m, &next);
     }
     (void)iotc_subscribe(&client, &sub);

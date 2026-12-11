@@ -56,6 +56,7 @@ typedef enum {
 typedef struct {
     iotc_cmd_type_t type;
     uint32_t id;                /* a publish's, for its event */
+    uint32_t taken_ms;          /* a publish's: when iotc_publish() took it, for its expiry */
     union {
         iotc_msg_t msg;
         iotc_sub_t *sub;
@@ -71,6 +72,7 @@ typedef struct {
     uint16_t packet_id;
     uint32_t id;
     uint32_t sent_ms;
+    uint32_t taken_ms;          /* as iotc_cmd_t's */
     iotc_msg_t msg;
 } iotc_slot_t;
 

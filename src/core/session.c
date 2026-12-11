@@ -21,6 +21,24 @@
 #include "transport.h"
 
 static void publish_info(const iotc_msg_t *m, MQTTPublishInfo_t *info);
+
+/* What is left of a publish's expiry now, in *left_s, 0 if it has none;
+ * false if it ran out (FWD-13). Counted from iotc_publish(), whose time
+ * another task may have read a little after the step's. */
+static bool expiry_left(const iotc_t *c, const iotc_msg_t *m, uint32_t taken_ms, uint32_t *left_s)
+{
+    uint32_t waited_s = (int32_t)(c->now_ms - taken_ms) > 0 ? (c->now_ms - taken_ms) / 1000U : 0U;
+
+    *left_s = 0;
+    if (m->props == NULL || m->props->expiry_s == 0U) {
+        return true;
+    }
+    if (waited_s >= m->props->expiry_s) {
+        return false;
+    }
+    *left_s = m->props->expiry_s - waited_s;
+    return true;
+}
 static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd);
 static void resend(iotc_t *c);
 static void resubscribe(iotc_t *c);
@@ -121,8 +139,55 @@ static void server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuil
 
 #endif
 
+#if !IOTC_MQTT_V311
+/* A received PUBLISH's properties the client knows (FWD-13): true if it
+ * has any. The others are skipped. As server_reason(), a copy is read,
+ * with the buffer's end set if coreMQTT left it at 0 (UP-3). */
+static bool rx_props(const MQTTPropBuilder_t *props, iotc_props_t *out)
+{
+    MQTTPropBuilder_t p;
+    size_t index = 0;
+    uint8_t type;
+    bool any = false;
+
+    memset(out, 0, sizeof(*out));
+    if (props == NULL || props->pBuffer == NULL) {
+        return false;
+    }
+    p = *props;
+    if (p.currentIndex == 0U) {
+        p.currentIndex = p.bufferLength;
+    }
+    while (MQTT_GetNextPropertyType(&p, &index, &type) == MQTTSuccess) {
+        MQTTStatus_t status;
+
+        if (type == MQTT_PAYLOAD_FORMAT_ID) {
+            status = MQTTPropGet_PayloadFormatIndicator(&p, &index, &out->payload_format);
+        } else if (type == MQTT_MSG_EXPIRY_ID) {
+            status = MQTTPropGet_MessageExpiryInterval(&p, &index, &out->expiry_s);
+        } else if (type == MQTT_CONTENT_TYPE_ID) {
+            size_t len = 0;
+
+            status = MQTTPropGet_ContentType(&p, &index, &out->content_type, &len);
+            out->content_type_len = (uint16_t)(len > UINT16_MAX ? UINT16_MAX : len);
+        } else {
+            status = MQTT_SkipNextProperty(&p, &index);
+            if (status != MQTTSuccess) {
+                break;
+            }
+            continue;
+        }
+        if (status != MQTTSuccess) {
+            break;
+        }
+        any = true;
+    }
+    return any;
+}
+#endif
+
 /* To the first subscription whose filter matches (api-design.md, 4.3). */
-static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
+static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p, const iotc_props_t *props)
 {
 
     c->stats.received++;
@@ -139,6 +204,7 @@ static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p)
             m.qos = (uint8_t)p->qos;
             m.retain = p->retain;
             m.dup = p->dup;
+            m.props = props;
             s->on_message(s->ctx, &m);
             return;
         }
@@ -259,7 +325,7 @@ void iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
 
     if (type == MQTT_PACKET_TYPE_PUBLISH) {
         if (info->pPublishInfo != NULL) {
-            on_publish(c, info->pPublishInfo);
+            on_publish(c, info->pPublishInfo, NULL);
         }
         return;
     }
@@ -279,7 +345,9 @@ bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
     (void)ack_props;
     if (type == MQTT_PACKET_TYPE_PUBLISH) {
         if (info->pPublishInfo != NULL) {
-            on_publish(c, info->pPublishInfo);
+            iotc_props_t rx;
+
+            on_publish(c, info->pPublishInfo, rx_props(props, &rx) ? &rx : NULL);
         }
         return true;
     }
@@ -557,15 +625,25 @@ static void resend(iotc_t *c)
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
         iotc_slot_t *s = &c->slots[i];
         MQTTPublishInfo_t info;
+        iotc_mqttv_props_t props;
+        uint32_t left_s = 0;
         uint32_t size = 0;
         MQTTStatus_t status;
 
         if (!s->used || !s->send) {
             continue;
         }
+        if (!expiry_left(c, &s->msg, s->taken_ms, &left_s)) {
+            s->used = false;   /* ran out while the connection was down */
+            iotc_publish_untake(c, 1U);
+            emit_published(c, s->id, IOTC_PUB_EXPIRED, NULL);
+            continue;
+        }
         publish_info(&s->msg, &info);
         info.dup = s->dup;
-        if (iotc_mqttv_publish_size(&info, iotc_mqttv_server_max_packet(&c->mqtt), &size) != MQTTSuccess) {
+        // cppcheck-suppress knownConditionTrueFalse ; always succeeds in the MQTT 3.1.1 build
+        if (iotc_mqttv_props(&props, s->msg.props, left_s) != MQTTSuccess ||
+            iotc_mqttv_publish_size(&info, &props, iotc_mqttv_server_max_packet(&c->mqtt), &size) != MQTTSuccess) {
             /* The new server's limit is lower: it can't go. */
             s->used = false;
             iotc_publish_untake(c, 1U);
@@ -578,7 +656,7 @@ static void resend(iotc_t *c)
         if (!s->dup) {
             s->packet_id = MQTT_GetPacketId(&c->mqtt);
         }
-        status = iotc_mqttv_publish(&c->mqtt, &info, s->packet_id);
+        status = iotc_mqttv_publish(&c->mqtt, &info, s->packet_id, &props);
         if (status != MQTTSuccess) {
             if (c->net.failed) {
                 iotc_conn_fail_mqtt(c, status);
@@ -628,6 +706,7 @@ static void publish_info(const iotc_msg_t *m, MQTTPublishInfo_t *info)
 bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m)
 {
     MQTTPublishInfo_t info;
+    iotc_mqttv_props_t props;
     uint32_t size = 0;
     uint32_t max = IOTC_TX_QUEUE;
 
@@ -639,7 +718,9 @@ bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m)
     }
 #endif
     publish_info(m, &info);
-    return iotc_mqttv_publish_size(&info, max, &size) == MQTTSuccess;
+    // cppcheck-suppress knownConditionTrueFalse ; always succeeds in the MQTT 3.1.1 build
+    return iotc_mqttv_props(&props, m->props, m->props != NULL ? m->props->expiry_s : 0U) == MQTTSuccess &&
+           iotc_mqttv_publish_size(&info, &props, max, &size) == MQTTSuccess;
 }
 
 /* After coreMQTT failed to send: if the transport failed, so did the
@@ -666,14 +747,24 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
 {
     const iotc_msg_t *m = &cmd->u.msg;
     MQTTPublishInfo_t info;
+    iotc_mqttv_props_t props;
+    uint32_t left_s = 0;
     uint32_t size = 0;
     iotc_slot_t *slot = NULL;
     uint16_t packet_id = 0;
     MQTTStatus_t status;
 
+    if (!expiry_left(c, m, cmd->taken_ms, &left_s)) {
+        if (m->qos == 1U) {
+            iotc_publish_untake(c, 1U);
+        }
+        emit_published(c, cmd->id, IOTC_PUB_EXPIRED, NULL);   /* waited in the queue too long */
+        return true;
+    }
     publish_info(m, &info);
-    if (c->state != IOTC_CONNECTED ||
-        iotc_mqttv_publish_size(&info, iotc_mqttv_server_max_packet(&c->mqtt), &size) != MQTTSuccess ||
+    // cppcheck-suppress knownConditionTrueFalse ; always succeeds in the MQTT 3.1.1 build
+    if (c->state != IOTC_CONNECTED || iotc_mqttv_props(&props, m->props, left_s) != MQTTSuccess ||
+        iotc_mqttv_publish_size(&info, &props, iotc_mqttv_server_max_packet(&c->mqtt), &size) != MQTTSuccess ||
         size > IOTC_TX_QUEUE) {
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
@@ -698,7 +789,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         }
         packet_id = MQTT_GetPacketId(&c->mqtt);
     }
-    status = iotc_mqttv_publish(&c->mqtt, &info, packet_id);
+    status = iotc_mqttv_publish(&c->mqtt, &info, packet_id, &props);
     if (status != MQTTSuccess) {
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
@@ -712,6 +803,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         slot->packet_id = packet_id;
         slot->id = cmd->id;
         slot->sent_ms = c->now_ms;
+        slot->taken_ms = cmd->taken_ms;
         slot->msg = *m;
     } else {
         c->stats.published++;

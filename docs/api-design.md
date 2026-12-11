@@ -176,6 +176,13 @@ const char       *iotc_serial(const iotc_t *c);  /* the IDevID's serialNumber (I
 ### 4.3 Publish and subscribe
 
 ```c
+/* MQTT 5's publish properties the client knows (FWD-13, section 20). */
+typedef struct {
+    const char *content_type;  uint16_t content_type_len;   /* NULL: none */
+    uint8_t     payload_format;                             /* 0 bytes, 1 UTF-8 */
+    uint32_t    expiry_s;                                   /* 0: none */
+} iotc_props_t;
+
 typedef struct {
     const char    *topic;
     uint16_t       topic_len;
@@ -183,6 +190,7 @@ typedef struct {
     size_t         payload_len;
     uint8_t        qos;                 /* 0 or 1 (MQTT-3) */
     bool           retain;
+    const iotc_props_t *props;          /* NULL: none */
 } iotc_msg_t;
 
 /* Any task. Checks at once and queues; the result comes as an
@@ -193,6 +201,7 @@ typedef struct {
     const uint8_t *topic;   uint16_t topic_len;
     const uint8_t *payload; size_t   payload_len;
     uint8_t qos; bool retain; bool dup;
+    const iotc_props_t *props;          /* NULL when it has none */
 } iotc_rx_msg_t;
 
 typedef void (*iotc_msg_fn)(void *ctx, const iotc_rx_msg_t *m);
@@ -217,6 +226,11 @@ A received message goes to the handler of the first subscription whose
 filter matches, in the order they were subscribed. Handing subscriptions
 over as structs the application keeps means the client stores no topic
 strings, and the subscription table costs one pointer each.
+
+The properties are a pointer, so code that knows none is unchanged, and
+the 3.1.1 build refuses them. A publish's expiry counts down from
+`iotc_publish()`: each PUBLISH, a resend too, carries what is left, and
+one that runs out before it goes ends as `IOTC_PUB_EXPIRED`, unsent.
 
 The retain options are zero by default, which is MQTT's default and
 MQTT 3.1.1's only behaviour; the 3.1.1 build refuses any other value. The
@@ -2634,6 +2648,27 @@ copies no topic or payload.
 - **20a. The client:** the API, sending, receiving, the expiry, unit
   tests, docs (api-design.md, section 4.3, and a new requirement,
   MQTT-11, for the properties in the API, if the owner wants one).
+  **Done** on 2026-12-12:
+    - **The API** as section 20.1 has it, with `IOTC_PUB_EXPIRED` and
+      `IOTC_CONTENT_TYPE_MAX`. The core gains a UTF-8 check
+      (`iotc_utf8_ok()`); topic names still aren't checked for UTF-8,
+      as before.
+    - **coreMQTT's property builder** behind `mqtt_api.h`, so the MQTT
+      3.1.1 build compiles none of it. A received PUBLISH's properties
+      are read as `server_reason()` reads an acknowledgement's, with the
+      same workaround (UP-3).
+    - **Five unit tests** in `test_session.c`: four for MQTT 5, one for
+      the refusal in the 3.1.1 build. The fake broker reads and writes
+      the three properties; the fixture's `reconnect()` now moves the
+      clock forward only.
+    - **Found by the system tests:** both reference applications filled
+      `iotc_msg_t` field by field, without zeroing it, so `props` held
+      whatever the stack had, and their replies failed. Now zeroed. An
+      integrator's code written that way breaks the same way when the
+      struct grows: the release notes must say so, and the examples
+      zero the struct.
+    - **No MQTT-11:** FWD-13 covers why the API has them; the owner can
+      still ask for one.
 - **20b. The harness:** properties in `MqttClient`'s publish and in the
   messages it receives, in tiny-test-harness (decision 5).
 - **20c. The forwarder:** both ways, unit and system tests, FWD-13 Done.

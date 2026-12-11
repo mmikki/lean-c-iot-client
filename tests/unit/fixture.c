@@ -36,6 +36,18 @@ void on_message(void *ctx, const iotc_rx_msg_t *m)
         memcpy(rx[n_rx].payload, m->payload, p);
         rx[n_rx].payload[p] = '\0';
         rx[n_rx].qos = m->qos;
+        rx[n_rx].has_props = m->props != NULL;
+        rx[n_rx].content_type[0] = '\0';
+        if (m->props != NULL) {
+            size_t c = m->props->content_type_len < sizeof(rx[0].content_type) - 1U ? m->props->content_type_len
+                                                                                    : sizeof(rx[0].content_type) - 1U;
+            if (m->props->content_type != NULL) {
+                memcpy(rx[n_rx].content_type, m->props->content_type, c);
+                rx[n_rx].content_type[c] = '\0';
+            }
+            rx[n_rx].payload_format = m->props->payload_format;
+            rx[n_rx].expiry_s = m->props->expiry_s;
+        }
         n_rx++;
     }
 }
@@ -222,7 +234,9 @@ void reconnect_max(bool session_present, uint32_t max_packet)
     fake_packet_t k;
 
     pal.rx_closed = false;
-    pal.now_ms = client.deadline_ms;
+    if ((int32_t)(client.deadline_ms - pal.now_ms) > 0) {
+        pal.now_ms = client.deadline_ms;   /* forward only: a test may have moved the clock past it */
+    }
     (void)settle();
     TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
     k = sent();

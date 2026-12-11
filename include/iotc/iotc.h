@@ -174,6 +174,15 @@ const char *iotc_serial(const iotc_t *c);
 
 /* --- Publish and subscribe ------------------------------------------------------ */
 
+/* MQTT 5's publish properties the client knows (FWD-13; api-design.md,
+ * section 20). The MQTT 3.1.1 build has none: iotc_publish() refuses them. */
+typedef struct {
+    const char *content_type;           /* UTF-8, not terminated; NULL: none */
+    uint16_t content_type_len;          /* at most IOTC_CONTENT_TYPE_MAX */
+    uint8_t payload_format;             /* 0: bytes, the default, not sent; 1: UTF-8 */
+    uint32_t expiry_s;                  /* 0: none. Counts down from iotc_publish() */
+} iotc_props_t;
+
 typedef struct {
     const char *topic;
     uint16_t topic_len;
@@ -181,6 +190,7 @@ typedef struct {
     size_t payload_len;
     uint8_t qos;                        /* 0 or 1 (MQTT-3) */
     bool retain;
+    const iotc_props_t *props;          /* NULL: none. Kept as the payload is */
 } iotc_msg_t;
 
 /* Any task. Checks at once and queues; *id names the publish in its
@@ -197,6 +207,7 @@ typedef struct {
     uint8_t qos;
     bool retain;
     bool dup;
+    const iotc_props_t *props;          /* NULL when it has none of them */
 } iotc_rx_msg_t;
 
 typedef void (*iotc_msg_fn)(void *ctx, const iotc_rx_msg_t *m);
@@ -244,7 +255,8 @@ typedef enum {
     IOTC_PUB_SENT,          /* QoS 0: handed to TLS */
     IOTC_PUB_ACKNOWLEDGED,  /* QoS 1: PUBACK */
     IOTC_PUB_REFUSED,       /* PUBACK with a failure reason code */
-    IOTC_PUB_FAILED         /* not sent: gated, disconnected, or the session lost */
+    IOTC_PUB_FAILED,        /* not sent: gated, disconnected, or the session lost */
+    IOTC_PUB_EXPIRED        /* its expiry ran out before it could go: not sent */
 } iotc_pub_result_t;
 
 typedef enum {

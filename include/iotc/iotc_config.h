@@ -98,6 +98,12 @@
 #define IOTC_EARLY_CLOSES 3
 #endif
 
+/* The longest content type iotc_publish() takes (FWD-13); the forwarder
+ * keeps this much of a received one. */
+#ifndef IOTC_CONTENT_TYPE_MAX
+#define IOTC_CONTENT_TYPE_MAX 64
+#endif
+
 /* How long iotc_disconnect() waits for DISCONNECT to go out (CONN-6). */
 #ifndef IOTC_DISCONNECT_TIMEOUT_MS
 #define IOTC_DISCONNECT_TIMEOUT_MS 1000

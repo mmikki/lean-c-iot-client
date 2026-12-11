@@ -15,6 +15,10 @@ typedef struct {
     char topic[64];
     char payload[64];
     uint8_t qos;
+    bool has_props;         /* MQTT 5's, copied (FWD-13) */
+    char content_type[80];
+    uint8_t payload_format;
+    uint32_t expiry_s;
 } fixture_rx_t;
 
 extern uint32_t start_ms;           /* the clock at setUp(); the wrap tests move it */

@@ -50,6 +50,13 @@ void fake_broker_disconnect(iotc_pal_t *p, uint8_t reason_code);
 #endif
 /* A PUBLISH's length on the wire, as fake_broker_publish() writes it. */
 size_t fake_broker_publish_len(const char *topic, size_t len, uint8_t qos);
+#if !IOTC_MQTT_V311
+/* A PUBLISH with properties: content_type NULL, payload_format -1 and
+ * expiry_s 0 send none of them; user_prop adds a User Property. */
+void fake_broker_publish_props(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                               uint16_t packet_id, const char *content_type, int payload_format, uint32_t expiry_s,
+                               bool user_prop);
+#endif
 
 /* A packet the client sent. */
 typedef struct {
@@ -70,6 +77,12 @@ typedef struct {
     uint16_t packet_id;
     const uint8_t *payload;
     size_t payload_len;
+    /* MQTT 5's properties (FWD-13): the three the client knows, as sent;
+     * -1 or an empty string when it sent none. */
+    int payload_format;
+    int64_t expiry_s;
+    char content_type[256];
+    bool has_content_type;
 } fake_publish_t;
 
 bool fake_broker_parse_publish(const fake_packet_t *k, fake_publish_t *out);
