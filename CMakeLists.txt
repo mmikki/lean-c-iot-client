@@ -19,6 +19,13 @@ if(IOTC_FWD AND (IOTC_MQTT_V311 OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     message(FATAL_ERROR "IOTC_FWD needs Linux and the MQTT 5 build (api-design.md, section 18.5)")
 endif()
 option(IOTC_FUZZ "Build the fuzz targets for libFuzzer, with Clang (SEC-1; the fuzz preset)" OFF)
+# A product's build-time settings, which iotc_config.h includes (MEM-3):
+# for every target, as iotc_t's size depends on them. The fwd preset's
+# is config/iotc_fwd_config.h.
+set(IOTC_CONFIG_FILE "" CACHE FILEPATH "A header that overrides iotc_config.h's settings")
+if(IOTC_CONFIG_FILE)
+    add_compile_definitions(IOTC_CONFIG_FILE="${IOTC_CONFIG_FILE}")
+endif()
 
 # CODE-1: no warnings, with GCC and Clang. Applied to our code only, never
 # to third_party/.
@@ -200,9 +207,9 @@ target_compile_options(iotc_reg PRIVATE ${IOTC_WARNINGS})
 # The forwarding module (api-design.md, section 18): portable, but built
 # only for Linux.
 if(IOTC_FWD)
-    add_library(iotc_fwd STATIC src/fwd/fwd.c src/fwd/local_leg.c src/fwd/rules.c)
+    add_library(iotc_fwd STATIC src/fwd/fwd.c src/fwd/local_leg.c src/fwd/rules.c src/fwd/fwd_linux.c)
     target_include_directories(iotc_fwd PRIVATE src/fwd)
-    target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_reg)
+    target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_reg iotc_pal_linux)
     target_compile_options(iotc_fwd PRIVATE ${IOTC_WARNINGS})
 endif()
 
@@ -223,6 +230,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(iotc-ref app/iotc_ref.c)
     target_link_libraries(iotc-ref PRIVATE iotc_reg iotc iotc_pal_linux)
     target_compile_options(iotc-ref PRIVATE ${IOTC_WARNINGS})
+    if(IOTC_FWD)
+        target_link_libraries(iotc-ref PRIVATE iotc_fwd)   # --forwarder FILE
+        target_compile_definitions(iotc-ref PRIVATE IOTC_REF_FWD)
+    endif()
     if(IOTC_MEASURE)
         target_compile_definitions(iotc-ref PRIVATE IOTC_REF_MEASURE)
     endif()

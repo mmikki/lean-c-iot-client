@@ -1,0 +1,23 @@
+/*
+ * The forwarder's build (the fwd preset; api-design.md, section 18.5,
+ * decision 4): the client's sizes for the forwarding module's defaults, a
+ * window of 16 and 16 KiB messages (iotc_fwd_config_t).
+ *
+ * - QoS 1 slots: the window, and one left to the application (FR-6,
+ *   FWD-35).
+ * - The MQTT buffer: a down message of max_message bytes, with the longest
+ *   topic and the packet's own bytes (FWD-20).
+ * - The send queue: two such messages up, so one can wait while the other
+ *   goes.
+ *
+ * A product with other forwarder settings sizes these to them:
+ * iotc_fwd_init() refuses a configuration they can't hold.
+ */
+#ifndef IOTC_FWD_CONFIG_H
+#define IOTC_FWD_CONFIG_H
+
+#define IOTC_QOS1_SLOTS 17
+#define IOTC_MQTT_BUFFER 17408
+#define IOTC_TX_QUEUE 34816
+
+#endif /* IOTC_FWD_CONFIG_H */

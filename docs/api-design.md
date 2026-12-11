@@ -2264,6 +2264,37 @@ One commit each, every check passing:
   - system tests from PoC-3's scenarios in `tests/system/`, against a real
     Mosquitto: templates, QoS policy, a held cloud, a killed forwarder,
     a restarted local broker, the flood, refused rule sets (FWD-23).
+
+  Done, with these choices:
+  - **The `fwd` preset** builds `iotc-ref` with the client's sizes for
+    the forwarder's defaults: 17 QoS 1 slots, a 17 KiB MQTT buffer and a
+    34 KiB send queue, in `config/iotc_fwd_config.h`, which CMake's new
+    `IOTC_CONFIG_FILE` names. The `gcc` and `gcc311` builds keep the
+    small device's sizes. Decided by the owner on 2026-12-11.
+  - **The local file's 0s:** `app_reserved_slots` and `stall_report_ms`
+    start at 1 in the schema, as 0 means the default in
+    `iotc_fwd_config_t`. Decided by the owner on 2026-12-11.
+  - **`src/fwd/fwd_linux.c`** has the local socket and the loader. The
+    loader refuses what the schema refuses, a member it doesn't know or
+    one given twice included, and `IOTC_FWD_WHY_INVALID` says why.
+    Without `fwd` in the file, the forwarder starts with no rules, and
+    forwards nothing until the cloud sends some. The password is the
+    first line of `password_file`.
+  - **`iotc-ref --forwarder FILE`** takes the memory with `malloc()`, as
+    an application may, and stops with exit code 1 when the file, the
+    configuration or its rules are refused. With `--register`, the cloud's
+    `fwd` domain is one of its domains. As it stops, it logs
+    `app.fwd_stats` with the counters.
+  - **The system tests**, `tests/system/test_forwarder.py`, run on the
+    `fwd` build, which `scripts/check.sh`'s `system` step adds. The local
+    broker is the harness's Mosquitto with a plain listener and a Unix
+    socket. The tests cover the templates both ways and a loopback TCP
+    broker. They cover QoS 1 through a held cloud, with the QoS 0 drops
+    and the stall reported, and a forwarder killed while the window is
+    full. They cover a flood of 300 messages, in order, a restarted
+    local broker, and messages queued while the forwarder was away.
+    Refused rule sets are tested both from the file (overlap, and
+    namespaces) and from the cloud, which keeps the old set.
 - **8g. The integrator's guide and figures:**
   - the broker's settings (FWD-34) and the window's sizing (FWD-15);
   - the module's code and memory, measured as its own line, not in MEM-1

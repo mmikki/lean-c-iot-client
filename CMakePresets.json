@@ -14,6 +14,7 @@
     { "name": "clang311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_MQTT_V311": "ON" } },
     { "name": "release", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_BUILD_TYPE": "MinSizeRel", "IOTC_BUILD_TESTS": "OFF" } },
     { "name": "measure", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_BUILD_TYPE": "MinSizeRel", "IOTC_BUILD_TESTS": "OFF", "IOTC_MEASURE": "ON" } },
+    { "name": "fwd", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "IOTC_FWD": "ON", "IOTC_BUILD_TESTS": "OFF", "IOTC_CONFIG_FILE": "${sourceDir}/config/iotc_fwd_config.h" } },
     { "name": "fuzz", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_BUILD_TYPE": "RelWithDebInfo", "IOTC_FWD": "ON", "IOTC_FUZZ": "ON", "CMAKE_C_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined" } }
   ],
   "buildPresets": [
@@ -23,6 +24,7 @@
     { "name": "clang311", "configurePreset": "clang311" },
     { "name": "release", "configurePreset": "release", "targets": ["iotc"] },
     { "name": "measure", "configurePreset": "measure", "targets": ["iotc-ref"] },
+    { "name": "fwd", "configurePreset": "fwd", "targets": ["iotc-ref"] },
     { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg", "fuzz_rules"] }
   ],
   "testPresets": [

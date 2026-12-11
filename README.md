@@ -48,7 +48,7 @@ runs:
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
 | `cppcheck`, `tidy` | Static analysis |
-| `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token |
+| `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token; and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
 | `tpm` | The system tests again, with the IDevID in a tpm2-pkcs11 token on a software TPM (swtpm and tpm2-abrmd; `IOTC_TOKEN=tpm`), as on the Raspberry Pi. MQTT 5 only |
 | `firmware` | The reference firmware for QEMU's mps2-an386, and its tests (`tests/firmware`) |
 
@@ -56,6 +56,11 @@ The builds, the unit tests, `levels` and the static analysis run twice:
 for MQTT 5, the default (presets `gcc` and `clang`), and for the MQTT 3.1.1
 build on coreMQTT 2.3.1 (presets `gcc311` and `clang311`; CMake's
 `IOTC_MQTT_V311`). Each step's output is in `build/check-<step>.log`.
+
+The forwarding module (`IOTC_FWD`, MQTT 5 and Linux only) is in the `gcc`
+and `clang` builds for its unit tests. The `fwd` preset builds `iotc-ref`
+with the client sizes the forwarder's defaults need
+(`config/iotc_fwd_config.h`), and `iotc-ref --forwarder FILE` runs it.
 
 A device built for a UART logs numbers only. To read its log:
 
@@ -72,6 +77,8 @@ pal/common/       code for platform layers: log names, compact log records
 src/core/         the core
 src/profiles/     cloud profiles: generic, AWS IoT Core
 src/tls/config/   Mbed TLS's settings: trim, the default, and test, with a server for unit tests
+src/fwd/          the forwarding module: the local leg, rules, the forwarder, its Linux part
+config/           build-time settings for a product: the forwarder's build
 patches/          the change TF-PSA-Crypto needs for the PKCS#11 driver (UP-5)
 api/              the device–cloud contract
 tests/unit/       unit tests, and the fake platform layer

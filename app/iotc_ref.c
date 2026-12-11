@@ -11,6 +11,7 @@
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
+ *            [--forwarder FILE]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
@@ -33,6 +34,13 @@
  * commands, under another serial number than the device's own, for the
  * tests of a server that refuses it.
  *
+ * --forwarder FILE adds the forwarding module (FWD-1; api-design.md,
+ * section 18), in a build with IOTC_FWD (the fwd preset, whose client sizes
+ * hold its defaults): its local file (FWD-33,
+ * api/schemas/fwd-local.schema.json) gives the local broker, the memory
+ * and the rules it starts with. With --register, the cloud's "fwd" domain
+ * changes the rules. On exit it logs app.fwd_stats.
+ *
  * Trust anchors are DER files. The PIN comes from a file, never the command
  * line (LOG-4). Everything on stderr is a JSON line: the client's log events
  * (docs/log-events.md) and the application's own, "app.*", which
@@ -49,6 +57,10 @@
 #include "iotc/iotc.h"
 #include "iotc/iotc_reg.h"
 #include "iotc_pal_linux.h"
+#ifdef IOTC_REF_FWD
+#include "iotc/iotc_fwd_linux.h"
+#include "iotc_log_names.h"
+#endif
 
 #define MAX_ANCHORS 4
 #define SLOTS 8                 /* messages the client holds at once (API-5) */
@@ -78,6 +90,14 @@ static uint32_t every;          /* ms between telemetry publishes; 0: none */
 static uint32_t every_default;  /* --publish-every, the telemetry domain's default */
 static iotc_reg_t reg;
 static uint32_t reg_ack_timeout_ms;    /* 0: the module's default */
+#ifdef IOTC_REF_FWD
+static iotc_fwd_t fwd;
+static iotc_fwd_linux_t fwd_sock;
+static iotc_fwd_transport_t fwd_transport;
+static char fwd_file[65536];            /* the local file, and the strings its configuration keeps */
+static void *fwd_memory;
+#endif
+static const char *forwarder;           /* --forwarder FILE */
 
 /* --- The application's log lines ----------------------------------------------- */
 
@@ -334,7 +354,7 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 static iotc_status_t start_registration(void)
 {
     static const iotc_reg_section_t sections[] = { { "app", write_app_section, NULL } };
-    static const iotc_cfg_domain_t domains[] = { { "telemetry", telemetry_check, telemetry_apply, NULL } };
+    static iotc_cfg_domain_t domains[2] = { { "telemetry", telemetry_check, telemetry_apply, NULL } };
     iotc_reg_config_t rc;
 
     memset(&rc, 0, sizeof(rc));
@@ -342,10 +362,87 @@ static iotc_status_t start_registration(void)
     rc.n_sections = 1;
     rc.domains = domains;
     rc.n_domains = 1;
+#ifdef IOTC_REF_FWD
+    if (forwarder != NULL) {
+        domains[rc.n_domains++] = *iotc_fwd_domain(&fwd);   /* FWD-25 */
+    }
+#endif
     rc.on_event = on_reg_event;
     rc.ack_timeout_ms = reg_ack_timeout_ms;
     return iotc_reg_init(&reg, &client, &rc);
 }
+
+/* --- Forwarding ---------------------------------------------------------------------------- */
+
+#ifdef IOTC_REF_FWD
+/* After iotc_init(), before registration, which takes its domain. */
+static iotc_status_t start_forwarder(void)
+{
+    iotc_fwd_config_t fc;
+    iotc_json_t rules;
+    iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
+    const char *rule = NULL;
+    size_t need;
+    iotc_status_t s = iotc_fwd_linux_load(forwarder, fwd_file, sizeof(fwd_file), &fc, &rules, &why);
+
+    if (s != IOTC_OK) {
+        app_log("error", "forwarder_file", "\"status\":\"%s\"", iotc_status_name(s));
+        return s;
+    }
+    need = iotc_fwd_memory(&fc);
+    fwd_memory = malloc(need != 0U ? need : 1U);   /* the library never allocates (decision 2) */
+    if (fwd_memory == NULL) {
+        return IOTC_E_TOO_LARGE;
+    }
+    s = iotc_fwd_init(&fwd, &client, &fc, fwd_memory, need);   /* says why in fwd.failed */
+    if (s == IOTC_OK) {
+        s = iotc_fwd_set_rules(&fwd, &rules, &why, &rule);    /* says why in fwd.rules */
+    }
+    if (s == IOTC_OK) {
+        s = iotc_fwd_linux_transport(&fwd_sock, &pal, &fwd.cfg, &fwd_transport);
+    }
+    if (s == IOTC_OK) {
+        s = iotc_fwd_start(&fwd, &fwd_transport);
+    }
+    if (s == IOTC_OK) {
+        app_log("info", "forwarder", "\"memory\":%zu", need);
+    }
+    return s;
+}
+
+static uint32_t total(const iotc_fwd_counts_t *c)
+{
+    uint32_t n = 0;
+
+    for (size_t i = 0; i < IOTC_FWD_DROPS; i++) {
+        n += c->dropped[i];
+    }
+    return n;
+}
+
+static void log_forwarder(void)
+{
+    iotc_fwd_stats_t st;
+    uint32_t stalls = 0;
+
+    iotc_fwd_stats(&fwd, &st);
+    for (size_t i = 0; i < IOTC_FWD_STALLS; i++) {
+        stalls += st.stalls[i];
+    }
+    app_log("info", "fwd_stats",
+            "\"up_forwarded\":%u,\"up_dropped\":%u,\"up_no_rule\":%u,\"up_qos0_stall\":%u,"
+            "\"down_forwarded\":%u,\"down_dropped\":%u,\"down_buffer_full\":%u,"
+            "\"local_state\":\"%s\",\"local_connects\":%u,\"local_sessions_lost\":%u,\"stalls\":%u,"
+            "\"window_full_ms\":%u,\"window_peak\":%u,\"down_buffer_peak\":%u,\"latency_max_ms\":%u,"
+            "\"rule_set\":\"%s\"",
+            st.up.forwarded, total(&st.up), st.up.dropped[IOTC_FWD_DROP_NO_RULE],
+            st.up.dropped[IOTC_FWD_DROP_QOS0_STALL], st.down.forwarded, total(&st.down),
+            st.down.dropped[IOTC_FWD_DROP_BUFFER_FULL],
+            iotc_log_value_name(IOTC_KEY_LOCAL_STATE, (uint32_t)st.local_state), st.local_connects,
+            st.local_sessions_lost, stalls, st.window_full_ms, st.window_peak, st.down_buffer_peak,
+            st.latency_max_ms, escaped((const uint8_t *)st.version, strlen(st.version)));
+}
+#endif
 
 /* --- Configuration --------------------------------------------------------------------- */
 
@@ -405,7 +502,7 @@ int main(int argc, char **argv)
         { "dns-timeout", required_argument, NULL, 'o' }, { "dns-tries", required_argument, NULL, 'T' },
         { "model", required_argument, NULL, 'M' }, { "register", no_argument, NULL, 'r' },
         { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
-        { "command-serial", required_argument, NULL, 'C' },
+        { "command-serial", required_argument, NULL, 'C' }, { "forwarder", required_argument, NULL, 'F' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
@@ -469,6 +566,7 @@ int main(int argc, char **argv)
         case 'A': reg_ack_timeout_ms = number(optarg); break;
         case 'S': telemetry_serial = optarg; break;
         case 'C': command_serial = optarg; break;
+        case 'F': forwarder = optarg; break;
         default: return config_error("unknown option: see app/iotc_ref.c");
         }
     }
@@ -476,6 +574,11 @@ int main(int argc, char **argv)
         cfg.identity.key_label == NULL || qos > 1U) {
         return config_error("--host, --port, --ca, --module and --key are needed; --qos is 0 or 1");
     }
+#ifndef IOTC_REF_FWD
+    if (forwarder != NULL) {
+        return config_error("--forwarder needs a build with IOTC_FWD: the fwd preset");
+    }
+#endif
     if (pin_file != NULL) {
         FILE *f = fopen(pin_file, "r");
         size_t n = f != NULL ? fread(pin, 1, sizeof(pin) - 1U, f) : 0U;
@@ -507,6 +610,11 @@ int main(int argc, char **argv)
 #ifdef IOTC_REF_MEASURE
     stack_init = stack_used();
     stack_paint();   /* again: from here, the loop's own */
+#endif
+#ifdef IOTC_REF_FWD
+    if (status == IOTC_OK && forwarder != NULL) {
+        status = start_forwarder();
+    }
 #endif
     if (status == IOTC_OK && registering) {
         status = start_registration();   /* after iotc_init(), before the first step */
@@ -562,6 +670,12 @@ int main(int argc, char **argv)
     }
 #ifdef IOTC_REF_MEASURE
     log_memory();
+#endif
+#ifdef IOTC_REF_FWD
+    if (forwarder != NULL) {
+        log_forwarder();
+        free(fwd_memory);
+    }
 #endif
     iotc_pal_linux_free(&pal);
     for (size_t i = 0; i < cfg.trust.n_anchors; i++) {

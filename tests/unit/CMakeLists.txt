@@ -184,4 +184,10 @@ if(IOTC_FWD)
     # through a fake transport.
     iotc_unit_test(test_fwd)
     target_link_libraries(test_fwd PRIVATE iotc_fwd)
+
+    # Its Linux part: the local file and the local socket.
+    add_executable(test_fwd_linux test_fwd_linux.c)
+    target_link_libraries(test_fwd_linux PRIVATE iotc_fwd unity)
+    target_compile_options(test_fwd_linux PRIVATE ${IOTC_WARNINGS})
+    add_test(NAME test_fwd_linux COMMAND test_fwd_linux)
 endif()

@@ -1,0 +1,298 @@
+"""The forwarding module (FWD-23; api-design.md, section 18.4, 8f): iotc-ref
+with --forwarder, from the fwd preset's build, between a real Mosquitto as
+the local broker and the system tests' broker as the cloud.
+
+    sensor (MqttClient) -> local (Mosquitto) <-> forwarder (iotc-ref)
+                                   -> link (TcpProxy) -> broker <- cloud
+
+Run with IOTC_FWD=1 and IOTC_REF=build/fwd/iotc-ref, as scripts/check.sh's
+system step does; other builds skip them.
+
+The scenarios are PoC-3's (poc/forwarding/leg/test_leg.py): the templates
+both ways, the QoS policy in a held cloud, a killed forwarder, a restarted
+local broker, a flood, and refused rule sets, from the local file and from
+the cloud.
+"""
+
+from __future__ import annotations
+
+import getpass
+import json
+import os
+import shutil
+import tempfile
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from tiny_test_harness.mqtt import Mosquitto, MqttClient
+
+from conftest import SERIAL, V311
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("IOTC_FWD") != "1" or V311, reason="the forwarder's build: IOTC_FWD=1, IOTC_REF=build/fwd/iotc-ref"
+)
+
+UP = f"d2c/{SERIAL}/fwd/"
+DOWN = f"c2d/{SERIAL}/fwd/"
+RULES = [
+    {"name": "telemetry", "dir": "up", "from": "sensors/+/data", "to": "telemetry/{2}"},
+    {"name": "stats", "dir": "up", "from": "stats/#", "to": "stats/{#}", "retain": True},
+    {"name": "commands", "dir": "down", "from": "cmd/#", "to": "actuators/{#}"},
+]
+WINDOW = 16
+
+
+class LocalBroker(Mosquitto):
+    """The local broker: the harness's Mosquitto, with a plain listener on
+    127.0.0.1 and a Unix socket instead of TLS, anonymous clients, and the
+    settings the integrator's guide recommends (FWD-34)."""
+
+    def __init__(self, journal, workdir: Path):
+        super().__init__(journal, workdir, certfile="-", keyfile="-", cafile="-", name="local")
+        self.unix = workdir / "mqtt.sock"
+        self.config_file.write_text("\n".join([
+            f"user {getpass.getuser()}",       # else Mosquitto drops to its own, which can't bind the socket
+            f"listener {self.port} 127.0.0.1",
+            f"listener 0 {self.unix}",
+            "allow_anonymous true",
+            "persistence true",
+            f"persistence_location {workdir}/",
+            "autosave_on_changes true",
+            "autosave_interval 1",
+            "max_queued_messages 10000",
+            "log_dest stdout",
+            "log_type error",
+            "log_type warning",
+            "log_type notice",
+            "log_type information",
+            "log_timestamp false",
+            "connection_messages true",
+            "",
+        ]))  # fmt: skip
+
+
+@pytest.fixture
+def local_broker(journal) -> Iterator[LocalBroker]:
+    # A short directory: a Unix socket's path has at most 107 bytes.
+    workdir = Path(tempfile.mkdtemp(prefix="local-", dir="/tmp"))
+    try:
+        with LocalBroker(journal, workdir) as broker:
+            broker.start()
+            yield broker
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+@pytest.fixture
+def sensor(journal, local_broker) -> Iterator[MqttClient]:
+    """An application on the device's local broker: it publishes under
+    cloud/out/ and reads cloud/in/."""
+    with MqttClient(journal, "127.0.0.1", local_broker.port, name="sensor", subscribe=["cloud/in/#"]) as client:
+        yield client
+
+
+def local_file(tmp_path: Path, broker: str, rules: list | None = None, **members) -> Path:
+    config = {
+        "v": 1,
+        "local": {"broker": broker, "session_expiry_s": 3600},
+        "memory": {"window": WINDOW},
+        "fwd": {"rules": RULES if rules is None else rules},
+        **members,
+    }
+    path = tmp_path / "forwarder.json"
+    path.write_text(json.dumps(config))
+    return path
+
+
+def wait_ready(device, timeout: float = 10) -> None:
+    """Both legs up, in either order: the local one is often first."""
+    device.wait_connected(timeout)
+    if not any(e.fields.get("local_state") == "ready" for e in device.log_events("fwd.local")):
+        device.wait_for_log("fwd.local", local_state="ready", timeout=timeout)
+
+
+@pytest.fixture
+def forwarder(device, tmp_path, local_broker, cloud):
+    """The device as a forwarder on the local broker's Unix socket,
+    connected both ways."""
+    path = local_file(tmp_path, f"unix:{local_broker.unix}")
+    device.start("--forwarder", path)
+    wait_ready(device)
+    device.forwarder_file = path
+    return device
+
+
+def stats(device) -> dict:
+    """The forwarder's counters, which iotc-ref logs as it stops: after the
+    last PUBACKs, which may come after the message itself."""
+    time.sleep(0.5)
+    device.stop()
+    return device.log_events("app.fwd_stats")[-1].fields
+
+
+def receive(cloud: MqttClient, topic: str, n: int, timeout: float = 30) -> list[int]:
+    """The seq of the next n messages on topic."""
+    deadline = time.monotonic() + timeout
+    return [cloud.wait_for_publish(topic, max(0.1, deadline - time.monotonic())).json()["seq"] for _ in range(n)]
+
+
+# --- Templates --------------------------------------------------------------------------
+
+
+def test_forwards_by_the_templates_both_ways(forwarder, sensor, cloud):
+    device = forwarder
+    sensor.publish("cloud/out/sensors/t1/data", {"t": 21.5}, qos=1)
+    message = cloud.wait_for_publish(UP + "telemetry/t1")
+    assert message.json() == {"t": 21.5} and message.qos == 1
+
+    sensor.publish("cloud/out/sensors/t2/data", {"t": 3}, qos=0)
+    assert cloud.wait_for_publish(UP + "telemetry/t2").qos == 0
+    sensor.publish("cloud/out/stats/cpu/load", "0.5", qos=1)
+    assert cloud.wait_for_publish(UP + "stats/cpu/load").payload == b"0.5"
+
+    sensor.publish("cloud/out/other/thing", "no rule", qos=1)    # FWD-9: dropped, counted
+    cloud.expect_no_publish(UP + "other/#", duration=1)
+
+    cloud.publish(DOWN + "cmd/valve/1", "open", qos=1)
+    message = sensor.wait_for_publish("cloud/in/actuators/valve/1")
+    assert message.payload == b"open"
+
+    counts = stats(device)
+    assert counts["up_forwarded"] == 3 and counts["up_no_rule"] == 1
+    assert counts["down_forwarded"] == 1
+    assert counts["rule_set"] == "0"
+
+
+def test_a_loopback_tcp_broker_works_too(device, tmp_path, local_broker, sensor, cloud):
+    device.start("--forwarder", local_file(tmp_path, f"127.0.0.1:{local_broker.port}"))
+    wait_ready(device)
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
+    assert receive(cloud, UP + "telemetry/t1", 1) == [1]
+
+
+# --- The QoS policy and stalls ----------------------------------------------------------
+
+
+def test_qos1_survives_a_held_cloud_and_qos0_drops_are_counted(forwarder, sensor, cloud, link):
+    """FWD-15, FWD-16: QoS 1 waits in the local broker while the window is
+    full; QoS 0 is dropped, and counted."""
+    device = forwarder
+    link.hold("both")
+    for i in range(40):
+        sensor.publish("cloud/out/sensors/q1/data", {"seq": i}, qos=1)
+        sensor.publish("cloud/out/sensors/q0/data", {"seq": i}, qos=0)
+    time.sleep(1)
+    link.release()
+    assert sorted(set(receive(cloud, UP + "telemetry/q1", 40))) == list(range(40))
+
+    stall = device.wait_for_log("fwd.stall", cause="slots_full", timeout=10)
+    assert stall.fields["ms"] >= 500
+    counts = stats(device)
+    assert counts["up_qos0_stall"] > 0
+    assert counts["window_peak"] == WINDOW
+
+
+def test_a_killed_forwarder_loses_no_qos1(forwarder, sensor, cloud, link):
+    """FWD-13, FWD-14: the local PUBACK goes only after the cloud's, so what
+    the forwarder held when it died comes again from the local broker. The
+    cloud may get some twice (architecture 11.3)."""
+    device = forwarder
+    link.hold("both")
+    for i in range(30):
+        sensor.publish("cloud/out/sensors/k/data", {"seq": i}, qos=1)
+    time.sleep(1)                       # the window is full, and held
+    device.kill()
+    link.drop_connections()             # what it had sent never reaches the cloud
+    link.release()
+    device.start("--forwarder", device.forwarder_file)
+    got: set[int] = set()
+    deadline = time.monotonic() + 30
+    while len(got) < 30 and time.monotonic() < deadline:
+        got.add(cloud.wait_for_publish(UP + "telemetry/k", deadline - time.monotonic()).json()["seq"])
+    assert got == set(range(30))
+
+
+def test_a_flood_arrives_whole_and_in_order(forwarder, sensor, cloud):
+    device = forwarder
+    for i in range(300):
+        sensor.publish("cloud/out/sensors/f/data", {"seq": i}, qos=1)
+    assert receive(cloud, UP + "telemetry/f", 300) == list(range(300))
+    counts = stats(device)
+    assert counts["up_forwarded"] == 300 and counts["up_dropped"] == 0
+
+
+# --- The local broker ---------------------------------------------------------------------
+
+
+def test_a_restarted_local_broker_is_connected_again(forwarder, journal, local_broker, cloud):
+    """FWD-14: the persistent session survives the broker's restart, and
+    the forwarder resumes it."""
+    device = forwarder
+    local_broker.restart()
+    device.wait_for_log("fwd.local", local_state="ready", session_present=True, timeout=10)
+    with MqttClient(journal, "127.0.0.1", local_broker.port, name="sensor2", subscribe=["cloud/in/#"]) as sensor:
+        sensor.publish("cloud/out/sensors/r/data", {"seq": 7}, qos=1)
+        assert receive(cloud, UP + "telemetry/r", 1) == [7]
+    assert stats(device)["local_sessions_lost"] == 0
+
+
+def test_messages_published_while_the_forwarder_was_away_still_go(forwarder, sensor, cloud):
+    """The broker queues for the forwarder's session (FWD-14)."""
+    device = forwarder
+    device.stop()
+    for i in range(10):
+        sensor.publish("cloud/out/sensors/w/data", {"seq": i}, qos=1)
+    device.start("--forwarder", device.forwarder_file)
+    assert receive(cloud, UP + "telemetry/w", 10) == list(range(10))
+
+
+# --- Rule sets ---------------------------------------------------------------------------------
+
+OVERLAPPING = [
+    {"name": "a", "dir": "up", "from": "x/#", "to": "a/{#}"},
+    {"name": "b", "dir": "up", "from": "x/+", "to": "b/{2}"},
+]
+
+
+def test_a_local_file_with_overlapping_rules_is_refused(device, tmp_path, local_broker):
+    """FWD-9, FWD-28: iotc-ref won't start on a rule set that is refused."""
+    device.start("--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", OVERLAPPING))
+    event = device.wait_for_log("fwd.rules", cfg_result="refused")
+    assert event.fields["fwd_why"] == "overlap" and event.fields["rule"] == "b"
+    device.wait_for_exit(code=1)
+
+
+def test_overlapping_local_namespaces_are_refused(device, tmp_path, local_broker):
+    """FWD-10: the forwarder would read back what it writes."""
+    path = local_file(tmp_path, f"unix:{local_broker.unix}",
+                      namespaces={"local_up": "cloud/", "local_down": "cloud/in/"})  # fmt: skip
+    device.start("--forwarder", path)
+    assert device.wait_for_log("fwd.failed").fields["fwd_why"] == "namespace"
+    device.wait_for_exit(code=1)
+
+
+def test_the_cloud_changes_the_rules_and_a_bad_set_is_refused(device, tmp_path, local_broker, sensor, cloud,
+                                                              handler):  # fmt: skip
+    """FWD-25 to FWD-31: the fwd domain, checked whole, applied between two
+    messages, refused with the old set kept."""
+    device.start("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
+    handler.register()
+    wait_ready(device)
+
+    handler.configure("fwd", "5", {"rules": OVERLAPPING})
+    ack = handler.config_ack("fwd")
+    assert ack["result"] == "refused" and ack["version"] == "5"
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
+    assert receive(cloud, UP + "telemetry/t1", 1) == [1]   # the old set still forwards
+
+    handler.configure("fwd", "6", {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#",
+                                              "to": "all/{#}"}]})  # fmt: skip
+    assert handler.config_ack("fwd")["result"] == "applied"
+    device.wait_for_log("fwd.rules", rule_set="6", cfg_result="applied")
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 2}, qos=1)
+    assert receive(cloud, UP + "all/t1/data", 1) == [2]
+    counts = stats(device)
+    assert counts["rule_set"] == "6"
+    assert counts["up_forwarded"] == 2
