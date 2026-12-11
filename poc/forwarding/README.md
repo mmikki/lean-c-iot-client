@@ -716,8 +716,10 @@ the design gets:
 - **a note in the integrator's guide** on OpenSSL in the process.
 
 **With option C measured too (findings 35 to 42), the evidence favours
-our own leg on coreMQTT's codec.** The owner decides, and architecture
-section 11.2 follows the decision.
+our own leg on coreMQTT's codec.** On 2026-12-11 the owner chose it as
+the primary candidate, with libmosquitto as the fallback, for the
+smallest footprint in dependencies and attack surface, and for limited
+devices. Architecture section 11.2 gives the rationale.
 - **Against libmosquitto:**
   - **The crash window.** Ours loses nothing, where libmosquitto loses
     its window (finding 36). No version of libmosquitto can close that

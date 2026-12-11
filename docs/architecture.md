@@ -534,7 +534,9 @@ The work queue, in order. Each step needs the one before it.
    - from the client, the API gaps of section 11.7: MQTT 5 properties,
      retain handling, and the server's Receive Maximum;
    - from the Linux PAL, the hook for one more descriptor in its wait;
-   - and a decision on libmosquitto without TLS (FR-10).
+   - for the local leg, our own on coreMQTT (section 11.2): the down
+     direction, the MQTT 3.1.1 build, and whether a long stall still
+     needs a local disconnect (section 11.3).
 
 ### 10.2 Postponed
 
@@ -671,45 +673,77 @@ only an example.
 
 ### 11.2 The local leg
 
-The forwarder needs an MQTT client for the local broker. The options:
+The forwarder needs an MQTT client for the local broker. PoC-3 built two
+of the options and measured them with the real client on the cloud side,
+under the same faults (question 3, findings 28 to 42).
 
 | Option | For | Against |
 |---|---|---|
-| **A. A second `iotc_t`** | One MQTT stack and one log vocabulary; MQTT 5 and 3.1.1 as for the cloud. Several clients may share a task, if they are all stepped from it (`iotc.h`, `iotc_step()`). | The client is TLS only (TLS-4), with its fixed slots and buffers sized for small devices. The PAL's wait (`pal_wait()`) watches one socket, so the loop would need to wait on two. Registration's and the client's own assumptions (one identity from the token, ID-10) don't fit a local connection. |
-| **B. libmosquitto with its external loop** | Made for this: `mosquitto_socket()`, `mosquitto_loop_read()`, `mosquitto_loop_write()`, `mosquitto_loop_misc()` and `mosquitto_want_write()` fit our loop; MQTT 5 with No Local and Retain Handling; Unix sockets; optional TLS. It is on every Linux distribution (Debian: 2.0.21). Its licence, EPL-2.0 or EDL-1.0, allows it beside Apache-2.0 code. | A second MQTT stack, with its own memory allocation and its own logs. It acknowledges a QoS 1 message itself, before the forwarder has it in the cloud: 2.0.21 has no manual acknowledgement. **Open:** whether a later version adds one. |
-| **C. Our own small client on coreMQTT over a plain socket** | One MQTT library. | Most of A's work without A's reuse. It can't defer the PUBACK either: coreMQTT sends it when the receive callback returns. |
+| **A. A second `iotc_t`** | One MQTT stack and one log vocabulary; MQTT 5 and 3.1.1 as for the cloud. | Measured from the code (finding 34): a per-client transport with plain TCP in release builds (a change to TLS-4), an optional identity, a PAL for two clients with Unix sockets, and log events that say which client. Too much change to the constrained client for a feature only Linux needs. Its `MQTT_ProcessLoop()` sends the PUBACK by itself. |
+| **B. libmosquitto with its external loop** | Mature and widely deployed; fits our loop (`mosquitto_socket()`, `mosquitto_loop_read()` and the rest); MQTT 5 or 3.1.1 chosen at run time; on every Linux distribution. Measured: all QoS 1 delivered, in order, through stalls (findings 28, 29). | Acknowledges each QoS 1 message itself when it is read. Neither 2.0.21 nor 2.1.x has a manual acknowledgement, and a request for one has been open since 2013 (finding 37). So a crash of the forwarder loses its window: 15 and 16 of 16 measured (finding 36). Debian's build brings OpenSSL, libz and libzstd into the process, about 8 MB of code beside the client's Mbed TLS. A blocking MQTT 5 connect, an exception to EVT-2 (finding 32). A second MQTT stack to follow for security fixes, with its own heap and logs. |
+| **C. Our own local leg on coreMQTT's codec** | No new dependency: coreMQTT is in every build. Acknowledges a QoS 1 message only when the cloud has it, so a crash loses nothing (finding 36). Receive Maximum holds the backlog in the broker, so the forwarder never stops reading (finding 38). No I/O of its own: non-blocking, no heap, the client's logs, and tested on bytes alone. Measured: all QoS 1 delivered in every scenario. | Protocol code that is ours to keep correct, on the QoS 1 path. The MQTT 3.1.1 build needs coreMQTT 2.3.1's other codec API, and 3.1.1 has no Receive Maximum (finding 42). Its first version meets fewer faults than libmosquitto has met in the field. |
 
-**Chosen from PoC-3: B** (question 3). A prototype with the real client
-on the cloud side and libmosquitto 2.0 on the local side forwarded every
-QoS 1 message, in order, through a cloud stall, in one loop and one
-`poll()` (finding 28). What it costs and needs:
+**Chosen on 2026-12-11 by the owner: C, as the primary candidate.** B
+stays the measured fallback, if building C shows costs that PoC-3 didn't.
+The owner's reasons:
+- it has the smallest footprint in dependencies and attack surface: no
+  second MQTT stack and no OpenSSL in the process;
+- it suits limited devices best;
+- it could be adapted to a high-end FreeRTOS device, if an integrator
+  ever needs that. The forwarder stays Linux only (FWD-1), which the owner
+  holds to be the right platform for it. But the leg does no I/O and uses
+  no heap, so nothing in it ties it to Linux.
 
-- **Code and memory.** libmosquitto is 104 KB of code and a few KB of
-  heap. But Debian's build links OpenSSL, about 7 MB of code in the
-  process beside the client's Mbed TLS, shared with a Mosquitto broker on
-  the same device. A libmosquitto built without TLS would avoid it, at
-  the cost of building it ourselves (finding 33).
-- **A hook in the Linux PAL:** one more descriptor in `pal_wait()`'s
-  `poll()`, with its events given back, used only by the forwarder
-  (section 11.7).
-- **Reading stops exactly.** libmosquitto delivers at most one message
-  per `mosquitto_loop_read()`, so a forwarder that stops reading when its
-  last slot is taken never reads a message it has no slot for
-  (finding 29).
-- **A blocking connect.** libmosquitto 2.0 has no asynchronous MQTT 5
-  connect. To a Unix socket or loopback it returns at once, so the
-  forwarder accepts it there as an exception to EVT-2 (FWD-4,
-  finding 32).
+**Why not take the dependency.** "How hard would zero dependencies have
+been?" is the question this choice must answer, so PoC-3 answered it with
+a prototype instead of an estimate:
 
-A was measured from the code: it adds no code and about 5 KB of RAM, but
-needs a per-client transport with plain TCP in release builds (a change to
-TLS-4), an optional identity, a PAL for two clients with Unix sockets, and
-log events that say which client (finding 34). That is too much change to
-the constrained client for a feature only Linux needs.
+1. **It was not hard.** The local leg is 301 lines of C, 2.5 KB of
+   machine code (`poc/forwarding/leg/local_leg.c`). coreMQTT already
+   encodes and decodes every packet it needs: the leg uses 17 of its
+   codec functions, which the client already links. What is ours is
+   small: which packet is allowed when, keep-alive, Receive Maximum, and
+   when to acknowledge. The forwarder around it grew from 360 to 490
+   lines, for its own socket and for keeping messages across reconnects.
+   With the down direction, the module's local leg should be about 500 to
+   550 lines, plus tests.
+2. **It does better than the dependency on what the forwarder is for.**
+   The forwarder's value is QoS 1 kept through faults. With libmosquitto,
+   a message read is a message acknowledged, so the window is lost in a
+   crash, and no version of libmosquitto so far can change that. With our own
+   leg, the crash window is gone (finding 36). That one difference
+   reshapes the stall design (section 11.3).
+3. **It is cheaper to secure.** The code that reads from the local
+   socket is coreMQTT's codec, which is already fuzzed and proved, and a
+   state machine that is ours. Because it has no I/O, the unit tests and
+   a fuzz target drive it with byte arrays. 16 unit tests and 6.8 million
+   fuzz inputs under ASan and UBSan found nothing (finding 41). With
+   libmosquitto, the process would carry another MQTT parser, OpenSSL,
+   libz and libzstd, each with its own security fixes to follow.
+4. **It keeps the client's rules.** There is no blocking connect, so no
+   exception to EVT-2. There is no heap, as MEM-3 asks of the core.
+   And the logs stay the client's own.
+5. **What it costs, honestly:**
+   - the protocol code is ours to maintain, and it is on the path that
+     carries QoS 1;
+   - libmosquitto's maturity is worth something;
+   - the MQTT 3.1.1 build needs a decision (**Open**, finding 42).
 
-Neither A, B nor C can hold back the local PUBACK until the cloud's has
-come. So a message the forwarder has read is, for the local broker,
-delivered. Everything in section 11.3 follows from that.
+   The first two are why the leg is built for testing from the start, with
+   no I/O, unit tests and a fuzz target, and why B stays the fallback.
+
+**What the module needs from the prototype onwards** (finding 42):
+- the down direction: QoS 1 publishes to the local broker, with packet
+  IDs, resending with DUP after a reconnect, and reading PUBACK;
+- honouring what CONNACK says: Server Keep Alive, and the broker's
+  Maximum Packet Size and Receive Maximum;
+- the MQTT 3.1.1 build, or a rule that the forwarder needs the MQTT 5
+  build (**Open**);
+- tests for a restart of the local broker, and for a keep-alive timeout
+  outside the unit tests.
+
+**A hook in the Linux PAL** is needed with any option: one more descriptor
+in `pal_wait()`'s `poll()`, with its events given back (section 11.7).
 
 ### 11.3 Up: local to cloud
 
@@ -731,35 +765,38 @@ used the profile's publish rate (FWD-18). PoC-3 measured how Mosquitto
 behaves in each way the forwarder can stall
 ([poc/forwarding](../poc/forwarding/README.md)), and the design follows it:
 
-- The forwarder **keeps reading** the local socket as long as it has a
-  free slot. A QoS 0 message never takes a slot: it has a small pool of
-  buffers of its own, as the client keeps a message by reference until
-  it is sent (PoC-3, finding 31). It is dropped and
-  counted while the slots are full and for one round trip after, so it
-  doesn't spend the cloud's publish rate while QoS 1 messages wait in the
-  broker (FWD-16; PoC-3, finding 13).
-- When a QoS 1 message takes the **last free slot**, the forwarder **stops
-  reading**: it doesn't call `mosquitto_loop_read()`, and the loop doesn't
-  wait for the socket to be readable. That rides out a short wait for a
-  PUBACK, without a reconnect.
-- If the stall lasts longer than a configured time, **1 s by default**,
-  the forwarder **disconnects** from the local broker and keeps its
-  session. The broker then queues for it as for any disconnected client.
-- When the stall ends and slots free up, it reads again, or reconnects
-  and resumes the session.
-
-**Why disconnect so soon.** While the forwarder is connected and doesn't
-read, Mosquitto counts QoS 0 messages for it against
-`max_queued_messages`, so a burst of QoS 0 can push QoS 1 out: 20 MB of
-QoS 0 beside 50 QoS 1, with a queue of 100, lost 30 of them (PoC-3,
-finding 3). For a disconnected session, Mosquitto queues no QoS 0 by
-default, and every QoS 1 message within the limits arrived, in order
-(finding 4). Disconnecting also throws away nothing that matters: the QoS 1
-messages left unread in the socket were never acknowledged, and the broker
-sends them again with DUP when the session resumes (finding 7). A
-reconnect to a local broker, over a Unix socket and without TLS, took
-about 1 ms, and lost, repeated or reordered nothing, even at 36 reconnects
-a minute (PoC-3, finding 10). A longer threshold saves nothing.
+- **The acknowledgement waits for the cloud.** The forwarder sends the
+  local PUBACK for a QoS 1 message only when the cloud has acknowledged
+  it, or refused it for good. Until then the message keeps its slot. A
+  message the cloud didn't take (`IOTC_PUB_FAILED`) is published again
+  when the connection is back.
+- **The broker holds the backlog.** The local CONNECT sets Receive
+  Maximum to the window, so the broker sends at most a window of
+  unacknowledged QoS 1 messages and queues the rest for the forwarder
+  itself. The forwarder keeps reading all the time: there is no "stop
+  reading" to get exactly right (PoC-3, finding 38).
+- **QoS 0 never takes a slot.** It has a small pool of buffers of its
+  own, as the client keeps a message by reference until it is sent
+  (PoC-3, finding 31). It is dropped and counted while the window is
+  full or the cloud is away, and for one round trip after, so it doesn't
+  spend the cloud's publish rate while QoS 1 messages wait in the broker
+  (FWD-16; PoC-3, finding 13). The forwarder reads a few small messages
+  at a time, so the client sends between reads and the pool doesn't
+  overflow in a steady stream (PoC-3, finding 39).
+- **Open: a local disconnect in a long stall.** With libmosquitto, the
+  forwarder had to stop reading in a stall. While it was connected and
+  not reading, Mosquitto counted QoS 0 for it against
+  `max_queued_messages`, so a burst of QoS 0 could push QoS 1 out: 20 MB
+  of QoS 0 beside 50 QoS 1, with a queue of 100, lost 30 of them (PoC-3,
+  finding 3). That is why the first design disconnected after 1 s.
+  - Our leg keeps reading. So whether the broker still queues QoS 0 for
+    it, behind a full Receive Maximum, decides whether the disconnect is
+    needed.
+  - PoC-3's tight-queue scenario showed no crowding at the sizes the
+    client can publish (finding 38). A `stall_check.py` scenario that
+    reads but doesn't acknowledge settles it before the module is built.
+  - If no disconnect is needed, the 1 s disconnect and the 5 s session
+    check below go away, and FR-9 with them.
 
 **The persistent local session.** All of this needs a fixed client ID, no
 clean start, and a long session expiry (`clean_session = false` with MQTT
@@ -767,12 +804,14 @@ clean start, and a long session expiry (`clean_session = false` with MQTT
 throws away the broker's queue for it. A broker that restarts without its
 database loses the session too, subscription included, so the forwarder
 subscribes again on every connection where CONNACK says no session is
-present (finding 8). While it is disconnected for a stall, it can't see
-that, and the broker would queue nothing for it until the stall ends: in
-PoC-3 that lost everything published after the restart (finding 23). So
-while disconnected for a stall, the forwarder **reconnects every few
-seconds**, 5 by default, to check its session and subscribe again if it
-is gone, and disconnects again. A stalled forwarder that the broker
+present (finding 8). If the forwarder disconnects in a long stall
+(above, **Open**), it can't see that while disconnected, and the broker
+would queue nothing for it until the stall ends: in PoC-3 that lost
+everything published after the restart (finding 23). Then, while
+disconnected for a stall, the forwarder **reconnects every few seconds**,
+5 by default, to check its session and subscribe again if it is gone,
+and disconnects again. A forwarder that stays connected sees a broker
+restart as a lost connection, and finds the session gone at once. A stalled forwarder that the broker
 disconnects for its keep-alive loses nothing more (finding 6).
 
 **The broker's limits and settings** (FWD-34). Within the broker's
@@ -798,12 +837,13 @@ broker, and it doesn't count QoS 0 dropped for a disconnected session
 (finding 5). The forwarder reports its change during each stall, and a
 session that is gone when it reconnects.
 
-**The window.** The forwarder holds at most `slots` messages that the
-local broker counts as delivered and the cloud hasn't acknowledged. The
-window decides two things that pull against each other (FWD-15):
+**The window.** The forwarder holds at most a window of QoS 1 messages
+that it has read and the cloud hasn't acknowledged. None of them is
+acknowledged to the local broker yet (FWD-15). So:
 
-- **What a crash loses.** A crash or restart of the forwarder can lose
-  the whole window.
+- **A crash loses nothing.** The broker sends the unacknowledged messages
+  again when the forwarder's session resumes, and the cloud may get up to
+  a window of them twice, after newer ones (PoC-3, finding 36).
 - **What the forwarder carries.** At most a window of QoS 1 messages per
   round trip to the cloud: 8 slots and a 300 ms round trip carried 27 a
   second (PoC-3, finding 12). The effective window is the smallest of the
@@ -812,10 +852,11 @@ window decides two things that pull against each other (FWD-15):
   sets the client's slots to at least its own (FWD-35).
 
 So a forwarder that must carry a rate R over a round trip T needs a window
-of at least R × T, and can lose that many QoS 1 messages in a crash. Only
-an acknowledgement held back until the cloud's, which neither libmosquitto
-2.0 nor coreMQTT offers (section 11.2), would break that link (FR-4). The
-integrator's guide gives the rule; the diagnostics report the time with
+of at least R × T. With libmosquitto it could also lose that many QoS 1
+messages in a crash. Our own leg holds the acknowledgement back until the
+cloud's, which breaks that link (section 11.2, FR-4): a larger window costs
+memory and duplicates after a crash, not losses. The integrator's guide
+gives the rule; the diagnostics report the time with
 the window full. The number of slots and the largest message set the
 forwarder's memory, which is allocated once at start.
 
@@ -843,10 +884,10 @@ the forwarder's callback returns. So down, the forwarder:
 
 1. Finds the rule, builds the target, and copies the message into a
    bounded down buffer, which counts in bytes and messages.
-2. Publishes it to the local broker. libmosquitto copies it, so the
-   forwarder counts what it has handed over and not yet had acknowledged
-   (`on_publish`), and treats that as part of the buffer, because
-   libmosquitto's own queue has no limit.
+2. Publishes it to the local broker, at most the broker's Receive
+   Maximum at a time. The message stays in the buffer until the broker's
+   PUBACK, and is sent again with DUP if the local connection is lost
+   before it.
 3. When the buffer is full, drops QoS 0 messages first, then the oldest
    QoS 1 message, each counted.
 
@@ -1041,7 +1082,7 @@ management and no state to migrate between versions.
   window larger than them: with 4 slots and a window of 16, PoC-3 lost
   798 of 2000 messages (finding 30).
 - **A hook in the Linux PAL** for one more descriptor in `pal_wait()`'s
-  `poll()`, with its events given back: libmosquitto's socket
+  `poll()`, with its events given back: the local leg's socket
   (section 11.2). PoC-3's prototype waits itself, with the PAL's fields
   and `resolver.h`.
 - **Not needed:** D-19's subscription rework, as the forwarder holds one
@@ -1099,14 +1140,14 @@ nobody has looked at yet.
 | The profile's limits, such as publish rate | Yes (FWD-18) | No publish rate limit | To check | Yes, for AWS |
 | Cloud policy | Publishes only to its namespace | Publishes its state to `$SYS/...` and sends UNSUBSCRIBE by default, which a policy refuses: both must be turned off (finding 16) | To check | n/a |
 | QoS 1 through stalls and outages | All kept within the broker's queue, measured | All kept within the broker's queue, measured; **quicker after an outage** (median 3.5 s against 9.5 s) (findings 20, 25) | Some keep an offline cache on disk: to check | Spooler with limits: to check |
-| A crash of the forwarding component | Loses at most its window: 0 to 5 measured (finding 22) | It is the broker's crash: lost the whole backlog, about 1000, with the default autosave | To check | To check |
+| A crash of the forwarding component | Loses nothing: the local leg acknowledges only what the cloud has; up to a window sent twice (finding 36). On libmosquitto it lost its window (findings 22, 36) | It is the broker's crash: lost the whole backlog, about 1000, with the default autosave | To check | To check |
 | A crash of the local broker | Loses the backlog before the crash, like the bridge, if it checks its session while disconnected (finding 23) | Loses the backlog before the crash; its subscription is back at once | To check | n/a |
 | Order after a broker restart | Kept | 140 of the backlog out of order (finding 24) | To check | To check |
 | QoS 0 in a stall | Dropped and counted, so it can't crowd QoS 1 (FWD-16) | Keeps sending into the stalled connection; likely crowds QoS 1 out of the queue once the socket is full: to measure (finding 26) | To check | To check |
 | Topic rewriting | Templates with levels, inside fixed namespaces | Prefixes only (`topic` with local and remote prefix) | Usually prefixes or a rule engine | Mapping by topic filter |
 | Remote configuration | Yes (FWD-25) | No: the broker's configuration file, changed on the device | To check | Through AWS |
 | Diagnostics | Per rule, stalls, latency (section 11.8) | Connection state on a notification topic, and `$SYS` | To check | CloudWatch, AWS only |
-| Size and dependencies | The client, the module, libmosquitto | Nothing beyond the broker the device already runs, plus pkcs11-provider | A second broker, or a replacement for Mosquitto | Java runtime and a large footprint |
+| Size and dependencies | The client and the module: no new library (section 11.2) | Nothing beyond the broker the device already runs, plus pkcs11-provider | A second broker, or a replacement for Mosquitto | Java runtime and a large footprint |
 | Maintenance | Ours | Upstream's | Upstream's | AWS's |
 | Cloud lock-in | None | None | None | AWS |
 
@@ -1123,26 +1164,29 @@ order, but those are second-order. So the case for building the module
 - share one connection with the client, instead of replacing it;
 - use the token's key without workarounds.
 
-PoC-3's question 3 measured the local leg's cost: libmosquitto, with
-OpenSSL in the process, and a hook in the Linux PAL (section 11.2).
+PoC-3's question 3 measured the local leg's cost both ways: libmosquitto,
+with OpenSSL in the process, and our own leg on coreMQTT's codec, with no
+new dependency. The owner chose our own leg (section 11.2).
 
 **Decided on 2026-12-11** (Q-12): build the module. A single cloud
 connection matters to many integrators, the effort is reasonable, and it
 keeps dependencies and the attack surface to a minimum. The cloud's TLS
 stays the client's Mbed TLS with the key in the token. The bridge would
-face the network with OpenSSL and pkcs11-provider.
+face the network with OpenSSL and pkcs11-provider. With our own local leg
+(section 11.2), the module adds no library at all.
 
 ### 11.11 Open risks
 
 | ID | Risk | What we do |
 |---|---|---|
-| FR-1 | The local broker drops QoS 1 messages past its limits, or in a crash between autosaves, and still acknowledges them to the publisher, so the loss shows only as a hint (PoC-3, findings 2, 5 and 8). | The integrator's guide sets the broker (FWD-34); the forwarder reports the hints (FWD-21). QoS 0 crowding QoS 1 out, measured in PoC-3, is avoided by disconnecting after 1 s (section 11.3). |
+| FR-1 | The local broker drops QoS 1 messages past its limits, or in a crash between autosaves, and still acknowledges them to the publisher, so the loss shows only as a hint (PoC-3, findings 2, 5 and 8). | The integrator's guide sets the broker (FWD-34); the forwarder reports the hints (FWD-21). QoS 0 crowding QoS 1 out, measured in PoC-3 for a forwarder that stops reading: our leg keeps reading; whether it still needs the 1 s disconnect is **Open** (section 11.3). |
 | FR-2 | Stalls that hover around the disconnect threshold make the forwarder reconnect to the local broker again and again. | **Retired** on 2026-12-11: a reconnect costs about 1 ms and no messages, even at 36 a minute (PoC-3, finding 10). |
 | FR-3 | Head-of-line blocking: one stall stops every up rule (section 11.3). | Accepted in the first design: every rule goes to the same cloud connection, so a stall is shared anyway, except for the rate limit. |
-| FR-4 | The crash window loses up to the window of QoS 1 messages, and the window must be at least the forwarded rate times the cloud's round trip (section 11.3). | Report it (FWD-15). A manual acknowledgement in libmosquitto would close it: check later versions. |
+| FR-4 | The crash window loses up to the window of QoS 1 messages, and the window must be at least the forwarded rate times the cloud's round trip (section 11.3). | **Retired** on 2026-12-11: our own local leg acknowledges only what the cloud has, so a crash loses nothing and sends up to a window twice (PoC-3, finding 36). libmosquitto, the fallback, has no manual acknowledgement in 2.0 or 2.1 (finding 37). |
 | FR-5 | The cloud refuses a second session for the same identity, which the bridge alternative would need. | Affects only the comparison: the module shares the client's connection. |
 | FR-6 | The forwarder's traffic starves the application's publishes of the client's QoS 1 slots or of the profile's publish rate. | Proposed: the forwarder leaves `app_reserved_slots` free and stays within its own `publish_per_s` (section 11.6, gap 3). |
 | FR-7 | A remote rule set reads local topics that should stay on the device. | **Retired** on 2026-12-11: rules reach only the local namespaces, and the broker's access control says the same (section 11.5). |
 | FR-8 | Unsubscribing from a local filter during a stall throws away what the broker queued for it. | **Retired** on 2026-12-11: a change of rules changes no subscription (section 11.5). |
-| FR-9 | A local broker that restarts without its state, while the forwarder is disconnected for a stall, queues nothing for the forwarder until its next session check. | Check every 5 s by default (section 11.3; PoC-3, finding 23): the loss is at most that long a stretch of messages. A shorter period costs a local reconnect each time. |
-| FR-10 | OpenSSL in the forwarder's process, through Debian's libmosquitto, beside the client's Mbed TLS: about 7 MB of code, and a second TLS library to keep up to date. | Shared with the local Mosquitto's pages on the same device. If it matters, libmosquitto built without TLS (PoC-3, finding 33). |
+| FR-9 | A local broker that restarts without its state, while the forwarder is disconnected for a stall, queues nothing for the forwarder until its next session check. | Check every 5 s by default (section 11.3; PoC-3, finding 23): the loss is at most that long a stretch of messages. A shorter period costs a local reconnect each time. Goes away if the forwarder no longer disconnects in a stall (section 11.3, **Open**). |
+| FR-10 | OpenSSL in the forwarder's process, through Debian's libmosquitto, beside the client's Mbed TLS: about 7 MB of code, and a second TLS library to keep up to date. | **Retired** on 2026-12-11: the local leg is our own, on coreMQTT, with no new library (section 11.2). It comes back only with the fallback. |
+| FR-11 | Our own local leg is new protocol code on the path that carries QoS 1, and has met fewer faults than libmosquitto. | Built for testing from the start: no I/O, unit tests on bytes, a fuzz target (SEC-1), and the system tests with the faults PoC-3 used. libmosquitto stays the measured fallback (section 11.2). |
