@@ -1,7 +1,8 @@
 # PoC-3: forwarding
 
-Status, 2026-12-11: **question 1 answered** (feasibility, Mosquitto in a
-stall). Questions 2 to 5 are still open. PoC-3 is planned in
+Status, 2026-12-11: **questions 1 and 2 answered** (feasibility,
+Mosquitto in a stall; how often the forwarder reconnects). Questions 3 to
+5 are still open. PoC-3 is planned in
 [requirements.md](../../docs/requirements.md), section 6, and the design
 it checks is in [architecture.md](../../docs/architecture.md), section 11.
 
@@ -134,3 +135,103 @@ reproducible with the command above.
 - **Diagnostics** report the broker's drop counter during stalls, but
   only as a hint (finding 5), with a `session_present = false` after a
   stall counted as "the broker lost the session".
+
+## Question 2: how often does the forwarder reconnect, and at what cost?
+
+[`churn_check.py`](churn_check.py) models the forwarder as designed
+(architecture, section 11.3). It runs on paho, driven the way libmosquitto's
+external loop would be: its own `select()`, then `loop_read(1)`,
+`loop_write()` and `loop_misc()`. The forwarder:
+- has 8 slots for QoS 1 messages the cloud hasn't acknowledged;
+- stops reading when they are full;
+- disconnects after 1 s, keeping its session;
+- reads again, or reconnects, when a slot frees up.
+
+**The cloud is simulated,** because only the local side is measured here.
+It acknowledges each QoS 1 message after a latency (20 ms unless the table
+says otherwise), optionally at a limited rate, and not at all during its
+scripted stalls. QoS 0 goes to the cloud for free when the forwarder has a
+free slot, and is dropped otherwise. A real cloud would charge it against
+the publish rate (FWD-18).
+
+A publisher sends 200 QoS 1 and 200 QoS 0 messages a second for 20 s,
+under Mosquitto's defaults (a queue of 1000), over a Unix socket.
+
+```sh
+scripts/podman.sh sh -c 'cd poc/forwarding && python3 churn_check.py [SCENARIO ...]'
+```
+
+### Results
+
+| Scenario | The cloud | QoS 1 arrived | QoS 0 forwarded | Reconnects (a minute) | Reconnect time, average / longest | QoS 1 latency, median / p99 |
+|---|---|---|---|---|---|---|
+| steady | no stalls | 4000/4000 | 4000/4000 | 0 | n/a | 0.04 / 0.06 s |
+| short | 0.3 s stalls every 2 s | 4000/4000 | 4000/4000 | 0 | n/a | 0.05 / 0.33 s |
+| near | 1.2 s stalls every 3 s | 4000/4000 | 2570/4000 | 6 (18) | 0.9 / 1.2 ms | 0.46 / 1.22 s |
+| near-tcp | as near, over TCP loopback | 4000/4000 | 2573/4000 | 6 (18) | 1.1 / 1.4 ms | 0.46 / 1.22 s |
+| flapping | 1.2 s stalls every 1.5 s | **2790/4000** | 999/4000 | 12 (36) | 0.8 / 1.4 ms | 6.1 / 11.2 s |
+| flapping-3s | as flapping, disconnect after 3 s | **2722/4000** | 4000/4000 | 0 | n/a | 6.2 / 11.6 s |
+| long | one 10 s stall | **3024/4000** | 2003/4000 | 1 | 0.8 ms | 1.6 / 10.0 s |
+| slow-cloud | 150 acknowledgements a second | 4000/4000 | 4000/4000 | 0 | n/a | 3.3 / 6.6 s |
+| slow-cloud-latency | PUBACK after 300 ms | **1568/4000** | 4000/4000 | 0 | n/a | 26 / 40 s |
+| slow-cloud-latency-noqos0 | as above, no QoS 0 published | **1576/4000** | n/a | 0 | n/a | 26 / 39 s |
+| slow-cloud-latency-32 | PUBACK after 300 ms, 32 slots | **3163/4000** | 4000/4000 | 0 | n/a | 7.3 / 10.2 s |
+
+No QoS 1 message arrived twice or out of order in any scenario, and the
+forwarder never read a QoS 1 message without a free slot for it.
+
+### Findings
+
+10. **Reconnects are cheap, and cost nothing in messages.** The forwarder
+    reconnects once for each stall longer than the threshold, and never
+    for shorter ones. A reconnect takes about 1 ms over a Unix socket,
+    and a little more over TCP loopback. Even the worst pattern, 36 a
+    minute, costs nothing that matters. With reconnects, every QoS 1
+    message arrived, in order, none twice (near). So the threshold isn't
+    a cost question, and 1 s stays (FR-2).
+11. **Every QoS 1 loss was overload.** Wherever QoS 1 messages were lost,
+    the cloud carried less than was published, and the backlog
+    outgrew the broker's queue of 1000. In long, 10 s of 200 a second is
+    2000, of which about 1000 queued and 20 in flight survived; 976 were
+    lost. No policy of the forwarder's saves those: only the broker's
+    limits (FWD-34) or a faster cloud do. A longer threshold didn't help
+    (flapping-3s).
+12. **The window sets the throughput.** A forwarder carries at most
+    `slots` QoS 1 messages per acknowledgement time. That is 8 / 0.3 s,
+    about 27 a second, in slow-cloud-latency. In the real design, the
+    window is the smallest of:
+    - the forwarder's slots;
+    - the client's QoS 1 slots (`IOTC_QOS1_SLOTS`, 4 by default);
+    - the server's Receive Maximum.
+
+    With 4 client slots and a 100 ms round trip to the cloud, that is 40
+    QoS 1 messages a second. **The forwarder's Linux build needs larger
+    client slots,** sized from the rate it must carry and the cloud's
+    round trip.
+13. **A slow cloud doesn't let QoS 0 crowd QoS 1 out.** When the cloud is
+    slow but not stopped, the forwarder's pauses are short and it never
+    disconnects, so finding 3's crowding could have happened. It didn't:
+    as many QoS 1 arrived with QoS 0 as without (1568 and 1576). The
+    forwarder keeps reading, so Mosquitto sends QoS 0 at once instead of
+    queuing it. But QoS 0 kept flowing while QoS 1 waited. With a real
+    cloud, QoS 0 would then spend the publish rate that the waiting QoS 1
+    needs.
+14. **Short pauses are common and mean nothing.** Even without stalls,
+    the slots filled about 20 times a second, for a few milliseconds,
+    from bursts in the publisher. Diagnostics must report a stall only
+    when it lasts, such as longer than the cloud's round trip, or the
+    stall log fills with noise (FWD-21).
+
+### What this means for the design
+
+- **Keep the threshold at 1 s.** Reconnects cost about a millisecond and
+  no messages.
+- **Size the window.** The forwarder's slots and the client's QoS 1
+  slots, in the forwarder's build, come from the rate the product must
+  forward and the cloud's round trip. The integrator's guide gives the
+  rule, and the diagnostics report the time spent with the window full.
+- **Drop QoS 0 while QoS 1 waits.** The forwarder drops QoS 0 not only
+  when it has no free slot, but whenever it has been stalled within the
+  last moment, such as one round trip. Then QoS 0 never spends the cloud's
+  publish rate while QoS 1 waits (FWD-16, FWD-18).
+- **Report stalls that last,** not every full window.

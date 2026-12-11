@@ -101,7 +101,8 @@ class Broker:
         self.port = free_port()
         self.conf = os.path.join(workdir, "mosquitto.conf")
         self.log = os.path.join(workdir, "mosquitto.log")
-        lines = [f"listener {self.port} 127.0.0.1", "allow_anonymous true",
+        self.unix = os.path.join(workdir, "mqtt.sock")
+        lines = [f"listener {self.port} 127.0.0.1", f"listener 0 {self.unix}", "allow_anonymous true",
                  "sys_interval 1", f"persistence_location {workdir}/",
                  "log_type error", "log_type warning", "log_type notice"]
         if os.geteuid() == 0:
