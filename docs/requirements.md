@@ -301,8 +301,9 @@ on the basis of the numbers.
 **Proposed on 2026-12-10, not accepted.** The design is in
 [architecture.md](architecture.md), section 11. Origin **R** marks what the
 owner decided on 2026-12-10; the rest are proposals. Nothing is built until
-the design is reviewed and the comparison with the alternatives (Q-12)
-shows that building it is worth it (FWD-24).
+the design is reviewed, PoC-3 shows it is feasible (section 6), and the
+comparison with the alternatives (Q-12) shows that building it is worth it
+(FWD-24).
 
 A forwarder passes messages between a broker on the device, which local
 programs publish to, and the cloud, by rules that select topics and rewrite
@@ -322,11 +323,11 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
 | FWD-5 | M | R | A rule is a direction, a source filter, which may have wildcards, and a target topic template. The forwarder never changes a payload. |
-| FWD-6 | M | P | A template is text with three kinds of placeholder: `{n}`, the source topic's n-th level, counted from 1; `{#}`, the levels that the filter's `#` matched; and `{serial}`, the device's serial (REG-2). Nothing more: no routing on the payload, and no scripts. |
-| FWD-7 | M | P | An up rule's targets are under `d2c/{serial}/`, and a down rule's source filter under `c2d/{serial}/` (REG-2). They are checked at start. The cloud's policy is still what enforces them (CLOUD-6). |
-| FWD-8 | M | P | Rules are checked at start: filters and templates are well formed, a placeholder's level exists in every topic the filter can match, and the fixed part of each target fits the cloud profile's limits (MQTT-10). A target that is still invalid for a message, such as one that is too long, drops that message, counted, and stops nothing else. |
-| FWD-9 | M | P | Within a direction, no two rules' filters can match the same topic. Overlapping rules are refused at start, so each message has one rule and is sent once. |
-| FWD-10 | M | P | Forwarding can't loop: no down rule's target can match an up rule's filter, which is checked at start. With MQTT 5 to the local broker, the forwarder's local subscriptions also set No Local. |
+| FWD-6 | M | P | A template is text with two kinds of placeholder: `{n}`, the n-th level of the source topic below its namespace (FWD-7), counted from 1; and `{#}`, the levels that the filter's `#` matched. Nothing more: no routing on the payload, and no scripts. |
+| FWD-7 | M | P | Each direction has a fixed **namespace** on each side, set locally by the integrator (FWD-26): by default the local `cloud/out/` up and `cloud/in/` down, and the cloud's `d2c/{serial}/fwd/` up and `c2d/{serial}/fwd/` down (REG-2). A rule's source filter and target template are written below them, so no rule can read or write outside them. |
+| FWD-8 | M | P | Rules are checked before use: filters and templates are well formed, a placeholder's level exists in every topic the filter can match, and the namespace with the template's fixed part fits the cloud profile's limits (MQTT-10). A target that is still invalid for a message, such as one that is too long, drops that message, counted, and stops nothing else. |
+| FWD-9 | M | P | Within a direction, no two rules' filters can match the same topic. Overlapping rules are refused, so each message has one rule and is sent once. A message in a namespace that no rule matches is dropped and counted. |
+| FWD-10 | M | P | Forwarding can't loop: the local up and down namespaces must not overlap, which is checked at start, so nothing the forwarder writes locally is read back. |
 
 **QoS, retained messages and properties**
 
@@ -353,22 +354,23 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
 | FWD-25 | M | R | The cloud can configure the forwarder's rules remotely, as a configuration domain `fwd` (CFG-1), with its version reported in the registration (CFG-4) (decided by the owner on 2026-12-11). |
-| FWD-26 | M | P | Remotely set: the rules, with their options (retain, FWD-12), and the stall settings (the time before disconnecting locally, FWD-14). Set only locally, by the integrator: the local broker's address and credentials, the memory the forwarder may use (slots, the down buffer, the largest message), and the limits in FWD-27. The cloud can't point the forwarder at another broker or make it use more memory. |
-| FWD-27 | M | P | The integrator sets, locally, the local topics that remote rules may read (up sources) and write (down targets), as filters. A remote rule outside them is refused. Without such limits, whoever controls the cloud configuration could read every local topic. The local broker's access control for the forwarder's user is the second line of defence, and the integrator's guide sets it to the same filters. |
-| FWD-28 | M | P | A received `fwd` domain is checked whole before any of it is applied (CFG-2): every check of FWD-7 to FWD-10, FWD-27, the number of rules, and the subscriptions it needs against the cloud profile's limit. A refusal names the rule and the reason. |
-| FWD-29 | M | P | A new rule set replaces the old one on the live connections without losing messages: subscriptions that the new set needs are made before those it no longer needs are removed, and messages already in the forwarder keep the target that their old rule gave them. A message that only an old rule matched is counted as forwarded under it. |
+| FWD-26 | M | P | Remotely set: the rules, with their options (retain, FWD-12), and the stall settings (the time before disconnecting locally, FWD-14). Set only locally, by the integrator: the local broker's address, credentials and session, the namespaces (FWD-7), the memory the forwarder may use (slots, the down buffer, the largest message), and the limits on the cloud connection (FWD-18, the most rules). The cloud can't point the forwarder at another broker, move its namespaces, or make it use more memory. |
+| FWD-27 | M | P | The local namespaces are the boundary of what may leave and enter the device: a local program opts in by publishing under the up namespace, and remote rules can't reach any other local topic. The local broker's access control lets the forwarder's user read only the up namespace and write only the down one, and the integrator's guide sets it so. Existing programs with fixed topic names are moved into the namespace by the broker's own remapping, not by the forwarder. |
+| FWD-28 | M | P | A received `fwd` domain is checked whole before any of it is applied (CFG-2): every check of FWD-6 to FWD-9 and the most rules (FWD-26). A refusal names the rule and the reason. |
+| FWD-29 | M | P | A change of rules never changes a subscription: the forwarder has one local subscription, to the up namespace, and one cloud subscription, to the down namespace, both made at start. A new rule set replaces the old one in one step, between two messages, so no message is lost to the change. Messages already in the forwarder keep the target their old rule gave them. |
 | FWD-30 | M | P | Each rule has a name that the configuration gives it, and its counters (FWD-21) follow the name across changes, so a changed rule keeps its history and a new one starts at zero. The diagnostics say which `fwd` version is in use. |
-| FWD-31 | M | P | Until the device keeps configuration across a restart (CFG-6), it starts with the rules in its local configuration, as version 0, and the cloud sends the domain again after registration (CFG-4). Forwarding makes CFG-6 more valuable: without it, a restart forwards by the local rules until the cloud's arrive. |
+| FWD-31 | M | P | Until the device keeps configuration across a restart (CFG-6), it starts with the rules in its local configuration file, as version 0, and the cloud sends the domain again after registration (CFG-4). Forwarding makes CFG-6 more valuable: without it, a restart forwards by the local rules until the cloud's arrive. |
 | FWD-32 | M | P | The `fwd` domain must fit the device's receive buffer (CFG-9). As the forwarder runs only on Linux, its builds can have a larger buffer than the constrained devices' default. |
+| FWD-33 | M | P | The local configuration is a JSON file. Its `fwd` member has the same format as the remote domain, and both are read with the same code (REG-12) and checked by the same JSON Schema in `api/` (D-17). Secrets, such as the local broker's password, are in a separate file that the configuration names. |
 
 **Diagnostics and tests**
 
 | ID | Pri | Origin | Requirement |
 |---|---|---|---|
-| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, an invalid target, too large, refused by the server). For each stall: its start, end, length and cause. The buffers' peaks, and the time from local receipt to the cloud's acknowledgement. |
+| FWD-21 | M | R | The forwarder reports what it does, through log events (LOG-1) and counters the application can read or publish (LOG-5). For each rule: messages forwarded, and drops by reason (QoS 0 in a stall, a full down buffer, no rule, an invalid target, too large, refused by the server). For each stall: its start, end, length and cause. The buffers' peaks, and the time from local receipt to the cloud's acknowledgement. |
 | FWD-22 | M | P | Every rule, its counters and its stalls can be read at run time, so a support person can see why a message didn't arrive. |
 | FWD-23 | M | P | System tests run the forwarder against a real Mosquitto as the local broker and the harness's broker as the cloud. They cover the template forms, the QoS policy, a cloud that stalls (through the harness's proxy) with QoS 1 surviving it and QoS 0 drops counted, a restart of the forwarder, and rules that overlap or loop being refused. |
-| FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds. |
+| FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, PoC-3 shows it is feasible and chooses how to build it (section 6), and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds (decided by the owner on 2026-12-10 and 2026-12-11). |
 
 ## 5. Quality requirements
 
@@ -534,30 +536,44 @@ that exists:
 | Eclipse Paho Embedded C | A small MQTT client with its own transport hooks. |
 | wolfMQTT with wolfSSL | A complete alternative stack with PKCS#11 support. It needs a commercial licence for closed products. |
 
-### Spike: forwarding (planned)
+### PoC-3: forwarding (planned)
 
-**Proposed on 2026-12-10.** Before the forwarding module is built (FWD-24),
-a spike on Linux runs the scenarios that matter against a real Mosquitto
-as the local broker, the harness's broker as the cloud, and the harness's
-proxy to stall the cloud. It runs the same scenarios against Mosquitto's
-own bridge, so that the comparison in Q-12 rests on measurements rather
-than on documentation. It answers:
+**Proposed on 2026-12-10, made a proof of concept on 2026-12-11.** The
+forwarding module (section 4.11) has high potential value, but whether it
+works as designed depends on how a real local broker behaves in a stall.
+PoC-3 decides that before anything is built (FWD-24). It runs on Linux,
+against a real Mosquitto as the local broker, the harness's broker as the
+cloud, and the harness's proxy to stall the cloud. It runs the same
+scenarios against Mosquitto's own bridge, so that the comparison in Q-12
+rests on measurements rather than on documentation.
 
-1. Does Mosquitto keep QoS 1 messages for a client that stops reading,
-   within `max_inflight_messages`, `max_queued_messages` and
-   `max_queued_bytes`, and across a broker restart with persistence? Do
-   QoS 0 messages to the same client take room that QoS 1 messages need
-   (FWD-14, FWD-16)? And for a client that has disconnected and kept its
-   session, does Mosquitto queue only QoS 1, by default?
-2. Does the local connection stay up while the forwarder isn't reading,
-   and with what keep-alive? How often does a stall near the disconnect
-   threshold make the forwarder reconnect (architecture, section 11.11)?
-3. What does the local leg cost with libmosquitto's external loop: code,
-   RAM, and how it fits the client's loop (architecture, section 11.2)?
-4. Under the same stall, what do Mosquitto's bridge and the forwarder each
-   lose, send twice, or reorder, and how quickly do they catch up?
-5. Can Mosquitto's bridge use the IDevID's key in a PKCS#11 token, as the
-   client does (ID-1)?
+It answers:
+
+1. **Feasibility.** Does Mosquitto keep QoS 1 messages for the
+   forwarder's persistent session through a stall, both while the
+   forwarder doesn't read and after it disconnects, within
+   `max_inflight_messages`, `max_queued_messages` and `max_queued_bytes`,
+   and across a broker restart with persistence? Do QoS 0 messages take
+   room that QoS 1 messages need (FWD-14, FWD-16)? Can the forwarder see
+   the broker's drops for its session?
+2. **The stall modes.** Does the local connection stay up while the
+   forwarder doesn't read, and with what keep-alive? Which threshold
+   between not reading and disconnecting works, and how often does a
+   stall near it make the forwarder reconnect (architecture,
+   section 11.11)?
+3. **The local leg.** libmosquitto's external loop or a second `iotc_t`
+   (architecture, section 11.2): code, RAM, how each fits the client's
+   loop, and the work each needs.
+4. **The comparison.** Under the same stalls, what do Mosquitto's bridge
+   and the forwarder each lose, send twice or reorder, and how quickly do
+   they catch up?
+5. **The bridge's identity.** Can Mosquitto's bridge use the IDevID's key
+   in a PKCS#11 token, as the client does (ID-1)?
+
+**It decides:** whether the module is feasible as designed; the local leg;
+the stall modes and their defaults; and, with the comparison in
+architecture section 11.10, the answer to Q-12. Like PoC-1 and PoC-2, it
+lives in `poc/` and stays out of the client's build.
 
 ## 7. Reference devices
 
@@ -640,4 +656,4 @@ The working assumptions apply until we have answers.
 | Q-9 | Must a PKCS#11 PIN be supported, and where is it stored? | A TPM or SoftHSM2 needs a PIN. Many secure elements don't. | The PIN comes from the PAL's configuration and is never logged. |
 | Q-10 | Licence? | Must suit coreMQTT (MIT) and Mbed TLS (Apache-2.0). | Apache-2.0, as in tiny-test-harness. |
 | Q-11 | Does MEM-2's "everything" count the C library? | newlib-nano adds 14.3 KB to the spike's client, mostly `snprintf` and stdio, string functions, `gmtime_r` and `malloc` (spike, finding 9). It depends on the platform, and other code on the device shares it. Counted, the client with TLS 1.2 would be about 99.6 KB, over 96 KiB. | **Answered:** not counted, and reported beside MEM-2. The client avoids `snprintf` and stdio in its own code, so it doesn't pull them in. |
-| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Open,** answered after the forwarding spike (section 6) and the comparison (architecture, section 11.10). The owner expects a well-designed module to bring more value, but decides only once the comparison is done. |
+| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Open,** answered after PoC-3 (section 6) and the comparison (architecture, section 11.10). The owner expects a well-designed module to bring more value, but decides only once the comparison is done. |

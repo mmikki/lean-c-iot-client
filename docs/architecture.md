@@ -525,9 +525,9 @@ The work queue, in order. Each step needs the one before it.
    (R-13).
 6. **Design the forwarding module** (section 11; requirements, section
    4.11), proposed on 2026-12-10 while the hardware is on its way:
-   review the design, run the forwarding spike (requirements, section 6),
-   compare with the alternatives (Q-12), and let the owner decide whether
-   to build it. If so, the subscription rework of D-19 comes first.
+   review the design, run PoC-3 (requirements, section 6), compare with
+   the alternatives (Q-12), and let the owner decide whether to build
+   it.
 
 ### 10.2 Postponed
 
@@ -626,10 +626,10 @@ optional.
 ## 11. The forwarding module (design in progress)
 
 **Proposed on 2026-12-10, not accepted.** The requirements are in
-[requirements.md](requirements.md), section 4.11 (FWD-1 to FWD-32).
+[requirements.md](requirements.md), section 4.11 (FWD-1 to FWD-33).
 Nothing is built until the owner has reviewed this design and the
 comparison in section 11.10 shows that building it is worth it (Q-12). The
-open points are marked **Open**; the forwarding spike (requirements,
+open points are marked **Open**; PoC-3 (requirements,
 section 6) answers most of them.
 
 ### 11.1 Where it runs
@@ -674,7 +674,7 @@ The forwarder needs an MQTT client for the local broker. The options:
 second library costs little, and libmosquitto already does what A would
 need changing for. The loop waits on both sockets: the Linux PAL gets a way
 to watch one more file descriptor, used only by the forwarder. **Open:**
-the exact form of that hook, measured in the spike (requirements,
+the exact form of that hook, measured in PoC-3 (requirements,
 section 6, question 3).
 
 Neither A, B nor C can hold back the local PUBACK until the cloud's has
@@ -685,8 +685,7 @@ delivered. Everything in section 11.3 follows from that.
 
 For each message from the local broker:
 
-1. Find its rule (FWD-9). No rule: it can't happen, since the forwarder
-   subscribes only to its rules' filters, but it is counted if it does.
+1. Find its rule (FWD-9). No rule: drop it and count it (`no_rule`).
 2. Build the target topic from the template (FWD-6) and check it (FWD-8).
 3. Copy topic and payload into one of the forwarder's **slots**, because
    `iotc_publish()` keeps the message by reference until its
@@ -750,7 +749,7 @@ itself (MQTT-6); the forwarder doesn't, so nothing is sent twice by both.
 **Open:**
 
 - Whether QoS 0 messages crowd QoS 1 out of the broker's queue for a
-  client that is connected but doesn't read (spike, question 1). The
+  client that is connected but doesn't read (PoC-3, question 1). The
   disconnect after a configured time bounds how long that can last.
 - `$SYS/broker/publish/messages/dropped` counts the whole broker's drops,
   not our session's. Whether Mosquitto says more, such as through a
@@ -779,93 +778,174 @@ can't send it again once acknowledged. The local broker runs on the same
 host, so it stalls only when it is down or overloaded; then losing messages
 is reported, not hidden.
 
-**Down rules need wildcard subscriptions** under `c2d/{serial}/`, which
-overlap the application's and registration's exact ones. D-19 names
-forwarding as one of the triggers to rework subscriptions: one
-`c2d/{serial}/#` subscription, and handlers registered by topic. **That
-rework comes before the forwarder.**
+**One cloud subscription,** `c2d/{serial}/fwd/#` (section 11.5), carries
+every down rule. It doesn't overlap the exact filters of registration or
+the application, so D-19's subscription rework isn't needed first.
 
-### 11.5 Rules, checked at start
+### 11.5 Namespaces and rules
 
-Rules come from configuration and are all checked before the first
-connection (FWD-7 to FWD-10, REG-3): filters and templates well formed,
-targets under the device's namespace, no overlap within a direction, and
-no loop between directions. Two MQTT filters overlap when one topic can
-match both. That is decided level by level: `+` matches any single
-level, `#` any rest, and literal levels must be equal. A rule set the
-forwarder refuses stops it at start with an error that names both rules.
+**Fixed namespaces** (FWD-7, FWD-27, FWD-29). Each direction has a
+namespace on each side, set locally by the integrator:
 
-### 11.6 Remote configuration
+| Direction | Local | Cloud |
+|---|---|---|
+| Up | `cloud/out/` (the forwarder reads it) | `d2c/{serial}/fwd/` (the forwarder publishes there) |
+| Down | `cloud/in/` (the forwarder publishes there) | `c2d/{serial}/fwd/` (the forwarder reads it) |
 
-The rules are a configuration domain, `fwd` (FWD-25), handled like any
-other (CFG-1, CFG-2): the forwarder registers a handler for it, reports
-its version in the registration (CFG-4), and acknowledges each version on
-`d2c/{serial}/config/fwd/ack`. An example:
+The forwarder holds exactly **two subscriptions**, made at start and never
+changed: `cloud/out/#` on the local broker and `c2d/{serial}/fwd/#` in the
+cloud. Rules only choose and rename inside them. That gives:
+
+- **No loss on a change of rules.** The broker's queue for the
+  forwarder's persistent session never depends on the rules, so a change
+  while stalled loses nothing (FWD-29).
+- **A clear boundary.** Only what a local program publishes under
+  `cloud/out/` can leave the device, and the cloud can write only under
+  `cloud/in/`. The local broker's access control for the forwarder's user
+  says the same (FWD-27). A remote rule `#` reaches only the namespace.
+- **No loops.** The two local namespaces don't overlap (FWD-10).
+- **No overlap with the client's other subscriptions.**
+  `c2d/{serial}/fwd/#` overlaps neither registration's exact filters nor
+  the application's, as long as the application keeps out of `fwd/`. So
+  the forwarder doesn't need D-19's subscription rework.
+
+The cost: a local program must publish under `cloud/out/` and read under
+`cloud/in/`. A program with fixed topic names is moved into the namespace
+by the broker, not by the forwarder: Mosquitto remaps topics only in a
+bridge, so a bridge to itself, with local and remote prefixes, does it
+(to check in PoC-3). The cloud's namespaces put every
+forwarded message under `fwd/`, so the cloud can tell them from the
+client's own; an integrator who wants them elsewhere moves the namespace,
+within `d2c/{serial}/` and `c2d/{serial}/`.
+
+**Rules** (FWD-6 to FWD-9). A rule's `from` and `to` are written below the
+namespaces. A message in a namespace that no rule matches is dropped and
+counted (`no_rule`), which is how removing a rule shows. The rules are
+checked before use: filters and templates well formed, placeholders that
+exist in every topic the filter can match, no overlap within a direction,
+and targets within the cloud profile's limits. Two filters overlap when
+one topic can match both, decided level by level: `+` matches any single
+level, `#` any rest, and literal levels must be equal. A refused rule set
+names the rules and the reason.
+
+### 11.6 Configuration: a draft
+
+Drafted on 2026-12-11 to see the gaps and the complexity. The forwarder
+has two pieces of configuration (FWD-26):
+
+- **The local file**, which only the integrator writes. It holds what
+  touches the host's safety, and default rules.
+- **The remote domain `fwd`** (FWD-25), which the cloud sends like any
+  other configuration domain (CFG-1). It holds the rules and the stall
+  setting.
+
+Both are JSON, and the file's `fwd` member has the remote domain's format,
+so one reader and one schema handle both (FWD-33).
+
+**The local file**, such as `/etc/iotc/forwarder.json`:
+
+```json
+{
+  "v": 1,
+  "local": {
+    "broker": "unix:/run/mosquitto/mqtt.sock",
+    "client_id": "iotc-forwarder",
+    "username": "iotc-forwarder",
+    "password_file": "/etc/iotc/forwarder.pass",
+    "keep_alive_s": 60,
+    "session_expiry_s": 604800
+  },
+  "namespaces": {
+    "local_up": "cloud/out/",
+    "local_down": "cloud/in/",
+    "cloud_up": "d2c/{serial}/fwd/",
+    "cloud_down": "c2d/{serial}/fwd/"
+  },
+  "memory": {
+    "up_slots": 8,
+    "down_buffer_kib": 256,
+    "max_message_kib": 128
+  },
+  "limits": {
+    "max_rules": 32,
+    "publish_per_s": 50,
+    "app_reserved_slots": 1
+  },
+  "fwd": {
+    "rules": [
+      { "name": "telemetry", "dir": "up", "from": "#", "to": "{#}" }
+    ]
+  }
+}
+```
+
+Everything has a default except `local.broker`; the namespaces' defaults
+are the ones above. The cloud connection itself (host, token, CA) is the
+client's configuration, as for any application.
+
+**The remote domain**, received on `c2d/{serial}/config/fwd` with its
+version (CFG-1):
 
 ```json
 {
   "rules": [
     { "name": "telemetry", "dir": "up",
-      "from": "sensors/+/data", "to": "d2c/{serial}/telemetry/{1}" },
+      "from": "sensors/+/data", "to": "telemetry/{1}" },
+    { "name": "stats", "dir": "up",
+      "from": "stats/#", "to": "stats/{#}", "retain": true },
     { "name": "commands", "dir": "down",
-      "from": "c2d/{serial}/cmd/#", "to": "actuators/{#}" }
+      "from": "cmd/#", "to": "actuators/{#}" }
   ],
-  "stall_disconnect_s": 30
+  "stall": { "disconnect_after_s": 30 }
 }
 ```
 
-**What the cloud may change, and what it may not** (FWD-26, FWD-27). The
-cloud sets the rules and the stall settings. The integrator sets, in the
-local configuration, everything that touches the host's safety: the
-local broker and its credentials, the memory the forwarder may use, and
-**which local topics remote rules may read and write**. That limit
-matters: a remote rule `#` up would otherwise send every local topic to
-the cloud, which is fine for a trusted cloud but leaves the device's
-local data as safe as the cloud's configuration service. The local
-broker's access control for the forwarder's user repeats the same
-filters, so a mistake in the forwarder doesn't open them.
+With the default namespaces, a local publish to
+`cloud/out/sensors/7/data` reaches the cloud as
+`d2c/{serial}/fwd/telemetry/7`, and a cloud publish to
+`c2d/{serial}/fwd/cmd/valve/open` reaches local programs as
+`cloud/in/actuators/valve/open`. An empty `rules` list turns forwarding
+off without touching the local session. A rule has four required
+members and one optional one; the domain has two.
 
-**Checking** (FWD-28). The whole domain is checked before anything
-changes: section 11.5's checks, the integrator's limits, the number of
-rules, and the number of cloud subscriptions it needs against the
-profile's limit. One bad rule refuses the version, and the
-acknowledgement names it.
+**Applying a new version** (FWD-28 to FWD-30): check the whole domain, then
+swap the rule table between two messages. No subscription changes.
+Messages already in a slot or the down buffer keep the target their old
+rule gave them. The counters belong to a rule's name, so a rule whose
+target changes keeps its history, and the diagnostics say which version
+is in use. After a restart, the file's rules apply as version 0 until the
+cloud sends `fwd` again after registration (FWD-31).
 
-**Applying on live connections** (FWD-29). The handler computes what
-changes:
+**Gaps the draft shows**, each **Open** until decided:
 
-1. Subscribe to the new rules' filters, locally and in the cloud, and wait
-   for the SUBACKs. A refused subscription refuses the version and undoes
-   the ones already made.
-2. Switch the rule table. Messages already in a slot or the down buffer
-   keep the target their old rule gave them.
-3. Unsubscribe from the filters only the old rules needed.
+1. **Unknown members.** CFG-2 refuses a domain it can't check whole. An
+   unknown member could be refused, which is safe but makes a newer
+   cloud's domain fail on an older forwarder, or ignored, which lets
+   versions mix. Proposed: refuse, and the registration's `config`
+   section tells the cloud which format the forwarder reads.
+2. **Reading the file again.** Proposed: only at start. A change to the
+   file means a restart, which the persistent session survives.
+3. **The application's share of the cloud connection** (FR-6).
+   `publish_per_s` and `app_reserved_slots` are the proposal: the
+   forwarder never uses the last client QoS 1 slot, and stays below its
+   own rate.
+4. **The forwarder's own statistics.** If it publishes them (section
+   11.8), they need a topic outside `d2c/{serial}/fwd/`, such as
+   `d2c/{serial}/fwdstat`, so no rule can collide with it.
+5. **QoS per rule.** The policy follows the publisher (FWD-11). A rule's
+   `max_qos: 0`, to drop low-value data first, is easy to add but isn't
+   asked for: left out.
+6. **Message properties** (FWD-13) have no setting: the policy is fixed.
+7. **Rule order** doesn't matter, as rules can't overlap. Overlap checks
+   cost a comparison of every pair, which `max_rules` keeps small.
+8. **The size check** (FWD-32): 32 rules of about 150 bytes each are about
+   5 KB, within a Linux build's receive buffer.
 
-Subscribing first means a moment where both rule sets could match: a
-message then goes by the table in use when it arrives, once. **Open:**
-whether unsubscribing from a local filter throws away messages the broker
-has queued for it in our session, which would lose them on a change while
-stalled. If so, the forwarder applies a change only when not stalled, or
-keeps the old filter until its queue is empty.
-
-**Names and history** (FWD-30). The counters belong to a rule's name, so
-the cloud can change a rule's target without losing its history, and the
-diagnostics say which version produced them.
-
-**After a restart** (FWD-31). Until CFG-6 stores configuration, the
-forwarder starts with the rules in its local configuration as version 0,
-and the cloud sends `fwd` again after registration. With down rules, a
-restart briefly forwards by the local rules. CFG-6 is worth more with
-forwarding.
-
-**Size** (FWD-32). A rule set of a few dozen rules is a few KB of JSON.
-On Linux the receive buffer can be sized for it; the registration's
-`client.max_packet` tells the cloud the limit (CFG-9).
-
-**Depends on:** the subscription rework of D-19 (section 11.4), since
-rules come and go at run time, and changing subscriptions in the client
-on a live connection, which `iotc_subscribe()` and `iotc_unsubscribe()`
-already do.
+**The complexity seems reasonable:** the integrator writes one file of
+about twenty settings, mostly left at their defaults, and the cloud sends
+rules of four or five members. The forwarder's checks are the template
+checks, the overlap check and the limits; there is no subscription
+management and no state to migrate between versions.
 
 ### 11.7 What the client's API needs
 
@@ -873,12 +953,13 @@ already do.
   properties. Passing content type, payload format indicator and expiry
   (FWD-13) needs optional fields in both, which is a change to the public
   contract first (D-17).
-- **Retain handling and No Local** on `iotc_sub_t`, for down rules
-  (FWD-12) and for symmetry with the local side.
+- **Retain handling** on `iotc_sub_t`, for the down subscription
+  (FWD-12).
 - **The connection's limits:** the server's maximum packet is already in
   `IOTC_EV_CONNECTED` (FWD-20). The profile's publish rate comes from the
   cloud profile (CLOUD-2).
-- **The subscription rework** of D-19 (section 11.4).
+- **Not needed:** D-19's subscription rework, as the forwarder holds one
+  fixed subscription (section 11.5).
 
 ### 11.8 Diagnostics
 
@@ -895,7 +976,7 @@ tests can check them, and a counter the application can read:
 - the local connection's state, separate from the cloud's.
 
 **Open:** whether the forwarder publishes a summary to the cloud itself,
-such as `d2c/{serial}/fwd/stats` every few minutes, or leaves that to the
+such as `d2c/{serial}/fwdstat` every few minutes, or leaves that to the
 application.
 
 ### 11.9 Duplicates and order
@@ -905,14 +986,14 @@ application.
 - Up, messages from one local publisher on one rule keep their order,
   since the forwarder reads in order and publishes in order on one
   connection. A message that failed and is sent again after a reconnect
-  can arrive after newer ones; the spike measures how often.
+  can arrive after newer ones; PoC-3 measures how often.
 - Drops of QoS 0 messages are gaps, not reordering.
 
 ### 11.10 The alternatives and the criteria
 
-The comparison (Q-12) is made **after** the spike, on measurements. Below
+The comparison (Q-12) is made **after** PoC-3, on measurements. Below
 are the criteria and what we know before it; every "to check" is answered
-by the spike or the documentation before the owner decides.
+by PoC-3 or the documentation before the owner decides.
 
 | Criterion | This module | Mosquitto's bridge | Another edge broker's bridge (such as NanoMQ) | AWS IoT Greengrass |
 |---|---|---|---|---|
@@ -921,7 +1002,7 @@ by the spike or the documentation before the owner decides.
 | The profile's limits, such as publish rate | Yes (FWD-18) | No publish rate limit known: to check | To check | Yes, for AWS |
 | QoS 1 through a stall | Within the local broker's limits; at most `slots` lost on a crash | The broker queues for the bridge itself, with persistence: likely better at a crash. To measure | Some keep an offline cache on disk: to check | Spooler with limits: to check |
 | QoS 0 dropped first, counted | Yes | Broker's queue rules: to measure | To check | To check |
-| Topic rewriting | Templates with levels and `{serial}` | Prefixes only (`topic` with local and remote prefix) | Usually prefixes or a rule engine | Mapping by topic filter |
+| Topic rewriting | Templates with levels, inside fixed namespaces | Prefixes only (`topic` with local and remote prefix) | Usually prefixes or a rule engine | Mapping by topic filter |
 | Diagnostics | Per rule, stalls, latency (section 11.8) | Connection state on a notification topic, and `$SYS` | To check | CloudWatch, AWS only |
 | Size and dependencies | The client, the module, libmosquitto | Nothing beyond the broker the device already runs | A second broker, or a replacement for Mosquitto | Java runtime and a large footprint |
 | Maintenance | Ours | Upstream's | Upstream's | AWS's |
@@ -931,7 +1012,7 @@ What this table already shows: Mosquitto's bridge is the strong
 alternative, since the device runs Mosquitto anyway and the broker's own
 queue protects QoS 1 better at a crash. The module's case rests on one
 identity on one connection, registration's gate, the profile's limits, and
-diagnostics. If the spike shows the bridge can use the PKCS#11 key and a
+diagnostics. If PoC-3 shows the bridge can use the PKCS#11 key and a
 second session is acceptable to the cloud, the case narrows to the gate,
 the limits and the diagnostics.
 
@@ -939,11 +1020,11 @@ the limits and the diagnostics.
 
 | ID | Risk | What we do |
 |---|---|---|
-| FR-1 | The local broker drops QoS 1 messages past its limits and still acknowledges them to the publisher, so a stall longer than the limits allow loses messages that only the broker's counters show. | The integrator's guide sizes the limits; the forwarder reports the broker's drops (FWD-14). Spike, question 1. |
-| FR-2 | Stalls that hover around the disconnect threshold make the forwarder reconnect to the local broker again and again. | Spike, question 2. A longer threshold, or a hold-off before reconnecting. |
+| FR-1 | The local broker drops QoS 1 messages past its limits and still acknowledges them to the publisher, so a stall longer than the limits allow loses messages that only the broker's counters show. | The integrator's guide sizes the limits; the forwarder reports the broker's drops (FWD-14). PoC-3, question 1. |
+| FR-2 | Stalls that hover around the disconnect threshold make the forwarder reconnect to the local broker again and again. | PoC-3, question 2. A longer threshold, or a hold-off before reconnecting. |
 | FR-3 | Head-of-line blocking: one stall stops every up rule (section 11.3). | Accepted in the first design: every rule goes to the same cloud connection, so a stall is shared anyway, except for the rate limit. |
 | FR-4 | The crash window loses up to `slots` QoS 1 messages. | Keep it small, report it (FWD-15). A manual acknowledgement in libmosquitto would close it: check later versions. |
 | FR-5 | The cloud refuses a second session for the same identity, which the bridge alternative would need. | Affects only the comparison: the module shares the client's connection. |
-| FR-6 | The forwarder's traffic starves the application's publishes of the client's QoS 1 slots. | **Open:** reserve slots for the application, or give the forwarder a share of the publish rate. |
-| FR-7 | A remote rule set reads local topics that should stay on the device. | The integrator's limits and the local broker's access control (FWD-27, section 11.6). |
-| FR-8 | Unsubscribing from a local filter during a stall throws away what the broker queued for it. | Section 11.6: apply changes only when not stalled, or keep the old filter until its queue is empty. To check in the spike. |
+| FR-6 | The forwarder's traffic starves the application's publishes of the client's QoS 1 slots or of the profile's publish rate. | Proposed: the forwarder leaves `app_reserved_slots` free and stays within its own `publish_per_s` (section 11.6, gap 3). |
+| FR-7 | A remote rule set reads local topics that should stay on the device. | **Retired** on 2026-12-11: rules reach only the local namespaces, and the broker's access control says the same (section 11.5). |
+| FR-8 | Unsubscribing from a local filter during a stall throws away what the broker queued for it. | **Retired** on 2026-12-11: a change of rules changes no subscription (section 11.5). |
