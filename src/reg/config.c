@@ -122,7 +122,7 @@ void iotc_reg_on_config(iotc_reg_t *r, const iotc_rx_msg_t *m)
             handled(r, domain, version, IOTC_CFG_REFUSED, reason != NULL ? reason : "refused");
             return;
         }
-        d->apply(ctx, &settings);
+        d->apply(ctx, &settings, version);
         memcpy(r->version[i], version, len + 1U);   /* for the next registration (CFG-4) */
         handled(r, domain, version, when == IOTC_CFG_NOW ? IOTC_CFG_APPLIED : IOTC_CFG_APPLIED_NEXT_CONNECTION, NULL);
         return;

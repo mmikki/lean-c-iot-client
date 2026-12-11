@@ -192,7 +192,8 @@ typedef struct {
     int (*open)(void *ctx);
     /* 0 connected, IOTC_PAL_PENDING, or an error. */
     int (*connected)(void *ctx);
-    /* As the PAL's socket: bytes, IOTC_PAL_WOULD_BLOCK, 0 closed, or an error. */
+    /* As the PAL's socket: bytes (> 0), IOTC_PAL_WOULD_BLOCK, IOTC_PAL_CLOSED
+     * or IOTC_PAL_ERROR. Never blocks. */
     int (*send)(void *ctx, const uint8_t *buf, size_t len);
     int (*recv)(void *ctx, uint8_t *buf, size_t len);
     void (*close)(void *ctx);

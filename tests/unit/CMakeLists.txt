@@ -179,4 +179,9 @@ if(IOTC_FWD)
     target_include_directories(test_rules PRIVATE ${PROJECT_SOURCE_DIR}/src/fwd)
     target_compile_options(test_rules PRIVATE ${IOTC_WARNINGS})
     add_test(NAME test_rules COMMAND test_rules)
+
+    # The module whole: the cloud through the fixture, the local broker
+    # through a fake transport.
+    iotc_unit_test(test_fwd)
+    target_link_libraries(test_fwd PRIVATE iotc_fwd)
 endif()

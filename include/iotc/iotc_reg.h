@@ -28,12 +28,14 @@ typedef enum {
 
 /* A configuration domain's handler (CFG-2). check() looks at every setting
  * and changes nothing; on refusal it sets *reason, a static string for the
- * acknowledgement. apply() applies what check() accepted, and can't fail. */
+ * acknowledgement. apply() applies what check() accepted, and can't fail;
+ * version is the one the cloud sent, valid during the call, for a domain
+ * that reports which it uses (FWD-30). */
 typedef struct {
     const char *name;           /* common.schema.json, domainName */
     iotc_status_t (*check)(void *ctx, const iotc_json_t *settings,
                            iotc_cfg_when_t *when, const char **reason);
-    void (*apply)(void *ctx, const iotc_json_t *settings);
+    void (*apply)(void *ctx, const iotc_json_t *settings, const char *version);
     void *ctx;
 } iotc_cfg_domain_t;
 

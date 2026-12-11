@@ -45,6 +45,7 @@ static iotc_status_t write_big(iotc_json_writer_t *w, void *ctx)
  * and counts what it applies. */
 static const char *refuse_with;
 static unsigned int applied;
+static char applied_version[IOTC_REG_VERSION_MAX + 1];
 static uint32_t interval_s;
 
 static iotc_status_t check_ok(void *ctx, const iotc_json_t *settings, iotc_cfg_when_t *when, const char **reason)
@@ -59,10 +60,11 @@ static iotc_status_t check_ok(void *ctx, const iotc_json_t *settings, iotc_cfg_w
     return IOTC_OK;
 }
 
-static void apply_nothing(void *ctx, const iotc_json_t *settings)
+static void apply_nothing(void *ctx, const iotc_json_t *settings, const char *version)
 {
     (void)ctx;
     applied++;
+    (void)snprintf(applied_version, sizeof(applied_version), "%s", version);
     (void)iotc_json_get_u32(settings, "interval_s", &interval_s);
 }
 
@@ -790,6 +792,7 @@ static void test_the_applications_domain_and_its_version_in_the_next_registratio
     handle("telemetry", vectors_configDomain[0].json);   /* version 12, interval_s 60 */
     acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
     TEST_ASSERT_EQUAL_UINT(1, applied);
+    TEST_ASSERT_EQUAL_STRING("12", applied_version);   /* the domain is told it (FWD-30) */
     TEST_ASSERT_EQUAL_UINT32(60, interval_s);
 
     refuse_with = "interval too short";

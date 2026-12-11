@@ -99,11 +99,12 @@ static iotc_status_t debug_check(void *ctx, const iotc_json_t *settings, iotc_cf
     return status;
 }
 
-static void debug_apply(void *ctx, const iotc_json_t *settings)
+static void debug_apply(void *ctx, const iotc_json_t *settings, const char *version)
 {
     iotc_reg_t *r = ctx;
     levels_t l;
 
+    (void)version;
     (void)debug_read(settings, &l);   /* check() has accepted it */
     (void)iotc_module_log_level(r->c, 0, l.fallback);
     for (uint8_t i = 1; i < IOTC_LOG_MODULE_SLOTS; i++) {
@@ -196,12 +197,13 @@ static iotc_status_t mqtt_check(void *ctx, const iotc_json_t *settings, iotc_cfg
     return mqtt_read(ctx, settings, &s, reason);
 }
 
-static void mqtt_apply(void *ctx, const iotc_json_t *settings)
+static void mqtt_apply(void *ctx, const iotc_json_t *settings, const char *version)
 {
     iotc_reg_t *r = ctx;
     iotc_mqtt_settings_t s;
     const char *reason;
 
+    (void)version;
     if (mqtt_read(r, settings, &s, &reason) == IOTC_OK) {   /* check() has accepted it */
         (void)iotc_module_set_mqtt(r->c, &s);
     }

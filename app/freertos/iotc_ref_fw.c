@@ -381,12 +381,13 @@ static iotc_status_t telemetry_check(void *ctx, const iotc_json_t *settings, iot
     return telemetry_read(settings, &ms, reason) ? IOTC_OK : IOTC_E_FORMAT;
 }
 
-static void telemetry_apply(void *ctx, const iotc_json_t *settings)
+static void telemetry_apply(void *ctx, const iotc_json_t *settings, const char *version)
 {
     const char *reason;
     uint32_t ms = every;
 
     (void)ctx;
+    (void)version;
     (void)telemetry_read(settings, &ms, &reason);
     every = ms;
     (void)xTaskNotifyGive(telemetry_task_handle);   /* the new interval from now */

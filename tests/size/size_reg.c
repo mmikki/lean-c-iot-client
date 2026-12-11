@@ -30,11 +30,12 @@ static iotc_status_t app_check(void *ctx, const iotc_json_t *settings, iotc_cfg_
     return iotc_json_get_u32(settings, "interval_s", &v);
 }
 
-static void app_apply(void *ctx, const iotc_json_t *settings)
+static void app_apply(void *ctx, const iotc_json_t *settings, const char *version)
 {
     uint32_t v = 0;
 
     (void)ctx;
+    (void)version;
     (void)iotc_json_get_u32(settings, "interval_s", &v);
     result = (int)v;
 }

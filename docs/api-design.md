@@ -331,7 +331,7 @@ typedef struct {
     const char *name;
     iotc_status_t (*check)(void *ctx, const iotc_json_t *settings,
                            iotc_cfg_when_t *when, const char **reason);
-    void          (*apply)(void *ctx, const iotc_json_t *settings);
+    void          (*apply)(void *ctx, const iotc_json_t *settings, const char *version);
     void        *ctx;
 } iotc_cfg_domain_t;
 
@@ -2221,6 +2221,41 @@ One commit each, every check passing:
 
   Unit tests use the fake PAL and the fake broker for the cloud, and the
   leg's bytes for the local side.
+
+  Done in `src/fwd/fwd.c`, with these choices:
+  - **A slot holds its message.** `iotc_publish()` doesn't copy the
+    payload (API-5), so each of the window's slots has `max_message`
+    bytes, and so does each of the 4 QoS 0 buffers.
+  - **A slot outlives a local reconnect.** When the cloud acknowledges a
+    message that an earlier connection delivered, the slot waits for
+    the broker to send the message again. The PUBACK then goes, and the
+    message isn't forwarded twice. If the broker has lost the session,
+    the slot belongs to the forwarder alone: it is still forwarded, and
+    no PUBACK goes for it.
+  - **Reads pause while the forwarder alone holds slots.** Until the
+    cloud acknowledges them, a new session could fill a window that has
+    fewer free slots. During a long cloud outage the local connection
+    then times out, and is opened again, until the cloud is back. The
+    broker keeps the session meanwhile, so nothing is lost. A QoS 1
+    message that finds no free slot anyway ends the connection
+    (`overrun`), and the broker sends it again later.
+  - **Up is at least once.** A PUBACK queued when the local connection
+    ends is lost with it, and the broker sends the message again.
+  - **Stalls:** the window full, the gate (`IOTC_E_GATED`), the cloud
+    disconnected, and the rate limit. `publish_per_s` is 0, no limit,
+    by default, as the profile's limit isn't readable from the client.
+  - **The down buffer is a compacting queue.** It drops the oldest QoS 0
+    message not yet sent first, then the oldest such QoS 1, and refuses
+    the new message only when nothing else can go (FWD-17).
+  - **The down subscription is made on each connection,** as
+    registration's is, since `iotc_subscribe()` needs one.
+  - **The domain's check doesn't get the version,** so a set that the
+    domain refuses logs `fwd.rules` with an empty `rule_set`.
+  - **`fwd.local` logs every state.** A failure to open the socket is
+    logged only when its cause changes, so a broker that is down
+    doesn't fill the log.
+  - **Configuration domains get the version:** `apply()` takes it as a
+    third argument, so `fwd` can report the rule set's version (FWD-31).
 - **8f. Linux:**
   - `fwd_linux.c`;
   - the local file (FWD-33);
@@ -2265,7 +2300,11 @@ of the broker settings that the integrator's guide recommends.
    buffers. The local file's `max_message` must fit within them, and is
    refused at start if it doesn't.
    - Decided defaults for that build: 16 KB messages, a window of 16 and
-     a 256 KB down buffer, so about 300 KB in all.
+     a 256 KB down buffer. In all, `iotc_fwd_memory()` gives 682,624 bytes,
+     about 667 KiB, measured in step 8e: 320 KiB for the window's and the
+     QoS 0 messages, 256 KiB of down buffer, 36 KiB for two sets of 32
+     rules, and 48 KiB of the local leg's buffers. The first estimate,
+     about 300 KB, was too low.
    - The small devices' build is unchanged.
 5. **The order** of section 18.4: contracts first, then the client's
    additions, the leg, rules, the forwarder, and Linux last.
