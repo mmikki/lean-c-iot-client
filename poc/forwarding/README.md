@@ -1,8 +1,8 @@
 # PoC-3: forwarding
 
-Status, 2026-12-11: **questions 1 and 2 answered** (feasibility,
-Mosquitto in a stall; how often the forwarder reconnects). Questions 3 to
-5 are still open. PoC-3 is planned in
+Status, 2026-12-11: **questions 1, 2 and 5 answered** (feasibility,
+Mosquitto in a stall; how often the forwarder reconnects; the bridge with
+a PKCS#11 key). Questions 3 and 4 are still open. PoC-3 is planned in
 [requirements.md](../../docs/requirements.md), section 6, and the design
 it checks is in [architecture.md](../../docs/architecture.md), section 11.
 
@@ -235,3 +235,80 @@ forwarder never read a QoS 1 message without a free slot for it.
   last moment, such as one round trip. Then QoS 0 never spends the cloud's
   publish rate while QoS 1 waits (FWD-16, FWD-18).
 - **Report stalls that last,** not every full window.
+
+## Question 5: can Mosquitto's bridge use the IDevID's key in a PKCS#11 token?
+
+Mosquitto 2.0.21's bridge has no engine or key-form option: its options
+are `bridge_cafile`, `bridge_certfile`, `bridge_keyfile` and the like, and
+`tls_engine` and `tls_keyform` exist only for listeners. So the bridge
+reads its key with OpenSSL from a file. OpenSSL 3's **pkcs11-provider**
+(Debian trixie: 1.0) can load a key from a PEM file that holds only a
+PKCS#11 URI, so the bridge can use a token's key without knowing it.
+
+[`bridge_pkcs11.sh`](bridge_pkcs11.sh) tries it end to end:
+- a SoftHSM2 token with a P-256 key generated in it, which is sensitive
+  and never extractable;
+- a test CA that signs the device's certificate for that key;
+- a "cloud" Mosquitto that requires a client certificate from the CA;
+- a local Mosquitto, with persistence, and a bridge to the cloud. The
+  bridge's `bridge_keyfile` is the URI file, and OpenSSL loads the
+  provider through `OPENSSL_CONF`.
+
+The script sends a message through the bridge, restarts the cloud broker,
+sends another, and stops the local broker.
+
+```sh
+scripts/podman.sh sh poc/forwarding/bridge_pkcs11.sh
+```
+
+### Findings
+
+15. **Yes, with OpenSSL 3's pkcs11-provider.** The bridge connected as
+    `SN-0001` with the token's key, and a message published locally to
+    `cloud/out/telemetry/7` arrived in the cloud as
+    `d2c/SN-0001/fwd/telemetry/7`. Mosquitto needs no change. It needs:
+    - an OpenSSL configuration that loads the provider, with the token's
+      PIN, for the broker's process only;
+    - the key file holding the URI. Its description must be exactly
+      `PKCS#11 Provider URI v1.0`, or the provider refuses it. The
+      provider writes such a file itself with
+      `pkcs11-module-encode-provider-uri-to-pem = true`.
+16. **The bridge does things in the cloud that a cloud policy would
+    refuse, by default.** It publishes its connection state, retained, to
+    `$SYS/broker/connection/SN-0001/state`, and sends UNSUBSCRIBE for
+    the remote side of its topics. AWS IoT Core's policy would refuse
+    both, and with MQTT 3.1.1 an unauthorized publish closes the
+    connection. `notifications false` (or `notifications_local_only
+    true`) and `bridge_attempt_unsubscribe false` turn them off.
+17. **With the provider's key cache, the bridge can't connect a second
+    time.** After the cloud restarted, the bridge's reconnect failed to
+    sign: `pkcs11::reason(130)`, which is `CKR_OBJECT_HANDLE_INVALID`.
+    The provider kept a key handle that SoftHSM2 had invalidated with the
+    first connection's session. `pkcs11-module-cache-keys = false` fixes
+    it. Caching sessions or logging in every time didn't help.
+18. **With the key cache off, Mosquitto crashes on exit** (SIGSEGV).
+    `openssl`'s own command does the same with this provider and
+    SoftHSM2. The crash comes after Mosquitto has saved its persistence
+    database, so nothing queued is lost. But a crash at every stop is a
+    failure under systemd, and a sign of an unfinished combination.
+    Whether a TPM's token (tpm2-pkcs11, as the harness's `TpmToken`)
+    behaves better is to check, on the bench or in the harness.
+19. **The bridge is a second connection with the device's identity.** It
+    connects with the IDevID's client ID, so the client and the bridge
+    can't both be connected: each would take the other's session
+    (architecture, R-17). With the bridge, everything the device sends
+    goes through the local broker, the client isn't used, and nothing
+    holds back the device's messages until registration is acknowledged
+    (REG-8).
+
+### What this means for the comparison
+
+The bridge's case is stronger than the documentation suggested: it can
+use the IDevID's key in a token, without changes to Mosquitto. But that
+takes three things:
+- an OpenSSL provider whose key cache must be off;
+- an exit that crashes, with SoftHSM2 at least;
+- turning off two defaults that a cloud's policy would refuse.
+
+And it makes the bridge the device's only cloud connection. Question 4
+runs the stall scenarios against this bridge, with these settings.
