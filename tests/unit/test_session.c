@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "fixture.h"
+#include "iotc/iotc_module.h"
 #include "iotc_time.h"
 #include "transport.h"
 
@@ -194,8 +195,11 @@ static void receive_max_1(void)
 static void test_the_servers_receive_maximum_holds_publishes_back(void)
 {
     fake_publish_t p;
+    iotc_conn_info_t info;
 
     connect_with(receive_max_1);
+    iotc_module_conn_info(&client, &info);
+    TEST_ASSERT_EQUAL_UINT16(1, info.server_receive_max);   /* IOTC_EV_CONNECTED's too: test_connect.c */
     msg.qos = 1;
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
@@ -233,6 +237,52 @@ static void test_a_publish_waits_for_room_to_send(void)
 
 /* --- Subscribing (MQTT-4) ---------------------------------------------------- */
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
+/* The forwarder's subscription (FWD-12): retained messages only for a new
+ * subscription, with their flag as published. Kept when it is made again
+ * after a lost session. */
+static void test_a_subscriptions_retain_options_are_sent(void)
+{
+    iotc_sub_t s = sub_on("c2d/SX100-000300/fwd/#", 1);
+    uint8_t options = 0;
+    uint16_t packet_id = 0;
+    char filter[64];
+    fake_packet_t k;
+
+    connected();
+    s.retain_handling = IOTC_RETAIN_SEND_IF_NEW;
+    s.retain_as_published = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));
+    (void)settle();
+    k = sent();
+    TEST_ASSERT_TRUE(fake_broker_parse_sub(&k, &packet_id, filter, sizeof(filter), &options));
+    TEST_ASSERT_EQUAL_HEX8(0x19, options);   /* QoS 1, Retain As Published (bit 3), Retain Handling 1 (bits 4-5) */
+    fake_broker_suback(&pal, packet_id, 1, NULL);
+    (void)settle();
+
+    lose();
+    reconnect(false);   /* the session lost: subscribed again (MQTT-6) */
+    k = sent();
+    TEST_ASSERT_TRUE(fake_broker_parse_sub(&k, &packet_id, filter, sizeof(filter), &options));
+    TEST_ASSERT_EQUAL_HEX8(0x19, options);
+}
+#endif
+
+static void test_retain_options_are_checked(void)
+{
+    iotc_sub_t none = sub_on("c2d/SX100-000300/fwd/a", 1);
+    iotc_sub_t dont = sub_on("c2d/SX100-000300/fwd/b", 1);
+    iotc_sub_t rap = sub_on("c2d/SX100-000300/fwd/c", 1);
+
+    connected();
+    none.retain_handling = 3;   /* none such */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_subscribe(&client, &none));
+    dont.retain_handling = IOTC_RETAIN_DONT_SEND;   /* MQTT 3.1.1 has neither option */
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_V311 ? IOTC_E_ARG : IOTC_OK, iotc_subscribe(&client, &dont));
+    rap.retain_as_published = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_V311 ? IOTC_E_ARG : IOTC_OK, iotc_subscribe(&client, &rap));
+}
+
 static void test_a_subscription_receives_its_messages(void)
 {
     iotc_sub_t s = sub_on("c2d/SX100-000300/#", 1);
@@ -250,7 +300,7 @@ static void test_a_subscription_receives_its_messages(void)
     TEST_ASSERT_TRUE(fake_broker_parse_sub(&k, &packet_id, filter, sizeof(filter), &options));
     TEST_ASSERT_EQUAL_HEX8(0x80, k.type);
     TEST_ASSERT_EQUAL_STRING("c2d/SX100-000300/#", filter);
-    TEST_ASSERT_EQUAL_UINT8(1, options & 3U);   /* QoS 1 */
+    TEST_ASSERT_EQUAL_HEX8(0x01, options);   /* QoS 1, and MQTT's default retain options */
     fake_broker_suback(&pal, packet_id, 1, NULL);
     (void)settle();
     e = last_event(IOTC_EV_SUBSCRIBED);
@@ -735,6 +785,10 @@ int main(void)
     RUN_TEST(test_the_servers_receive_maximum_holds_publishes_back);
 #endif
     RUN_TEST(test_a_publish_waits_for_room_to_send);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_subscriptions_retain_options_are_sent);
+#endif
+    RUN_TEST(test_retain_options_are_checked);
     RUN_TEST(test_a_subscription_receives_its_messages);
     RUN_TEST(test_a_message_goes_to_the_first_matching_subscription_only);
     RUN_TEST(test_a_refused_subscription_is_reported_and_forgotten);

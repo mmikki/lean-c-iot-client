@@ -379,6 +379,7 @@ static void connected(iotc_t *c, bool session_present)
     e.type = IOTC_EV_CONNECTED;
     e.u.connected.session_present = session_present;
     e.u.connected.max_packet = iotc_mqttv_server_max_packet(&c->mqtt);
+    e.u.connected.receive_max = iotc_mqttv_server_receive_max(&c->mqtt);
     iotc_emit(c, &e);
     c->more_work = true;   /* what the session has to send again */
 }

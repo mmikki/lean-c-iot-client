@@ -9,6 +9,7 @@
 #include "iotc/iotc_module.h"
 #include "iotc/iotc_profile.h"
 #include "iotc_time.h"
+#include "mqtt_api.h"
 #include "transport.h"
 
 iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m)
@@ -217,4 +218,5 @@ void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out)
     out->mqtt_version = IOTC_MQTT_V311 ? 4U : 5U;
     out->tls_version = iotc_transport_tls_version(&c->net);
     out->max_packet = IOTC_MQTT_BUFFER;
+    out->server_receive_max = c->state == IOTC_CONNECTED ? iotc_mqttv_server_receive_max(&c->mqtt) : 0U;
 }

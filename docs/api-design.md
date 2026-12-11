@@ -202,6 +202,8 @@ typedef struct iotc_sub {
     uint8_t     qos;
     iotc_msg_fn on_message;
     void       *ctx;
+    uint8_t     retain_handling;        /* MQTT 5's Retain Handling: 0 at each SUBSCRIBE */
+    bool        retain_as_published;    /* MQTT 5's Retain As Published */
     struct iotc_sub *next_;             /* the client's */
 } iotc_sub_t;
 
@@ -216,6 +218,11 @@ filter matches, in the order they were subscribed. Handing subscriptions
 over as structs the application keeps means the client stores no topic
 strings, and the subscription table costs one pointer each.
 
+The retain options are zero by default, which is MQTT's default and
+MQTT 3.1.1's only behaviour; the 3.1.1 build refuses any other value. The
+forwarder asks for Retain Handling 1, so a reconnect with its session
+kept doesn't send retained messages again (FWD-12, section 18.3).
+
 ### 4.4 Events
 
 One callback, in the loop, for everything that isn't a received message:
@@ -227,7 +234,7 @@ typedef void (*iotc_event_fn)(void *ctx, const iotc_event_t *e);
 | Event | Fields | Requirement |
 |---|---|---|
 | `IOTC_EV_STATE` | the new state, and the reason for it | CONN-5 |
-| `IOTC_EV_CONNECTED` | session present, the server's limits (MQTT 5) | CONN-5, MQTT-6 |
+| `IOTC_EV_CONNECTED` | session present, the server's limits (MQTT 5): Maximum Packet Size and Receive Maximum | CONN-5, MQTT-6 |
 | `IOTC_EV_DISCONNECTED` | reason, reason code and string from the server, the delay before the next attempt | CONN-5, MQTT-1 |
 | `IOTC_EV_PUBLISHED` | id, result: sent (QoS 0), acknowledged (QoS 1), refused with reason code, or failed | API-4 |
 | `IOTC_EV_SUBSCRIBED`, `IOTC_EV_UNSUBSCRIBED` | the `iotc_sub_t`, granted QoS or reason code | MQTT-4 |
@@ -2098,15 +2105,17 @@ iotc_status_t iotc_fwd_linux_load(const char *path, char *buf, size_t len,
 
 ### 18.3 What the client and the PAL gain
 
-From architecture section 11.7, minus the properties (FWD-13):
+From architecture section 11.7, minus the properties (FWD-13). Step 8b
+added the first three; the forwarder's build sizes come with the module:
 - **Retain handling on `iotc_sub_t`** (FWD-12): a field for MQTT 5's
   Retain Handling and Retain As Published, defaulting to today's
   behaviour.
 - **The server's Receive Maximum** in `IOTC_EV_CONNECTED` and
-  `iotc_module_conn_info()`. The forwarder reports when it is smaller
-  than its window (FWD-35).
+  `iotc_module_conn_info()`. The client already keeps to it; it now says
+  what it is. The forwarder reports when it is smaller than its window
+  (FWD-35).
 - **The Linux PAL's extra descriptor:**
-  `iotc_pal_linux_watch(pal, fd, events)`. `pal_wait()` adds it to its
+  `iotc_pal_linux_watch(pal, fd, want)`. `pal_wait()` adds it to its
   `poll()`, so the wait ends when the local socket is ready. The module's
   `on_step` then reads and writes without blocking. No events need to be
   handed back. One descriptor is enough. It is in `iotc_pal_linux.h`,

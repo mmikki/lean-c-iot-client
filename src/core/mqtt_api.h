@@ -57,6 +57,19 @@ static inline MQTTStatus_t iotc_mqttv_publish_size(const MQTTPublishInfo_t *info
 #endif
 }
 
+/* A subscription's retain options, which MQTT 3.1.1 hasn't (iotc_subscribe()
+ * refuses them there). */
+static inline void iotc_mqttv_sub_retain(MQTTSubscribeInfo_t *info, const iotc_sub_t *s)
+{
+#if IOTC_MQTT_V311
+    (void)info;
+    (void)s;
+#else
+    info->retainHandlingOption = (MQTTRetainHandling_t)s->retain_handling;
+    info->retainAsPublishedOption = s->retain_as_published;
+#endif
+}
+
 /* A SUBSCRIBE's or UNSUBSCRIBE's whole size, for one filter; as above. */
 static inline MQTTStatus_t iotc_mqttv_sub_size(const MQTTSubscribeInfo_t *info, bool subscribe, uint32_t max,
                                                uint32_t *size)

@@ -188,6 +188,61 @@ static void test_a_wake_before_the_wait_isnt_lost_and_counts_once(void)
     TEST_ASSERT_TRUE(pal_now_ms(&pal) - start >= 30U);
 }
 
+/* A module's descriptor (iotc_pal_linux_watch()): a socket pair, the
+ * module's end and the far end. */
+static void test_a_watched_descriptor_ends_the_wait_when_readable(void)
+{
+    int sv[2];
+    uint32_t start;
+
+    TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv));
+    iotc_pal_linux_watch(&pal, sv[0], IOTC_WAIT_READ);
+    start = pal_now_ms(&pal);
+    pal_wait(&pal, start + 50U, 0);   /* nothing to read: the deadline */
+    TEST_ASSERT_TRUE(pal_now_ms(&pal) - start >= 30U);
+    TEST_ASSERT_EQUAL_INT(1, write(sv[1], "x", 1));
+    start = pal_now_ms(&pal);
+    pal_wait(&pal, start + 5000U, 0);
+    TEST_ASSERT_TRUE(pal_now_ms(&pal) - start < 1000U);
+    iotc_pal_linux_watch(&pal, -1, 0);
+    (void)close(sv[0]);
+    (void)close(sv[1]);
+}
+
+static void test_a_watched_descriptor_ends_the_wait_when_writable(void)
+{
+    int sv[2];
+    uint32_t start;
+
+    TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv));
+    iotc_pal_linux_watch(&pal, sv[0], IOTC_WAIT_WRITE);
+    start = pal_now_ms(&pal);
+    pal_wait(&pal, start + 5000U, 0);
+    TEST_ASSERT_TRUE(pal_now_ms(&pal) - start < 1000U);
+    iotc_pal_linux_watch(&pal, -1, 0);
+    (void)close(sv[0]);
+    (void)close(sv[1]);
+}
+
+static void test_a_watch_of_nothing_is_not_waited_for(void)
+{
+    int sv[2];
+    uint32_t start;
+
+    TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv));
+    TEST_ASSERT_EQUAL_INT(1, write(sv[1], "x", 1));   /* readable, and writable */
+    iotc_pal_linux_watch(&pal, sv[0], 0);
+    start = pal_now_ms(&pal);
+    pal_wait(&pal, start + 50U, 0);
+    TEST_ASSERT_TRUE(pal_now_ms(&pal) - start >= 30U);
+    iotc_pal_linux_watch(&pal, -1, IOTC_WAIT_READ | IOTC_WAIT_WRITE);
+    start = pal_now_ms(&pal);
+    pal_wait(&pal, start + 50U, 0);
+    TEST_ASSERT_TRUE(pal_now_ms(&pal) - start >= 30U);
+    (void)close(sv[0]);
+    (void)close(sv[1]);
+}
+
 /* --- Name resolution --------------------------------------------------------- */
 
 static void test_an_address_resolves_at_once(void)
@@ -296,6 +351,9 @@ int main(void)
     RUN_TEST(test_a_deadline_already_past_doesnt_wait);
     RUN_TEST(test_a_wake_from_another_thread_ends_the_wait);
     RUN_TEST(test_a_wake_before_the_wait_isnt_lost_and_counts_once);
+    RUN_TEST(test_a_watched_descriptor_ends_the_wait_when_readable);
+    RUN_TEST(test_a_watched_descriptor_ends_the_wait_when_writable);
+    RUN_TEST(test_a_watch_of_nothing_is_not_waited_for);
     RUN_TEST(test_an_address_resolves_at_once);
     RUN_TEST(test_localhost_resolves_through_the_loop);
     RUN_TEST(test_random_bytes_differ);

@@ -733,6 +733,7 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     info.qos = s->qos == 1U ? MQTTQoS1 : MQTTQoS0;
     info.pTopicFilter = s->filter;
     info.topicFilterLength = strlen(s->filter);
+    iotc_mqttv_sub_retain(&info, s);
     status = iotc_mqttv_sub_size(&info, subscribe, iotc_mqttv_server_max_packet(&c->mqtt), &size);
     if (c->state != IOTC_CONNECTED || status != MQTTSuccess || size > IOTC_TX_QUEUE) {
         if (cmd->type != IOTC_CMD_SUBSCRIBE) {

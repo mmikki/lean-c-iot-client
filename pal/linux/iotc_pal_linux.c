@@ -29,6 +29,7 @@ iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *
         p->cfg.log_fd = STDERR_FILENO;
     }
     p->sock = -1;
+    p->watch_fd = -1;
     p->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (p->wake_fd < 0 || pthread_mutex_init(&p->lock, NULL) != 0) {
         (void)fprintf(stderr, "iotc_pal_linux: %s\n", strerror(errno));
@@ -161,9 +162,20 @@ uint32_t pal_now_ms(iotc_pal_t *p)
     return (uint32_t)((uint64_t)ts.tv_sec * 1000U + (uint64_t)ts.tv_nsec / 1000000U);
 }
 
+static short poll_events(unsigned int want)
+{
+    return (short)(((want & IOTC_WAIT_READ) != 0U ? POLLIN : 0) | ((want & IOTC_WAIT_WRITE) != 0U ? POLLOUT : 0));
+}
+
+void iotc_pal_linux_watch(iotc_pal_t *p, int fd, unsigned int want)
+{
+    p->watch_fd = fd;
+    p->watch_want = want;
+}
+
 void pal_wait(iotc_pal_t *p, uint32_t deadline_ms, unsigned int want)
 {
-    struct pollfd fds[2 + IOTC_PAL_DNS_FDS];
+    struct pollfd fds[3 + IOTC_PAL_DNS_FDS];
     nfds_t n = 0;
     unsigned int dns;
     int32_t left = (int32_t)(deadline_ms - pal_now_ms(p));   /* wraps safely */
@@ -174,8 +186,12 @@ void pal_wait(iotc_pal_t *p, uint32_t deadline_ms, unsigned int want)
     n++;
     if (p->sock >= 0 && want != 0U) {
         fds[n].fd = p->sock;
-        fds[n].events = (short)(((want & IOTC_WAIT_READ) != 0U ? POLLIN : 0) |
-                                ((want & IOTC_WAIT_WRITE) != 0U ? POLLOUT : 0));
+        fds[n].events = poll_events(want);
+        n++;
+    }
+    if (p->watch_fd >= 0 && p->watch_want != 0U) {
+        fds[n].fd = p->watch_fd;
+        fds[n].events = poll_events(p->watch_want);
         n++;
     }
     dns = iotc_pal_dns_fds(p, &fds[n]);

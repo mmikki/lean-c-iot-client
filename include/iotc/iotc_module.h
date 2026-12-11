@@ -107,11 +107,13 @@ iotc_status_t iotc_module_set_mqtt(iotc_t *c, const iotc_mqtt_settings_t *s);
 /* The same checks, setting nothing: for a domain's check() (CFG-2). */
 iotc_status_t iotc_module_check_mqtt(const iotc_t *c, const iotc_mqtt_settings_t *s);
 
-/* The connection, for the registration's client section (REG-10). */
+/* The connection, for the registration's client section (REG-10), and
+ * the server's limits for a module such as the forwarder (FWD-35). */
 typedef struct {
     uint8_t mqtt_version;       /* 4 (3.1.1) or 5 */
     uint16_t tls_version;       /* 0x0303 (1.2) or 0x0304 (1.3); 0 before a handshake */
     uint32_t max_packet;        /* the largest packet the client receives (MQTT-8) */
+    uint16_t server_receive_max; /* as IOTC_EV_CONNECTED's receive_max; 0 when not connected */
 } iotc_conn_info_t;
 void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out);
 

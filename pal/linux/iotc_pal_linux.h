@@ -41,6 +41,8 @@ struct iotc_pal {
     pthread_mutex_t lock;
     int wake_fd;                /* an eventfd: pal_wake() */
     int sock;                   /* the client's socket, or -1 */
+    int watch_fd;               /* iotc_pal_linux_watch()'s, or -1 */
+    unsigned int watch_want;
     void *pkcs11;               /* the token's library, from dlopen() */
     /* Name resolution. */
     struct ares_channeldata *dns;
@@ -56,5 +58,13 @@ struct iotc_pal {
 /* IOTC_OK, or IOTC_E_INTERNAL with the reason on stderr. */
 iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *cfg);
 void iotc_pal_linux_free(iotc_pal_t *p);
+
+/* The client's task: one more descriptor for pal_wait() to watch, so that
+ * the wait ends when it is ready, as for the client's socket. want is
+ * IOTC_WAIT_READ and IOTC_WAIT_WRITE; 0, or fd -1, watches nothing. Kept
+ * until the next call. For a module's own socket, such as the forwarder's
+ * local leg (api-design.md, section 18.3); the module reads and writes it
+ * itself, without blocking, in its on_step. */
+void iotc_pal_linux_watch(iotc_pal_t *p, int fd, unsigned int want);
 
 #endif /* IOTC_PAL_LINUX_H */

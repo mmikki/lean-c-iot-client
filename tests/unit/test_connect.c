@@ -242,6 +242,7 @@ static void test_reports_the_servers_maximum_packet_size(void)
 
     TEST_ASSERT_EQUAL_INT(IOTC_EV_CONNECTED, events[n_events - 1U].type);
     TEST_ASSERT_EQUAL_UINT32(2048, events[n_events - 1U].u.connected.max_packet);
+    TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, events[n_events - 1U].u.connected.receive_max);   /* none set */
 }
 #endif
 

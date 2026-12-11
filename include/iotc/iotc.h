@@ -194,14 +194,25 @@ typedef struct {
 
 typedef void (*iotc_msg_fn)(void *ctx, const iotc_rx_msg_t *m);
 
+/* MQTT 5's Retain Handling: when the server sends the retained messages
+ * that match a subscription. */
+typedef enum {
+    IOTC_RETAIN_SEND = 0,           /* at each SUBSCRIBE: MQTT's default, and 3.1.1's only way */
+    IOTC_RETAIN_SEND_IF_NEW = 1,    /* only if the subscription didn't exist, as after a kept session */
+    IOTC_RETAIN_DONT_SEND = 2       /* never */
+} iotc_retain_handling_t;
+
 /* A subscription. The application keeps it; the client keeps the pointer,
  * and subscribes again after a lost session (MQTT-6). A message goes to the
- * first subscription, in the order subscribed, whose filter matches. */
+ * first subscription, in the order subscribed, whose filter matches. The
+ * retain options are MQTT 5's: the MQTT 3.1.1 build refuses any but 0. */
 typedef struct iotc_sub {
     const char *filter;                 /* wildcards allowed (MQTT-4) */
     uint8_t qos;
     iotc_msg_fn on_message;
     void *ctx;
+    uint8_t retain_handling;            /* iotc_retain_handling_t: 0 is IOTC_RETAIN_SEND */
+    bool retain_as_published;           /* m->retain as published, not only for messages sent at SUBSCRIBE */
     struct iotc_sub *next_;             /* the client's */
 } iotc_sub_t;
 
@@ -248,8 +259,10 @@ struct iotc_event {
     iotc_event_type_t type;
     union {
         struct { iotc_conn_state_t state; iotc_reason_t reason; } state;
-        /* max_packet: the server's limit; with MQTT 3.1.1, MQTT's own. */
-        struct { bool session_present; uint32_t max_packet; } connected;
+        /* max_packet: the server's limit; with MQTT 3.1.1, MQTT's own.
+         * receive_max: the QoS 1 publishes the server takes unacknowledged,
+         * which the client keeps to; 65535 if it sets none, and with 3.1.1. */
+        struct { bool session_present; uint32_t max_packet; uint16_t receive_max; } connected;
         struct {
             iotc_reason_t reason;
             iotc_server_reason_t server;

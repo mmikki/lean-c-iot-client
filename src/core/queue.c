@@ -231,7 +231,8 @@ static iotc_status_t queue_sub(iotc_t *c, iotc_sub_t *s, iotc_cmd_type_t type)
 iotc_status_t iotc_subscribe(iotc_t *c, iotc_sub_t *s)
 {
     if (c == NULL || s == NULL || s->filter == NULL || !iotc_topic_filter_ok(c->cfg.profile, s->filter, strlen(s->filter)) ||
-        s->qos > 1U || s->on_message == NULL) {
+        s->qos > 1U || s->on_message == NULL || s->retain_handling > (uint8_t)IOTC_RETAIN_DONT_SEND ||
+        (IOTC_MQTT_V311 && (s->retain_handling != 0U || s->retain_as_published))) {
         return IOTC_E_ARG;
     }
     return queue_sub(c, s, IOTC_CMD_SUBSCRIBE);

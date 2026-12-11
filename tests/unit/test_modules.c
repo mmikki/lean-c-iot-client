@@ -404,6 +404,10 @@ static void test_the_connection_info_is_the_builds(void)
     iotc_module_conn_info(&client, &info);
     TEST_ASSERT_EQUAL_UINT8(IOTC_MQTT_V311 ? 4 : 5, info.mqtt_version);
     TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_BUFFER, info.max_packet);
+    TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, info.server_receive_max);   /* the broker set none */
+    lose();
+    iotc_module_conn_info(&client, &info);
+    TEST_ASSERT_EQUAL_UINT16(0, info.server_receive_max);   /* not connected */
     TEST_ASSERT_EQUAL_UINT16(0, info.tls_version);   /* the plain transport; test_tls.c has TLS's */
 }
 
