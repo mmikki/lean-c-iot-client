@@ -27,8 +27,8 @@ until they are answered. The project owner reviewed the first draft on
   tiny-test-harness can run (Q-5).
 - On 2026-12-10: forwarding as a later optional module, Linux only and
   both ways, with the QoS policy and the stall rules of section 4.11; and
-  on 2026-12-11, its rules configured remotely (FWD-25). It is
-  designed first and built only if the comparison in Q-12 justifies it.
+  on 2026-12-11, its rules configured remotely (FWD-25), and, after
+  PoC-3 and the comparison with Mosquitto's bridge, to build it (Q-12).
 
 Requirements with origin **R** record these decisions. The rest are still
 proposals.
@@ -296,14 +296,14 @@ on the basis of the numbers.
 | CFG-8 | M | R | The client owns two domains: `debug`, with the log level for each module at run time, within what the build kept (LOG-3), and `mqtt`, with the keep-alive and the reconnect backoff's limits. |
 | CFG-9 | M | R | A domain must fit the device's receive buffer, or the device can't receive it (MQTT-8). The registration tells the cloud the limit (`client.max_packet`, REG-10), and the integrator's guide says the cloud must keep each domain within it (CLOUD-6). |
 
-### 4.11 Forwarding (design in progress)
+### 4.11 Forwarding
 
-**Proposed on 2026-12-10, not accepted.** The design is in
-[architecture.md](architecture.md), section 11. Origin **R** marks what the
-owner decided on 2026-12-10; the rest are proposals. Nothing is built until
-the design is reviewed, PoC-3 shows it is feasible (section 6), and the
-comparison with the alternatives (Q-12) shows that building it is worth it
-(FWD-24).
+**Decided on 2026-12-11: to be built** (Q-12), after the design, PoC-3
+(section 6) and the comparison with Mosquitto's bridge (architecture,
+section 11.10). The design is in [architecture.md](architecture.md),
+section 11. Origin **R** marks what the owner decided on 2026-12-10 and
+2026-12-11. The rest are proposals, settled when the implementation is
+planned.
 
 A forwarder passes messages between a broker on the device, which local
 programs publish to, and the cloud, by rules that select topics and rewrite
@@ -671,4 +671,4 @@ The working assumptions apply until we have answers.
 | Q-9 | Must a PKCS#11 PIN be supported, and where is it stored? | A TPM or SoftHSM2 needs a PIN. Many secure elements don't. | The PIN comes from the PAL's configuration and is never logged. |
 | Q-10 | Licence? | Must suit coreMQTT (MIT) and Mbed TLS (Apache-2.0). | Apache-2.0, as in tiny-test-harness. |
 | Q-11 | Does MEM-2's "everything" count the C library? | newlib-nano adds 14.3 KB to the spike's client, mostly `snprintf` and stdio, string functions, `gmtime_r` and `malloc` (spike, finding 9). It depends on the platform, and other code on the device shares it. Counted, the client with TLS 1.2 would be about 99.6 KB, over 96 KiB. | **Answered:** not counted, and reported beside MEM-2. The client avoids `snprintf` and stdio in its own code, so it doesn't pull them in. |
-| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Open, ready for the owner's decision:** PoC-3 is done (architecture, section 11.10). PoC-3 found that Mosquitto's bridge keeps QoS 1 through stalls as well as the forwarder would, and can use a PKCS#11 key. So the case for building rests not on delivery but on what the bridge can't do: registration's gate, the cloud's rate limit, diagnostics, one connection shared with the client, and the key without workarounds. The owner expects a well-designed module to bring more value. |
+| Q-12 | Should we build the forwarding module (section 4.11), or should integrators use an existing bridge: Mosquitto's bridge, another edge broker's (such as NanoMQ's), or AWS IoT Greengrass? | A bridge that already does the job costs us nothing to maintain. Building one pays off only if it does clearly better on what matters: one cloud identity in PKCS#11 on one connection, registration's gate (REG-8), the cloud profile's limits, QoS 1 kept through a stall, diagnostics, size, and maintenance. | **Answered on 2026-12-11: build the module.** PoC-3 showed it feasible, and that the bridge is no better at delivery. The owner's reasons: a single connection to the cloud matters to many integrators, the effort is reasonable, and it keeps dependencies and the attack surface to a minimum: the cloud's TLS stays the client's Mbed TLS, with the key in the token. Still open: libmosquitto without TLS, so OpenSSL isn't in the process at all (architecture, FR-10). |

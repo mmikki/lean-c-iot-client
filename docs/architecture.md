@@ -527,8 +527,14 @@ The work queue, in order. Each step needs the one before it.
    4.11), proposed on 2026-12-10 while the hardware is on its way:
    review the design, run PoC-3 (requirements, section 6), compare with
    the alternatives (Q-12), and let the owner decide whether to build
-   it. Design and PoC-3 done on 2026-12-11; the decision (Q-12) is the
-   owner's.
+   it. Done on 2026-12-11: the owner decided to build it.
+7. **Plan the forwarding module's implementation,** as api-design.md
+   plans the client's: its API and configuration, the open points of
+   section 11, and the order. What it needs first:
+   - from the client, the API gaps of section 11.7: MQTT 5 properties,
+     retain handling, and the server's Receive Maximum;
+   - from the Linux PAL, the hook for one more descriptor in its wait;
+   - and a decision on libmosquitto without TLS (FR-10).
 
 ### 10.2 Postponed
 
@@ -624,14 +630,16 @@ token), and a Pi that neither its watchdog nor the power plug brings back.
 with per-port power switching. A network-controlled power plug is
 optional.
 
-## 11. The forwarding module (design in progress)
+## 11. The forwarding module
 
-**Proposed on 2026-12-10, not accepted.** The requirements are in
-[requirements.md](requirements.md), section 4.11 (FWD-1 to FWD-35).
-Nothing is built until the owner has reviewed this design and the
-comparison in section 11.10 shows that building it is worth it (Q-12). The
-open points are marked **Open**; PoC-3 (requirements,
-section 6) answers most of them.
+**Decided on 2026-12-11: to be built** (Q-12). The owner's reasons: a
+single cloud connection matters to many integrators, the effort is
+reasonable, and it keeps dependencies and the attack surface to a minimum
+(section 11.10). The requirements are in
+[requirements.md](requirements.md), section 4.11 (FWD-1 to FWD-35), and
+PoC-3's measurements in [poc/forwarding](../poc/forwarding/README.md).
+The open points are marked **Open**, and are settled when the
+implementation is planned.
 
 ### 11.1 Where it runs
 
@@ -1115,9 +1123,14 @@ order, but those are second-order. So the case for building the module
 - share one connection with the client, instead of replacing it;
 - use the token's key without workarounds.
 
-Whether that is worth building and maintaining is the owner's decision
-(Q-12). PoC-3's question 3 measured the local leg's cost: libmosquitto,
-with OpenSSL in the process, and a hook in the Linux PAL (section 11.2).
+PoC-3's question 3 measured the local leg's cost: libmosquitto, with
+OpenSSL in the process, and a hook in the Linux PAL (section 11.2).
+
+**Decided on 2026-12-11** (Q-12): build the module. A single cloud
+connection matters to many integrators, the effort is reasonable, and it
+keeps dependencies and the attack surface to a minimum. The cloud's TLS
+stays the client's Mbed TLS with the key in the token. The bridge would
+face the network with OpenSSL and pkcs11-provider.
 
 ### 11.11 Open risks
 
