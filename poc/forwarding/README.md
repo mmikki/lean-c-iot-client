@@ -2,8 +2,9 @@
 
 Status, 2026-12-11: **all five questions answered**: feasibility
 (Mosquitto in a stall), how often the forwarder reconnects, the local leg
-(libmosquitto in the client's loop), the forwarder against Mosquitto's
-bridge, and the bridge with a PKCS#11 key. PoC-3 is planned in
+(libmosquitto, and our own client on coreMQTT's codec, in the client's
+loop), the forwarder against Mosquitto's bridge, and the bridge with a
+PKCS#11 key. PoC-3 is planned in
 [requirements.md](../../docs/requirements.md), section 6, and the design
 it checks is in [architecture.md](../../docs/architecture.md), section 11.
 
@@ -484,7 +485,7 @@ after libmosquitto had already acknowledged them to the local broker.
 | The prototype's own code | 3.9 KB (`fwd_proto.c`; up only, without rules or diagnostics) |
 | libmosquitto's code | 104 KB, a shared library |
 | What libmosquitto brings into the process | Debian's build links OpenSSL: libssl (1.0 MB of code) and libcrypto (6.0 MB), shared with a Mosquitto broker on the same device |
-| libmosquitto's heap | 1.7 KB for its client, about 7.4 KB at the peak while forwarding |
+| libmosquitto's heap | 1.7 KB for its client. The heap's growth of about 7.4 KB while forwarding is not libmosquitto's: `fwd_core.c`, without it, grows 7.2 KB too (finding 40) |
 | The program, against the reference application | 270 KB of code against 287 KB: the prototype leaves out registration and its JSON |
 | The client (`sizeof(iotc_t)`) | 4.8 KB with 4 QoS 1 slots, 5.8 KB with 16 |
 | The slots | the window × (topic + largest message): 16 × 4.3 KB here |
@@ -514,9 +515,90 @@ cloud. Making a second one a local leg would need:
    setting sized for small devices (MQTT-8), and the same for both
    clients.
 
-Neither option can hold back the local PUBACK until the cloud's: coreMQTT
-sends it when the callback returns, and so does libmosquitto 2.0 (section
-11.2 of the architecture).
+Neither option can hold back the local PUBACK until the cloud's:
+- coreMQTT's `MQTT_ProcessLoop()` sends it when the callback returns, and
+  a second `iotc_t` runs on it;
+- so does libmosquitto 2.0.
+
+Option C, below, can: it uses only coreMQTT's packet codec, so it sends
+the PUBACK when it chooses to.
+
+### Our own client on coreMQTT's codec (option C), in a prototype
+
+The question "how hard would zero new dependencies have been?" deserved
+the same evidence as libmosquitto, so option C got a prototype too.
+
+[`leg/local_leg.c`](leg/local_leg.c) is a local MQTT 5 client written
+for this, with no I/O of its own:
+- the caller puts received bytes in, takes bytes to send out, and passes
+  the time in;
+- coreMQTT's codec encodes CONNECT, SUBSCRIBE, PUBACK, PINGREQ and
+  DISCONNECT, and decodes CONNACK, SUBACK and PUBLISH;
+- the leg's own code is the order of things: which packet is allowed
+  when, Receive Maximum, keep-alive, and when to acknowledge.
+
+It never acknowledges a QoS 1 message by itself. The forwarder calls
+`ll_ack()` once the cloud has the message. Its CONNECT sets Receive
+Maximum to the window, so the broker stops at `window` unacknowledged
+messages and queues the rest itself.
+
+[`leg/fwd_core.c`](leg/fwd_core.c) is the same forwarder as
+`fwd_proto.c`, with this leg on its own non-blocking Unix socket in the
+same `poll()`. On top of that:
+- a message the cloud didn't take is published again;
+- a message the cloud took while the local connection was down is
+  acknowledged when the broker sends it again;
+- after a reconnect, a message the forwarder still holds is matched by
+  its packet ID, and isn't forwarded twice.
+
+[`leg/test_local_leg.c`](leg/test_local_leg.c) has 16 unit tests on bytes
+alone. [`leg/fuzz_local_leg.c`](leg/fuzz_local_leg.c) is a libFuzzer
+target: what the broker sends, cut into reads, with acknowledgements and
+time steered by the input.
+
+`test_leg.py` now runs every scenario against both forwarders, and adds
+three scenarios:
+- **killed:** the cloud is held so the window fills. The forwarder is
+  killed (SIGKILL), its unsent bytes are dropped, and it is started
+  again.
+- **queue-tight:** the cloud is held for 10 s. QoS 0 is 1.9 KB (the
+  client publishes at most 2 KB, `IOTC_TX_QUEUE`). The local queue is
+  2500, which is more than the QoS 1 backlog but less than QoS 1 and
+  QoS 0 together.
+- **queue-tight-q1-only:** the same without QoS 0.
+
+The cloud broker in `leg/conftest.py` has no queue limit, as in
+`compare_check.py`. Mosquitto's default of 1000 dropped the Python
+recorder's QoS 1 in the burst after a held cloud. That cost about 150
+messages to each forwarder in the first runs.
+
+```sh
+scripts/podman.sh sh -c 'cmake --build build/fwd-proto && build/fwd-proto/test-local-leg'
+scripts/podman.sh sh -c 'apt-get update -qq && apt-get install -y -qq libclang-rt-19-dev &&
+  CC=clang cmake -S poc/forwarding/leg -B build/fwd-fuzz -G Ninja -DLL_FUZZ=ON &&
+  cmake --build build/fwd-fuzz && build/fwd-fuzz/fuzz-local-leg -max_total_time=180'
+```
+
+**Results** (window 16, 2000 QoS 1 and 2000 QoS 0 a run; "B" is
+libmosquitto, "C" is our own leg):
+
+| Scenario | QoS 1 arrived, B | QoS 1 arrived, C | QoS 0 arrived, B | QoS 0 arrived, C |
+|---|---|---|---|---|
+| steady | 2000, in order | 2000, in order | 2000 | 2000 |
+| cloud held 5 s | 2000, in order | 2000, in order | 2000 | 2000 |
+| killed (two runs) | **1985, 1984**: lost 15 and 16 | **2000, 2000**: 0 and 10 twice, those out of order | 1596, 1596 | 977, 975 |
+| queue-tight | 2000, in order | 2000, in order | 2000 | 2000 |
+| queue-tight, QoS 1 only | 2000, in order | 2000, in order | n/a | n/a |
+
+| Cost | B: libmosquitto | C: our own leg |
+|---|---|---|
+| The leg's code | 104 KB, a shared library | 2.5 KB (`local_leg.c`: 301 lines of code, 70 of header) |
+| The forwarder around it | 360 lines (`fwd_proto.c`) | 490 lines (`fwd_core.c`): its own socket, and messages kept across reconnects |
+| The program's code | 270 KB | 272 KB |
+| Shared libraries added to the process | libmosquitto, libssl (1.0 MB of code), libcrypto (6.0 MB), libz and libzstd (0.9 MB) | none |
+| Heap | 1.7 KB for libmosquitto's client | none: the leg is 5.1 KB of static state, 4.5 KB of it the receive buffer |
+| Connect | blocking (finding 32) | non-blocking: CONNECT is bytes in a buffer |
+| Tests | libmosquitto's own | 16 unit tests; 6.8 million fuzz inputs in 3 min with ASan and UBSan, no findings |
 
 ### Findings
 
@@ -559,11 +641,72 @@ sends it when the callback returns, and so does libmosquitto 2.0 (section
     lot of change to the constrained client, for a feature that only
     Linux needs.
 
+35. **coreMQTT's codec is enough for the local leg, and with it the
+    acknowledgement is ours.** Without `MQTT_ProcessLoop()`, nothing sends
+    a PUBACK by itself. The leg uses 17 of coreMQTT's packet functions,
+    which the client already links.
+36. **A crash of the forwarder then loses nothing.** Killed while its
+    window was full, the libmosquitto forwarder lost 15 and 16 QoS 1
+    messages: its window, as finding 22 says. Our own leg lost none. The
+    broker sent the unacknowledged messages again, and the cloud got up
+    to 10 of them twice, after newer ones. **The crash window goes from
+    the window to nothing, at the price of up to a window of
+    duplicates.** That is still at-least-once, which the cloud side
+    handles anyway.
+37. **Libmosquitto can't be made to do it.** Neither 2.0.21 nor 2.1.x has
+    a manual acknowledgement. Its Receive Maximum only limits what is
+    unacknowledged before the callback returns. A request for delayed
+    PUBACKs has been open since 2013 ([Launchpad
+    1201370](https://bugs.launchpad.net/mosquitto/+bug/1201370)). 2.1.x
+    has no non-blocking MQTT 5 connect either.
+38. **Receive Maximum does the flow control.** The broker never had more
+    than 16 messages unacknowledged, and there was no overrun. The leg
+    reads its socket all the time, so there is no "stop reading" to get
+    exactly right (finding 29). Whether this also makes the local
+    disconnect in a long stall unnecessary is still open. queue-tight
+    showed no QoS 0 crowding for either forwarder. Finding 3's crowding
+    needed a flood of 10 KB QoS 0, more than the client can publish. A
+    `stall_check.py` scenario that reads but doesn't acknowledge would
+    settle it.
+39. **How the socket is read matters for QoS 0.** Draining the socket at
+    once handed the client more QoS 0 between two `iotc_step()` calls
+    than its 4 buffers hold, and 4% of QoS 0 was dropped in a steady
+    stream. Reading at most 512 bytes each turn of the loop dropped
+    none. The module must size the QoS 0 pool and the read together.
+40. **The QoS 0 policy is FWD-16's, exactly.** Our own leg keeps
+    reading, so while the cloud is away it drops QoS 0, as FWD-16 says
+    (killed: about 976 arrived). The libmosquitto forwarder stops reading,
+    so the broker holds QoS 0 for it, and more arrived (1596). Both meet
+    FWD-16. The libmosquitto forwarder's extra QoS 0 is the broker's
+    choice, bounded by the broker's queue.
+41. **It is small, and it can be tested.** The leg is 301 lines of code
+    and 2.5 KB of machine code. Because it has no I/O, the unit tests
+    and the fuzz target drive it with byte arrays. This is the project's
+    first fuzz target (SEC-1), and it cost 60 lines. The leg takes no
+    heap. The heap grew about 7 KB while forwarding in both programs, so
+    that growth is the client's or the token's, not libmosquitto's. That
+    corrects the first cost table.
+42. **What the prototype leaves for the module:**
+    - **The down direction:** QoS 1 publishes to the local broker, its
+      own packet IDs, resending with DUP after a reconnect, and reading
+      PUBACK. That is perhaps 150 to 250 more lines, with tests.
+    - **What the broker says in CONNACK:** Server Keep Alive, and the
+      broker's Maximum Packet Size and Receive Maximum.
+    - **The MQTT 3.1.1 build** (`IOTC_MQTT_V311`). coreMQTT 2.3.1's
+      codec has another API, and MQTT 3.1.1 has no Receive Maximum: the
+      broker's `max_inflight_messages` would set the window. The forwarder
+      could need the MQTT 5 build instead.
+    - **Faults the prototype didn't meet:** a restart of the local
+      broker, and a keep-alive timeout outside the unit tests.
+    - **Maintenance:** the protocol code is then ours to keep correct,
+      on the path that carries QoS 1.
+
 ### What this means for the design
 
-**libmosquitto for the local leg** (option B in architecture section
-11.2). It works in the client's loop as designed, and it keeps the
-forwarder's needs out of the core. The design gets:
+**First reading (findings 28 to 34): libmosquitto for the local leg**
+(option B in architecture section 11.2). It works in the client's loop
+as designed, and it keeps the forwarder's needs out of the core. With it,
+the design gets:
 - **a PAL hook** for one more descriptor in `pal_wait()`, Linux only;
 - **a start-up check** that the window is no larger than the client's
   QoS 1 slots (FWD-35);
@@ -571,3 +714,22 @@ forwarder's needs out of the core. The design gets:
 - **an accepted exception to EVT-2** for libmosquitto's blocking
   connect, to a Unix socket or loopback only;
 - **a note in the integrator's guide** on OpenSSL in the process.
+
+**With option C measured too (findings 35 to 42), the evidence favours
+our own leg on coreMQTT's codec.** The owner decides, and architecture
+section 11.2 follows the decision.
+- **Against libmosquitto:**
+  - **The crash window.** Ours loses nothing, where libmosquitto loses
+    its window (finding 36). No version of libmosquitto can close that
+    gap (finding 37).
+  - **The dependencies.** There are no new ones: no libmosquitto, no
+    OpenSSL in the process, and no second MQTT stack to follow for
+    security fixes.
+  - **Exceptions.** None is left: no blocking connect, no heap, and the
+    client's own log contract.
+- **Against our own leg:**
+  - **The code is ours.** About 300 lines now, and perhaps 500 to 550
+    with the down direction, all on the QoS 1 path.
+  - **The MQTT 3.1.1 build** needs a decision (finding 42).
+- **The same either way:** the PAL hook, FWD-35's start-up check, and the
+  QoS 0 pool.
