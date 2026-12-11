@@ -18,6 +18,7 @@ usable yet.
 | [docs/client-plan.md](docs/client-plan.md) | Why authorization, registration and configuration work as they do |
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
+| [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface, with its JSON Schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
 | [poc/](poc/) | The proofs of concept and the spike that settled the design |

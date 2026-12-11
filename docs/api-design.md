@@ -2306,7 +2306,8 @@ One commit each, every check passing:
 
   Done in [forwarder-guide.md](forwarder-guide.md), with these choices:
   - **A guide of its own,** for the integrator who builds the forwarder
-    in. The cloud's side (CLOUD-6) is a later guide's.
+    in. The cloud's side (CLOUD-6) is
+    [cloud-guide.md](cloud-guide.md).
   - **The memory figures** are `iotc_fwd_memory()`'s on x86-64, with
     the formula they follow, within a KiB. The `fwd` build's `iotc_t` is
     55,008 bytes, against 4,816.

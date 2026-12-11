@@ -212,7 +212,10 @@ operations:
       refuses it whole if any part is wrong, or if no handler owns it
       (CFG-2). A setting that can't change on a live connection applies
       from the next one (CFG-3). A resend of a version already applied is
-      acknowledged again without applying it twice.
+      checked and applied again, which leaves the device as it was, and
+      acknowledged again. A domain that arrives before the registration is
+      acknowledged, or that the device can't read, is ignored without an
+      answer (docs/cloud-guide.md, section 4).
     bindings:
       $ref: '#/components/operationBindings/qos0'
     messages:

@@ -277,7 +277,8 @@ registration's `client.max_packet`. In the `fwd` build that is about
 17 KiB. A rule takes some 100 bytes with short topics, so 64 rules fit,
 but with long ones (topics and templates may each be 256 characters) a
 rule takes up to some 560 bytes, and only about 30 fit. Keep rules short,
-or build with a larger `IOTC_MQTT_BUFFER` (FWD-32).
+or build with a larger `IOTC_MQTT_BUFFER` (FWD-32). What the cloud must
+do with domains in general is in [cloud-guide.md](cloud-guide.md).
 
 ## 7. Diagnostics
 
