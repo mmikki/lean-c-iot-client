@@ -66,9 +66,9 @@ the hardware reference devices come next.
   most 40,233 B, and 47,573 B with Mbed TLS's pool as built (38 KiB).
   The network stack is apart: 13,220 B, or 19,652 B while a reconnect
   holds two sockets (architecture, R-19).
-- **Code** on a Cortex-M4 at `-Os` (MEM-2): 90,303 B for the whole
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 90,299 B for the whole
   client with TLS 1.2, within 96 KiB; 101,970 B with TLS 1.3 too. The
-  core and coreMQTT are 28,647 B, over their 24 KiB (R-11, accepted).
+  core and coreMQTT are 28,643 B, over their 24 KiB (R-11, accepted).
 - **PSA's buffer copies are off** (`MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS`;
   architecture, R-18): with them, a full 16 KiB TLS record doesn't fit
   the pool. A build where PSA calls cross a trust boundary, such as with
