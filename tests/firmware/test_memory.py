@@ -7,8 +7,9 @@ each connection and at the stop; the figures go to MEASURE_OUT as JSON.
   with the broker's certificate from the server CA's root, and from an
   intermediate CA the server sends too, as a cloud service does.
 - MEM-4: MEM4_RECONNECTS dropped connections (1,000 by default), after
-  which the pool, its peak and FreeRTOS's heap are as after the second
-  connection. The first also imports the token's key, which then stays.
+  which the pool, its peak and FreeRTOS's heap in use are as after the
+  second connection, and the heap's peak at most one socket higher (R-19).
+  The first also imports the token's key, which then stays.
 """
 
 from __future__ import annotations
@@ -19,12 +20,22 @@ import ssl
 from pathlib import Path
 
 import pytest
+from tiny_test_harness.mqtt_codec import Packet
 from system_conftest import COMMAND, REPLY, SERVER_NAMES, TELEMETRY
 from tiny_test_harness.mqtt_proxy import MqttProxy
+
+# A PUBLISH that fills one TLS record of 16,384 bytes, its largest: the
+# payload, and the topic, the header and the properties' length.
+FULL_RECORD_PAYLOAD = 16384 - 64
 
 pytestmark = pytest.mark.skipif(os.environ.get("IOTC_FW_MEASURE") != "1", reason="the measurement firmware only")
 
 HEADER = 8 * 4  # the pool's block header on a Cortex-M4: eight 32-bit words
+# One Plus-TCP socket on the heap: its receive and send streams
+# (boards/mps2-an386/FreeRTOSIPConfig.h, 2,920 bytes each), and the socket,
+# the streams' headers and heap_4's block headers, under 1 KiB (6,432 in all,
+# measured in MEM-4, 2026-12-12).
+ONE_SOCKET = 2 * (2 * 1460) + 1024
 FIELDS = ("pool_size", "pool_peak", "pool_peak_blocks", "pool_used", "pool_blocks", "client_size", "pal_size",
           "reg_size", "stack", "stack_size", "telemetry_stack", "heap_size", "heap_used", "heap_peak", "ip_stack",
           "ip_stack_size", "emac_stack_free", "buffers", "buffers_min_free")
@@ -86,6 +97,15 @@ def test_pool_and_stack(device, link, mqtt_proxy, cloud, proxy_tls_max, chain, r
         assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": seq}
     cloud.publish(COMMAND, {"do": "ping"}, qos=1)
     assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    # A full TLS record, 16 KiB: decrypted, then dropped as larger than
+    # the MQTT buffer (MQTT-8), on the same connection (R-18). An MQTT 5
+    # broker keeps to the device's Maximum Packet Size, so the proxy sends
+    # it, as a server that doesn't would.
+    mqtt_proxy.inject(Packet("PUBLISH", {"topic": COMMAND, "payload": b"x" * FULL_RECORD_PAYLOAD}))
+    device.wait_for_log("mqtt.dropped", timeout=10)
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    assert not device.log_events("conn.failed")
 
     assert device.stop(timeout=10).code == 0
     figures = figures_of(device.wait_for_log("app.memory", when="stopped"))
@@ -119,8 +139,12 @@ def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
     last = figures_of(last)
 
     save("reconnects", {"reconnects": reconnects, "second": second, "last": last})
-    for k in ("pool_used", "pool_blocks", "pool_peak", "heap_used", "heap_peak"):
+    for k in ("pool_used", "pool_blocks", "pool_peak", "heap_used"):
         assert last[k] == second[k], (k, second[k], last[k])
+    # The heap's peak may hold one socket more: when the close is lost, the
+    # old socket lives until Plus-TCP's keep-alive while the new one opens.
+    assert second["heap_peak"] <= last["heap_peak"] <= second["heap_peak"] + ONE_SOCKET, \
+        (second["heap_peak"], last["heap_peak"])
 
 
 @pytest.mark.needs("exit")

@@ -63,6 +63,10 @@ the client for the forwarder's defaults, a window of 16 and messages of
 | `IOTC_TX_QUEUE` | 34816 | At least the same: an up message; two, so that one can wait while the other goes |
 
 If you change `window` or `max_message`, change this file to match.
+A down message of 16 KiB fills a TLS record. Mbed TLS's pool holds one
+because PSA doesn't copy the record's buffers (architecture, R-18); a
+build with TF-M turns the copies back on, and its pool needs two more
+records.
 `iotc_fwd_init()` refuses a configuration the client can't hold. It logs
 `fwd.failed` with `fwd_why` set to `window` or `message_size`, and `limit`
 set to what the build allows.

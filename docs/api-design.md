@@ -1950,7 +1950,8 @@ listen on port 53, for `broker.test`.
       with the pool as built.
     - **MEM-4:** after 1,000 reconnects, with telemetry, the pool's use,
       its block count and peak, and FreeRTOS's heap and its peak were
-      the same as after the second connection. The first connection
+      the same as after the second connection (since 2026-12-12, the
+      heap's peak may be one socket higher, R-19). The first connection
       also imports the token's key into PSA, which stays.
     - **MEM-2:** the FreeRTOS PAL is 1,609 B of code, with Mbed TLS's
       hooks, in place of the 1.9 KB estimate. With it, `tests/size`'s
@@ -2803,10 +2804,29 @@ retain flag.
       is mostly defensive: coreMQTT's decoder refuses a malformed
       property before the leg's reader could, and a PUBLISH that
       coreMQTT sizes but can't encode.
-- **21b. System tests:** messages near `max_message` both ways and one
-  over it; the cloud dropping its connection in a flood, without loss;
-  the retain flag end to end; the publish rate (FWD-18); the down
-  buffer filling while the local broker is away (FWD-17); two sensors
-  at once, each in order.
+- **21b. System tests.** **Done** on 2026-12-12: six in
+  `tests/system/test_forwarder.py`: messages at `max_message` both ways
+  and one over it; the cloud dropping its connection in a flood, without
+  loss; the retain flag end to end; the publish rate (FWD-18); the down
+  buffer filling while the local broker is away (FWD-17); two sensors at
+  once, each in order.
+    - **They found a bug,** not in the forwarder: a TLS record over
+      about 3.5 KB broke the client's connection, because PSA's buffer
+      copies took two more records from Mbed TLS's pool (architecture,
+      R-18). **The owner chose** to turn the copies off in every build
+      (`MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS`). The memory tests, on
+      Linux and the Cortex-M4, and `test_messages.py` now send a full
+      16 KiB record, too large for the client's buffer, through the MQTT
+      proxy (a broker keeps to the device's Maximum Packet Size), and
+      check that it is dropped on the same connection. The pool's peak
+      with headers is now 31,572 B on the Cortex-M4 and 35,476 B on
+      Linux; the 38 KiB pool stays.
+    - **MEM-4's rerun** found the network stack's heap one socket higher
+      after 1,000 reconnects, when a close was lost (R-19). The owner
+      accepted it; the test allows one socket. With two sockets, the
+      network stack's RAM (MEM-6) is 19,652 B, in place of 13,220 B;
+      `memory_report.py` gives both.
+    - **For the next release's notes:** the copies are off, and a build
+      with TF-M must turn them back on and size its pool for them.
 - **21c. Fuzzing:** seeds with properties for `fuzz_local_leg`, then the
   figures again.

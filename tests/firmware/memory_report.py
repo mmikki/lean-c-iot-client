@@ -24,6 +24,8 @@ mapram = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mapram)
 
 KIB = 1024
+# One Plus-TCP socket on the heap, as in test_memory.py (R-19).
+ONE_SOCKET = 2 * (2 * 1460) + 1024
 
 
 def kb(n: int) -> str:
@@ -59,6 +61,9 @@ def main(results_path: str, map_path: str) -> None:
     heap_peak = max(v["heap_peak"] for k, v in results.items() if k != "reconnects")
     print(f"  Plus-TCP static {tcp_static} B + FreeRTOS heap peak {heap_peak} B (of {worst['heap_size']} B) "
           f"= {kb(tcp_static + heap_peak)}")
+    if "reconnects" in results:
+        rc_peak = results["reconnects"]["last"]["heap_peak"]
+        print(f"  with two sockets in a reconnect (R-19): heap peak {rc_peak} B = {kb(tcp_static + rc_peak)}")
     print(f"  IP task stack {worst['ip_stack']} B used of {worst['ip_stack_size']} B; EMAC task "
           f"{worst['emac_stack_free']} B free; network buffers: at least {worst['buffers_min_free']} of "
           f"{worst['buffers']} free")
@@ -71,6 +76,8 @@ def main(results_path: str, map_path: str) -> None:
         print(f"MEM-4, after {rc['reconnects']} reconnects, against the second connection:")
         for k in ("pool_used", "pool_blocks", "pool_peak", "heap_used", "heap_peak"):
             same = "same" if rc["last"][k] == rc["second"][k] else "DIFFERENT"
+            if k == "heap_peak" and rc["second"][k] < rc["last"][k] <= rc["second"][k] + ONE_SOCKET:
+                same = "one socket more: a lost close (R-19)"
             print(f"  {k:12} {rc['second'][k]:7} {rc['last'][k]:7}  {same}")
 
 

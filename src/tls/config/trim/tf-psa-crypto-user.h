@@ -104,7 +104,12 @@
 #define MBEDTLS_AES_FEWER_TABLES
 #define MBEDTLS_SHA256_SMALLER
 
-/* PSA keeps copying callers' buffers (MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS
- * stays off): the safe default. Turning the copies off saves about 1.9 KB
- * of heap and 1.2 KB of code, but only where PSA calls cross no trust
- * boundary (spike, finding 10). */
+/* PSA doesn't copy callers' buffers (owner, 2026-12-12; architecture,
+ * R-12 and R-18). With the copies, decrypting a TLS record took two more
+ * blocks of its size from the pool: a 16 KiB record needed 32 KB the pool
+ * hasn't, and records over about 3.5 KB failed, with the connection. The
+ * copies guard buffers that another party can change during the call,
+ * across a trust boundary such as TF-M's; no build here has one, and the
+ * client's buffers are its own. A build with TF-M, or with PSA in another
+ * partition, must turn them back on, and size its pool for them. */
+#define MBEDTLS_PSA_ASSUME_EXCLUSIVE_BUFFERS

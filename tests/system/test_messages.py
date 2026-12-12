@@ -94,3 +94,17 @@ def test_a_clean_stop_sends_no_will(device, link, cloud):
     device.wait_connected()
     device.stop()
     cloud.expect_no_publish(STATUS, duration=2)
+
+
+def test_a_full_tls_record_too_large_for_the_buffer_is_dropped_on_the_same_connection(device, link, mqtt_proxy, cloud):
+    """MQTT-8 with the largest record TLS has, 16 KiB: Mbed TLS decrypts it
+    in its pool, then the client drops the message. With PSA's buffer
+    copies, the pool ran out and the connection failed again and again
+    (R-18). A server that ignores the device's Maximum Packet Size sends it."""
+    device.start()
+    device.wait_for_log("app.subscribed", ok=True)
+    mqtt_proxy.inject(Packet("PUBLISH", {"topic": COMMAND, "payload": b"x" * (16384 - 64)}))
+    device.wait_for_log("mqtt.dropped", timeout=10)
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    assert not device.log_events("conn.failed")

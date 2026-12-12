@@ -147,12 +147,14 @@
 #define IOTC_ID_CA_MAX 3
 #endif
 
-/* Mbed TLS's fixed pool, in bytes (MEM-3, R-15). On a Cortex-M4, in QEMU
- * (scripts/memory.sh firmware), the peak with the blocks' headers is at
- * most 33.5 KB: TLS 1.3, with a server that sends an intermediate CA. The
- * same after 1,000 reconnects (MEM-4). 38 KiB leaves 5.4 KB (16%), and the
- * client within MEM-1's 48 KiB (owner, 2026-12-09). On Linux, with headers
- * twice the size, the peak is 35.8 KB. */
+/* Mbed TLS's fixed pool, in bytes (MEM-3, R-15, R-18). On a Cortex-M4, in
+ * QEMU (scripts/memory.sh firmware), the peak with the blocks' headers is
+ * at most 31.6 KB: TLS 1.3, with a server that sends an intermediate CA,
+ * and a full 16 KiB record arriving. The same after 1,000 reconnects
+ * (MEM-4). 38 KiB leaves 7.3 KB (19%), and the client within MEM-1's
+ * 48 KiB (owner, 2026-12-09). On Linux, with headers twice the size, the
+ * peak is 35.5 KB. PSA's buffer copies are off; with them on (TF-M), add
+ * two full records. */
 #ifndef IOTC_TLS_POOL
 #define IOTC_TLS_POOL 38912
 #endif

@@ -422,6 +422,10 @@ command queue, subscriptions, QoS 1 slots and profiles.
 | **The client** | **38,901** | **46 KiB**, 2 KiB unassigned |
 | Beside it: the network stack, FreeRTOS-Plus-TCP for one connection (MEM-6) | 11,917 | the integrator's |
 
+During a reconnect the network stack can hold the old socket and the new
+one, about 6.3 KiB more with the reference configuration (architecture,
+R-19). The integrator's heap allows for it.
+
 With smaller TLS records (TLS-9) the receive buffer shrinks from 16 KiB to
 4 KiB, and the client would need about 27 KB, within MEM-1's 32 KiB.
 

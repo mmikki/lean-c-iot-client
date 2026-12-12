@@ -15,7 +15,12 @@ import ssl
 from pathlib import Path
 
 import pytest
+from tiny_test_harness.mqtt_codec import Packet
 from conftest import COMMAND, REPLY, TELEMETRY
+
+# A PUBLISH that fills one TLS record of 16,384 bytes, its largest: the
+# payload, and the topic, the header and the properties' length.
+FULL_RECORD_PAYLOAD = 16384 - 64
 
 pytestmark = pytest.mark.skipif(os.environ.get("IOTC_MEASURE") != "1", reason="the measurement build only")
 
@@ -31,6 +36,15 @@ def test_pool_and_stack(device, link, mqtt_proxy, cloud, proxy_tls_max, request)
         assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": seq}
     cloud.publish(COMMAND, {"do": "ping"}, qos=1)
     assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    # A full TLS record, 16 KiB: decrypted, then dropped as larger than
+    # the MQTT buffer (MQTT-8), on the same connection (R-18). An MQTT 5
+    # broker keeps to the device's Maximum Packet Size, so the proxy sends
+    # it, as a server that doesn't would.
+    mqtt_proxy.inject(Packet("PUBLISH", {"topic": COMMAND, "payload": b"x" * FULL_RECORD_PAYLOAD}))
+    device.wait_for_log("mqtt.dropped", timeout=10)
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    assert not device.log_events("conn.failed")
 
     assert device.stop().code == 0
     memory = device.wait_for_log("app.memory").fields

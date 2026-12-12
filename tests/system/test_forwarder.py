@@ -21,11 +21,13 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from tiny_test_harness import ExpectationFailed
 from tiny_test_harness.mqtt import Mosquitto, MqttClient
 
 from conftest import SERIAL, V311
@@ -40,7 +42,9 @@ RULES = [
     {"name": "telemetry", "dir": "up", "from": "sensors/+/data", "to": "telemetry/{2}"},
     {"name": "stats", "dir": "up", "from": "stats/#", "to": "stats/{#}", "retain": True},
     {"name": "commands", "dir": "down", "from": "cmd/#", "to": "actuators/{#}"},
+    {"name": "config", "dir": "down", "from": "cfg/#", "to": "config/{#}", "retain": True},
 ]
+MAX_MESSAGE = 16384   # the forwarder's default: topic and payload
 WINDOW = 16
 
 
@@ -195,7 +199,7 @@ def test_qos1_survives_a_held_cloud_and_qos0_drops_are_counted(forwarder, sensor
 
 
 def test_a_killed_forwarder_loses_no_qos1(forwarder, sensor, cloud, link):
-    """FWD-13, FWD-14: the local PUBACK goes only after the cloud's, so what
+    """FWD-14: the local PUBACK goes only after the cloud's, so what
     the forwarder held when it died comes again from the local broker. The
     cloud may get some twice (architecture 11.3)."""
     device = forwarder
@@ -221,6 +225,115 @@ def test_a_flood_arrives_whole_and_in_order(forwarder, sensor, cloud):
     assert receive(cloud, UP + "telemetry/f", 300) == list(range(300))
     counts = stats(device)
     assert counts["up_forwarded"] == 300 and counts["up_dropped"] == 0
+
+
+def test_a_cloud_connection_dropped_in_a_flood_loses_nothing(forwarder, sensor, cloud, link):
+    """FWD-14: the cloud connection drops with messages in the window; they
+    go again after the reconnect, some perhaps twice, none lost."""
+    for i in range(100):
+        sensor.publish("cloud/out/sensors/d/data", {"seq": i}, qos=1)
+    link.drop_connections()
+    for i in range(100, 200):
+        sensor.publish("cloud/out/sensors/d/data", {"seq": i}, qos=1)
+    got: set[int] = set()
+    deadline = time.monotonic() + 60
+    while len(got) < 200 and time.monotonic() < deadline:
+        got.add(cloud.wait_for_publish(UP + "telemetry/d", deadline - time.monotonic()).json()["seq"])
+    assert got == set(range(200))
+
+
+def test_two_sensors_at_once_each_arrive_in_order(forwarder, journal, local_broker, sensor, cloud):
+    """The window is shared; each publisher's messages keep their order."""
+    with MqttClient(journal, "127.0.0.1", local_broker.port, name="sensor2", subscribe=["none"]) as other:
+        def flood(client: MqttClient, name: str) -> None:
+            for i in range(150):
+                client.publish(f"cloud/out/sensors/{name}/data", {"seq": i}, qos=1)
+
+        threads = [threading.Thread(target=flood, args=(sensor, "a")), threading.Thread(target=flood, args=(other, "b"))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert receive(cloud, UP + "telemetry/a", 150) == list(range(150))
+        assert receive(cloud, UP + "telemetry/b", 150) == list(range(150))
+
+
+def test_messages_at_the_size_limit_go_both_ways_and_larger_ones_are_dropped(forwarder, sensor, cloud):
+    """FWD-20: max_message is the topic and the payload, on the side the
+    message comes from up, and with the local topic down."""
+    device = forwarder
+    up_topic = "cloud/out/sensors/big/data"
+    sensor.publish(up_topic, b"u" * (MAX_MESSAGE - len(up_topic)), qos=1)
+    sensor.publish(up_topic, b"v" * (MAX_MESSAGE - len(up_topic) + 1), qos=1)
+    sensor.publish(up_topic, b"after", qos=1)
+    message = cloud.wait_for_publish(UP + "telemetry/big")
+    assert message.payload == b"u" * (MAX_MESSAGE - len(up_topic))
+    assert cloud.wait_for_publish(UP + "telemetry/big").payload == b"after"   # the larger one dropped
+
+    down_topic = "cloud/in/actuators/big"
+    cloud.publish(DOWN + "cmd/big", b"d" * (MAX_MESSAGE - len(down_topic)), qos=1)
+    cloud.publish(DOWN + "cmd/big", b"e" * (MAX_MESSAGE - len(down_topic) + 1), qos=1)
+    cloud.publish(DOWN + "cmd/big", b"after", qos=1)
+    message = sensor.wait_for_publish(down_topic)
+    assert message.payload == b"d" * (MAX_MESSAGE - len(down_topic))
+    assert sensor.wait_for_publish(down_topic).payload == b"after"
+    counts = stats(device)
+    assert counts["up_dropped"] == 1 and counts["down_dropped"] == 1
+
+
+def test_the_retain_flag_goes_only_where_a_rule_asks(forwarder, sensor, cloud):
+    """FWD-12, end to end: the stats and config rules ask for it; the others
+    don't."""
+    sensor.publish("cloud/out/stats/cpu/load", "0.5", qos=1, retain=True)
+    sensor.publish("cloud/out/sensors/r/data", {"seq": 1}, qos=1, retain=True)
+    assert cloud.wait_for_publish(UP + "stats/cpu/load").retain
+    assert not cloud.wait_for_publish(UP + "telemetry/r").retain
+
+    cloud.publish(DOWN + "cfg/mode", "eco", qos=1, retain=True)
+    cloud.publish(DOWN + "cmd/valve/1", "open", qos=1, retain=True)
+    assert sensor.wait_for_publish("cloud/in/config/mode").retain
+    assert not sensor.wait_for_publish("cloud/in/actuators/valve/1").retain
+
+
+def test_the_publish_rate_holds_the_messages_back_and_loses_none(device, tmp_path, local_broker, sensor, cloud):
+    """FWD-18: at publish_per_s, the rest wait in the window and the local
+    broker, as a stall of cause rate."""
+    path = local_file(tmp_path, f"unix:{local_broker.unix}", limits={"publish_per_s": 5})
+    device.start("--forwarder", path)
+    wait_ready(device)
+    for i in range(20):
+        sensor.publish("cloud/out/sensors/s/data", {"seq": i}, qos=1)
+    first = cloud.wait_for_publish(UP + "telemetry/s", 30)
+    rest = [cloud.wait_for_publish(UP + "telemetry/s", 30) for _ in range(19)]
+    assert [m.json()["seq"] for m in [first, *rest]] == list(range(20))
+    assert rest[-1].record.mono_time - first.record.mono_time >= 2.5   # 20 at 5 a second
+    device.wait_for_log("fwd.stall", cause="rate", timeout=10)
+
+
+def test_a_full_down_buffer_drops_the_oldest_and_keeps_the_newest(device, tmp_path, local_broker, sensor, cloud):
+    """FWD-17: while the local broker is away, the down buffer fills; QoS 0
+    goes first, then the oldest QoS 1, each counted."""
+    path = local_file(tmp_path, f"unix:{local_broker.unix}", memory={"window": WINDOW, "down_buffer_kib": 2})
+    device.start("--forwarder", path)
+    wait_ready(device)
+    local_broker.stop()
+    device.wait_for_log("fwd.local", local_state="idle", timeout=10)
+    pad = "p" * 300
+    cloud.publish(DOWN + "cmd/valve/1", {"qos0": True, "pad": pad}, qos=0)
+    for i in range(10):
+        cloud.publish(DOWN + "cmd/valve/1", {"seq": i, "pad": pad}, qos=1)
+    time.sleep(1)   # the client has them all, and acknowledged them
+    local_broker.start()
+    first = sensor.wait_for_publish("cloud/in/actuators/valve/1", timeout=30).json()
+    got = [first["seq"]]
+    while True:
+        try:
+            got.append(sensor.wait_for_publish("cloud/in/actuators/valve/1", timeout=2).json()["seq"])
+        except ExpectationFailed:   # the last has come
+            break
+    assert 0 < len(got) < 10 and got == list(range(10 - len(got), 10))   # the newest, in order
+    counts = stats(device)
+    assert counts["down_buffer_full"] == 11 - len(got)   # the QoS 0 one, and the oldest QoS 1
 
 
 # --- The local broker ---------------------------------------------------------------------
