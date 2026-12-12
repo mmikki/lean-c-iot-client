@@ -314,6 +314,9 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
       module that must wait for its subscriptions asks here.
     - `iotc_module_topic_ok()` and `iotc_module_check_publish()` make
       `iotc_publish()`'s checks in any state, for REG-3's checks at start.
+      `iotc_module_props_ok()` makes its checks of a publish's properties
+      alone, so the forwarder can drop the ones the cloud can't take and
+      keep the message (FWD-13, section 20).
     - `iotc_module_pal()` and `iotc_module_now()`: the PAL, for random
       bytes and the device's information, and the step's time.
     - `iotc_module_publish_rate()`: the cloud profile's publishes a
@@ -2670,8 +2673,49 @@ copies no topic or payload.
     - **No MQTT-11:** FWD-13 covers why the API has them; the owner can
       still ask for one.
 - **20b. The harness:** properties in `MqttClient`'s publish and in the
-  messages it receives, in tiny-test-harness (decision 5).
+  messages it receives, in tiny-test-harness (decision 5). **Done** on
+  2026-12-12: tiny-test-harness 0.10.0 (MQTT-14), pinned in the
+  Containerfile.
 - **20c. The forwarder:** both ways, unit and system tests, FWD-13 Done.
+  **Done** on 2026-12-12:
+    - **The local leg** reads the three properties from the broker's
+      PUBLISH and skips the others, and sends them on a down publish
+      (`iotc_leg_msg_t`'s `props`), within `IOTC_LEG_PROPS_MAX`. Its
+      reader is its own, a copy of the client's in `session.c`, since the
+      leg uses only coreMQTT's codec.
+    - **Up,** the window's slot keeps the properties as published, as
+      the client keeps a pointer to them until `IOTC_EV_PUBLISHED`. Each
+      publish, a retry too, carries the expiry less the time waited; a
+      second not yet over still counts, as a server counts it. A message
+      that ran out in the window, or in the client's queue
+      (`IOTC_PUB_EXPIRED`), is dropped, its local PUBACK sent.
+    - **Down,** the content type follows the payload in the down buffer.
+      A message that ran out there is dropped before it is sent; one in
+      flight before a reconnect goes again with an expiry of 1 s at
+      least, as the broker's session expects it.
+    - **A new drop reason,** `expired` (6), so `up.dropped[expired]` and
+      `down.dropped[expired]` count by rule; and two counters,
+      `up_props_dropped` and `down_props_dropped`. Decision 4 named only
+      the first: down, a content type from the cloud that the local
+      broker can't take (longer than `IOTC_CONTENT_TYPE_MAX`, or not
+      UTF-8) is dropped the same way, since Mosquitto would end the
+      connection over it and the message would come again and again.
+      `iotc_module_props_ok()` makes the checks for both.
+    - **`IOTC_CONTENT_TYPE_MAX` is 128** in `config/iotc_fwd_config.h`.
+      The receive buffer's allowance for the broker's properties grows
+      by as much, and the send buffer and the size check of
+      `max_message` by `IOTC_LEG_PROPS_MAX`.
+    - **Memory:** a window slot grows by 160 bytes, to about 400 bytes
+      besides its payload; with the defaults, `iotc_fwd_memory()` gives
+      686,208 bytes, up from 682,624. Code: 12,611 bytes, up from 11,777.
+    - **A payload format other than 0 or 1 from the local broker**
+      fails coreMQTT's decoding, so the leg ends the connection as for
+      any malformed packet. A broker that checks what it forwards, as
+      Mosquitto does, never sends one.
+    - **Tests:** four in `test_local_leg.c`, five in `test_fwd.c`, three
+      in `test_forwarder.py`: the properties both ways and a user
+      property dropped, and a message that runs out while the cloud is
+      away, and while the local broker is.
 
 ### 20.5 Decisions
 

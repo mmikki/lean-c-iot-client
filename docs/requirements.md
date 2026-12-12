@@ -343,7 +343,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 |---|---|---|---|---|---|
 | FWD-11 | M | R | A message keeps its publisher's QoS, but QoS 2 becomes 1: the forwarder subscribes with QoS 1 at most, and publishes at the QoS it received. | Done | `test_fwd.c`, `test_forwarder.py` |
 | FWD-12 | M | P | The retain flag is forwarded only if a rule asks for it. Subscriptions don't ask for retained messages again on a reconnect (MQTT 5's Retain Handling 1), so a reconnect doesn't forward old messages again. | Done | `test_fwd.c`, `test_local_leg.c`, `test_session.c` |
-| FWD-13 | S | P | With MQTT 5 on both sides, the content type, the payload format indicator and the message expiry (what is left of it) are passed on. Other properties, such as user properties, response topic and correlation data, are dropped. This needs properties in the client's publish API (architecture, section 11.7). | Open | Needs properties in the client's API |
+| FWD-13 | S | P | With MQTT 5 on both sides, the content type, the payload format indicator and the message expiry (what is left of it) are passed on. Other properties, such as user properties, response topic and correlation data, are dropped. This needs properties in the client's publish API (architecture, section 11.7). | Done | `test_session.c`, `test_local_leg.c`, `test_fwd.c`, `test_forwarder.py` (api-design.md, section 20) |
 
 **When one side is slower than the other**
 

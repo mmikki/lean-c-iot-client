@@ -33,9 +33,10 @@ typedef enum {
     IOTC_FWD_DROP_NO_RULE,      /* in a namespace, but no rule matched (FWD-9) */
     IOTC_FWD_DROP_BAD_TARGET,   /* the target topic was invalid for this message (FWD-8) */
     IOTC_FWD_DROP_TOO_LARGE,    /* larger than a side's limit (FWD-20) */
-    IOTC_FWD_DROP_REFUSED       /* the server refused it for good */
+    IOTC_FWD_DROP_REFUSED,      /* the server refused it for good */
+    IOTC_FWD_DROP_EXPIRED       /* its message expiry ran out while it waited (FWD-13) */
 } iotc_fwd_drop_t;
-#define IOTC_FWD_DROPS 6
+#define IOTC_FWD_DROPS 7
 
 /* What stalled the up direction (FWD-21). */
 typedef enum {
@@ -142,6 +143,10 @@ typedef struct {
     uint32_t latency_last_ms;       /* local receipt to the cloud's PUBACK */
     uint32_t latency_max_ms;
     uint32_t latency_hist[6];       /* <10, <100 ms, <1 s, <10 s, <100 s, more */
+    /* Messages forwarded without some of their properties, which the other
+     * side couldn't take: a content type longer than IOTC_CONTENT_TYPE_MAX
+     * or not UTF-8, or a payload format other than 0 or 1 (FWD-13). */
+    uint32_t up_props_dropped, down_props_dropped;
     char version[IOTC_REG_VERSION_MAX + 1];  /* the rule set's: "0" for the local file's (FWD-31) */
 } iotc_fwd_stats_t;
 

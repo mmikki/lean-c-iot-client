@@ -30,6 +30,11 @@ valve  ─┘   (Mosquitto)            └─ down: c2d/{serial}/fwd/… → clo
   namespaces, which only you set. So the cloud can never reach a local
   topic you didn't put under `cloud/in/`, or read one you didn't put
   under `cloud/out/`.
+- **MQTT 5 properties.** The content type, the payload format indicator
+  and the message expiry pass through both ways, the expiry less the time
+  the message waited in the forwarder. A message whose expiry runs out
+  there is dropped. Other properties, such as user properties, are
+  dropped (FWD-13).
 - **Diagnostics.** The forwarder logs events and keeps counters for
   drops, stalls and the local connection.
 
@@ -229,28 +234,32 @@ that may come while the local broker is away.
 **Memory.** All of it is given at start, in one block that
 `iotc_fwd_memory()` sizes. On x86-64:
 
-> block ≈ (window + 7) × max_message + down_buffer + 1184 × max_rules + 240 × window + 2 KiB
+> block ≈ (window + 7) × max_message + down_buffer + 1184 × max_rules + 400 × window + 3 KiB
 
 The 7 are the 4 QoS 0 buffers, the local connection's two buffers, and a
 scratch buffer.
 
 | Configuration | Block |
 |---|---|
-| The defaults: window 16, 16 KiB messages, 256 KiB down, 32 rules | 682,624 bytes, 667 KiB |
-| Window 8, 4 KiB messages, 64 KiB down, 8 rules | 140,704 bytes, 137 KiB |
-| Window 3, 512-byte messages, 4 KiB down, 4 rules | 17,200 bytes, 17 KiB |
-| Window 32, 64 KiB messages, 1 MiB down, 64 rules | 3,689,152 bytes, 3.5 MiB |
+| The defaults: window 16, 16 KiB messages, 256 KiB down, 32 rules | 686,208 bytes, 670 KiB |
+| Window 8, 4 KiB messages, 64 KiB down, 8 rules | 142,880 bytes, 140 KiB |
+| Window 3, 512-byte messages, 4 KiB down, 4 rules | 18,592 bytes, 18 KiB |
+| Window 32, 64 KiB messages, 1 MiB down, 64 rules | 3,695,424 bytes, 3.5 MiB |
+
+Each window slot holds a content type of up to `IOTC_CONTENT_TYPE_MAX`
+bytes, 128 in the `fwd` build. A down message takes room for its
+content type only when it has one.
 
 The `fwd` build's client is larger too: `iotc_t` grows from 4,816 bytes
-to 55,008 bytes, mostly in its send queue and MQTT buffer. The module's
-own struct, `iotc_fwd_t`, is 592 bytes.
+to 55,464 bytes, mostly in its send queue and MQTT buffer. The module's
+own struct, `iotc_fwd_t`, is 616 bytes.
 
 **Code** (`scripts/size.sh fwd`). This is the module's own line, outside
 MEM-1 and MEM-2 (FWD-1):
 
 | Part | Bytes |
 |---|---|
-| Portable: forwarder, local connection, rules (Cortex-M4, `-Os`) | 11,777 (7,579 + 2,262 + 1,936) |
+| Portable: forwarder, local connection, rules (Cortex-M4, `-Os`) | 12,611 (8,109 + 2,566 + 1,936) |
 | Linux: the local socket and the local file (x86-64, `-Os`) | 5,161 |
 
 The coreMQTT functions that the local connection calls aren't counted.
@@ -304,6 +313,8 @@ from any task. Watch these:
 | `up.dropped[qos0_stall]` | QoS 0 dropped while the cloud stalled: expected, but how many? |
 | `up.dropped[no_rule]`, `down.dropped[no_rule]` | Messages in a namespace that no rule matched |
 | `down.dropped[buffer_full]` | Commands lost: the down buffer is too small, or the local broker is away too long |
+| `up.dropped[expired]`, `down.dropped[expired]` | Messages whose message expiry ran out while they waited in the forwarder |
+| `up_props_dropped`, `down_props_dropped` | Messages forwarded without a content type the other side couldn't take: longer than `IOTC_CONTENT_TYPE_MAX`, or not UTF-8 |
 | `stalls`, `stalled_ms` by cause | Stalls longer than `stall_report_ms`. `slots_full`: the cloud is slow. `gated`: registration holds the device's publishes. `disconnected`: the cloud connection is down. `rate`: the forwarder is at `publish_per_s`. |
 | `window_full_ms`, `window_peak` | Section 5 |
 | `local_sessions_lost` | The local broker lost messages |

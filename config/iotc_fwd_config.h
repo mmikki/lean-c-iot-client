@@ -19,5 +19,6 @@
 #define IOTC_QOS1_SLOTS 17
 #define IOTC_MQTT_BUFFER 17408
 #define IOTC_TX_QUEUE 34816
+#define IOTC_CONTENT_TYPE_MAX 128   /* the forwarder passes on longer ones (FWD-13) */
 
 #endif /* IOTC_FWD_CONFIG_H */

@@ -248,6 +248,67 @@ def test_messages_published_while_the_forwarder_was_away_still_go(forwarder, sen
     assert receive(cloud, UP + "telemetry/w", 10) == list(range(10))
 
 
+# --- Properties (FWD-13) ---------------------------------------------------------------------
+
+
+def test_properties_go_both_ways_and_others_are_dropped(forwarder, sensor, cloud):
+    """The content type, the payload format and the message expiry pass
+    through; a user property doesn't."""
+    sensor.publish("cloud/out/sensors/p/data", {"seq": 1}, qos=1, content_type="application/json",
+                   payload_format=1, message_expiry=60, user_properties=[("k", "v")])
+    message = cloud.wait_for_publish(UP + "telemetry/p")
+    assert (message.content_type, message.payload_format) == ("application/json", 1)
+    assert 0 < message.message_expiry <= 60
+    assert message.user_properties == []
+
+    cloud.publish(DOWN + "cmd/valve/1", "open", qos=1, content_type="text/plain", payload_format=1,
+                  message_expiry=60, user_properties=[("k", "v")])
+    message = sensor.wait_for_publish("cloud/in/actuators/valve/1")
+    assert (message.content_type, message.payload_format) == ("text/plain", 1)
+    assert 0 < message.message_expiry <= 60
+    assert message.user_properties == []
+
+    sensor.publish("cloud/out/sensors/p/data", {"seq": 2}, qos=1)   # none: none added
+    message = cloud.wait_for_publish(UP + "telemetry/p")
+    assert (message.content_type, message.payload_format, message.message_expiry) == (None, None, None)
+
+
+def test_a_message_that_runs_out_while_the_cloud_is_away_is_dropped(forwarder, sensor, cloud, link):
+    """Up: the expiry counts down in the forwarder's window, and a message
+    that ran out there never goes (FWD-13)."""
+    device = forwarder
+    link.refuse_connections()
+    link.drop_connections()
+    device.wait_for_log("conn.failed", timeout=10)   # reconnecting, refused
+    sensor.publish("cloud/out/sensors/e/data", {"seq": 1}, qos=1, message_expiry=1)
+    sensor.publish("cloud/out/sensors/e/data", {"seq": 2}, qos=1, message_expiry=600)
+    time.sleep(2.5)
+    link.accept_connections()
+    message = cloud.wait_for_publish(UP + "telemetry/e", timeout=30)
+    assert message.json() == {"seq": 2}
+    assert 0 < message.message_expiry < 600
+    cloud.expect_no_publish(UP + "telemetry/e", duration=1)
+    counts = stats(device)
+    assert counts["up_expired"] == 1 and counts["up_forwarded"] == 1
+
+
+def test_a_message_that_runs_out_while_the_local_broker_is_away_is_dropped(forwarder, local_broker, sensor, cloud):
+    """Down: the expiry counts down in the down buffer (FWD-13)."""
+    device = forwarder
+    local_broker.stop()
+    device.wait_for_log("fwd.local", local_state="idle", timeout=10)
+    cloud.publish(DOWN + "cmd/valve/1", "late", qos=1, message_expiry=1)
+    cloud.publish(DOWN + "cmd/valve/1", "kept", qos=1, message_expiry=600)
+    time.sleep(2.5)
+    local_broker.start()
+    message = sensor.wait_for_publish("cloud/in/actuators/valve/1", timeout=30)
+    assert message.payload == b"kept"
+    assert 0 < message.message_expiry < 600
+    sensor.expect_no_publish("cloud/in/#", duration=1)
+    counts = stats(device)
+    assert counts["down_expired"] == 1 and counts["down_forwarded"] == 1
+
+
 # --- Rule sets ---------------------------------------------------------------------------------
 
 OVERLAPPING = [

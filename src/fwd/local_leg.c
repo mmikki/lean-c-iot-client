@@ -248,14 +248,57 @@ static iotc_leg_status_t on_puback(iotc_leg_t *l, const MQTTPacketInfo_t *p)
     return IOTC_LEG_OK;
 }
 
+/* A PUBLISH's properties the forwarder passes on (FWD-13): true if it has
+ * any. The others are skipped; one that can't be read ends the reading, as
+ * the client's own reader does (session.c). */
+static bool read_props(const MQTTPropBuilder_t *props, iotc_props_t *out)
+{
+    MQTTPropBuilder_t p = *props;
+    size_t index = 0;
+    uint8_t type;
+    bool any = false;
+
+    memset(out, 0, sizeof(*out));
+    if (p.pBuffer == NULL) {
+        return false;
+    }
+    while (MQTT_GetNextPropertyType(&p, &index, &type) == MQTTSuccess) {
+        MQTTStatus_t status;
+
+        if (type == MQTT_PAYLOAD_FORMAT_ID) {
+            status = MQTTPropGet_PayloadFormatIndicator(&p, &index, &out->payload_format);
+        } else if (type == MQTT_MSG_EXPIRY_ID) {
+            status = MQTTPropGet_MessageExpiryInterval(&p, &index, &out->expiry_s);
+        } else if (type == MQTT_CONTENT_TYPE_ID) {
+            size_t len = 0;
+
+            status = MQTTPropGet_ContentType(&p, &index, &out->content_type, &len);
+            out->content_type_len = (uint16_t)(len > UINT16_MAX ? UINT16_MAX : len);
+        } else {
+            if (MQTT_SkipNextProperty(&p, &index) != MQTTSuccess) {
+                break;
+            }
+            continue;
+        }
+        if (status != MQTTSuccess) {
+            break;
+        }
+        any = true;
+    }
+    return any;
+}
+
 static iotc_leg_status_t on_publish(iotc_leg_t *l, const MQTTPacketInfo_t *p)
 {
     MQTTPublishInfo_t info;
+    MQTTPropBuilder_t props;
+    iotc_props_t got;
     uint16_t id = 0;
     iotc_leg_msg_t m;
 
     memset(&info, 0, sizeof(info));
-    if (MQTT_DeserializePublish(p, &id, &info, NULL, (uint32_t)l->cfg.rx_size, 0) != MQTTSuccess ||
+    memset(&props, 0, sizeof(props));
+    if (MQTT_DeserializePublish(p, &id, &info, &props, (uint32_t)l->cfg.rx_size, 0) != MQTTSuccess ||
         info.qos == MQTTQoS2 || info.topicNameLength > UINT16_MAX) {
         return end(l, IOTC_FWD_LOCAL_WHY_PROTOCOL);   /* QoS 2 can't come: the subscription is QoS 1 */
     }
@@ -274,6 +317,7 @@ static iotc_leg_status_t on_publish(iotc_leg_t *l, const MQTTPacketInfo_t *p)
     m.topic_len = (uint16_t)info.topicNameLength;
     m.payload = (const uint8_t *)info.pPayload;
     m.payload_len = info.payloadLength;
+    m.props = read_props(&props, &got) ? &got : NULL;
     if (l->cfg.on_message != NULL) {
         l->cfg.on_message(l->cfg.ctx, &m);
     }
@@ -387,10 +431,39 @@ static uint16_t new_id(iotc_leg_t *l)
     return id;
 }
 
+/* A down publish's properties, into buf (IOTC_LEG_PROPS_MAX bytes); false
+ * if they can't be built. *used: whether there are any. */
+static bool build_props(const iotc_props_t *p, MQTTPropBuilder_t *b, uint8_t *buf, bool *used)
+{
+    MQTTStatus_t status;
+
+    *used = p != NULL && (p->content_type != NULL || p->payload_format != 0U || p->expiry_s != 0U);
+    if (!*used) {
+        return true;
+    }
+    if (p->payload_format > 1U || (p->content_type != NULL && p->content_type_len > IOTC_CONTENT_TYPE_MAX)) {
+        return false;
+    }
+    status = MQTTPropertyBuilder_Init(b, buf, IOTC_LEG_PROPS_MAX);
+    if (status == MQTTSuccess && p->payload_format == 1U) {
+        status = MQTTPropAdd_PayloadFormat(b, true, NULL);
+    }
+    if (status == MQTTSuccess && p->expiry_s != 0U) {
+        status = MQTTPropAdd_MessageExpiry(b, p->expiry_s, NULL);
+    }
+    if (status == MQTTSuccess && p->content_type != NULL) {
+        status = MQTTPropAdd_ContentType(b, p->content_type, p->content_type_len, NULL);
+    }
+    return status == MQTTSuccess;
+}
+
 iotc_leg_status_t iotc_leg_publish(iotc_leg_t *l, const iotc_leg_msg_t *m, uint16_t *packet_id,
                                    uint32_t now_ms)
 {
     MQTTPublishInfo_t info;
+    MQTTPropBuilder_t props;
+    uint8_t props_buf[IOTC_LEG_PROPS_MAX];
+    bool has_props = false;
     MQTTFixedBuffer_t room;
     uint32_t remaining = 0;
     uint32_t size = 0;
@@ -412,6 +485,10 @@ iotc_leg_status_t iotc_leg_publish(iotc_leg_t *l, const iotc_leg_msg_t *m, uint1
     if (m->retain && !l->server.retain) {
         return IOTC_LEG_NO_RETAIN;
     }
+    memset(&props, 0, sizeof(props));
+    if (!build_props(m->props, &props, props_buf, &has_props)) {
+        return IOTC_LEG_ARG;
+    }
     memset(&info, 0, sizeof(info));
     info.qos = m->qos == 1U ? MQTTQoS1 : MQTTQoS0;
     info.retain = m->retain;
@@ -420,7 +497,8 @@ iotc_leg_status_t iotc_leg_publish(iotc_leg_t *l, const iotc_leg_msg_t *m, uint1
     info.topicNameLength = m->topic_len;
     info.pPayload = m->payload;
     info.payloadLength = m->payload_len;
-    if (MQTT_GetPublishPacketSize(&info, NULL, &remaining, &size, l->server.max_packet) != MQTTSuccess ||
+    if (MQTT_GetPublishPacketSize(&info, has_props ? &props : NULL, &remaining, &size, l->server.max_packet) !=
+            MQTTSuccess ||
         size > l->cfg.tx_size - IOTC_LEG_TX_SPARE) {
         return IOTC_LEG_TOO_LARGE;
     }
@@ -429,7 +507,7 @@ iotc_leg_status_t iotc_leg_publish(iotc_leg_t *l, const iotc_leg_msg_t *m, uint1
         return IOTC_LEG_TX_FULL;
     }
     id = m->qos == 0U ? 0U : again ? m->packet_id : new_id(l);
-    if (MQTT_SerializePublish(&info, NULL, id, remaining, &room) != MQTTSuccess) {
+    if (MQTT_SerializePublish(&info, has_props ? &props : NULL, id, remaining, &room) != MQTTSuccess) {
         return IOTC_LEG_ARG;   /* the topic: the caller checks it */
     }
     if (m->qos == 1U) {

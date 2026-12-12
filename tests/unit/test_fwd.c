@@ -158,6 +158,11 @@ typedef struct {
     char topic[128];
     uint16_t id;
     char payload[64];
+    /* MQTT 5's properties (FWD-13): -1 or false when it sent none. */
+    int payload_format;
+    int64_t expiry_s;
+    bool has_ct;
+    char content_type[160];
 } lpublish_t;
 
 static lpublish_t local_publish(void)
@@ -176,7 +181,27 @@ static lpublish_t local_publish(void)
         p.id = u16(&k.body[at]);
         at += 2U;
     }
-    at += 1U + k.body[at];   /* properties, short */
+    p.payload_format = -1;
+    p.expiry_s = -1;
+    for (size_t i = at + 1U, end = at + 1U + k.body[at]; i < end;) {   /* properties, short */
+        uint8_t id = k.body[i++];
+
+        if (id == 0x01U) {
+            p.payload_format = k.body[i++];
+        } else if (id == 0x02U) {
+            p.expiry_s = ((int64_t)u16(&k.body[i]) << 16) | u16(&k.body[i + 2U]);
+            i += 4U;
+        } else {
+            size_t n = u16(&k.body[i]);
+
+            TEST_ASSERT_EQUAL_HEX8(0x03, id);   /* the leg sends no others */
+            TEST_ASSERT_TRUE(n < sizeof(p.content_type));
+            memcpy(p.content_type, &k.body[i + 2U], n);
+            p.has_ct = true;
+            i += 2U + n;
+        }
+    }
+    at += 1U + k.body[at];
     memcpy(p.payload, &k.body[at], k.len - at < sizeof(p.payload) - 1U ? k.len - at : sizeof(p.payload) - 1U);
     return p;
 }
@@ -187,13 +212,23 @@ static uint16_t local_puback(void)
     return u16(k.body);
 }
 
-/* The broker's PUBLISH, with no properties. */
-static void broker_publish(uint8_t qos, uint16_t id, const char *topic, const char *body, bool dup)
+/* Bytes of a string into a packet; a loop, as these aren't strings there. */
+static size_t put(uint8_t *b, size_t i, const char *s, size_t n)
 {
-    uint8_t b[256];
+    for (size_t k = 0; k < n; k++) {
+        b[i + k] = (uint8_t)s[k];
+    }
+    return i + n;
+}
+
+/* The broker's PUBLISH, with these properties' bytes (fewer than 128). */
+static void broker_publish_props(uint8_t qos, uint16_t id, const char *topic, const char *body, bool dup,
+                                 const uint8_t *props, size_t n_props)
+{
+    uint8_t b[512];
     size_t tl = strlen(topic);
     size_t pl = strlen(body);
-    size_t rl = 2U + tl + (qos != 0U ? 2U : 0U) + 1U + pl;
+    size_t rl = 2U + tl + (qos != 0U ? 2U : 0U) + 1U + n_props + pl;
     size_t i = 0;
 
     TEST_ASSERT_TRUE(rl < 16384U && rl + 3U <= sizeof(b));
@@ -205,15 +240,64 @@ static void broker_publish(uint8_t qos, uint16_t id, const char *topic, const ch
     b[i++] = (uint8_t)rl;
     b[i++] = (uint8_t)(tl >> 8);
     b[i++] = (uint8_t)tl;
-    memcpy(&b[i], topic, tl);
-    i += tl;
+    i = put(b, i, topic, tl);
     if (qos != 0U) {
         b[i++] = (uint8_t)(id >> 8);
         b[i++] = (uint8_t)id;
     }
-    b[i++] = 0;
-    memcpy(&b[i], body, pl);
-    broker_sends(b, i + pl);
+    TEST_ASSERT_TRUE(n_props < 128U);
+    b[i++] = (uint8_t)n_props;
+    if (n_props != 0U) {
+        memcpy(&b[i], props, n_props);
+        i += n_props;
+    }
+    i = put(b, i, body, pl);
+    broker_sends(b, i);
+}
+
+/* The broker's PUBLISH, with no properties. */
+static void broker_publish(uint8_t qos, uint16_t id, const char *topic, const char *body, bool dup)
+{
+    broker_publish_props(qos, id, topic, body, dup, NULL, 0);
+}
+
+/* Property bytes: a payload format, a message expiry, a content type and a
+ * user property, each left out when 0 or NULL; *n is their length. */
+static const uint8_t *props_bytes(int payload_format, uint32_t expiry_s, const char *content_type, bool user_prop,
+                                  size_t *n)
+{
+    static uint8_t b[128];
+    size_t i = 0;
+
+    if (payload_format >= 0) {
+        b[i++] = 0x01;
+        b[i++] = (uint8_t)payload_format;
+    }
+    if (expiry_s != 0U) {
+        b[i++] = 0x02;
+        b[i++] = (uint8_t)(expiry_s >> 24);
+        b[i++] = (uint8_t)(expiry_s >> 16);
+        b[i++] = (uint8_t)(expiry_s >> 8);
+        b[i++] = (uint8_t)expiry_s;
+    }
+    if (content_type != NULL) {
+        size_t cl = strlen(content_type);
+
+        TEST_ASSERT_TRUE(i + 3U + cl <= sizeof(b));
+        b[i++] = 0x03;
+        b[i++] = (uint8_t)(cl >> 8);
+        b[i++] = (uint8_t)cl;
+        i = put(b, i, content_type, cl);
+    }
+    if (user_prop) {
+        static const uint8_t up[] = { 0x26, 0, 1, 'k', 0, 1, 'v' };
+
+        TEST_ASSERT_TRUE(i + sizeof(up) <= sizeof(b));
+        memcpy(&b[i], up, sizeof(up));
+        i += sizeof(up);
+    }
+    *n = i;
+    return b;
 }
 
 static void broker_puback(uint16_t id)
@@ -728,6 +812,128 @@ static void test_down_qos1_goes_again_after_a_local_reconnect_with_the_session(v
     TEST_ASSERT_EQUAL_UINT32(1, stats().down.forwarded);
 }
 
+/* --- Properties (FWD-13) ------------------------------------------------------------ */
+
+static void test_up_properties_go_to_the_cloud_and_others_are_dropped(void)
+{
+    fake_publish_t p;
+    size_t n;
+    const uint8_t *b = props_bytes(1, 60, "application/json", true, &n);
+
+    both_up();
+    broker_publish_props(1, 7, "cloud/out/sensors/t1", "{}", false, b, n);
+    broker_publish(1, 8, "cloud/out/sensors/t2", "1", false);
+    pump();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_INT(1, p.payload_format);
+    TEST_ASSERT_EQUAL_INT64(60, p.expiry_s);
+    TEST_ASSERT_TRUE(p.has_content_type);
+    TEST_ASSERT_EQUAL_STRING("application/json", p.content_type);
+    p = sent_publish();   /* none, as it had none */
+    TEST_ASSERT_EQUAL_INT(-1, p.payload_format);
+    TEST_ASSERT_EQUAL_INT64(-1, p.expiry_s);
+    TEST_ASSERT_FALSE(p.has_content_type);
+    TEST_ASSERT_EQUAL_UINT32(0, stats().up_props_dropped);
+}
+
+static void test_up_expiry_is_less_the_wait_and_a_message_run_out_is_dropped(void)
+{
+    static iotc_module_t holder;
+    fake_publish_t p;
+    size_t n;
+    const uint8_t *b;
+
+    both_up();
+    holder.name = "holder";
+    iotc_module_gate(&client, &holder, false);
+    b = props_bytes(-1, 3, NULL, false, &n);
+    broker_publish_props(1, 4, "cloud/out/sensors/t1", "1", false, b, n);
+    b = props_bytes(-1, 1, NULL, false, &n);
+    broker_publish_props(1, 5, "cloud/out/sensors/t2", "2", false, b, n);
+    pump();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    pal.now_ms += 1500U;   /* in the window: 1.5 s */
+    (void)settle();
+    iotc_module_gate(&client, &holder, true);
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", p.topic);
+    TEST_ASSERT_EQUAL_INT64(2, p.expiry_s);   /* a second not yet over still counts */
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT16(5, local_puback());   /* t2 ran out: dropped for good */
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_EXPIRED]);
+    TEST_ASSERT_TRUE(fake_pal_find_log(&pal, "fwd.dropped") >= 0);
+}
+
+static void test_up_properties_the_cloud_cant_take_are_dropped_not_the_message(void)
+{
+    char long_type[IOTC_CONTENT_TYPE_MAX + 2];
+    fake_publish_t p;
+    size_t n;
+    const uint8_t *b;
+
+    memset(long_type, 'a', sizeof(long_type) - 1U);
+    long_type[sizeof(long_type) - 1U] = '\0';
+    both_up();
+    b = props_bytes(1, 30, long_type, false, &n);
+    broker_publish_props(1, 7, "cloud/out/sensors/t1", "x", false, b, n);
+    pump();
+    p = sent_publish();
+    TEST_ASSERT_FALSE(p.has_content_type);
+    TEST_ASSERT_EQUAL_INT(1, p.payload_format);
+    TEST_ASSERT_EQUAL_INT64(30, p.expiry_s);
+    b = props_bytes(-1, 0, "bad\xff", false, &n);   /* not UTF-8 */
+    broker_publish_props(1, 8, "cloud/out/sensors/t1", "y", false, b, n);
+    pump();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_MEMORY("y", p.payload, 1);
+    TEST_ASSERT_FALSE(p.has_content_type);
+    TEST_ASSERT_EQUAL_UINT32(2, stats().up_props_dropped);
+    TEST_ASSERT_EQUAL_UINT32(0, stats().up.dropped[IOTC_FWD_DROP_BAD_TARGET]);
+}
+
+static void test_down_properties_go_to_the_local_broker_less_the_wait(void)
+{
+    lpublish_t lp;
+
+    both_up();
+    lin_closed = true;   /* the local broker is away */
+    (void)settle();
+    fake_broker_publish_props(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 1, 11, "text/plain", 1, 5, true);
+    fake_broker_publish_props(&pal, CLOUD_DOWN "cmd/valve", "off", 3, 1, 12, NULL, -1, 1, false);
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", "plain", 5, 1, 13);
+    (void)settle();
+    pal.now_ms += 1500U;
+    (void)settle();
+    local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
+    lp = local_publish();
+    TEST_ASSERT_EQUAL_STRING("on", lp.payload);
+    TEST_ASSERT_EQUAL_INT(1, lp.payload_format);
+    TEST_ASSERT_EQUAL_INT64(4, lp.expiry_s);
+    TEST_ASSERT_TRUE(lp.has_ct);
+    TEST_ASSERT_EQUAL_STRING("text/plain", lp.content_type);
+    lp = local_publish();   /* "off" ran out in the buffer */
+    TEST_ASSERT_EQUAL_STRING("plain", lp.payload);
+    TEST_ASSERT_EQUAL_INT(-1, lp.payload_format);
+    TEST_ASSERT_EQUAL_INT64(-1, lp.expiry_s);
+    TEST_ASSERT_FALSE(lp.has_ct);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down.dropped[IOTC_FWD_DROP_EXPIRED]);
+}
+
+static void test_down_properties_the_broker_cant_take_are_dropped_not_the_message(void)
+{
+    lpublish_t lp;
+
+    both_up();
+    fake_broker_publish_props(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 0, 0, "bad\xff", 1, 0, false);
+    (void)settle();
+    lp = local_publish();
+    TEST_ASSERT_EQUAL_STRING("on", lp.payload);
+    TEST_ASSERT_FALSE(lp.has_ct);
+    TEST_ASSERT_EQUAL_INT(1, lp.payload_format);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down_props_dropped);
+}
+
 /* --- The rules from the cloud ---------------------------------------------------------- */
 
 static void test_the_domain_checks_then_applies_and_keeps_counts_by_name(void)
@@ -811,6 +1017,11 @@ int main(void)
     RUN(test_down_without_a_rule_is_dropped);
     RUN(test_a_full_down_buffer_drops_qos0_first);
     RUN(test_down_qos1_goes_again_after_a_local_reconnect_with_the_session);
+    RUN(test_up_properties_go_to_the_cloud_and_others_are_dropped);
+    RUN(test_up_expiry_is_less_the_wait_and_a_message_run_out_is_dropped);
+    RUN(test_up_properties_the_cloud_cant_take_are_dropped_not_the_message);
+    RUN(test_down_properties_go_to_the_local_broker_less_the_wait);
+    RUN(test_down_properties_the_broker_cant_take_are_dropped_not_the_message);
     RUN(test_the_domain_checks_then_applies_and_keeps_counts_by_name);
     RUN(test_a_cloud_receive_maximum_below_the_window_is_logged);
 #undef RUN

@@ -39,6 +39,10 @@
  * broker may add some, such as a Message Expiry or User Properties,
  * which count against the Maximum Packet Size the leg announces). */
 #define IOTC_LEG_PUBLISH_OVERHEAD 9U
+/* The most a down publish's own properties take (FWD-13): the payload
+ * format (2), the message expiry (5), the content type (3 and its bytes),
+ * and the property length (at most 2 for this much). */
+#define IOTC_LEG_PROPS_MAX (IOTC_CONTENT_TYPE_MAX + 12U)
 
 /* What a call says. Only IOTC_LEG_ENDED ends the connection. */
 typedef enum {
@@ -55,6 +59,10 @@ typedef struct {
     const char *topic;      /* not terminated */
     const uint8_t *payload;
     size_t payload_len;
+    /* MQTT 5's content type, payload format and message expiry (FWD-13);
+     * NULL: none. Up, read from the broker's PUBLISH, any others skipped;
+     * down, sent as given, the content type within IOTC_CONTENT_TYPE_MAX. */
+    const iotc_props_t *props;
     uint16_t topic_len;
     uint16_t packet_id;     /* 0 for QoS 0 */
     uint8_t qos;

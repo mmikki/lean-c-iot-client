@@ -19,6 +19,9 @@ static uint16_t out_ids[OUT_MAX];
 static iotc_leg_msg_t got[8];
 static uint8_t got_payload[8][64];
 static int n_got;
+static iotc_props_t got_props[8];
+static bool got_has_props[8];
+static char got_ct[8][32];
 static int n_session;
 static bool last_session;
 static uint16_t pubacked[8];
@@ -33,6 +36,16 @@ static void on_message(void *ctx, const iotc_leg_msg_t *m)
         memcpy(got_payload[n_got], m->payload, m->payload_len < 64U ? m->payload_len : 64U);
         got[n_got].payload = got_payload[n_got];
         got[n_got].topic = NULL;   /* points into the receive buffer */
+        got_has_props[n_got] = m->props != NULL;
+        if (m->props != NULL) {
+            got_props[n_got] = *m->props;
+            if (m->props->content_type != NULL) {
+                memcpy(got_ct[n_got], m->props->content_type,
+                       m->props->content_type_len < 31U ? m->props->content_type_len : 31U);
+                got_props[n_got].content_type = got_ct[n_got];
+            }
+        }
+        got[n_got].props = NULL;
     }
     n_got++;
 }
@@ -73,6 +86,7 @@ void setUp(void)
     cfg.on_puback = on_puback;
     TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_init(&leg, &cfg));
     n_got = 0;
+    memset(got_ct, 0, sizeof(got_ct));
     n_session = 0;
     last_session = false;
     n_pubacked = 0;
@@ -822,6 +836,79 @@ static void test_close_forgets_the_unacknowledged(void)
     TEST_ASSERT_EQUAL(IOTC_LEG_ARG, iotc_leg_ack(&leg, 3, T0));   /* the broker sends it again */
 }
 
+/* --- Properties (FWD-13) ---------------------------------------------------- */
+
+static void test_up_properties_are_read_and_others_skipped(void)
+{
+    /* A PUBLISH, QoS 0: topic "t/1", a user property, the payload format,
+     * a message expiry of 300 s, a content type, then the payload "x". */
+    static const uint8_t b[] = { 0x30, 34,  0,   3,   't', '/', '1', 27,  0x26, 0,   1,   'k', 0,   1,   'v', 0x01, 1,
+                                 0x02, 0,   0,   1,   0x2C, 0x03, 0,  10,  't', 'e', 'x', 't', '/', 'p', 'l', 'a', 'i',
+                                 'n',  'x' };
+
+    open_ready();
+    TEST_ASSERT_EQUAL(IOTC_LEG_OK, feed(b, sizeof(b), T0));
+    TEST_ASSERT_EQUAL(1, n_got);
+    TEST_ASSERT_TRUE(got_has_props[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, got_props[0].payload_format);
+    TEST_ASSERT_EQUAL_UINT32(300, got_props[0].expiry_s);
+    TEST_ASSERT_EQUAL_UINT16(10, got_props[0].content_type_len);
+    TEST_ASSERT_EQUAL_STRING("text/plain", got_props[0].content_type);
+    TEST_ASSERT_EQUAL_MEMORY("x", got_payload[0], 1);
+}
+
+static void test_up_without_properties_gives_none(void)
+{
+    uint8_t b[64];
+    size_t n = publish(b, 0, 0, "t/1", "x", false);
+
+    open_ready();
+    TEST_ASSERT_EQUAL(IOTC_LEG_OK, feed(b, n, T0));
+    TEST_ASSERT_EQUAL(1, n_got);
+    TEST_ASSERT_FALSE(got_has_props[0]);
+}
+
+static void test_down_properties_are_sent_as_given(void)
+{
+    static const uint8_t want[] = { 14, 0x01, 1, 0x02, 0, 0, 0, 30, 0x03, 0, 4, 't', 'e', 'x', 't' };
+    uint8_t out[sizeof(tx)];
+    iotc_leg_msg_t m = down_msg(0, 0);
+    iotc_props_t props;
+    size_t n;
+
+    memset(&props, 0, sizeof(props));
+    props.content_type = "text";
+    props.content_type_len = 4;
+    props.payload_format = 1;
+    props.expiry_s = 30;
+    m.props = &props;
+    open_ready();
+    TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_publish(&leg, &m, NULL, T0));
+    n = take_tx(out, sizeof(out));
+    TEST_ASSERT_EQUAL(2U + 2U + 14U + sizeof(want) + 2U, n);
+    TEST_ASSERT_EQUAL_MEMORY(want, &out[2U + 2U + 14U], sizeof(want));
+    TEST_ASSERT_EQUAL_MEMORY("on", &out[n - 2U], 2);
+}
+
+static void test_down_properties_mqtt_hasnt_are_refused(void)
+{
+    char long_type[IOTC_CONTENT_TYPE_MAX + 1];
+    iotc_leg_msg_t m = down_msg(0, 0);
+    iotc_props_t props;
+
+    memset(long_type, 'a', sizeof(long_type));
+    memset(&props, 0, sizeof(props));
+    props.payload_format = 2;
+    m.props = &props;
+    open_ready();
+    TEST_ASSERT_EQUAL(IOTC_LEG_ARG, iotc_leg_publish(&leg, &m, NULL, T0));
+    props.payload_format = 0;
+    props.content_type = long_type;
+    props.content_type_len = sizeof(long_type);
+    TEST_ASSERT_EQUAL(IOTC_LEG_ARG, iotc_leg_publish(&leg, &m, NULL, T0));
+    TEST_ASSERT_EQUAL(0, pending_tx());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -854,6 +941,10 @@ int main(void)
     RUN_TEST(test_qos2_is_a_protocol_error);
     RUN_TEST(test_larger_than_the_buffer);
     RUN_TEST(test_bad_remaining_length);
+    RUN_TEST(test_up_properties_are_read_and_others_skipped);
+    RUN_TEST(test_up_without_properties_gives_none);
+    RUN_TEST(test_down_properties_are_sent_as_given);
+    RUN_TEST(test_down_properties_mqtt_hasnt_are_refused);
     RUN_TEST(test_keep_alive);
     RUN_TEST(test_a_broker_without_keep_alive);
     RUN_TEST(test_connack_and_suback_timeouts);

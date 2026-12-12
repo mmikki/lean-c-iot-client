@@ -669,11 +669,13 @@ section 10.1; the owner picks what to take up, and in what order.
 | Item | What it is | Needs |
 |---|---|---|
 | **The STM32C5 build, without running it** | The Nucleo's board port as far as it compiles: ST's STM32C5 drivers, startup, linker script and clocks, its size measured. The Ethernet driver and anything only the chip shows wait for the board. | Little can be checked before the board comes. |
-| **FWD-13:** MQTT 5 properties through the forwarder | Content type, payload format and message expiry passed on. | Planned, with the owner's decisions: api-design.md, section 20. Properties in the client's API first, then the harness's client. |
 | **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
 | **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | Done on Linux (api-design.md, section 19). FreeRTOS's store waits for the Nucleo. |
 
-**Done since:** R-17, decided and built: with MQTT 3.1.1, early closes
+**Done since:** FWD-13, MQTT 5's content type, payload format and
+message expiry in the client's API and through the forwarder, both ways
+(api-design.md, section 20), with properties in tiny-test-harness
+0.10.0's client. R-17, decided and built: with MQTT 3.1.1, early closes
 again and again wait the refused delay. The harness reads a board's
 compact log through a decoder (tiny-test-harness 0.9.0), and CONN-8, connecting through an HTTP
 CONNECT proxy on Linux. The Nucleo stays a process DUT, through
@@ -1124,7 +1126,7 @@ management and no state to migrate between versions.
 - **Properties.** `iotc_msg_t` and `iotc_rx_msg_t` carry no MQTT 5
   properties. Passing content type, payload format indicator and expiry
   (FWD-13) needs optional fields in both, which is a change to the public
-  contract first (D-17).
+  contract first (D-17). Done: `iotc_props_t` (api-design.md, section 20).
 - **Retain handling** on `iotc_sub_t`, for the down subscription
   (FWD-12).
 - **The connection's limits:** the server's maximum packet is already in

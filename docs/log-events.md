@@ -286,7 +286,7 @@ QoS of 0.
 **Directions**, as `iotc_fwd_dir_t`: 0 `up`, 1 `down`.
 
 **Drop reasons**, as `iotc_fwd_drop_t`: 0 `qos0_stall`, 1 `buffer_full`,
-2 `no_rule`, 3 `bad_target`, 4 `too_large`, 5 `refused`.
+2 `no_rule`, 3 `bad_target`, 4 `too_large`, 5 `refused`, 6 `expired`.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,

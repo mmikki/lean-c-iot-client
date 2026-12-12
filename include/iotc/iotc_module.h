@@ -63,6 +63,11 @@ bool iotc_module_subscribed(const iotc_t *c, const iotc_sub_t *s);
 bool iotc_module_topic_ok(const iotc_t *c, const char *topic, size_t len, bool filter);
 iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m);
 
+/* Whether iotc_publish() takes these properties (FWD-13): the content type
+ * well-formed UTF-8 within IOTC_CONTENT_TYPE_MAX, the payload format 0 or
+ * 1; none at all in the MQTT 3.1.1 build. NULL is taken. */
+bool iotc_module_props_ok(const iotc_props_t *p);
+
 /* The cloud profile's publish rate for one connection, a second, inbound
  * and outbound together, as AWS IoT Core counts it (CLOUD-2); 0 if it has
  * none. The client doesn't enforce it: a module that publishes much, such

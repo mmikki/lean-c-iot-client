@@ -263,7 +263,8 @@
     X(IOTC_VOCAB_FWD_DROP, 2, "no_rule") \
     X(IOTC_VOCAB_FWD_DROP, 3, "bad_target") \
     X(IOTC_VOCAB_FWD_DROP, 4, "too_large") \
-    X(IOTC_VOCAB_FWD_DROP, 5, "refused")
+    X(IOTC_VOCAB_FWD_DROP, 5, "refused") \
+    X(IOTC_VOCAB_FWD_DROP, 6, "expired")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;

@@ -445,13 +445,16 @@ static void log_forwarder(void)
     }
     app_log("info", "fwd_stats",
             "\"up_forwarded\":%u,\"up_dropped\":%u,\"up_no_rule\":%u,\"up_qos0_stall\":%u,"
+            "\"up_expired\":%u,\"up_props_dropped\":%u,"
             "\"down_forwarded\":%u,\"down_dropped\":%u,\"down_buffer_full\":%u,"
+            "\"down_expired\":%u,\"down_props_dropped\":%u,"
             "\"local_state\":\"%s\",\"local_connects\":%u,\"local_sessions_lost\":%u,\"stalls\":%u,"
             "\"window_full_ms\":%u,\"window_peak\":%u,\"down_buffer_peak\":%u,\"latency_max_ms\":%u,"
             "\"rule_set\":\"%s\"",
             st.up.forwarded, total(&st.up), st.up.dropped[IOTC_FWD_DROP_NO_RULE],
-            st.up.dropped[IOTC_FWD_DROP_QOS0_STALL], st.down.forwarded, total(&st.down),
-            st.down.dropped[IOTC_FWD_DROP_BUFFER_FULL],
+            st.up.dropped[IOTC_FWD_DROP_QOS0_STALL], st.up.dropped[IOTC_FWD_DROP_EXPIRED], st.up_props_dropped,
+            st.down.forwarded, total(&st.down), st.down.dropped[IOTC_FWD_DROP_BUFFER_FULL],
+            st.down.dropped[IOTC_FWD_DROP_EXPIRED], st.down_props_dropped,
             iotc_log_value_name(IOTC_KEY_LOCAL_STATE, (uint32_t)st.local_state), st.local_connects,
             st.local_sessions_lost, stalls, st.window_full_ms, st.window_peak, st.down_buffer_peak,
             st.latency_max_ms, escaped((const uint8_t *)st.version, strlen(st.version)));

@@ -180,7 +180,7 @@ bool iotc_utf8_ok(const uint8_t *s, size_t len)
 }
 
 /* MQTT 5's properties (FWD-13): none in the MQTT 3.1.1 build. */
-static bool props_ok(const iotc_props_t *p)
+bool iotc_props_ok(const iotc_props_t *p)
 {
     if (p == NULL) {
         return true;
@@ -199,7 +199,7 @@ static bool props_ok(const iotc_props_t *p)
 iotc_status_t iotc_publish_check(const iotc_t *c, const iotc_msg_t *m)
 {
     if (m == NULL || !iotc_topic_name_ok(c->cfg.profile, m->topic, m->topic_len) || m->qos > 1U ||
-        (m->payload == NULL && m->payload_len != 0U) || !props_ok(m->props)) {
+        (m->payload == NULL && m->payload_len != 0U) || !iotc_props_ok(m->props)) {
         return IOTC_E_ARG;
     }
     if (m->payload_len > c->cfg.profile->payload_max || !iotc_publish_fits(c, m)) {

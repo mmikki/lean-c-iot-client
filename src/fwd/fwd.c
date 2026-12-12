@@ -24,7 +24,7 @@
 #include "rules.h"
 
 #define QOS0_BUFFERS 4U                 /* the QoS 0 pool (FWD-16) */
-#define PROPS_ALLOWANCE 256U            /* the local broker's properties on a publish */
+#define PROPS_ALLOWANCE (256U + IOTC_CONTENT_TYPE_MAX)   /* the local broker's properties on a publish */
 #define LOCAL_READ_MAX 1024U            /* one read a step, so the client sends between (PoC-3, finding 39) */
 #define BACKOFF_MIN_MS 500U
 #define BACKOFF_MAX_MS 30000U
@@ -53,8 +53,11 @@ typedef struct {
     uint32_t t0;                /* local receipt */
     size_t payload_len;
     uint8_t *payload;           /* max_message bytes in the block */
+    uint32_t expiry_s;          /* the message expiry at receipt; 0: none (FWD-13) */
+    iotc_props_t props;         /* as published: the client keeps a pointer to it */
     char rule[IOTC_FWD_NAME_MAX + 1U];
     char topic[IOTC_TOPIC_MAX];
+    char content_type[IOTC_CONTENT_TYPE_MAX];
 } up_t;
 
 typedef enum {
@@ -63,11 +66,17 @@ typedef enum {
     DOWN_DEAD
 } down_state_t;
 
-/* A down message's header in the down buffer, followed by its topic and
- * payload; copied in and out, so it needs no alignment. */
+/* A down message's header in the down buffer, followed by its topic, its
+ * payload and its content type; copied in and out, so it needs no
+ * alignment. */
 typedef struct {
     uint32_t size;              /* the whole entry */
     uint32_t payload_len;
+    uint32_t expiry_s;          /* the message expiry at receipt; 0: none (FWD-13) */
+    uint32_t t0;                /* receipt */
+    uint16_t ct_len;
+    uint8_t payload_format;
+    bool has_ct;
     uint16_t topic_len;
     uint16_t packet_id;
     uint8_t qos;
@@ -147,7 +156,7 @@ static size_t rx_size(const iotc_fwd_config_t *cfg)
 
 static size_t tx_size(const iotc_fwd_config_t *cfg)
 {
-    return (size_t)cfg->max_message + IOTC_LEG_PUBLISH_OVERHEAD + IOTC_LEG_TX_SPARE;
+    return (size_t)cfg->max_message + IOTC_LEG_PUBLISH_OVERHEAD + IOTC_LEG_PROPS_MAX + IOTC_LEG_TX_SPARE;
 }
 
 static void plan(const iotc_fwd_config_t *cfg, layout_t *l)
@@ -551,11 +560,51 @@ static bool cloud_rate_ok(iotc_fwd_t *f)
     return m->rate_count < f->cfg.publish_per_s;
 }
 
+/* --- Properties (FWD-13) ------------------------------------------------------ */
+
+/* The properties a message keeps: those the other side takes. A content
+ * type it can't take, or a payload format other than 0 or 1, is dropped,
+ * the message kept, and *dropped counted. NULL: none. */
+static const iotc_props_t *keep_props(const iotc_props_t *in, iotc_props_t *out, uint32_t *dropped)
+{
+    if (in == NULL) {
+        return NULL;
+    }
+    *out = *in;
+    if (iotc_module_props_ok(out)) {
+        return out;
+    }
+    (*dropped)++;
+    out->content_type = NULL;
+    out->content_type_len = 0;
+    out->payload_format = out->payload_format <= 1U ? out->payload_format : 0U;
+    return out;
+}
+
+/* What is left of a message expiry after waiting since t0, in *left (0:
+ * none); false if it ran out. A whole second not yet over still counts, as
+ * MQTT's servers count it (MQTT 5, 3.3.2.3.3). */
+static bool expiry_left(uint32_t expiry_s, uint32_t t0, uint32_t now, uint32_t *left)
+{
+    uint32_t waited_ms = now - t0;
+
+    *left = 0;
+    if (expiry_s == 0U) {
+        return true;
+    }
+    if ((uint64_t)waited_ms >= (uint64_t)expiry_s * 1000U) {
+        return false;
+    }
+    *left = expiry_s - waited_ms / 1000U;
+    return true;
+}
+
 /* IOTC_OK, or why it can't go now in *cause; IOTC_E_ARG or
  * IOTC_E_TOO_LARGE if it never can. */
 static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause)
 {
     iotc_msg_t msg;
+    iotc_props_t *props = &s->props;
     iotc_status_t st;
 
     if (iotc_state(f->c) != IOTC_CONNECTED) {
@@ -573,6 +622,10 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause)
     msg.payload_len = s->payload_len;
     msg.qos = s->qos;
     msg.retain = s->retain;
+    (void)expiry_left(s->expiry_s, s->t0, f->mem->now, &props->expiry_s);   /* the caller dropped it if run out */
+    if (props->content_type != NULL || props->payload_format != 0U || props->expiry_s != 0U) {
+        msg.props = props;
+    }
     st = iotc_publish(f->c, &msg, &s->id);
     if (st == IOTC_OK) {
         f->mem->rate_count++;
@@ -629,6 +682,7 @@ static void publish_waiting(iotc_fwd_t *f)
         up_t *next = NULL;
         iotc_fwd_stall_t cause = IOTC_FWD_STALL_SLOTS_FULL;
         iotc_status_t s;
+        uint32_t left;
 
         for (uint16_t i = 0; i < f->cfg.window; i++) {
             up_t *u = &m->slots[i];
@@ -638,6 +692,12 @@ static void publish_waiting(iotc_fwd_t *f)
         }
         if (next == NULL) {
             return;
+        }
+        if (!expiry_left(next->expiry_s, next->t0, m->now, &left)) {
+            dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_EXPIRED, next->rule, next->payload_len);
+            up_done(f, next);
+            m->queued = true;   /* step again now: its local PUBACK is to go */
+            continue;
         }
         s = publish_up(f, next, &cause);
         if (s == IOTC_OK) {
@@ -697,6 +757,8 @@ static void up_message(void *ctx, const iotc_leg_msg_t *lm)
     struct iotc_fwd_mem *m = f->mem;
     size_t ns_len = strlen(f->cfg.ns.local_up);
     const iotc_fwd_rule_t *rule;
+    const iotc_props_t *props;
+    iotc_props_t kept;
     up_t *s = NULL;
     iotc_fwd_stall_t cause;
     size_t n = 0;
@@ -759,6 +821,17 @@ static void up_message(void *ctx, const iotc_leg_msg_t *lm)
     s->local_live = true;
     s->seq = m->seq++;
     s->t0 = m->now;
+    props = keep_props(lm->props, &kept, &m->st.up_props_dropped);
+    memset(&s->props, 0, sizeof(s->props));
+    s->expiry_s = props != NULL ? props->expiry_s : 0U;
+    if (props != NULL) {
+        s->props.payload_format = props->payload_format;
+        if (props->content_type != NULL) {
+            memcpy(s->content_type, props->content_type, props->content_type_len);   /* at most IOTC_CONTENT_TYPE_MAX */
+            s->props.content_type = s->content_type;
+            s->props.content_type_len = props->content_type_len;
+        }
+    }
     memcpy(s->rule, rule->name, strlen(rule->name) + 1U);   /* at most IOTC_FWD_NAME_MAX */
     if (s->qos == 1U) {
         s->state = SLOT_WAITING;
@@ -795,6 +868,9 @@ static void up_published(iotc_fwd_t *f, const iotc_event_t *e)
             break;
         case IOTC_PUB_REFUSED:
             dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_REFUSED, s->rule, s->payload_len);
+            break;
+        case IOTC_PUB_EXPIRED:   /* ran out in the client's queue */
+            dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_EXPIRED, s->rule, s->payload_len);
             break;
         default:   /* failed */
             if (s->qos == 1U) {
@@ -895,6 +971,8 @@ static void down_message(void *ctx, const iotc_rx_msg_t *rm)
     struct iotc_fwd_mem *m = f->mem;
     const char *topic = (const char *)rm->topic;
     const iotc_fwd_rule_t *rule;
+    const iotc_props_t *props;
+    iotc_props_t kept;
     size_t ns_len = strlen(f->cfg.ns.local_down);
     size_t n = 0;
     down_hdr_t h;
@@ -913,8 +991,14 @@ static void down_message(void *ctx, const iotc_rx_msg_t *rm)
         dropped(f, IOTC_FWD_DOWN, IOTC_FWD_DROP_TOO_LARGE, rule->name, rm->payload_len);
         return;
     }
+    props = keep_props(rm->props, &kept, &m->st.down_props_dropped);
     memset(&h, 0, sizeof(h));
-    h.size = (uint32_t)(sizeof(h) + n + rm->payload_len);
+    h.expiry_s = props != NULL ? props->expiry_s : 0U;
+    h.t0 = m->now;
+    h.payload_format = props != NULL ? props->payload_format : 0U;
+    h.has_ct = props != NULL && props->content_type != NULL;
+    h.ct_len = h.has_ct ? props->content_type_len : 0U;
+    h.size = (uint32_t)(sizeof(h) + n + rm->payload_len + h.ct_len);
     h.payload_len = (uint32_t)rm->payload_len;
     h.topic_len = (uint16_t)n;
     h.qos = rm->qos >= 1U ? 1U : 0U;
@@ -928,6 +1012,9 @@ static void down_message(void *ctx, const iotc_rx_msg_t *rm)
     down_put_hdr(m, m->down_end, &h);
     memcpy(&m->down[m->down_end + sizeof(h)], m->scratch, n);
     memcpy(&m->down[m->down_end + sizeof(h) + n], rm->payload, rm->payload_len);
+    if (h.has_ct) {
+        memcpy(&m->down[m->down_end + sizeof(h) + n + rm->payload_len], props->content_type, h.ct_len);
+    }
     m->down_end += h.size;
     m->down_live += h.size;
     m->st.down_buffer_peak = m->down_live > m->st.down_buffer_peak ? (uint32_t)m->down_live : m->st.down_buffer_peak;
@@ -945,6 +1032,7 @@ static void down_send(iotc_fwd_t *f)
     for (size_t at = 0; at < m->down_end;) {
         down_hdr_t h;
         iotc_leg_msg_t lm;
+        iotc_props_t props;
         iotc_leg_status_t s;
         uint16_t id = 0;
         size_t here = at;
@@ -954,6 +1042,18 @@ static void down_send(iotc_fwd_t *f)
         if (h.state == DOWN_DEAD || (h.state == DOWN_IN_FLIGHT && h.sent_here)) {
             continue;
         }
+        memset(&props, 0, sizeof(props));
+        if (!expiry_left(h.expiry_s, h.t0, m->now, &props.expiry_s)) {
+            if (h.state == DOWN_UNSENT) {
+                dropped(f, IOTC_FWD_DOWN, IOTC_FWD_DROP_EXPIRED, h.rule, h.payload_len);
+                down_kill(m, here, &h);
+                continue;
+            }
+            props.expiry_s = 1;   /* in flight: the broker has it, and its session expects it again */
+        }
+        props.content_type = h.has_ct ? (const char *)&m->down[here + sizeof(h) + h.topic_len + h.payload_len] : NULL;
+        props.content_type_len = h.ct_len;
+        props.payload_format = h.payload_format;
         memset(&lm, 0, sizeof(lm));
         lm.topic = (const char *)&m->down[here + sizeof(h)];
         lm.topic_len = h.topic_len;
@@ -962,6 +1062,7 @@ static void down_send(iotc_fwd_t *f)
         lm.qos = h.qos;
         lm.retain = h.retain;
         lm.packet_id = h.state == DOWN_IN_FLIGHT ? h.packet_id : 0U;
+        lm.props = h.has_ct || h.payload_format != 0U || props.expiry_s != 0U ? &props : NULL;
         s = iotc_leg_publish(&m->leg, &lm, &id, m->now);
         if (s == IOTC_LEG_OK) {
             if (h.qos == 0U) {
@@ -1315,10 +1416,11 @@ static bool check_config(const iotc_fwd_config_t *c, iotc_fwd_why_t *why, uint32
         *limit = IOTC_QOS1_SLOTS;
         return false;
     }
-    /* A message as large as max_message, with the longest topic, must fit
-     * the client's send queue up and its receive buffer down. */
-    if ((size_t)c->max_message + IOTC_TOPIC_MAX + 16U > IOTC_TX_QUEUE ||
-        (size_t)c->max_message + IOTC_TOPIC_MAX + 16U > IOTC_MQTT_BUFFER) {
+    /* A message as large as max_message, with the longest topic and its
+     * properties, must fit the client's send queue up and its receive
+     * buffer down. */
+    if ((size_t)c->max_message + IOTC_TOPIC_MAX + 16U + IOTC_LEG_PROPS_MAX > IOTC_TX_QUEUE ||
+        (size_t)c->max_message + IOTC_TOPIC_MAX + 16U + IOTC_LEG_PROPS_MAX > IOTC_MQTT_BUFFER) {
         *why = IOTC_FWD_WHY_MESSAGE_SIZE;
         *limit = IOTC_TX_QUEUE < IOTC_MQTT_BUFFER ? IOTC_TX_QUEUE : IOTC_MQTT_BUFFER;
         return false;

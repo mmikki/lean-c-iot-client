@@ -130,6 +130,7 @@ static void test_the_forwarders_names_are_its_enums(void)
         { IOTC_FWD_DROP_QOS0_STALL, "qos0_stall" }, { IOTC_FWD_DROP_BUFFER_FULL, "buffer_full" },
         { IOTC_FWD_DROP_NO_RULE, "no_rule" }, { IOTC_FWD_DROP_BAD_TARGET, "bad_target" },
         { IOTC_FWD_DROP_TOO_LARGE, "too_large" }, { IOTC_FWD_DROP_REFUSED, "refused" },
+        { IOTC_FWD_DROP_EXPIRED, "expired" },
     };
 
     TEST_ASSERT_EQUAL(IOTC_FWD_DROPS, COUNT(drops));
