@@ -2841,3 +2841,114 @@ retain flag.
     - **The figures:** on the same corpus, the target reaches 612
       edges, from 583. 916,415 runs in `check.sh`'s fuzz step found
       nothing in the leg.
+
+## 22. Step 12: capabilities off until the cloud enables them
+
+Planned on 2026-12-12, from the owner's review of the tour, with the
+owner's decisions at the end. Before release 0.1.0.
+
+**Why:** the registration reports `"telemetry": "0"`, the device has no
+configuration of that domain from the cloud, and it then ran on its
+defaults: telemetry on, every `--publish-every` ms. A cloud that wants to
+know what a device is doing would have to know each firmware's defaults.
+The owner's model instead:
+
+1. **The cloud is authoritative** for the configuration it gives.
+2. **The device starts with its configurable capabilities off.** A
+   capability is something that sends data or acts, such as the
+   application's telemetry or the forwarder's rules.
+3. **The cloud enables explicitly** what it wants, with a complete
+   domain.
+4. **The device keeps what it was given,** at least for as long as it
+   runs: across reconnects (as now, CFG-4), and across a restart where it
+   has storage (CFG-6).
+
+So `"0"` for a capability domain means "off", with nothing the cloud must
+look up. A device the cloud has forgotten, or has never configured, does
+nothing it wasn't asked to. The cost: after a restart without storage, the
+device's capabilities are off until it has registered and the cloud has
+sent its domains again, as CFG-5 already makes the cloud do.
+
+**Not covered:** the client's own domains, `mqtt` and `debug`, are
+parameters, not capabilities: a keep-alive or a log level has no "off".
+They keep their built-in values, which the cloud guide lists for each
+client version. A device that reports its built-in configuration's
+identity instead of `"0"`, so the cloud can tell its defaults apart
+(CFG-7's direction), is for advanced devices later, with its own design.
+
+### 22.1 What changes
+
+- **The contract and the requirements:**
+    - a new requirement, CFG-10: a capability domain's capabilities are
+      off until the cloud enables them; `"0"` means off; the cloud sends
+      each domain complete, and a setting left out is off, not a default;
+    - CFG-5 and FWD-31 changed to match, and the `config` section's
+      description in `register.schema.json` and `api/asyncapi.yaml`;
+    - client-plan.md, section 6 (and 6.3, which still says nothing is
+      kept across a restart), the cloud guide's section 4, the forwarder
+      guide.
+- **The reference applications,** `iotc-ref` and the firmware's:
+    - with the registration module, telemetry is off until the
+      `telemetry` domain enables it: `{"enabled": true, "interval_s": N}`.
+      A domain without `enabled`, or with `false`, turns it off. One
+      with `enabled` and no `interval_s` is refused (`interval_s is
+      needed when enabled`): nothing falls back to a default;
+    - without the module, a product with no cloud configuration,
+      `--publish-every` (`TAG_PUBLISH_EVERY`) sets the telemetry, as now.
+      With the module, `--publish-every` is refused at start (exit 2), so
+      no test or integrator relies on it by mistake.
+- **The forwarder** (decision 2): with the registration module, it
+  forwards nothing until the cloud's `fwd` domain arrives, or a kept one
+  is restored (CFG-6). Its local file gives the local broker and the
+  memory, as now. Rules in the local file are for a product without the
+  module; `iotc-ref --register --forwarder FILE` with rules in FILE is
+  refused at start (exit 2), not quietly ignored. `iotc_fwd_set_rules()`
+  stays as it is: it is the application's call, and the guide says when
+  to make it.
+- **The tests:**
+    - the system and firmware tests that start with `--register` enable
+      telemetry by configuration, where they need it, through a helper;
+    - the gate's tests use a command's reply instead of telemetry: the
+      device subscribes to commands before the gate opens, and the
+      reply to one sent then is refused at once (`IOTC_E_GATED`);
+    - new tests: no telemetry after registering until the cloud enables
+      it; a domain without `enabled` turns it off; `enabled` without
+      `interval_s` refused; still enabled after a reconnect; after a
+      restart, still enabled with `--state-dir` and off without it;
+      `--register --publish-every` and `--register` with local rules
+      refused; the forwarder forwards nothing after registering until
+      the `fwd` domain arrives.
+- **The tour:** after storing the registration, the cloud enables
+  telemetry (`telemetry` version `"1"`, every 1 s); then the telemetry,
+  a new interval, the command and the stop, as now. The quick start
+  explains the model where the registration's `config` appears.
+
+### 22.2 Sub-steps
+
+- **22a. The contract and the documents:** CFG-10, CFG-5, FWD-31, the
+  schema and AsyncAPI descriptions, client-plan.md, the cloud guide and
+  the forwarder guide.
+- **22b. The reference applications and their tests:** `iotc-ref`, the
+  firmware's application, the system and firmware tests, the new tests.
+- **22c. The forwarder's start with registration,** its tests and
+  guide.
+- **22d. The tour and the quick start,** then the CHANGELOG, and the
+  release, with its checks and figures (maintaining.md, section 2).
+
+### 22.3 Decisions
+
+Decided by the owner on 2026-12-12:
+
+1. **Capabilities only.** Capability domains start off, and `"0"` means
+   off. Parameter domains (`mqtt`, `debug`) keep safe built-in values,
+   documented for each client version.
+2. **The forwarder's local rules only without registration.** With the
+   registration module, nothing is forwarded until the cloud's `fwd`
+   domain arrives; the local file keeps the broker and memory. A product
+   without the module uses the local file's rules.
+3. **Before 0.1.0:** nobody has built against the contract yet.
+
+Proposed with the plan, for the owner's review: refusing
+`--register --publish-every`, and `--register` with local rules, at
+start rather than ignoring them; and `enabled` without `interval_s`
+refused rather than given a default.
