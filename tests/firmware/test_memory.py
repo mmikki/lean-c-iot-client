@@ -151,7 +151,7 @@ def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
 def test_with_registration(device, link, handler, cloud):
     """The registration module's own: its iotc_reg_t, and the stack its
     JSON takes, with a domain applied."""
-    device.start(register=1, publish_every=100)
+    device.start(register=1)
     handler.register(timeout=20)
     handler.configure("telemetry", "1", {"enabled": True, "interval_s": 1})
     assert handler.config_ack("telemetry")["result"] == "applied"

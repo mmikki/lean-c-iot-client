@@ -5,7 +5,7 @@ domains kept across a restart with --state-dir."""
 
 from __future__ import annotations
 
-from conftest import REFUSED_MS, REGISTER, SERIAL, TELEMETRY, V311
+from conftest import COMMAND, REFUSED_MS, REGISTER, REPLY, SERIAL, TELEMETRY, V311
 
 ACK_TIMEOUT_MS = 1000
 REGISTERING = ("--register", "--reg-ack-timeout", ACK_TIMEOUT_MS)
@@ -25,7 +25,7 @@ def logged(journal, event: str, after: int, timeout: float = 5, **fields):
 
 
 def test_registers_then_takes_each_domain_and_acknowledges_it(device, link, handler, cloud):
-    device.start(*REGISTERING, "--publish-every", 200)
+    device.start(*REGISTERING)
     registration = handler.register()
     assert registration["serial"] == SERIAL
     assert registration["client"]["mqtt"] == ("3.1.1" if V311 else "5")
@@ -33,12 +33,12 @@ def test_registers_then_takes_each_domain_and_acknowledges_it(device, link, hand
     assert registration["app"] == {"version": "1.0.0"}
     assert registration["config"] == {"debug": "0", "mqtt": "0", "telemetry": "0"}
     device.wait_for_log("app.registered")
-    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
 
     # Assigned while connected, a domain arrives at once.
     handler.configure("telemetry", "12", {"enabled": True, "interval_s": 1})
     assert handler.config_ack("telemetry") == {"v": 1, "version": "12", "result": "applied"}
     device.wait_for_log("app.config", domain="telemetry", version="12", every_ms=1000)
+    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
     handler.configure("debug", "7", {"level": {"default": "info", "reg": "debug"}})
     assert handler.config_ack("debug") == {"v": 1, "version": "7", "result": "applied"}
     handler.configure("mqtt", "3", {"keep_alive_s": 300})
@@ -76,16 +76,20 @@ def test_publishes_wait_for_the_acknowledgement_on_every_connection(device, link
     # QoS 0: a QoS 1 message the client still holds would be sent again
     # on the new connection before the registration (see api-design.md,
     # section 15, 6d).
-    device.start(*REGISTERING, "--publish-every", 100, "--qos", 0)
+    # Telemetry is off until the cloud enables it (CFG-10), so on the first
+    # connection a command's reply meets the gate: the device subscribes to
+    # commands before it.
+    device.start(*REGISTERING, "--qos", 0)
     first = handler.registration()
-    device.wait_for_log("app.not_published", why="IOTC_E_GATED")  # at once, not queued
-    cloud.expect_no_publish(TELEMETRY, duration=0.5)
+    device.wait_for_log("app.subscribed", filter=COMMAND)
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    device.wait_for_log("app.not_published", topic=REPLY, why="IOTC_E_GATED")  # at once, not queued
+    cloud.expect_no_publish(REPLY, duration=0.5)
 
     handler.ack(first["req"])
     device.wait_for_log("app.registered")
+    handler.enable_telemetry(version="12")
     cloud.wait_for_publish(TELEMETRY)
-    handler.configure("telemetry", "12", {"interval_s": 1})
-    handler.config_ack("telemetry")
 
     link.drop_connections()
     device.wait_for_log("app.unregistered")
@@ -94,8 +98,9 @@ def test_publishes_wait_for_the_acknowledgement_on_every_connection(device, link
         second = handler.registration()
     assert second["config"]["telemetry"] == "12"  # what it has applied (CFG-4)
     mark = journal.last_seq
-    gated = logged(journal, "app.not_published", mark, timeout=3, why="IOTC_E_GATED")
-    assert gated.seq > mark  # gated again, on the new connection
+    # Still enabled (CFG-10: kept across reconnects), and gated again
+    gated = logged(journal, "app.not_published", mark, timeout=3, topic=TELEMETRY, why="IOTC_E_GATED")
+    assert gated.seq > mark
 
     handler.ack(second["req"])
     registered = logged(journal, "app.registered", mark)
@@ -106,17 +111,65 @@ def test_publishes_wait_for_the_acknowledgement_on_every_connection(device, link
 
 
 def test_a_domain_with_any_part_wrong_is_refused_whole(device, link, handler):
-    device.start(*REGISTERING, "--publish-every", 500)
+    device.start(*REGISTERING)
     handler.register()
+    handler.enable_telemetry(interval_s=2, version="12")
     handler.configure("telemetry", "13", {"enabled": False, "interval_s": 0})
     assert handler.config_ack("telemetry") == {
         "v": 1, "version": "13", "result": "refused", "reason": "interval_s is 1 to 86400, enabled true or false"}  # fmt: skip
-    device.wait_for_log("app.config", domain="telemetry", result=2, every_ms=500)  # not disabled
+    device.wait_for_log("app.config", domain="telemetry", result=2, every_ms=2000)  # not disabled
 
     handler.configure("mqtt", "4", {"keep_alive_s": 300, "backoff": {"base_ms": 50}}, valid=False)
     assert handler.config_ack("mqtt") == {"v": 1, "version": "4", "result": "refused", "reason": "out of range"}
     handler.configure("debug", "8", {"level": {"default": "info", "tls": "debug"}}, valid=False)
     assert handler.config_ack("debug")["reason"] == "unknown log module"
+
+
+# --- Capabilities off until the cloud enables them (CFG-10) --------------------------------
+
+
+def test_telemetry_is_off_until_the_cloud_enables_it_and_off_again_without_enabled(device, link, handler, cloud):
+    device.start(*REGISTERING)
+    handler.register()
+    device.wait_for_log("app.registered")
+    cloud.expect_no_publish(TELEMETRY, duration=1.5)
+
+    handler.enable_telemetry()
+    cloud.wait_for_publish(TELEMETRY)
+
+    # The domain is the whole of the settings: without "enabled", off.
+    handler.configure("telemetry", "2", {"interval_s": 1})
+    assert handler.config_ack("telemetry")["result"] == "applied"
+    device.wait_for_log("app.config", domain="telemetry", version="2", every_ms=0)
+    cloud.expect_no_publish(TELEMETRY, duration=1.5)
+
+
+def test_enabled_without_an_interval_is_refused(device, link, handler, cloud):
+    device.start(*REGISTERING)
+    handler.register()
+    handler.configure("telemetry", "1", {"enabled": True})
+    assert handler.config_ack("telemetry") == {
+        "v": 1, "version": "1", "result": "refused", "reason": "interval_s is needed when enabled"}  # fmt: skip
+    cloud.expect_no_publish(TELEMETRY, duration=1.5)
+
+
+def test_without_storage_a_restart_turns_telemetry_off_again(device, link, handler, cloud):
+    device.start(*REGISTERING)
+    handler.register()
+    handler.enable_telemetry()
+    cloud.wait_for_publish(TELEMETRY)
+    assert device.stop().code == 0
+
+    device.start(*REGISTERING)
+    assert handler.register()["config"]["telemetry"] == "0"
+    device.wait_for_log("app.registered")
+    cloud.expect_no_publish(TELEMETRY, duration=1.5)
+
+
+def test_publish_every_is_refused_with_registration(device, link):
+    device.start(*REGISTERING, "--publish-every", 1000)
+    device.wait_for_log("app.config_error")
+    device.wait_for_exit(code=2)
 
 
 def test_an_unknown_domain_is_refused(device, link, handler):

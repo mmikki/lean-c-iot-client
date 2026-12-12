@@ -128,20 +128,30 @@ def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker)
 
 
 def test_registers_and_takes_the_telemetry_and_debug_domains(device, link, handler, cloud):
-    device.start(register=1, reg_ack_timeout=2000, publish_every=200)
+    device.start(register=1, reg_ack_timeout=2000)
     registration = handler.register(timeout=20)
     assert registration["serial"] == SERIAL
     assert registration["app"] == {"version": "1.0.0"}
     assert registration["config"] == {"debug": "0", "mqtt": "0", "telemetry": "0"}
     device.wait_for_log("app.registered")
-    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
+    cloud.expect_no_publish(TELEMETRY, duration=1.5)  # off until the cloud enables it (CFG-10)
 
     handler.configure("telemetry", "12", {"enabled": True, "interval_s": 1})
     assert handler.config_ack("telemetry") == {"v": 1, "version": "12", "result": "applied"}
     device.wait_for_log("app.config", domain="telemetry", version="12", every_ms=1000)
+    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
     handler.configure("debug", "7", {"level": {"default": "info", "reg": "debug"}})
     assert handler.config_ack("debug") == {"v": 1, "version": "7", "result": "applied"}
     cloud.expect_no_publish(REGISTER, duration=0.5)  # registered once
+
+
+@pytest.mark.needs("exit")
+def test_publish_every_is_refused_with_registration(device, link):
+    """Telemetry is a capability: with registration, the cloud's telemetry
+    domain enables it (CFG-10)."""
+    device.start(register=1, publish_every=1000)
+    device.wait_for_log("app.config_error", message="publish_every: not with register (CFG-10)")
+    device.wait_for_exit(timeout=10, code=2)
 
 
 @pytest.mark.needs("exit")

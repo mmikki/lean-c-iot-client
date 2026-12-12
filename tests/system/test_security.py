@@ -73,7 +73,7 @@ def test_another_device_can_neither_answer_for_the_cloud_nor_read_this_ones(devi
     """SN-0002, with a valid IDevID of its own, tries to register SN-0001
     and configure it, even knowing the request ID."""
     assert ACL[1] == "pattern read c2d/%u/#"  # devices write no c2d topic at all
-    device.start("--register", "--reg-ack-timeout", 5000, "--publish-every", 200)
+    device.start("--register", "--reg-ack-timeout", 5000)
     req = handler.registration()["req"]
 
     other_device.publish(f"c2d/{SERIAL}/register/ack",
@@ -85,6 +85,8 @@ def test_another_device_can_neither_answer_for_the_cloud_nor_read_this_ones(devi
 
     handler.ack(req)
     device.wait_for_log("app.registered")
+    handler.enable_telemetry()
+    device.wait_for_log("app.config", domain="telemetry", version="1")  # the cloud's own
     other_device.publish(f"c2d/{SERIAL}/config/telemetry",
                          {"v": 1, "version": "67", "settings": {"enabled": False}}, qos=0)  # fmt: skip
     cloud.wait_for_publish(TELEMETRY)

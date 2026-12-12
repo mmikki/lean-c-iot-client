@@ -311,6 +311,11 @@ class CloudHandler:
                 self.check(f"domains/{domain}.schema.json", settings)
         self.cloud.publish(f"c2d/{SERIAL}/config/{domain}", payload, qos=0)
 
+    def enable_telemetry(self, interval_s: int = 1, version: str = "1") -> None:
+        """Telemetry is a capability, off until the cloud enables it (CFG-10)."""
+        self.configure("telemetry", version, {"enabled": True, "interval_s": interval_s})
+        assert self.config_ack("telemetry") == {"v": 1, "version": version, "result": "applied"}
+
     def config_ack(self, domain: str, timeout: float = 10) -> dict:
         """The device's next acknowledgement of a domain."""
         message = self.cloud.wait_for_publish(f"d2c/{SERIAL}/config/{domain}/ack", timeout)

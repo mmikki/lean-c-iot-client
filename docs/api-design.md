@@ -2935,10 +2935,35 @@ identity instead of `"0"`, so the cloud can tell its defaults apart
   section on applying rules; `fwd.rules` in log-events.md. No code
   changes: the reference applications and the tests still start
   telemetry and local rules as before, until 22b and 22c.
-- **22b. The reference applications and their tests:** `iotc-ref`, the
-  firmware's application, the system and firmware tests, the new tests.
-- **22c. The forwarder's start with registration,** its tests and
-  guide.
+- **22b. The reference applications and their tests.** **Done** on
+  2026-12-12:
+    - `iotc-ref` and the firmware's application: a `telemetry` domain
+      without `enabled` turns telemetry off; `enabled` without
+      `interval_s` is refused (`interval_s is needed when enabled`);
+      with registration, `--publish-every` (`TAG_PUBLISH_EVERY`) is
+      refused at start, with exit 2. The default the domain fell back
+      to (`every_default`) is gone.
+    - The cloud handler's `enable_telemetry()`, for the tests that need
+      telemetry after registering. The gate's test uses a command's
+      reply on the first connection; on the second, the telemetry
+      enabled on the first is gated, which shows it was kept across the
+      reconnect.
+    - New: telemetry off until enabled, and off again without
+      `enabled`; `enabled` without an interval refused; off again after
+      a restart without storage; `--publish-every` refused with
+      registration, on Linux and on the firmware. The tour follows the
+      model (22d).
+    - The domain's interval is in whole seconds, at least 1, so tests
+      that published every 100 to 500 ms now publish every second once
+      enabled.
+- **22c. The forwarder's start with registration.** **Done** on
+  2026-12-12, in the same change as 22b, since `iotc-ref` loads the
+  local file: it now reads it before `iotc_init()`, with the options,
+  and with registration refuses a file whose `fwd` has rules (exit 2)
+  and doesn't call `iotc_fwd_set_rules()`. The tests' local file can
+  leave `fwd` out (`cloud_rules=True`). New: nothing forwarded before
+  the cloud's rules (counted as `up_no_rule`); rules in the local file
+  refused with registration. The guide changed in 22a.
 - **22d. The tour and the quick start,** then the CHANGELOG, and the
   release, with its checks and figures (maintaining.md, section 2).
 

@@ -15,8 +15,9 @@
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
  *
  * With the IDevID's serialNumber as {serial}, it:
- * - publishes {"seq":N} to d2c/{serial}/telemetry every --publish-every ms
- *   while connected, at --qos (1 by default);
+ * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
+ *   (1 by default): without --register, every --publish-every ms; with it,
+ *   as the cloud's telemetry domain says;
  * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
  *   its payload on d2c/{serial}/reply, at QoS 1;
  * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
@@ -25,10 +26,12 @@
  * With --register, the registration module too (REG-1; api-design.md,
  * section 15, 6d): an application section, "app": {"version": ...}, and a
  * configuration domain of its own, "telemetry", with "enabled" and
- * "interval_s". Each connection registers first, and until the cloud has
- * stored the registration, each telemetry publish fails at once with
- * IOTC_E_GATED (REG-8), which the application logs. Without --register, a
- * product without the module. --reg-ack-timeout sets the first wait for
+ * "interval_s". Telemetry is a capability, so it is off until the cloud
+ * enables it, {"enabled": true, "interval_s": N}, and --publish-every is
+ * refused (CFG-10; api-design.md, section 22). Each connection registers
+ * first, and until the cloud has stored the registration, every publish,
+ * such as a command's reply, fails at once with IOTC_E_GATED (REG-8), which
+ * the application logs. Without --register, a product without the module. --reg-ack-timeout sets the first wait for
  * the cloud's acknowledgement (10 s by default).
  *
  * --will TOPIC sets a will (MQTT-9): "offline", at QoS 1, not retained,
@@ -50,9 +53,10 @@
  * --forwarder FILE adds the forwarding module (FWD-1; api-design.md,
  * section 18), in a build with IOTC_FWD (the fwd preset, whose client sizes
  * hold its defaults): its local file (FWD-33,
- * api/schemas/fwd-local.schema.json) gives the local broker, the memory
- * and the rules it starts with. With --register, the cloud's "fwd" domain
- * changes the rules. On exit it logs app.fwd_stats.
+ * api/schemas/fwd-local.schema.json) gives the local broker and the memory,
+ * and the rules without --register. With --register, the cloud's "fwd"
+ * domain gives the rules, and nothing is forwarded until it has; rules in
+ * the file are refused (FWD-31, CFG-10). On exit it logs app.fwd_stats.
  *
  * Trust anchors are DER files. The PIN comes from a file, never the command
  * line (LOG-4). Everything on stderr is a JSON line: the client's log events
@@ -100,7 +104,6 @@ static iotc_sub_t cmd_sub;
 static uint8_t qos = 1;
 static uint32_t seq;
 static uint32_t every;          /* ms between telemetry publishes; 0: none */
-static uint32_t every_default;  /* --publish-every, the telemetry domain's default */
 static iotc_reg_t reg;
 static uint32_t reg_ack_timeout_ms;    /* 0: the module's default */
 #ifdef IOTC_REF_FWD
@@ -108,6 +111,8 @@ static iotc_fwd_t fwd;
 static iotc_fwd_linux_t fwd_sock;
 static iotc_fwd_transport_t fwd_transport;
 static char fwd_file[65536];            /* the local file, and the strings its configuration keeps */
+static iotc_fwd_config_t fwd_cfg;       /* from the local file */
+static iotc_json_t fwd_rules;           /* its fwd member: the rules, without the registration module */
 static void *fwd_memory;
 #endif
 static const char *forwarder;           /* --forwarder FILE */
@@ -302,11 +307,13 @@ static iotc_status_t only_known(void *ctx, const char *key, size_t key_len, cons
     return IOTC_E_FORMAT;
 }
 
-/* The telemetry domain: the whole of its settings, so what it leaves out is
- * the default, publishing at --publish-every. */
+/* The telemetry domain: the whole of its settings (CFG-10). Telemetry is a
+ * capability, so it is off until the cloud enables it: a domain without
+ * "enabled" turns it off, and one that enables it gives the interval too,
+ * as nothing falls back to a default. */
 static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char **reason)
 {
-    bool enabled = true;
+    bool enabled = false;
     uint32_t interval_s = 0;
     iotc_status_t e = iotc_json_get_bool(settings, "enabled", &enabled);
     iotc_status_t i = iotc_json_get_u32(settings, "interval_s", &interval_s);
@@ -320,7 +327,11 @@ static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char
         *reason = "interval_s is 1 to 86400, enabled true or false";
         return false;
     }
-    *ms = !enabled ? 0U : i == IOTC_OK ? interval_s * 1000U : every_default;
+    if (enabled && i != IOTC_OK) {
+        *reason = "interval_s is needed when enabled";
+        return false;
+    }
+    *ms = enabled ? interval_s * 1000U : 0U;
     return true;
 }
 
@@ -389,28 +400,58 @@ static iotc_status_t start_registration(void)
 /* --- Forwarding ---------------------------------------------------------------------------- */
 
 #ifdef IOTC_REF_FWD
-/* After iotc_init(), before registration, which takes its domain. */
-static iotc_status_t start_forwarder(void)
+static int config_error(const char *message);
+
+static iotc_status_t count_item(void *ctx, size_t index, const iotc_json_t *value, iotc_json_type_t type)
 {
-    iotc_fwd_config_t fc;
-    iotc_json_t rules;
+    (void)index;
+    (void)value;
+    (void)type;
+    (*(size_t *)ctx)++;
+    return IOTC_OK;
+}
+
+/* The local file, with the options. With the registration module, the rules
+ * are the cloud's to give (CFG-10, FWD-31): rules in the file are refused,
+ * not quietly ignored. 0, or 1 when the file can't be used, 2 for rules. */
+static int load_forwarder(bool registering)
+{
     iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
-    const char *rule = NULL;
-    size_t need;
-    iotc_status_t s = iotc_fwd_linux_load(forwarder, fwd_file, sizeof(fwd_file), &fc, &rules, &why);
+    iotc_json_t arr;
+    size_t n = 0;
+    iotc_status_t s = iotc_fwd_linux_load(forwarder, fwd_file, sizeof(fwd_file), &fwd_cfg, &fwd_rules, &why);
 
     if (s != IOTC_OK) {
         app_log("error", "forwarder_file", "\"status\":\"%s\"", iotc_status_name(s));
-        return s;
+        return 1;
     }
-    need = iotc_fwd_memory(&fc);
+    if (registering && iotc_json_get_arr(&fwd_rules, "rules", &arr) == IOTC_OK) {
+        (void)iotc_json_items(&arr, count_item, &n);
+    }
+    if (n != 0U) {
+        return config_error("--forwarder: with --register, the cloud gives the rules: leave fwd out of the file");
+    }
+    return 0;
+}
+
+/* After iotc_init(), before registration, which takes its domain. With it,
+ * the forwarder starts with no rules, and forwards nothing until the cloud's
+ * fwd domain arrives or a kept one is restored (CFG-6). */
+static iotc_status_t start_forwarder(bool registering)
+{
+    iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
+    const char *rule = NULL;
+    size_t need;
+    iotc_status_t s;
+
+    need = iotc_fwd_memory(&fwd_cfg);
     fwd_memory = malloc(need != 0U ? need : 1U);   /* the library never allocates (decision 2) */
     if (fwd_memory == NULL) {
         return IOTC_E_TOO_LARGE;
     }
-    s = iotc_fwd_init(&fwd, &client, &fc, fwd_memory, need);   /* says why in fwd.failed */
-    if (s == IOTC_OK) {
-        s = iotc_fwd_set_rules(&fwd, &rules, &why, &rule);    /* says why in fwd.rules */
+    s = iotc_fwd_init(&fwd, &client, &fwd_cfg, fwd_memory, need);   /* says why in fwd.failed */
+    if (s == IOTC_OK && !registering) {
+        s = iotc_fwd_set_rules(&fwd, &fwd_rules, &why, &rule);      /* says why in fwd.rules */
     }
     if (s == IOTC_OK) {
         s = iotc_fwd_linux_transport(&fwd_sock, &pal, &fwd.cfg, &fwd_transport);
@@ -553,6 +594,7 @@ int main(int argc, char **argv)
     uint32_t next = 0, next_publish = 0, stop_by = 0;
     bool stopping = false;
     bool registering = false;
+    bool every_given = false;
     const char *telemetry_serial = NULL;
     const char *command_serial = NULL;
     iotc_status_t status;
@@ -592,7 +634,7 @@ int main(int argc, char **argv)
         case 'K': cfg.keep_alive_s = (uint16_t)number(optarg); break;
         case 'c': cfg.clean_session = true; break;
         case 'x': cfg.session_expiry_s = number(optarg); break;
-        case 'e': every = number(optarg); break;
+        case 'e': every = number(optarg); every_given = true; break;
         case 'q': qos = (uint8_t)number(optarg); break;
         case 'b': cfg.backoff.base_ms = number(optarg); break;
         case 'B': cfg.backoff.max_ms = number(optarg); break;
@@ -620,9 +662,21 @@ int main(int argc, char **argv)
         cfg.identity.key_label == NULL || qos > 1U) {
         return config_error("--host, --port, --ca, --module and --key are needed; --qos is 0 or 1");
     }
+    if (registering && every_given) {
+        /* Telemetry is a capability: the cloud's telemetry domain enables it (CFG-10) */
+        return config_error("--publish-every: not with --register, where the cloud's telemetry domain sets it");
+    }
 #ifndef IOTC_REF_FWD
     if (forwarder != NULL) {
         return config_error("--forwarder needs a build with IOTC_FWD: the fwd preset");
+    }
+#else
+    if (forwarder != NULL) {
+        int e = load_forwarder(registering);
+
+        if (e != 0) {
+            return e;
+        }
     }
 #endif
     if (pin_file != NULL) {
@@ -649,7 +703,6 @@ int main(int argc, char **argv)
     (void)sigaction(SIGTERM, &sa, NULL);
     (void)sigaction(SIGINT, &sa, NULL);
 
-    every_default = every;   /* before start_registration(), which applies a kept telemetry domain (CFG-6) */
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
 #ifdef IOTC_REF_MEASURE
@@ -658,7 +711,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef IOTC_REF_FWD
     if (status == IOTC_OK && forwarder != NULL) {
-        status = start_forwarder();
+        status = start_forwarder(registering);
     }
 #endif
     if (status == IOTC_OK && registering) {

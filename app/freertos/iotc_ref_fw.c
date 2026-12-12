@@ -11,13 +11,15 @@
  * token's objects come from the token area, as a factory leaves them.
  *
  * With the IDevID's serialNumber as {serial}, it:
- * - publishes {"seq":N} to d2c/{serial}/telemetry every TAG_PUBLISH_EVERY
- *   ms while connected, at TAG_QOS (1 by default), from a task of its
- *   own: iotc_publish() from another task wakes the client's loop;
+ * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at
+ *   TAG_QOS (1 by default), from a task of its own: iotc_publish() from
+ *   another task wakes the client's loop. Without TAG_REGISTER, every
+ *   TAG_PUBLISH_EVERY ms; with it, as the cloud's telemetry domain says;
  * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
  *   its payload on d2c/{serial}/reply, at QoS 1;
  * - with TAG_REGISTER, registers, with the "app" section and the
- *   "telemetry" domain, as iotc-ref --register;
+ *   "telemetry" domain, as iotc-ref --register: telemetry is off until the
+ *   cloud enables it, and TAG_PUBLISH_EVERY is refused (CFG-10);
  * - on a byte on UART0 (qemu_run.py sends one on SIGTERM), disconnects
  *   (DISCONNECT, then close_notify), waits for the socket to send them,
  *   and exits 0, waiting at most 3 s.
@@ -105,7 +107,6 @@ static char host[128], token_label[33], key_label[33], pin[64], client_id[64], m
 static iotc_blob_t anchors[MAX_ANCHORS];
 static uint8_t qos = 1;
 static volatile uint32_t every;     /* ms between telemetry publishes; 0: none */
-static uint32_t every_default;
 static uint32_t reg_ack_timeout_ms;
 static bool registering;
 
@@ -350,11 +351,12 @@ static iotc_status_t only_known(void *ctx, const char *key, size_t key_len, cons
     return IOTC_E_FORMAT;
 }
 
-/* The telemetry domain: the whole of its settings, so what it leaves out is
- * the default, publishing every TAG_PUBLISH_EVERY ms. */
+/* The telemetry domain, as iotc-ref's: the whole of its settings (CFG-10).
+ * Off until the cloud enables it, with the interval: nothing falls back to
+ * a default. */
 static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char **reason)
 {
-    bool enabled = true;
+    bool enabled = false;
     uint32_t interval_s = 0;
     iotc_status_t e = iotc_json_get_bool(settings, "enabled", &enabled);
     iotc_status_t i = iotc_json_get_u32(settings, "interval_s", &interval_s);
@@ -368,7 +370,11 @@ static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char
         *reason = "interval_s is 1 to 86400, enabled true or false";
         return false;
     }
-    *ms = !enabled ? 0U : i == IOTC_OK ? interval_s * 1000U : every_default;
+    if (enabled && i != IOTC_OK) {
+        *reason = "interval_s is needed when enabled";
+        return false;
+    }
+    *ms = enabled ? interval_s * 1000U : 0U;
     return true;
 }
 
@@ -615,8 +621,10 @@ int main(void)
     setting(&settings, TAG_MODEL, model, sizeof(model), "model");
     qos = (uint8_t)area_u32(&settings, TAG_QOS, 1);
     every = area_u32(&settings, TAG_PUBLISH_EVERY, 0);
-    every_default = every;
     registering = area_u32(&settings, TAG_REGISTER, 0) != 0U;
+    if (registering && every != 0U) {
+        config_error("publish_every: not with register (CFG-10)");
+    }
     reg_ack_timeout_ms = area_u32(&settings, TAG_REG_ACK_TIMEOUT, 0);
     if (host[0] == '\0' || area_u32(&settings, TAG_PORT, 0) == 0U || area_u32(&settings, TAG_PORT, 0) > 65535U ||
         !area_get(&settings, TAG_CA, &seed, &seed_len) || key_label[0] == '\0' || qos > 1U) {

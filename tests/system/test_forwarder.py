@@ -97,12 +97,15 @@ def sensor(journal, local_broker) -> Iterator[MqttClient]:
         yield client
 
 
-def local_file(tmp_path: Path, broker: str, rules: list | None = None, **members) -> Path:
+def local_file(tmp_path: Path, broker: str, rules: list | None = None, *, cloud_rules: bool = False,
+               **members) -> Path:
+    """cloud_rules: no fwd member, as with the registration module, where
+    the cloud gives the rules (FWD-31, CFG-10)."""
     config = {
         "v": 1,
         "local": {"broker": broker, "session_expiry_s": 3600},
         "memory": {"window": WINDOW},
-        "fwd": {"rules": RULES if rules is None else rules},
+        **({} if cloud_rules else {"fwd": {"rules": RULES if rules is None else rules}}),
         **members,
     }
     path = tmp_path / "forwarder.json"
@@ -449,12 +452,18 @@ def test_overlapping_local_namespaces_are_refused(device, tmp_path, local_broker
 
 def test_the_cloud_changes_the_rules_and_a_bad_set_is_refused(device, tmp_path, local_broker, sensor, cloud,
                                                               handler):  # fmt: skip
-    """FWD-25 to FWD-31: the fwd domain, checked whole, applied between two
-    messages, refused with the old set kept."""
-    device.start("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
-    handler.register()
+    """FWD-25 to FWD-31: nothing forwarded until the cloud's fwd domain
+    (CFG-10); then the domain checked whole, applied between two messages,
+    refused with the old set kept."""
+    device.start("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))
+    assert handler.register()["config"]["fwd"] == "0"
     wait_ready(device)
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 0}, qos=1)
+    cloud.expect_no_publish(UP + "#", duration=1.5)   # no rules yet: dropped, not forwarded
 
+    handler.configure("fwd", "4", {"rules": RULES})
+    assert handler.config_ack("fwd")["result"] == "applied"
+    device.wait_for_log("fwd.rules", rule_set="4", cfg_result="applied")
     handler.configure("fwd", "5", {"rules": OVERLAPPING})
     ack = handler.config_ack("fwd")
     assert ack["result"] == "refused" and ack["version"] == "5"
@@ -470,14 +479,24 @@ def test_the_cloud_changes_the_rules_and_a_bad_set_is_refused(device, tmp_path, 
     counts = stats(device)
     assert counts["rule_set"] == "6"
     assert counts["up_forwarded"] == 2
+    assert counts["up_no_rule"] == 1   # the one before the cloud's rules
+
+
+def test_rules_in_the_local_file_are_refused_with_registration(device, tmp_path, local_broker):
+    """FWD-31, CFG-10: with the registration module the rules are the
+    cloud's, so a forgotten local set can't forward behind its back."""
+    device.start("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
+    device.wait_for_log("app.config_error")
+    device.wait_for_exit(code=2)
 
 
 def test_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_broker, sensor, cloud, handler):
     """FWD-31 with CFG-6: after a restart the cloud's set forwards at once,
-    not the local file's, before the cloud sends anything."""
+    before the cloud sends anything."""
     state = tmp_path / "state"
     state.mkdir()
-    options = ("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"), "--state-dir", state)
+    options = ("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True),
+               "--state-dir", state)  # fmt: skip
     device.start(*options)
     handler.register()
     wait_ready(device)
