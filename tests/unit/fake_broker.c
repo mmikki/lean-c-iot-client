@@ -300,8 +300,23 @@ size_t fake_broker_publish_len(const char *topic, size_t len, uint8_t qos)
     return header + body;
 }
 
+static void publish_flags(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                          uint16_t packet_id, bool retain);
+
 void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
                          uint16_t packet_id)
+{
+    publish_flags(p, topic, payload, len, qos, packet_id, false);
+}
+
+void fake_broker_publish_retained(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                                  uint16_t packet_id)
+{
+    publish_flags(p, topic, payload, len, qos, packet_id, true);
+}
+
+static void publish_flags(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                          uint16_t packet_id, bool retain)
 {
     static uint8_t body[FAKE_PAL_BUF];
     size_t topic_len = strlen(topic);
@@ -322,7 +337,7 @@ void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, 
         len = sizeof(body) - n;
     }
     memcpy(&body[n], payload, len);
-    send_packet(p, (uint8_t)(0x30U | (uint8_t)(qos << 1)), body, n + len);
+    send_packet(p, (uint8_t)(0x30U | (uint8_t)(qos << 1) | (retain ? 1U : 0U)), body, n + len);
 }
 
 #if !IOTC_MQTT_V311

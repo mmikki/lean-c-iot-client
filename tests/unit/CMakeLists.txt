@@ -184,6 +184,7 @@ if(IOTC_FWD)
     # through a fake transport.
     iotc_unit_test(test_fwd)
     target_link_libraries(test_fwd PRIVATE iotc_fwd)
+    target_include_directories(test_fwd PRIVATE ${PROJECT_SOURCE_DIR}/src/fwd)   # the leg's sizes
 
     # Its Linux part: the local file and the local socket.
     add_executable(test_fwd_linux test_fwd_linux.c)

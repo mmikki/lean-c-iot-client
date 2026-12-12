@@ -8,6 +8,8 @@
 
 #include "fixture.h"
 #include "iotc/iotc_fwd.h"
+#include "local_leg.h"
+#include "rules.h"
 
 #define WINDOW 3U
 #define MAX_MESSAGE 512U
@@ -18,7 +20,9 @@
 static const char RULES[] =
     "{\"rules\":["
     "{\"name\":\"tele\",\"dir\":\"up\",\"from\":\"sensors/+\",\"to\":\"telemetry/{2}\"},"
-    "{\"name\":\"cmd\",\"dir\":\"down\",\"from\":\"cmd/#\",\"to\":\"act/{#}\"}]}";
+    "{\"name\":\"cmd\",\"dir\":\"down\",\"from\":\"cmd/#\",\"to\":\"act/{#}\"},"
+    "{\"name\":\"stat\",\"dir\":\"up\",\"from\":\"stats/#\",\"to\":\"stats/{#}\",\"retain\":true},"
+    "{\"name\":\"cfg\",\"dir\":\"down\",\"from\":\"cfg/#\",\"to\":\"cfg/{#}\",\"retain\":true}]}";
 
 static iotc_fwd_t fwd;
 static iotc_fwd_config_t fcfg;
@@ -35,6 +39,10 @@ static bool lin_closed;
 static uint8_t lout[8192];      /* the forwarder to the broker */
 static size_t lout_len, lout_pos;
 static int open_result;
+static int connected_result;    /* what connected() says after an open of IOTC_PAL_PENDING */
+static bool send_blocked;       /* the socket takes nothing: IOTC_PAL_WOULD_BLOCK */
+static int send_error;          /* not 0: send() fails with it */
+static int recv_error;          /* not 0: recv() fails with it */
 static unsigned int opens, closes, watching;
 
 static int t_open(void *ctx)
@@ -49,12 +57,18 @@ static int t_open(void *ctx)
 static int t_connected(void *ctx)
 {
     (void)ctx;
-    return 0;
+    return connected_result;
 }
 
 static int t_send(void *ctx, const uint8_t *buf, size_t len)
 {
     (void)ctx;
+    if (send_error != 0) {
+        return send_error;
+    }
+    if (send_blocked) {
+        return IOTC_PAL_WOULD_BLOCK;
+    }
     TEST_ASSERT_TRUE(lout_len + len <= sizeof(lout));
     memcpy(&lout[lout_len], buf, len);
     lout_len += len;
@@ -66,6 +80,9 @@ static int t_recv(void *ctx, uint8_t *buf, size_t len)
     size_t n = lin_len - lin_pos;
 
     (void)ctx;
+    if (recv_error != 0) {
+        return recv_error;
+    }
     if (n == 0U) {
         return lin_closed ? IOTC_PAL_CLOSED : IOTC_PAL_WOULD_BLOCK;
     }
@@ -221,18 +238,19 @@ static size_t put(uint8_t *b, size_t i, const char *s, size_t n)
     return i + n;
 }
 
-/* The broker's PUBLISH, with these properties' bytes (fewer than 128). */
-static void broker_publish_props(uint8_t qos, uint16_t id, const char *topic, const char *body, bool dup,
+/* The broker's PUBLISH, with these flags (0x08 DUP, 0x01 RETAIN) and
+ * properties' bytes (fewer than 128). */
+static void broker_publish_props(uint8_t qos, uint16_t id, const char *topic, const char *body, uint8_t flags,
                                  const uint8_t *props, size_t n_props)
 {
-    uint8_t b[512];
+    uint8_t b[1024];
     size_t tl = strlen(topic);
     size_t pl = strlen(body);
     size_t rl = 2U + tl + (qos != 0U ? 2U : 0U) + 1U + n_props + pl;
     size_t i = 0;
 
     TEST_ASSERT_TRUE(rl < 16384U && rl + 3U <= sizeof(b));
-    b[i++] = (uint8_t)(0x30U | (dup ? 0x08U : 0U) | (uint8_t)(qos << 1));
+    b[i++] = (uint8_t)(0x30U | flags | (uint8_t)(qos << 1));
     if (rl > 127U) {
         b[i++] = (uint8_t)(0x80U | (rl & 0x7FU));   /* a variable byte integer */
         rl >>= 7;
@@ -258,7 +276,7 @@ static void broker_publish_props(uint8_t qos, uint16_t id, const char *topic, co
 /* The broker's PUBLISH, with no properties. */
 static void broker_publish(uint8_t qos, uint16_t id, const char *topic, const char *body, bool dup)
 {
-    broker_publish_props(qos, id, topic, body, dup, NULL, 0);
+    broker_publish_props(qos, id, topic, body, dup ? 0x08U : 0U, NULL, 0);
 }
 
 /* Property bytes: a payload format, a message expiry, a content type and a
@@ -306,6 +324,27 @@ static void broker_puback(uint16_t id)
     broker_sends(b, sizeof(b));
 }
 
+/* A PUBACK with a reason code, such as a refusal (0x80 or more). */
+static void broker_puback_reason(uint16_t id, uint8_t reason)
+{
+    const uint8_t b[] = { 0x40, 0x03, (uint8_t)(id >> 8), (uint8_t)id, reason };
+    broker_sends(b, sizeof(b));
+}
+
+/* The local connection's last end, as fwd.local logged it: "none" if none. */
+static const char *last_local_why(void)
+{
+    const char *why = "none";
+
+    for (int i = fake_pal_find_log(&pal, "fwd.local"); i >= 0; i = fake_pal_find_log_from(&pal, "fwd.local", i + 1)) {
+        const char *w = fake_pal_log_str(&pal, i, "local_why");
+        if (w[0] != '\0' && strcmp(w, "none") != 0) {
+            why = w;
+        }
+    }
+    return why;
+}
+
 static const uint8_t CONNACK_NEW[] = { 0x20, 0x03, 0x00, 0x00, 0x00 };
 static const uint8_t CONNACK_RESUMED[] = { 0x20, 0x03, 0x01, 0x00, 0x00 };
 
@@ -348,9 +387,9 @@ static void local_up(const uint8_t *connack, size_t n)
     TEST_ASSERT_EQUAL_INT(IOTC_FWD_LOCAL_READY, stats().local_state);
 }
 
-/* Both sides connected: the cloud subscribed to its down namespace, the
- * local broker with a new session. */
-static void both_up(void)
+/* The cloud connected and subscribed to its down namespace; the local
+ * connection open, its CONNECT not yet answered. */
+static void cloud_up(void)
 {
     uint16_t id;
 
@@ -359,7 +398,19 @@ static void both_up(void)
     id = sent_sub(0x80, CLOUD_DOWN "#");
     fake_broker_suback(&pal, id, 1, NULL);
     (void)settle();
-    local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
+}
+
+/* Both sides connected, the local broker with this CONNACK. */
+static void both_up_with(const uint8_t *connack, size_t n)
+{
+    cloud_up();
+    local_up(connack, n);
+}
+
+/* Both sides connected: the local broker with a new session. */
+static void both_up(void)
+{
+    both_up_with(CONNACK_NEW, sizeof(CONNACK_NEW));
 }
 
 /* The local broker closes the connection; after the backoff, the
@@ -395,6 +446,10 @@ void fwd_setup(void)
     lin_len = lin_pos = lout_len = lout_pos = 0;
     lin_closed = false;
     open_result = 0;
+    connected_result = 0;
+    send_blocked = false;
+    send_error = 0;
+    recv_error = 0;
     opens = closes = watching = 0;
 }
 
@@ -415,6 +470,14 @@ static void test_configurations_that_cant_work_are_refused_with_why(void)
         { WINDOW, MAX_MESSAGE, "cloud/+/", NULL, "namespace" },
         { WINDOW, MAX_MESSAGE, NULL, "d2c/other/", "namespace" },
         { WINDOW, MAX_MESSAGE, NULL, "d2c/{serial}/a/{serial}/", "namespace" },
+        { WINDOW, MAX_MESSAGE, "x", NULL, "namespace" },               /* too short */
+        { WINDOW, MAX_MESSAGE, "cloud/in", NULL, "namespace" },        /* no '/' at the end */
+        { WINDOW, MAX_MESSAGE, "/cloud/in/", NULL, "namespace" },      /* an empty first level */
+        { WINDOW, MAX_MESSAGE, "cloud//in/", NULL, "namespace" },      /* an empty level */
+        { WINDOW, MAX_MESSAGE, NULL, "d2c/{serial}/a}/", "namespace" },
+        { WINDOW, MAX_MESSAGE, NULL,
+          "d2c/{serial}/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+          "namespace" },                                                /* longer than a topic may be */
     };
 
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
@@ -539,7 +602,7 @@ static void test_up_without_a_rule_is_dropped_and_acknowledged_at_once(void)
     TEST_ASSERT_EQUAL_UINT16(3, local_puback());
     TEST_ASSERT_TRUE(nothing_more_sent());
     TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_NO_RULE]);
-    TEST_ASSERT_EQUAL_size_t(2, iotc_fwd_rule_stats(&fwd, rs, 4));
+    TEST_ASSERT_EQUAL_size_t(4, iotc_fwd_rule_stats(&fwd, rs, 4));
     TEST_ASSERT_EQUAL_STRING("tele", rs[0].name);
     TEST_ASSERT_EQUAL_UINT32(0, rs[0].counts.dropped[IOTC_FWD_DROP_NO_RULE]);
 }
@@ -821,7 +884,7 @@ static void test_up_properties_go_to_the_cloud_and_others_are_dropped(void)
     const uint8_t *b = props_bytes(1, 60, "application/json", true, &n);
 
     both_up();
-    broker_publish_props(1, 7, "cloud/out/sensors/t1", "{}", false, b, n);
+    broker_publish_props(1, 7, "cloud/out/sensors/t1", "{}", 0, b, n);
     broker_publish(1, 8, "cloud/out/sensors/t2", "1", false);
     pump();
     p = sent_publish();
@@ -847,9 +910,9 @@ static void test_up_expiry_is_less_the_wait_and_a_message_run_out_is_dropped(voi
     holder.name = "holder";
     iotc_module_gate(&client, &holder, false);
     b = props_bytes(-1, 3, NULL, false, &n);
-    broker_publish_props(1, 4, "cloud/out/sensors/t1", "1", false, b, n);
+    broker_publish_props(1, 4, "cloud/out/sensors/t1", "1", 0, b, n);
     b = props_bytes(-1, 1, NULL, false, &n);
-    broker_publish_props(1, 5, "cloud/out/sensors/t2", "2", false, b, n);
+    broker_publish_props(1, 5, "cloud/out/sensors/t2", "2", 0, b, n);
     pump();
     TEST_ASSERT_TRUE(nothing_more_sent());
     pal.now_ms += 1500U;   /* in the window: 1.5 s */
@@ -876,14 +939,14 @@ static void test_up_properties_the_cloud_cant_take_are_dropped_not_the_message(v
     long_type[sizeof(long_type) - 1U] = '\0';
     both_up();
     b = props_bytes(1, 30, long_type, false, &n);
-    broker_publish_props(1, 7, "cloud/out/sensors/t1", "x", false, b, n);
+    broker_publish_props(1, 7, "cloud/out/sensors/t1", "x", 0, b, n);
     pump();
     p = sent_publish();
     TEST_ASSERT_FALSE(p.has_content_type);
     TEST_ASSERT_EQUAL_INT(1, p.payload_format);
     TEST_ASSERT_EQUAL_INT64(30, p.expiry_s);
     b = props_bytes(-1, 0, "bad\xff", false, &n);   /* not UTF-8 */
-    broker_publish_props(1, 8, "cloud/out/sensors/t1", "y", false, b, n);
+    broker_publish_props(1, 8, "cloud/out/sensors/t1", "y", 0, b, n);
     pump();
     p = sent_publish();
     TEST_ASSERT_EQUAL_MEMORY("y", p.payload, 1);
@@ -932,6 +995,473 @@ static void test_down_properties_the_broker_cant_take_are_dropped_not_the_messag
     TEST_ASSERT_FALSE(lp.has_ct);
     TEST_ASSERT_EQUAL_INT(1, lp.payload_format);
     TEST_ASSERT_EQUAL_UINT32(1, stats().down_props_dropped);
+}
+
+/* --- The cloud's and the local broker's answers, and their limits -------------------- */
+
+static void test_a_refused_up_publish_is_dropped_and_acknowledged_locally(void)
+{
+    fake_publish_t p;
+
+    both_up();
+    broker_publish(1, 7, "cloud/out/sensors/t1", "1", false);
+    pump();
+    p = sent_publish();
+    fake_broker_puback(&pal, p.packet_id, 0x87, NULL);   /* not authorized */
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());   /* dropped for good: the broker needn't keep it */
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_REFUSED]);
+    TEST_ASSERT_EQUAL_UINT32(0, stats().up.forwarded);
+}
+
+static void test_an_up_publish_that_runs_out_in_the_clients_session_is_dropped(void)
+{
+    size_t n;
+    const uint8_t *b = props_bytes(-1, 1, NULL, false, &n);
+
+    cfg.clean_session = false;   /* the session keeps the publish to send again */
+    both_up();
+    broker_publish_props(1, 7, "cloud/out/sensors/t1", "1", 0, b, n);
+    pump();
+    (void)sent_publish();
+    pal.now_ms += 1500U;   /* no PUBACK: the client would send it again */
+    lose();
+    reconnect(true);
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* ran out: IOTC_PUB_EXPIRED, not sent again */
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_EXPIRED]);
+}
+
+static void test_qos0_up_over_the_publish_rate_is_dropped(void)
+{
+    fcfg.publish_per_s = 1;
+    both_up();
+    broker_publish(0, 0, "cloud/out/sensors/t1", "1", false);
+    broker_publish(0, 0, "cloud/out/sensors/t1", "2", false);
+    pump();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", sent_publish().topic);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_QOS0_STALL]);
+}
+
+static void test_more_than_the_window_from_the_broker_ends_the_local_connection(void)
+{
+    fake_publish_t p[WINDOW];
+
+    both_up();
+    for (uint16_t i = 0; i < WINDOW; i++) {
+        broker_publish(1, (uint16_t)(i + 1U), "cloud/out/sensors/t1", "1", false);
+    }
+    pump();
+    for (size_t i = 0; i < WINDOW; i++) {
+        p[i] = sent_publish();
+    }
+    local_reconnect(CONNACK_RESUMED, sizeof(CONNACK_RESUMED));
+    /* The window is full of messages from the last connection; the broker
+     * sends a new one before sending those again. */
+    broker_publish(1, 20, "cloud/out/sensors/t1", "new", false);
+    pump();
+    TEST_ASSERT_EQUAL_STRING("overrun", last_local_why());
+    TEST_ASSERT_EQUAL_INT(IOTC_FWD_LOCAL_IDLE, stats().local_state);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+
+    /* Nothing is lost: the cloud has them, and the broker sends them again. */
+    for (size_t i = 0; i < WINDOW; i++) {
+        fake_broker_puback(&pal, p[i].packet_id, 0, NULL);
+    }
+    (void)settle();
+    pal.now_ms += 1000U;   /* the backoff, doubled */
+    (void)settle();
+    local_up(CONNACK_RESUMED, sizeof(CONNACK_RESUMED));
+    for (uint16_t i = 0; i < WINDOW; i++) {
+        broker_publish(1, (uint16_t)(i + 1U), "cloud/out/sensors/t1", "1", true);
+    }
+    pump();
+    for (uint16_t i = 0; i < WINDOW; i++) {
+        TEST_ASSERT_EQUAL_UINT16(i + 1U, local_puback());
+    }
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(WINDOW, stats().up.forwarded);
+}
+
+/* Fill the local connection's send buffer exactly, with QoS 0 down
+ * messages, while the socket takes nothing. */
+static void fill_local_send_buffer(void)
+{
+    static char body[MAX_MESSAGE];
+    size_t room = MAX_MESSAGE + IOTC_LEG_PUBLISH_OVERHEAD + IOTC_LEG_PROPS_MAX + IOTC_LEG_TX_SPARE;
+
+    memset(body, 'x', sizeof(body));
+    send_blocked = true;
+    while (room > 0U) {
+        /* A PUBLISH to "cloud/in/act/v" is its payload and 20 bytes, for
+         * payloads of 111 bytes or more. */
+        size_t packet = room >= 1020U ? 510U : room > 518U ? room / 2U : room;
+
+        TEST_ASSERT_TRUE(packet >= 131U);
+        fake_broker_publish(&pal, CLOUD_DOWN "cmd/v", body, packet - 20U, 0, 0);
+        (void)settle();
+        room -= packet;
+    }
+}
+
+static void test_local_pubacks_wait_for_room_in_the_send_buffer(void)
+{
+    fake_publish_t p;
+    int down = 0;
+    lpacket_t k;
+
+    both_up();
+    broker_publish(1, 7, "cloud/out/sensors/t1", "1", false);
+    pump();
+    p = sent_publish();
+    fill_local_send_buffer();
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/v", "later", 5, 0, 0);   /* waits in the down buffer */
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_TRUE(local_nothing_more());
+
+    send_blocked = false;
+    pal.now_ms += 10U;
+    (void)settle();
+    while (local_next(&k) && (k.type & 0xF0U) == 0x30U) {
+        down++;
+    }
+    TEST_ASSERT_EQUAL_HEX8(0x40, k.type & 0xF0U);   /* the PUBACK, once there was room */
+    TEST_ASSERT_EQUAL_UINT16(7, u16(k.body));
+    while (local_next(&k)) {
+        TEST_ASSERT_EQUAL_HEX8(0x30, k.type & 0xF0U);
+        down++;
+    }
+    TEST_ASSERT_EQUAL_INT(4, down);   /* the three that filled it, and the one that waited */
+    TEST_ASSERT_EQUAL_UINT32(4, stats().down.forwarded);
+}
+
+static const uint8_t CONNACK_RECEIVE_MAX_1[] = { 0x20, 0x06, 0x00, 0x00, 0x03, 0x21, 0x00, 0x01 };
+
+static void test_down_waits_for_the_brokers_receive_maximum(void)
+{
+    lpublish_t first;
+    lpublish_t second;
+
+    both_up_with(CONNACK_RECEIVE_MAX_1, sizeof(CONNACK_RECEIVE_MAX_1));
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", "1", 1, 1, 11);
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", "2", 1, 1, 12);
+    (void)settle();
+    first = local_publish();
+    TEST_ASSERT_EQUAL_STRING("1", first.payload);
+    TEST_ASSERT_TRUE(local_nothing_more());   /* one in flight at most */
+    broker_puback(first.id);
+    pump();
+    second = local_publish();
+    TEST_ASSERT_EQUAL_STRING("2", second.payload);
+    broker_puback(second.id);
+    pump();
+    TEST_ASSERT_EQUAL_UINT32(2, stats().down.forwarded);
+}
+
+/* A broker that takes packets of 64 bytes at most, and no retained messages. */
+static const uint8_t CONNACK_SMALL_NO_RETAIN[] = { 0x20, 0x0A, 0x00, 0x00, 0x07, 0x27, 0x00, 0x00, 0x00, 0x40, 0x25, 0x00 };
+
+static void test_down_messages_the_broker_cant_take_are_dropped(void)
+{
+    static char big[100];
+    lpublish_t lp;
+
+    memset(big, 'b', sizeof(big));
+    both_up_with(CONNACK_SMALL_NO_RETAIN, sizeof(CONNACK_SMALL_NO_RETAIN));
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", big, sizeof(big), 1, 11);
+    fake_broker_publish_retained(&pal, CLOUD_DOWN "cfg/mode", "eco", 3, 1, 12);
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 1, 13);
+    (void)settle();
+    lp = local_publish();
+    TEST_ASSERT_EQUAL_STRING("on", lp.payload);   /* the others dropped, this one not held up */
+    TEST_ASSERT_TRUE(local_nothing_more());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down.dropped[IOTC_FWD_DROP_REFUSED]);
+}
+
+static void test_a_refused_down_publish_is_counted(void)
+{
+    lpublish_t lp;
+
+    both_up();
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 1, 11);
+    (void)settle();
+    lp = local_publish();
+    broker_puback_reason(lp.id, 0x87);
+    pump();
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down.dropped[IOTC_FWD_DROP_REFUSED]);
+    TEST_ASSERT_EQUAL_UINT32(0, stats().down.forwarded);
+    TEST_ASSERT_TRUE(local_nothing_more());   /* not sent again */
+}
+
+static void test_a_down_buffer_full_of_messages_in_flight_drops_the_new_one(void)
+{
+    static char big[400];
+
+    memset(big, 'b', sizeof(big));
+    both_up();
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", big, sizeof(big), 1, 11);
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", big, sizeof(big), 1, 12);
+    (void)settle();
+    (void)local_publish();
+    (void)local_publish();
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", big, sizeof(big), 1, 13);
+    (void)settle();
+    TEST_ASSERT_TRUE(local_nothing_more());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down.dropped[IOTC_FWD_DROP_BUFFER_FULL]);
+}
+
+static void test_down_in_flight_goes_again_as_new_after_a_lost_local_session(void)
+{
+    lpublish_t first;
+    lpublish_t again;
+
+    both_up();
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 1, 11);
+    (void)settle();
+    first = local_publish();
+    local_reconnect(CONNACK_NEW, sizeof(CONNACK_NEW));
+    again = local_publish();
+    TEST_ASSERT_FALSE(again.dup);   /* a new session: a new publish */
+    TEST_ASSERT_EQUAL_STRING("on", again.payload);
+    (void)first;
+    broker_puback(again.id);
+    pump();
+    TEST_ASSERT_EQUAL_UINT32(1, stats().down.forwarded);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().local_sessions_lost);
+}
+
+static void test_down_in_flight_that_ran_out_goes_again_with_a_second_left(void)
+{
+    lpublish_t first;
+    lpublish_t again;
+
+    both_up();
+    fake_broker_publish_props(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 1, 11, NULL, -1, 1, false);
+    (void)settle();
+    first = local_publish();
+    TEST_ASSERT_EQUAL_INT64(1, first.expiry_s);
+    pal.now_ms += 1000U;
+    local_reconnect(CONNACK_RESUMED, sizeof(CONNACK_RESUMED));
+    again = local_publish();
+    TEST_ASSERT_TRUE(again.dup);
+    TEST_ASSERT_EQUAL_INT64(1, again.expiry_s);   /* the broker's session expects it */
+    TEST_ASSERT_EQUAL_UINT32(0, stats().down.dropped[IOTC_FWD_DROP_EXPIRED]);
+}
+
+static void test_up_too_large_or_with_a_bad_target_is_dropped_and_acknowledged(void)
+{
+    static char body[MAX_MESSAGE];
+    char topic[256];
+
+    memset(body, 'x', sizeof(body) - 1U);
+    body[MAX_MESSAGE - 10U] = '\0';   /* with the topic's 20 bytes, over max_message */
+    both_up();
+    broker_publish(1, 7, "cloud/out/sensors/t1", body, false);
+    pump();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+
+    /* A level so long that the cloud's topic would exceed IOTC_TOPIC_MAX. */
+    memcpy(topic, "cloud/out/sensors/", 18);
+    memset(&topic[18], 'a', IOTC_TOPIC_MAX);
+    topic[18U + IOTC_TOPIC_MAX] = '\0';
+    broker_publish(1, 8, topic, "1", false);
+    pump();
+    TEST_ASSERT_EQUAL_UINT16(8, local_puback());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_BAD_TARGET]);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+static void test_retain_is_forwarded_only_when_a_rule_asks(void)
+{
+    fake_publish_t p;
+    lpublish_t lp;
+
+    both_up();
+    broker_publish_props(1, 7, "cloud/out/stats/cpu", "0.5", 0x01, NULL, 0);
+    broker_publish_props(1, 8, "cloud/out/sensors/t1", "1", 0x01, NULL, 0);
+    pump();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "stats/cpu", p.topic);
+    TEST_ASSERT_TRUE(p.retain);
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", p.topic);
+    TEST_ASSERT_FALSE(p.retain);   /* FWD-12: its rule doesn't ask */
+
+    fake_broker_publish_retained(&pal, CLOUD_DOWN "cfg/mode", "eco", 3, 1, 11);
+    fake_broker_publish_retained(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 1, 12);
+    (void)settle();
+    lp = local_publish();
+    TEST_ASSERT_EQUAL_STRING("cloud/in/cfg/mode", lp.topic);
+    TEST_ASSERT_TRUE(lp.retain);
+    lp = local_publish();
+    TEST_ASSERT_EQUAL_STRING("cloud/in/act/valve", lp.topic);
+    TEST_ASSERT_FALSE(lp.retain);
+}
+
+/* --- The local connection's failures --------------------------------------------------- */
+
+static void test_a_local_connect_in_progress_completes_or_times_out(void)
+{
+    open_result = IOTC_PAL_PENDING;
+    connected_result = IOTC_PAL_PENDING;
+    cloud_up();
+    TEST_ASSERT_EQUAL_UINT(1, opens);
+    TEST_ASSERT_TRUE(local_nothing_more());
+    pal.now_ms += 5000U;   /* OPEN_TIMEOUT_MS */
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING("timeout", last_local_why());
+    TEST_ASSERT_EQUAL_UINT(1, closes);
+
+    connected_result = 0;
+    pal.now_ms += 1000U;   /* the backoff */
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(2, opens);
+    pal.now_ms += 10U;
+    (void)settle();
+    local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
+}
+
+static void test_a_socket_error_or_a_malformed_packet_ends_the_local_connection(void)
+{
+    static const uint8_t malformed[] = { 0x30, 0x02, 0x00, 0x05 };   /* a topic longer than the packet */
+
+    both_up();
+    recv_error = IOTC_PAL_ERROR;
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING("socket", last_local_why());
+    TEST_ASSERT_EQUAL_INT(IOTC_FWD_LOCAL_IDLE, stats().local_state);
+
+    recv_error = 0;
+    pal.now_ms += 500U;
+    (void)settle();
+    local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
+    broker_sends(malformed, sizeof(malformed));
+    pump();
+    TEST_ASSERT_EQUAL_STRING("protocol", last_local_why());
+    TEST_ASSERT_EQUAL_INT(IOTC_FWD_LOCAL_IDLE, stats().local_state);
+}
+
+static void test_a_local_rule_set_that_cant_work_is_refused_with_why(void)
+{
+    static const char overlap[] =
+        "{\"rules\":["
+        "{\"name\":\"a\",\"dir\":\"up\",\"from\":\"x/#\",\"to\":\"a/{#}\"},"
+        "{\"name\":\"b\",\"dir\":\"up\",\"from\":\"x/+\",\"to\":\"b/{2}\"}]}";
+    iotc_json_t j;
+    iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
+    const char *rule = NULL;
+
+    both_up();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_parse(&j, overlap, strlen(overlap)));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_FORMAT, iotc_fwd_set_rules(&fwd, &j, &why, &rule));
+    TEST_ASSERT_EQUAL_INT(IOTC_FWD_WHY_OVERLAP, why);
+    TEST_ASSERT_NOT_NULL(rule);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_set_rules(&fwd, NULL, NULL, NULL));
+    /* The rules in use stay. */
+    broker_publish(1, 7, "cloud/out/sensors/t1", "1", false);
+    pump();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", sent_publish().topic);
+}
+
+static void test_the_api_refuses_what_cant_work(void)
+{
+    iotc_fwd_config_t big = fcfg;
+    iotc_fwd_transport_t half = tr;
+    iotc_fwd_stats_t st;
+    iotc_fwd_rule_stats_t rs[1];
+
+    TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_memory(NULL));
+    big.max_rules = IOTC_FWD_RULES_MAX + 1U;
+    TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_memory(&big));
+    big = fcfg;
+    big.max_message = (16U << 20) + 1U;
+    TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_memory(&big));
+    big = fcfg;
+    big.down_buffer = (1U << 30) + 1U;
+    TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_memory(&big));
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_init(NULL, &client, &fcfg, mem, MEM_SIZE));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_init(&fwd, NULL, &fcfg, mem, MEM_SIZE));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_init(&fwd, &client, NULL, mem, MEM_SIZE));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_init(&fwd, &client, &fcfg, NULL, MEM_SIZE));
+    big = fcfg;
+    big.broker = NULL;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_init(&fwd, &client, &big, mem, MEM_SIZE));
+    big = fcfg;
+    big.max_rules = IOTC_FWD_RULES_MAX + 1U;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_init(&fwd, &client, &big, mem, MEM_SIZE));
+    big = fcfg;
+    big.max_message = 63;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_init(&fwd, &client, &big, mem, MEM_SIZE));
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_fwd_init(&fwd, &client, &fcfg, mem, MEM_SIZE));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_start(NULL, &tr));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_start(&fwd, NULL));
+    half.recv = NULL;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_fwd_start(&fwd, &half));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_fwd_start(&fwd, &tr));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_STATE, iotc_fwd_start(&fwd, &tr));   /* once */
+
+    iotc_fwd_stats(NULL, &st);   /* nothing happens */
+    iotc_fwd_stats(&fwd, NULL);
+    TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_rule_stats(NULL, rs, 1));
+    TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_rule_stats(&fwd, NULL, 1));
+}
+
+static void test_up_larger_than_the_clouds_packet_limit_is_dropped(void)
+{
+    static char body[200];
+    fake_publish_t p;
+
+    memset(body, 'x', sizeof(body) - 1U);
+    both_up();
+    lose();
+    reconnect_max(false, 128);   /* the cloud takes 128-byte packets at most */
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    broker_publish(1, 7, "cloud/out/sensors/t1", body, false);
+    broker_publish(1, 8, "cloud/out/sensors/t1", "small", false);
+    pump();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());   /* dropped for good, not held */
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_MEMORY("small", p.payload, 5);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+}
+
+static void test_a_failed_send_or_connect_ends_the_local_connection(void)
+{
+    both_up();
+    send_error = IOTC_PAL_CLOSED;
+    fake_broker_publish(&pal, CLOUD_DOWN "cmd/valve", "on", 2, 1, 11);   /* something to send */
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING("closed", last_local_why());
+    TEST_ASSERT_EQUAL_INT(IOTC_FWD_LOCAL_IDLE, stats().local_state);
+
+    send_error = 0;
+    open_result = IOTC_PAL_PENDING;
+    connected_result = IOTC_PAL_ERROR;   /* refused, say */
+    pal.now_ms += 500U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(2, opens);
+    pal.now_ms += 10U;   /* connected() is asked on the next step */
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING("socket", last_local_why());
+    open_result = IOTC_PAL_ERROR;        /* fails at once */
+    pal.now_ms += 1000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(3, opens);
+    open_result = 0;
+    pal.now_ms += 2000U;
+    (void)settle();
+    local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
+    TEST_ASSERT_EQUAL_STRING("on", local_publish().payload);   /* QoS 1: kept until the broker has it */
 }
 
 /* --- The rules from the cloud ---------------------------------------------------------- */
@@ -1022,6 +1552,25 @@ int main(void)
     RUN(test_up_properties_the_cloud_cant_take_are_dropped_not_the_message);
     RUN(test_down_properties_go_to_the_local_broker_less_the_wait);
     RUN(test_down_properties_the_broker_cant_take_are_dropped_not_the_message);
+    RUN(test_a_refused_up_publish_is_dropped_and_acknowledged_locally);
+    RUN(test_an_up_publish_that_runs_out_in_the_clients_session_is_dropped);
+    RUN(test_qos0_up_over_the_publish_rate_is_dropped);
+    RUN(test_more_than_the_window_from_the_broker_ends_the_local_connection);
+    RUN(test_local_pubacks_wait_for_room_in_the_send_buffer);
+    RUN(test_down_waits_for_the_brokers_receive_maximum);
+    RUN(test_down_messages_the_broker_cant_take_are_dropped);
+    RUN(test_a_refused_down_publish_is_counted);
+    RUN(test_a_down_buffer_full_of_messages_in_flight_drops_the_new_one);
+    RUN(test_down_in_flight_goes_again_as_new_after_a_lost_local_session);
+    RUN(test_down_in_flight_that_ran_out_goes_again_with_a_second_left);
+    RUN(test_up_too_large_or_with_a_bad_target_is_dropped_and_acknowledged);
+    RUN(test_retain_is_forwarded_only_when_a_rule_asks);
+    RUN(test_a_local_connect_in_progress_completes_or_times_out);
+    RUN(test_a_socket_error_or_a_malformed_packet_ends_the_local_connection);
+    RUN(test_a_local_rule_set_that_cant_work_is_refused_with_why);
+    RUN(test_the_api_refuses_what_cant_work);
+    RUN(test_up_larger_than_the_clouds_packet_limit_is_dropped);
+    RUN(test_a_failed_send_or_connect_ends_the_local_connection);
     RUN(test_the_domain_checks_then_applies_and_keeps_counts_by_name);
     RUN(test_a_cloud_receive_maximum_below_the_window_is_logged);
 #undef RUN

@@ -137,6 +137,24 @@ static void test_files_the_schema_refuses_are_refused(void)
         "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\",\"username\":\"a\\\\b\"}}",   /* an escape */
         "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"memory\":{\"window\":\"8\"}}",
         "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"fwd\":[]}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\",\"session_expiry_s\":59}}",                        /* each member's bounds */
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\",\"client_id\":\"\"}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\",\"client_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\",\"username\":7}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"namespaces\":{\"local_up\":\"a/\",\"other\":\"b/\"}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"namespaces\":{\"local_down\":1}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"namespaces\":{\"cloud_up\":1}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"namespaces\":{\"cloud_down\":1}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"namespaces\":[]}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"memory\":{\"down_buffer_kib\":0}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"memory\":{\"down_buffer_kib\":65537}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"memory\":{\"max_message_kib\":0}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"memory\":{\"other\":1}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"limits\":{\"max_rules\":65}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"limits\":{\"publish_per_s\":0}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"limits\":{\"publish_per_s\":10001}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"diagnostics\":{\"other\":1}}",
+        "{\"v\":1,\"local\":{\"broker\":\"127.0.0.1:1883\"},\"diagnostics\":{\"stall_report_ms\":600001}}",
         "not json",
     };
 
@@ -167,6 +185,9 @@ static void test_only_local_brokers_are_taken(void)
     static const char *const bad[] = {
         "10.0.0.1:1883", "broker.test:1883", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:x",
         "[::2]:1883", "unix:relative", "tcp://127.0.0.1:1883",
+        ":1883", "127.0.0.1:", "127.0.0.1:123456", "127.0.0.1:12x",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1883",   /* a host too long */
+        "unix:/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     };
     static const char *const good[] = { "127.0.0.1:1883", "127.1.2.3:1", "[::1]:1883", "unix:/run/m.sock" };
     iotc_pal_t pal;

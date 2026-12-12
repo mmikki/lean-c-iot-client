@@ -2753,3 +2753,60 @@ copies no topic or payload.
    - Not chosen: paho-mqtt directly in this repository's tests, beside
      the harness's client. Faster, but a second way to talk to the
      broker in the tests, with its own journaling.
+
+## 21. Step 11: the forwarder's tests, and a coverage step
+
+Planned and started on 2026-12-12, at the owner's request: the forwarder
+carries much of a gateway's data, so the scenarios it meets on that path
+should all be tested, and the unit tests' coverage measured from now on.
+
+### 21.1 What was missing
+
+Measured with gcc's `--coverage`, the unit tests ran 90% of `fwd.c`'s
+lines, but only 72% of its branch outcomes, and those missing were mostly
+on the message path:
+
+- the cloud refusing an up publish, or the client's session expiring it;
+- the local broker sending more than the window (the overrun);
+- down backpressure: the broker's Receive Maximum, a full send buffer,
+  and local PUBACKs waiting for room in it;
+- down messages the broker can't take: too large, retained without
+  Retain Available, or refused in its PUBACK;
+- a down buffer full of messages in flight;
+- a lost local session with down messages in flight, and a message in
+  flight whose expiry ran out (20c's rule, untested);
+- up messages too large, or with a target topic too long;
+- the local socket's failures: a connect in progress that fails or times
+  out, a failed send, a failed read, a malformed packet.
+
+FWD-12's evidence named `test_fwd.c`, but no test there checked the
+retain flag.
+
+### 21.2 Sub-steps
+
+- **21a. Unit tests, and the coverage step.** **Done** on 2026-12-12:
+    - **The coverage step** (`scripts/check.sh coverage`): the `cov`
+      preset, the unit tests, then `scripts/coverage.py`, which gives
+      each source file's lines and branch outcomes taken and fails below
+      the file's floor in `scripts/coverage_floors.txt`. A floor is
+      raised by hand when tests are added. Only the MQTT 5 build is
+      measured; the Linux PAL's network code, the HTTP proxy and the
+      resolver are carried by the system tests, which the step doesn't
+      measure.
+    - **19 tests** in `test_fwd.c`, 3 in `test_local_leg.c`, and bad
+      local files and broker addresses in `test_fwd_linux.c`, for every
+      item in section 21.1, the retain flag both ways, and the API's
+      argument checks. None found a bug in the forwarder.
+    - **The figures,** lines and branch outcomes: `fwd.c` 98% and 87%
+      (from 90% and 72%), `local_leg.c` 98% and 85% (from 97% and 81%),
+      `fwd_linux.c` 94% and 81% (from 93% and 72%). What stays untaken
+      is mostly defensive: coreMQTT's decoder refuses a malformed
+      property before the leg's reader could, and a PUBLISH that
+      coreMQTT sizes but can't encode.
+- **21b. System tests:** messages near `max_message` both ways and one
+  over it; the cloud dropping its connection in a flood, without loss;
+  the retain flag end to end; the publish rate (FWD-18); the down
+  buffer filling while the local broker is away (FWD-17); two sensors
+  at once, each in order.
+- **21c. Fuzzing:** seeds with properties for `fuzz_local_leg`, then the
+  figures again.

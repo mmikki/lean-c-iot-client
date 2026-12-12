@@ -44,6 +44,10 @@ void fake_broker_suback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code, 
 void fake_broker_unsuback(iotc_pal_t *p, uint16_t packet_id, uint8_t reason_code);
 void fake_broker_publish(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
                          uint16_t packet_id);
+/* The same, with the RETAIN flag set, as a broker sends a retained
+ * message to a new subscription. */
+void fake_broker_publish_retained(iotc_pal_t *p, const char *topic, const void *payload, size_t len, uint8_t qos,
+                                  uint16_t packet_id);
 void fake_broker_pingresp(iotc_pal_t *p);
 #if !IOTC_MQTT_V311   /* a server's DISCONNECT is MQTT 5's */
 void fake_broker_disconnect(iotc_pal_t *p, uint8_t reason_code);

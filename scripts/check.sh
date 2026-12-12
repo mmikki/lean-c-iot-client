@@ -2,7 +2,9 @@
 # Every check that a change must pass, as CI runs them: the device–cloud
 # contract, builds with GCC and Clang at -Werror (and the release build, with
 # the default Mbed TLS configuration), the unit tests, and static
-# analysis (CODE-1, TEST-1, D-17); the core at every log level and the log
+# analysis (CODE-1, TEST-1, D-17); the unit tests' coverage of each source
+# file, against its floor in scripts/coverage_floors.txt (scripts/coverage.py,
+# MQTT 5 build only; its figures are in build/check-coverage.log); the core at every log level and the log
 # decoder (LOG-3); the fuzz targets, briefly, with libFuzzer (SEC-1;
 # IOTC_FUZZ_SECONDS each, 30 by default); the system tests, the reference
 # application against Mosquitto through tiny-test-harness (TEST-2,
@@ -19,7 +21,7 @@ set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
 asyncapi_cli=docker.io/asyncapi/cli:6.3.0
-steps=${*:-api asyncapi gcc clang unit levels decoder fuzz cppcheck tidy system tpm firmware}
+steps=${*:-api asyncapi gcc clang unit coverage levels decoder fuzz cppcheck tidy system tpm firmware}
 fuzz_s=${IOTC_FUZZ_SECONDS:-30}   # each target's run
 scripts/fetch.sh
 
@@ -37,6 +39,7 @@ for s in $steps; do
     gcc)      step gcc $run sh -c 'for p in gcc gcc311 release measure; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     clang)    step clang $run sh -c 'for p in clang clang311; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     unit)     step unit $run sh -c 'for p in gcc gcc311; do cmake --preset $p && cmake --build --preset $p && ctest --preset $p || exit 1; done' ;;
+    coverage) step coverage $run sh -c 'cmake --preset cov >/dev/null && cmake --build --preset cov && find build/cov -name "*.gcda" -delete && ctest --preset cov && python3 -I scripts/coverage.py build/cov' ;;
     levels)   step levels $run sh -c 'for v in 0 1; do m=coremqtt; [ $v = 1 ] && m=coremqtt3; for l in -1 0 1 2 3; do for f in src/core/*.c; do gcc -std=c99 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -DIOTC_MQTT_V311=$v -DIOTC_LOG_LEVEL=$l -Iinclude -Ipal/include -Isrc/core -Ithird_party/$m/source/include -Ithird_party/$m/source/interface -Isrc/coremqtt -c "$f" -o /dev/null || exit 1; done; done; done' ;;
     fuzz)     step fuzz $run sh -c "cmake --preset fuzz >/dev/null && cmake --build --preset fuzz && for t in fuzz_local_leg fuzz_rules; do mkdir -p build/fuzz/corpus/\$t && build/fuzz/tests/fuzz/\$t -max_total_time=$fuzz_s -timeout=5 -print_final_stats=1 build/fuzz/corpus/\$t tests/fuzz/corpus/\$t || exit 1; done" ;;
     decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl' ;;

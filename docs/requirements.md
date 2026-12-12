@@ -402,7 +402,7 @@ reference devices (section 7) will replace them.
 | CODE-1 | M | P | C99. Builds without warnings with GCC and Clang at `-Wall -Wextra -Werror`, and passes cppcheck and clang-tidy. | Done | The `gcc`, `clang`, `cppcheck` and `tidy` steps of `check.sh` |
 | CODE-2 | S | P | Follow MISRA C:2012 where it is practical, with documented deviations. | Open |  |
 | CODE-3 | M | P | Builds with CMake. Each dependency's version is pinned. | Done | `scripts/fetch.sh`, `CMakeLists.txt` |
-| TEST-1 | M | P | The core is unit tested on the host with no hardware and no network. | Done | `tests/unit/` with the fake PAL (`check.sh unit`) |
+| TEST-1 | M | P | The core is unit tested on the host with no hardware and no network. | Done | `tests/unit/` with the fake PAL (`check.sh unit`); each file's coverage against its floor (`check.sh coverage`, `scripts/coverage_floors.txt`) |
 | TEST-2 | M | P | System tests run with tiny-test-harness against the Linux build, and against the FreeRTOS build in QEMU, in CI. | Done | `.github/workflows/check.yml` |
 | TEST-3 | S | P | The same system tests run on the hardware reference devices. | Postponed | Waits for hardware |
 

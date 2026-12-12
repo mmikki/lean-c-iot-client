@@ -836,6 +836,71 @@ static void test_close_forgets_the_unacknowledged(void)
     TEST_ASSERT_EQUAL(IOTC_LEG_ARG, iotc_leg_ack(&leg, 3, T0));   /* the broker sends it again */
 }
 
+/* --- A full send buffer, and the broker's oddities ---------------------------------- */
+
+/* Fill the send buffer exactly, with QoS 0 publishes nobody takes. */
+static void fill_tx(void)
+{
+    static uint8_t body[109];
+    iotc_leg_msg_t m = down_msg(0, 0);
+    size_t room = sizeof(tx) - pending_tx();
+
+    m.payload = body;
+    while (room > 0U) {
+        /* A QoS 0 publish to cloud/in/valve is its payload and 19 bytes;
+         * the leg takes 128 at most here (sizeof(tx) - IOTC_LEG_TX_SPARE). */
+        size_t packet = room >= 147U ? 128U : room > 128U ? room / 2U : room;
+
+        TEST_ASSERT_TRUE(packet >= 19U);
+        m.payload_len = packet - 19U;
+        TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_publish(&leg, &m, NULL, T0));
+        room -= packet;
+    }
+    TEST_ASSERT_EQUAL(sizeof(tx), pending_tx());
+}
+
+static void test_a_full_send_buffer_holds_the_puback_the_ping_and_the_disconnect(void)
+{
+    uint8_t b[64];
+    size_t n = publish(b, 1, 5, "t/1", "x", false);
+    uint32_t next = 0;
+
+    open_ready();
+    TEST_ASSERT_EQUAL(IOTC_LEG_OK, feed(b, n, T0));
+    fill_tx();
+    TEST_ASSERT_EQUAL(IOTC_LEG_TX_FULL, iotc_leg_ack(&leg, 5, T0));
+    TEST_ASSERT_EQUAL(IOTC_LEG_TX_FULL, iotc_leg_tick(&leg, T0 + 10000U, &next));
+    TEST_ASSERT_EQUAL_UINT32(T0 + 10000U, next);   /* as soon as there is room */
+    TEST_ASSERT_EQUAL(IOTC_LEG_TX_FULL, iotc_leg_disconnect(&leg));
+
+    iotc_leg_sent(&leg, sizeof(tx) + 100U);   /* more than it had: all of it */
+    TEST_ASSERT_EQUAL(0, pending_tx());
+    TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_ack(&leg, 5, T0 + 10000U));
+    TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_tick(&leg, T0 + 10000U, &next));
+    TEST_ASSERT_EQUAL(4U, pending_tx());   /* the PUBACK, which restarts the keep-alive */
+    TEST_ASSERT_EQUAL_UINT32(T0 + 20000U, next);
+}
+
+static void test_credentials_too_long_for_the_send_buffer_are_refused(void)
+{
+    static char name[sizeof(tx)];   /* the whole send buffer */
+
+    memset(name, 'u', sizeof(name) - 1U);
+    cfg.username = name;
+    TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_init(&leg, &cfg));
+    TEST_ASSERT_EQUAL(IOTC_LEG_ARG, iotc_leg_open(&leg, T0));
+    TEST_ASSERT_EQUAL(0, pending_tx());
+}
+
+static void test_a_pingresp_with_a_body_is_a_protocol_error(void)
+{
+    static const uint8_t b[] = { 0xD0, 0x01, 0x00 };
+
+    open_ready();
+    TEST_ASSERT_EQUAL(IOTC_LEG_ENDED, feed(b, sizeof(b), T0));
+    TEST_ASSERT_EQUAL(IOTC_FWD_LOCAL_WHY_PROTOCOL, leg.why);
+}
+
 /* --- Properties (FWD-13) ---------------------------------------------------- */
 
 static void test_up_properties_are_read_and_others_skipped(void)
@@ -941,6 +1006,9 @@ int main(void)
     RUN_TEST(test_qos2_is_a_protocol_error);
     RUN_TEST(test_larger_than_the_buffer);
     RUN_TEST(test_bad_remaining_length);
+    RUN_TEST(test_a_full_send_buffer_holds_the_puback_the_ping_and_the_disconnect);
+    RUN_TEST(test_credentials_too_long_for_the_send_buffer_are_refused);
+    RUN_TEST(test_a_pingresp_with_a_body_is_a_protocol_error);
     RUN_TEST(test_up_properties_are_read_and_others_skipped);
     RUN_TEST(test_up_without_properties_gives_none);
     RUN_TEST(test_down_properties_are_sent_as_given);

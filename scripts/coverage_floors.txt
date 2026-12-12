@@ -1,0 +1,36 @@
+# The unit tests' coverage floors (scripts/coverage.py): file, lines %,
+# branch outcomes taken %. The coverage step fails below them. Raise a
+# floor when tests are added; lower one only with a reason here.
+#
+# Set on 2026-12-12 at that day's figures, rounded down.
+
+pal/linux/iotc_pal_linux.c      80  60
+pal/linux/proxy.c                8   1   # the HTTP CONNECT proxy: the system tests (test_connection.py)
+pal/linux/resolver.c            56  33   # c-ares: the system tests (test_connection.py)
+pal/linux/store.c               85  64
+src/core/client.c               97  84
+src/core/conn.c                 96  85
+src/core/events.c              100 66
+src/core/modules.c              97  86
+src/core/mqtt_conn.c            93  77
+src/core/queue.c                97  87
+src/core/session.c              92  82
+src/core/status.c               92  90
+src/fwd/fwd.c                   98  87
+src/fwd/fwd_linux.c             94  80
+src/fwd/local_leg.c             98  84
+src/fwd/rules.c                 99  95
+src/identity/identity.c         94  73
+src/identity/iotc_p11_driver.c  83  55
+src/identity/p11.c              85  60
+src/json/reader.c               95  84
+src/json/writer.c               100 100
+src/profiles/aws_iot.c          100 100
+src/profiles/generic.c          100 100
+src/reg/config.c                94  79
+src/reg/domains.c               97  87
+src/reg/reg.c                   90  77
+src/reg/sections.c              91  71
+src/reg/store.c                 98  88
+src/tls/pool.c                  100 100
+src/tls/transport_tls.c         87  63
