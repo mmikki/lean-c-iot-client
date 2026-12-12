@@ -2828,5 +2828,16 @@ retain flag.
       `memory_report.py` gives both.
     - **For the next release's notes:** the copies are off, and a build
       with TF-M must turn them back on and size its pool for them.
-- **21c. Fuzzing:** seeds with properties for `fuzz_local_leg`, then the
-  figures again.
+- **21c. Fuzzing.** **Done** on 2026-12-12:
+    - **The target** (`tests/fuzz/fuzz_local_leg.c`) sends properties on
+      every other publish down: a content type whose length goes round
+      from none to one byte over `IOTC_CONTENT_TYPE_MAX`, UTF-8 and an
+      expiry. It reads the properties of each up message, so the
+      sanitizers check their bounds. The leg passes them on as read; the
+      forwarder applies the limits (`keep_props()`).
+    - **A seed** (`props`, in `seeds_local_leg.py`): down messages with
+      each property the leg keeps, with those it passes over (a user
+      property, correlation data), and content types of 64 and 65 bytes.
+    - **The figures:** on the same corpus, the target reaches 612
+      edges, from 583. 916,415 runs in `check.sh`'s fuzz step found
+      nothing in the leg.

@@ -8,7 +8,10 @@
  *
  * Beyond the sanitizers, it checks that the leg's QoS 1 down publishes in
  * flight are the ones the forwarder would track, from the leg's callbacks
- * alone.
+ * alone. The sanitizers check the bounds of the properties it reads (FWD-13).
+ * Every other publish down carries properties: a content type whose length
+ * goes round from none to one byte over IOTC_CONTENT_TYPE_MAX, UTF-8, and
+ * an expiry.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -38,7 +41,8 @@ static uint16_t out_ids[OUT_MAX];
 static uint16_t up_ids[64];
 static unsigned int n_up;
 static uint16_t down[OUT_MAX];   /* the forwarder's view: in flight, oldest first */
-static unsigned int n_down, n_resent;
+static unsigned int n_down, n_resent, n_published;
+static char content_type[IOTC_CONTENT_TYPE_MAX + 1U];
 static volatile uint8_t sink;
 
 static void check(int ok)
@@ -56,6 +60,13 @@ static void on_message(void *ctx, const iotc_leg_msg_t *m)
     }
     for (size_t i = 0; i < m->payload_len; i++) {
         sink ^= m->payload[i];
+    }
+    if (m->props != NULL) {
+        /* As read: the forwarder applies the limits (keep_props()) */
+        check(m->props->content_type_len == 0U || m->props->content_type != NULL);
+        for (size_t i = 0; i < m->props->content_type_len; i++) {
+            sink ^= (uint8_t)m->props->content_type[i];
+        }
     }
     check(m->qos <= 1U && (m->qos == 1U) == (m->packet_id != 0U));
     if (m->qos == 1U && n_up < 64U) {
@@ -92,9 +103,19 @@ static void publish(uint8_t ops, uint32_t now)
 {
     static const uint8_t payload[] = { 1, 2, 3 };
     iotc_leg_msg_t m;
+    iotc_props_t props;
     uint16_t id = 0;
 
     memset(&m, 0, sizeof(m));
+    memset(&props, 0, sizeof(props));
+    n_published++;
+    if ((n_published & 1U) != 0U) {
+        props.content_type = content_type;
+        props.content_type_len = (uint16_t)((n_published / 2U) % (IOTC_CONTENT_TYPE_MAX + 2U));
+        props.payload_format = 1;
+        props.expiry_s = n_published;
+        m.props = &props;
+    }
     m.topic = "cloud/in/a";
     m.topic_len = 10;
     m.payload = payload;
@@ -146,6 +167,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     c.on_session = on_session;
     c.on_puback = on_puback;
     check(iotc_leg_init(&leg, &c) == IOTC_LEG_OK);
+    memset(content_type, 'a', sizeof(content_type));
+    n_published = 0;
     n_up = 0;
     n_down = 0;
     n_resent = 0;

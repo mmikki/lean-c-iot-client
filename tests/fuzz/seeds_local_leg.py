@@ -24,13 +24,24 @@ def connack(session, props=b""):
     return packet(0x20, bytes([1 if session else 0, 0, len(props)]) + props)
 
 
+def content_type(text):
+    return b"\x03" + struct.pack(">H", len(text)) + text
+
+
+UTF8 = b"\x01\x01"
+EXPIRY = b"\x02\x00\x00\x00\x3c"   # 60 s
+USER = b"\x26\x00\x01k\x00\x01v"   # passed over: the leg keeps none
+CORRELATION = b"\x09\x00\x02id"
+
+
 SUBACK = packet(0x90, b"\x00\x01\x00\x01")
 PINGRESP = packet(0xD0, b"")
 
 
-def publish(qos, pid, topic, payload, dup=False, retain=False):
+def publish(qos, pid, topic, payload, dup=False, retain=False, props=b""):
     t = topic.encode()
-    body = struct.pack(">H", len(t)) + t + (struct.pack(">H", pid) if qos else b"") + b"\x00" + payload
+    body = struct.pack(">H", len(t)) + t + (struct.pack(">H", pid) if qos else b"") + bytes([len(props)]) + props
+    body += payload
     return packet(0x30 | (8 if dup else 0) | (qos << 1) | (1 if retain else 0), body)
 
 
@@ -73,6 +84,18 @@ SEEDS = {
     + chunk(puback(2), PUBLISH_1)
     + chunk(puback(3) + puback(4), DISCONNECT),
     # The broker refuses, then ends a session; a Maximum QoS of 0.
+    # Down messages with properties (FWD-13): each the leg keeps, one of
+    # each together with those it passes over, a content type at
+    # IOTC_CONTENT_TYPE_MAX (64 by default) and one over it; then
+    # acknowledged.
+    "props": chunk(connack(True), PUBLISH_1)
+    + chunk(publish(1, 7, "cloud/out/a", b"{}", props=content_type(b"application/json") + UTF8 + EXPIRY),
+            ACK_OLDEST | PUBLISH_1)
+    + chunk(publish(1, 8, "cloud/out/b", b"x", props=USER + EXPIRY + CORRELATION + content_type(b"t")),
+            ACK_OLDEST | PUBLISH_0)
+    + chunk(publish(0, 0, "cloud/out/c", b"y", props=content_type(b"c" * 64)), PUBLISH_1)
+    + chunk(publish(1, 9, "cloud/out/d", b"z", props=content_type(b"c" * 65) + UTF8), ACK_NEWEST)
+    + chunk(puback(2) + puback(3), 0, 20),
     "ended": chunk(packet(0x20, b"\x00\x87\x00"))
     + chunk(connack(True))
     + chunk(packet(0xE0, b"\x00\x00"))
