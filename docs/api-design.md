@@ -2964,8 +2964,13 @@ identity instead of `"0"`, so the cloud can tell its defaults apart
   leave `fwd` out (`cloud_rules=True`). New: nothing forwarded before
   the cloud's rules (counted as `up_no_rule`); rules in the local file
   refused with registration. The guide changed in 22a.
-- **22d. The tour and the quick start,** then the CHANGELOG, and the
-  release, with its checks and figures (maintaining.md, section 2).
+- **22d. The tour and the quick start.** **Done** on 2026-12-12: the
+  tour (`tests/system/test_tour.py`, `scripts/tour.sh`) shows the gate
+  with a command sent too early, 1.5 s with no telemetry after the
+  registration is stored, then the cloud enabling it; the quick start
+  explains the model where the registration's `config` appears, with
+  excerpts from a run. The CHANGELOG states the model. Then the release,
+  with its checks and figures (maintaining.md, section 2).
 - **22e. A failed first handshake on FreeRTOS.** **Fixed** on
   2026-12-12. The release's `memory.sh firmware` failed once: the
   first TLS handshake ended with `conn.failed error=-76`

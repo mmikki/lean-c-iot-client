@@ -4,14 +4,21 @@ A small MQTT client in C for IoT devices: MQTT over TLS with an IEEE
 802.1AR device identity behind PKCS#11, on Linux and FreeRTOS, in a strict
 event loop with no dynamic allocation.
 
-**Status:** being built. The design is done, and the code follows it step by
-step ([docs/api-design.md](docs/api-design.md), section 10). Nothing is
-usable yet.
+**Status:** 0.1.0, the first release ([CHANGELOG.md](CHANGELOG.md)): the
+client, its registration and forwarding modules, on Linux and on FreeRTOS
+in QEMU. Tested on emulated hardware only; the hardware reference devices
+come next. Before 1.0 a minor release may change the API
+([docs/maintaining.md](docs/maintaining.md)).
+
+New here? [docs/quick-start.md](docs/quick-start.md): one command runs a
+device through registration, the cloud enabling its telemetry, a new
+interval and a command, and shows each step.
 
 ## Documents
 
 | Document | What it holds |
 |---|---|
+| [docs/quick-start.md](docs/quick-start.md) | The tour: run a device against a broker, and read what happened |
 | [docs/requirements.md](docs/requirements.md) | What the client must do, and the owner's decisions |
 | [docs/architecture.md](docs/architecture.md) | How it is built: the event loop, TLS, identity, the platform layer, decisions and risks |
 | [docs/api-design.md](docs/api-design.md) | The public API, the modules, and how they are tested |
@@ -21,6 +28,7 @@ usable yet.
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface, with its JSON Schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
+| [docs/maintaining.md](docs/maintaining.md) | What the version number covers, and how a release is made |
 | [poc/](poc/) | The proofs of concept and the spike that settled the design |
 
 ## Building and checking
@@ -47,8 +55,10 @@ runs:
 | `asyncapi` | AsyncAPI's own CLI validates `api/asyncapi.yaml` |
 | `gcc`, `clang` | Builds with both compilers, warnings as errors; and the release build, with the default Mbed TLS configuration (preset `release`) |
 | `unit` | The unit tests, with Unity and a fake platform layer |
+| `coverage` | The unit tests again with gcc's coverage; each file's lines and branches against its floor in `scripts/coverage_floors.txt` |
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
+| `fuzz` | libFuzzer on the forwarder's local leg and rules (`tests/fuzz`), with the sanitizers |
 | `cppcheck`, `tidy` | Static analysis |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token; and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
 | `tpm` | The system tests again, with the IDevID in a tpm2-pkcs11 token on a software TPM (swtpm and tpm2-abrmd; `IOTC_TOKEN=tpm`), as on the Raspberry Pi. MQTT 5 only |
@@ -64,6 +74,10 @@ and `clang` builds for its unit tests. The `fwd` preset builds `iotc-ref`
 with the client sizes the forwarder's defaults need
 (`config/iotc_fwd_config.h`), and `iotc-ref --forwarder FILE` runs it.
 
+Memory and code size are measured apart from `check.sh`:
+`scripts/memory.sh firmware` (MEM-1, MEM-4, MEM-6, in QEMU) and
+`scripts/size.sh` (MEM-2, on a Cortex-M4 at `-Os`).
+
 A device built for a UART logs numbers only. To read its log:
 
 ```sh
@@ -76,16 +90,27 @@ scripts/log_decode.py capture.txt
 include/iotc/     the public API
 pal/include/      the platform layer's interface, and the log contract's numbers
 pal/common/       code for platform layers: log names, compact log records
+pal/linux/        the Linux platform layer: sockets, proxy, resolver, storage
+pal/freertos/     the FreeRTOS platform layer, on FreeRTOS-Plus-TCP, and its token
 src/core/         the core
+src/identity/     the IDevID: PKCS#11, and the PSA driver that signs with it
+src/tls/          the TLS transport and Mbed TLS's pool; config/: trim, the default, and test
 src/profiles/     cloud profiles: generic, AWS IoT Core
-src/tls/config/   Mbed TLS's settings: trim, the default, and test, with a server for unit tests
+src/reg/          the registration and configuration module
+src/json/         the JSON writer, and the reader on coreJSON
 src/fwd/          the forwarding module: the local leg, rules, the forwarder, its Linux part
+app/              the reference application, for Linux and FreeRTOS
+firmware/, boards/  the reference firmware, and its boards: QEMU's mps2-an386; the NUCLEO's harness file
 config/           build-time settings for a product: the forwarder's build
 patches/          the change TF-PSA-Crypto needs for the PKCS#11 driver (UP-5)
 api/              the device–cloud contract
 tests/unit/       unit tests, and the fake platform layer
+tests/system/     system tests with tiny-test-harness, on Linux
+tests/firmware/   the firmware's tests and measurements, in QEMU
+tests/fuzz/       fuzz targets and their seeds
+tests/size/       the code-size build (MEM-2)
 tests/log/        a compact log and its decoding
-scripts/          fetch.sh, check.sh, podman.sh, log_decode.py
+scripts/          check.sh, tour.sh, fetch.sh, podman.sh, memory.sh, size.sh, coverage.py, log_decode.py
 ```
 
 [docs/architecture.md](docs/architecture.md), section 3, has the full
