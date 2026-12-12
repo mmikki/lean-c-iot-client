@@ -106,7 +106,10 @@ bool iotc_pal_freertos_closing(iotc_pal_t *p)
 }
 
 /* Plus-TCP's connect handler, from its IP task: the connection opened, or
- * failed, or closed. The socket is in the set while the loop waits for it. */
+ * failed, or closed. The socket is in the set while the loop waits for it,
+ * and the signal wakes FreeRTOS_select(). If pal_wait() has it out of the
+ * set just then, the signal stays on the socket instead, and its next send
+ * or receive returns -EINTR once: sock_error() takes that as "try again". */
 static void on_connected(Socket_t s, BaseType_t connected)
 {
     (void)connected;
@@ -167,14 +170,33 @@ int pal_sock_connect_poll(iotc_pal_t *p)
                                                                             : IOTC_PAL_PENDING;
 }
 
-static int sock_error(BaseType_t r)
+/* Any other error fails the connection, and the core sees only that: its
+ * number, Plus-TCP's, is logged here. */
+static int sock_error(iotc_pal_t *p, BaseType_t r, iotc_log_id_t id)
 {
+    iotc_log_field_t f;
+    iotc_log_event_t e;
+
+    /* EINTR: the connect handler's signal, when it found the socket out of
+     * the set (on_connected()). The call that returns it clears it. */
     if (r == 0 || r == -pdFREERTOS_ERRNO_EWOULDBLOCK || r == -pdFREERTOS_ERRNO_ENOSPC ||
-        r == -pdFREERTOS_ERRNO_EAGAIN) {
+        r == -pdFREERTOS_ERRNO_EAGAIN || r == -pdFREERTOS_ERRNO_EINTR) {
         return IOTC_PAL_WOULD_BLOCK;
     }
     /* Plus-TCP says ENOTCONN alike for a FIN and a reset. */
-    return r == -pdFREERTOS_ERRNO_ENOTCONN ? IOTC_PAL_CLOSED : IOTC_PAL_ERROR;
+    if (r == -pdFREERTOS_ERRNO_ENOTCONN) {
+        return IOTC_PAL_CLOSED;
+    }
+    memset(&f, 0, sizeof(f));
+    f.key = (uint8_t)IOTC_KEY_ERROR;
+    f.type = IOTC_FIELD_I32;
+    f.v.i32 = (int32_t)r;
+    e.level = IOTC_LOG_WARN;
+    e.id = (uint16_t)id;
+    e.fields = &f;
+    e.n_fields = 1;
+    pal_log(p, &e);
+    return IOTC_PAL_ERROR;
 }
 
 int pal_sock_send(iotc_pal_t *p, const uint8_t *buf, size_t len)
@@ -185,7 +207,7 @@ int pal_sock_send(iotc_pal_t *p, const uint8_t *buf, size_t len)
         return IOTC_PAL_ERROR;
     }
     r = FreeRTOS_send(p->sock, buf, len > INT32_MAX ? INT32_MAX : len, 0);
-    return r > 0 ? (int)r : sock_error(r);
+    return r > 0 ? (int)r : sock_error(p, r, IOTC_LOG_SOCK_SEND_ERROR);
 }
 
 int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)
@@ -196,7 +218,7 @@ int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)
         return IOTC_PAL_ERROR;
     }
     r = FreeRTOS_recv(p->sock, buf, len > INT32_MAX ? INT32_MAX : len, 0);
-    return r > 0 ? (int)r : sock_error(r);
+    return r > 0 ? (int)r : sock_error(p, r, IOTC_LOG_SOCK_RECV_ERROR);
 }
 
 void pal_sock_close(iotc_pal_t *p)

@@ -2966,6 +2966,26 @@ identity instead of `"0"`, so the cloud can tell its defaults apart
   refused with registration. The guide changed in 22a.
 - **22d. The tour and the quick start,** then the CHANGELOG, and the
   release, with its checks and figures (maintaining.md, section 2).
+- **22e. A failed first handshake on FreeRTOS.** **Fixed** on
+  2026-12-12. The release's `memory.sh firmware` failed once: the
+  first TLS handshake ended with `conn.failed error=-76`
+  (`MBEDTLS_ERR_NET_RECV_FAILED`) after the server hello, and the device
+  connected on its retry. The PAL didn't say which Plus-TCP error it
+  had, so it now logs one it can't map before failing the connection:
+  `sock.send_error` and `sock.recv_error` (0x0502, 0x0503; log-events).
+  With them, 1 run in 40 of the case that failed showed `-EINTR`. The
+  connect handler signals the socket to wake `FreeRTOS_select()`; when
+  `pal_wait()` has the socket out of the set at that moment, Plus-TCP
+  keeps the signal on the socket, and its next receive returns `-EINTR`
+  once. `sock_error()` now takes `EINTR` as "try again": 40 runs after
+  the fix had no socket error and no failed attempt. The FreeRTOS PAL
+  has no unit tests, so the firmware's system tests are its tests.
+  MEM-6's measurement (`test_pool_and_stack`) now checks that the
+  16 KiB record leaves the connection up, rather than that no attempt
+  ever failed. The same checks found a race in the forwarder's tests:
+  `wait_ready()` returned at CONNACK, before the cloud leg's
+  subscription was acknowledged, so a message published in between was
+  lost. It now waits for the subscription too.
 
 ### 22.3 Decisions
 

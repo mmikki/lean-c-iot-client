@@ -55,7 +55,9 @@
     X(IOTC_LOG_FWD_STALL, 0x0406, "fwd.stall") \
     X(IOTC_LOG_FWD_DROPPED, 0x0407, "fwd.dropped") \
     X(IOTC_LOG_FWD_WINDOW, 0x0408, "fwd.window") \
-    X(IOTC_LOG_PROXY_REPLY, 0x0501, "proxy.reply")
+    X(IOTC_LOG_PROXY_REPLY, 0x0501, "proxy.reply") \
+    X(IOTC_LOG_SOCK_SEND_ERROR, 0x0502, "sock.send_error") \
+    X(IOTC_LOG_SOCK_RECV_ERROR, 0x0503, "sock.recv_error")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \

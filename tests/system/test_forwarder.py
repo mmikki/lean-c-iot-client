@@ -114,10 +114,14 @@ def local_file(tmp_path: Path, broker: str, rules: list | None = None, *, cloud_
 
 
 def wait_ready(device, timeout: float = 10) -> None:
-    """Both legs up, in either order: the local one is often first."""
+    """Both legs up, in either order: the local one is often first. The
+    cloud leg is ready once its subscription is acknowledged, a little after
+    CONNACK: what the cloud publishes before is lost."""
     device.wait_connected(timeout)
     if not any(e.fields.get("local_state") == "ready" for e in device.log_events("fwd.local")):
         device.wait_for_log("fwd.local", local_state="ready", timeout=timeout)
+    if not any(e.fields.get("filter") == DOWN + "#" for e in device.log_events("app.subscribed")):
+        device.wait_for_log("app.subscribed", filter=DOWN + "#", timeout=timeout)
 
 
 @pytest.fixture
