@@ -28,7 +28,7 @@
       "$ref": "sections/platform.schema.json"
     },
     "config": {
-      "description": "The version of each configuration domain the device has (CFG-4), so the cloud sends only what differs. A domain the device knows but has no configuration for has \"0\".",
+      "description": "The version of each configuration domain the device has (CFG-4), so the cloud sends only what differs. A domain the device knows but has no configuration for has \"0\": for a domain that controls capabilities, such as telemetry or the forwarder's rules, that means they are off until the cloud enables them; for the client's own `mqtt` and `debug`, that the built-in values apply (CFG-10).",
       "type": "object",
       "propertyNames": {
         "$ref": "common.schema.json#/definitions/domainName"

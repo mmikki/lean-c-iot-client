@@ -311,13 +311,27 @@ assigned later, by a person or an automatic system, is sent at once if the
 device is connected, and otherwise at its next registration. The device
 asks for nothing; the cloud knows what it must send.
 
-### 6.3 Kept across a restart: not yet, but planned (WA)
+**The cloud is authoritative** (owner, 2026-12-12; CFG-10). A domain that
+controls capabilities, what sends data or acts, such as telemetry or the
+forwarder's rules, starts with them off, and version 0 means off. The
+cloud enables what it wants by sending the domain complete; a setting it
+leaves out is off, not a default. So the cloud never needs to know a
+firmware's defaults, and a device it has never configured does nothing it
+wasn't asked to. The client's own domains, `debug` and `mqtt`, are
+parameters, with no "off": they start at built-in values. A device that
+reports its built-in configuration's identity instead of 0, for advanced
+devices, would need its own design (section 6.3).
 
-In the first version the device keeps no configuration across a restart.
-It starts each boot on its built-in defaults, reports version 0 for every
-domain, and the cloud sends them all again.
+### 6.3 Kept across a restart (WA)
 
-**Storing them must come later,** and the design must leave room for it.
+**Built for Linux** (CFG-6; api-design.md, section 19): the device keeps
+each domain it applied, but `debug`, and applies it again at the next
+start. FreeRTOS's storage waits for the hardware. A device without storage
+starts each boot with its capabilities off and its parameters at their
+built-in values, reports version 0 for every domain, and the cloud sends
+them all again (CFG-5, CFG-10).
+
+**Why storing them was needed,** from the first plan:
 Resending every domain on every boot, and with this plan on every
 connection, costs too much traffic for many SIM data plans, and most for
 capable devices with many large configurations. Adding it should mean:
@@ -325,7 +339,8 @@ capable devices with many large configurations. Adding it should mean:
 - the registration's `config` section reporting the stored versions, which
   it already carries, so the cloud sends only what changed;
 - a stored domain checked like a received one before it is applied, and a
-  broken one discarded, falling back to the defaults and version 0.
+  broken one discarded, falling back to version 0: its capabilities off,
+  its parameters at their built-in values.
 
 **Versions may not be enough later.** With many large configurations,
 assigned from more than one place, a version number per domain may not

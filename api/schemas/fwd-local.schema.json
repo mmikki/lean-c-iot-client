@@ -85,7 +85,10 @@
       },
       "additionalProperties": false
     },
-    "fwd": { "$ref": "domains/fwd.schema.json" }
+    "fwd": {
+      "description": "The rules, for a forwarder without the registration module, which has no cloud configuration. With the module, leave it out: the cloud gives the rules, and nothing is forwarded until it has (FWD-31, CFG-10).",
+      "$ref": "domains/fwd.schema.json"
+    }
   },
   "additionalProperties": false,
   "definitions": {

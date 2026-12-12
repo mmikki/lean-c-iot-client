@@ -26,8 +26,10 @@ valve  ─┘   (Mosquitto)            └─ down: c2d/{serial}/fwd/… → clo
 - **One cloud connection.** The forwarder uses the client's connection,
   identity and registration, and leaves the application one QoS 1 slot
   or more.
-- **Rules from the cloud.** The cloud can change the rules, but not the
-  namespaces, which only you set. So the cloud can never reach a local
+- **Rules from the cloud.** With the registration module, the cloud
+  gives the rules: the forwarder forwards nothing until it has (CFG-10,
+  FWD-31). The cloud can change the rules, but not the namespaces, which
+  only you set. So the cloud can never reach a local
   topic you didn't put under `cloud/in/`, or read one you didn't put
   under `cloud/out/`.
 - **MQTT 5 properties.** The content type, the payload format indicator
@@ -93,9 +95,16 @@ iotc_fwd_start(&fwd, &transport);
 ```
 
 Check each status. [`app/iotc_ref.c`](../app/iotc_ref.c),
-`start_forwarder()`, has the same code with the checks. With the
-registration module, add `*iotc_fwd_domain(&fwd)` to its domains, so the
-cloud can send rules.
+`start_forwarder()`, has the same code with the checks.
+
+**With the registration module,** add `*iotc_fwd_domain(&fwd)` to its
+domains, and don't call `iotc_fwd_set_rules()`: the rules are the cloud's
+to give (CFG-10). The forwarder then forwards nothing until the cloud's
+`fwd` domain arrives, or the set it kept is restored (CFG-6). The
+`iotc-ref` reference program refuses rules in the local file when it
+registers, so a forgotten set can't forward behind the cloud's back.
+Without the module, a product with no cloud configuration, the local
+file's rules are the only ones, and `iotc_fwd_set_rules()` installs them.
 
 The reference program does all of this with
 `iotc-ref --forwarder /etc/iotc/forwarder.json`.
@@ -126,6 +135,10 @@ doesn't know.
 }
 ```
 
+This file is for a forwarder without the registration module, so it has
+its rules in `fwd`. With the module, leave `fwd` out: the cloud gives the
+rules.
+
 | Member | Default | |
 |---|---|---|
 | `local.broker` | required | `unix:` and a socket's path, `127.x.y.z:port`, or `[::1]:port`. There is no TLS to the local broker, so no other address is allowed. |
@@ -142,7 +155,7 @@ doesn't know.
 | `limits.publish_per_s` | the profile's | The forwarder's share of the cloud's publish rate, a second. The default is the cloud profile's whole rate for one connection: 100 for AWS IoT Core, no limit for the generic profile. Set it lower so the forwarder leaves the application its share. |
 | `limits.app_reserved_slots` | 1 | The client's QoS 1 slots that the forwarder leaves to the application. |
 | `diagnostics.stall_report_ms` | 100 | Shorter stalls are neither logged nor counted as stalls. `window_full_ms` still includes them. |
-| `fwd` | no rules | The rules to start with, as version `"0"`. Without them, nothing is forwarded until the cloud sends some. |
+| `fwd` | no rules | The rules, for a product without the registration module. With it, leave them out: the cloud gives the rules, and `iotc-ref --register` refuses a file that has some. |
 
 **Rules.** A rule matches topics under its direction's source namespace,
 with MQTT's wildcards, and builds the target topic from a template.
@@ -282,10 +295,11 @@ a version.
   never half by each.
 - **Counters follow the rules' names.** A rule that keeps its name in the
   next set keeps its counts.
-- **The local file's rules are version `"0"`.** The cloud's replace them.
-  After a restart, the device applies the cloud's set it kept, if the
-  PAL keeps configuration (on Linux, `iotc-ref --state-dir`, CFG-6);
-  otherwise the file's apply again until the cloud sends a set.
+- **With registration, nothing until the cloud's set.** The device
+  reports `"fwd": "0"` until it has one, and forwards nothing. After a
+  restart, it applies the cloud's set it kept, if the PAL keeps
+  configuration (on Linux, `iotc-ref --state-dir`, CFG-6); otherwise it
+  forwards nothing again until the cloud sends the set.
 
 The cloud must keep a domain within the size the device reports, in its
 registration's `client.max_packet`. In the `fwd` build that is about

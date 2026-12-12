@@ -65,7 +65,10 @@ building much.
   interface.
 - Platform layers for Linux and FreeRTOS.
 - An optional module for registration with the cloud and configuration
-  from it (section 4.10).
+  from it (section 4.10), the configuration kept across a restart where
+  the platform has storage (CFG-6).
+- An optional module, for Linux, that forwards messages between a local
+  broker and the cloud (section 4.11; built after Q-12's comparison).
 - A small reference application per platform, used for tests and as an
   example.
 - Tests, including system tests with
@@ -83,10 +86,6 @@ building much.
   for a second identity. See Q-3 and ID-8.
 - HTTP, CoAP, WebSockets, and MQTT over QUIC.
 - Storing unsent messages across a reboot.
-- Storing configuration across a reboot (CFG-6 plans it for later).
-- Forwarding messages between a local broker on the device and the cloud.
-  It is being designed as a later optional module, for Linux only
-  (section 4.11), and is built only if the comparison in Q-12 justifies it.
 - Other RTOSes, such as Zephyr. The platform layer keeps the option open
   (PAL-5).
 - A Linux daemon that other local programs send data through. The client is
@@ -298,11 +297,12 @@ on the basis of the numbers.
 | CFG-2 | M | R | The client and the application register a handler for each domain they own. A handler checks the whole domain before applying any of it, and refuses it whole if any part is wrong. A domain no handler owns is refused as unknown, never ignored. | Done | `test_reg.c` |
 | CFG-3 | M | R | A setting that can't change on a live connection, such as the keep-alive, is applied from the next connection, and its acknowledgement says so. | Done | `test_reg.c`, `test_registration.py` |
 | CFG-4 | M | R | The registration's `config` section reports, for each domain, the version the device has, so the cloud sends only what differs. The module treats these values as opaque, so they can later become hashes (CFG-7) without changing it. | Done | `test_registration.py` |
-| CFG-5 | M | R | In the first version, the device keeps no configuration across a restart: it starts on its built-in defaults, and reports version 0 for every domain. | Done | `test_reg.c`, `test_registration.py` |
-| CFG-6 | S | R | Later, the device keeps its configuration across a restart, through a storage interface in the PAL, because resending every domain on every connection costs too much on many SIM data plans. A stored domain is checked like a received one before it is applied; a broken one is discarded, and the device falls back to its defaults and version 0. The first version's design leaves room for this. | Partial | Linux: `pal/linux/store.c`, `test_reg.c`, `test_pal_linux.c`, `test_registration.py`, `test_forwarder.py`. FreeRTOS's store waits for the Nucleo (api-design.md, section 19) |
+| CFG-5 | M | R | A device that keeps no configuration across a restart (CFG-6) starts each boot with its capabilities off and its parameters at their built-in values (CFG-10), and reports version 0 for every domain. | Done | `test_reg.c`, `test_registration.py` |
+| CFG-6 | S | R | Later, the device keeps its configuration across a restart, through a storage interface in the PAL, because resending every domain on every connection costs too much on many SIM data plans. A stored domain is checked like a received one before it is applied; a broken one is discarded, and the device falls back to version 0: its capabilities off, its parameters at their built-in values (CFG-10). | Partial | Linux: `pal/linux/store.c`, `test_reg.c`, `test_pal_linux.c`, `test_registration.py`, `test_forwarder.py`. FreeRTOS's store waits for the Nucleo (api-design.md, section 19) |
 | CFG-7 | C | R | For devices with many large configurations, the device reports a hash of each domain's content instead of a version, so the cloud can compare it with what it intends. | Open |  |
 | CFG-8 | M | R | The client owns two domains: `debug`, with the log level for each module at run time, within what the build kept (LOG-3), and `mqtt`, with the keep-alive and the reconnect backoff's limits. | Done | `test_modules.c`, `test_reg.c`, `test_registration.py` |
 | CFG-9 | M | R | A domain must fit the device's receive buffer, or the device can't receive it (MQTT-8). The registration tells the cloud the limit (`client.max_packet`, REG-10), and the integrator's guide says the cloud must keep each domain within it (CLOUD-6). | Done | `test_registration.py` |
+| CFG-10 | M | R | The cloud is authoritative for the configuration it gives. A domain that controls capabilities, what sends data or acts, such as the application's telemetry or the forwarder's rules, starts with them off, and version 0 means off: the cloud enables what it wants by sending the domain complete, and a setting it leaves out is off, not a default. The device keeps what it was given across reconnects, and across a restart where it keeps configuration (CFG-6). The client's own domains, `mqtt` and `debug`, are parameters, with no "off": they start at built-in values, which the cloud guide lists (CFG-8). Decided by the owner on 2026-12-12. | Open | Planned: api-design.md, section 22 |
 
 ### 4.11 Forwarding
 
@@ -367,7 +367,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-28 | M | P | A received `fwd` domain is checked whole before any of it is applied (CFG-2): every check of FWD-6 to FWD-9 and the most rules (FWD-26). A refusal names the rule and the reason. | Done | `test_rules.c`, `test_forwarder.py` |
 | FWD-29 | M | P | A change of rules never changes a subscription: the forwarder has one local subscription, to the up namespace, and one cloud subscription, to the down namespace, both made at start. A new rule set replaces the old one in one step, between two messages, so no message is lost to the change. Messages already in the forwarder keep the target their old rule gave them. | Done | `test_fwd.c` |
 | FWD-30 | M | P | Each rule has a name that the configuration gives it, and its counters (FWD-21) follow the name across changes, so a changed rule keeps its history and a new one starts at zero. The diagnostics say which `fwd` version is in use. | Done | `test_reg.c` |
-| FWD-31 | M | P | Until the device keeps configuration across a restart (CFG-6), it starts with the rules in its local configuration file, as version 0, and the cloud sends the domain again after registration (CFG-4). Forwarding makes CFG-6 more valuable: without it, a restart forwards by the local rules until the cloud's arrive. | Done | `test_forwarder.py`; with `--state-dir` on Linux, the cloud's rules apply after a restart (CFG-6) |
+| FWD-31 | M | P | With the registration module, the forwarder forwards nothing until the cloud's `fwd` domain arrives, or a kept one is restored (CFG-6, CFG-10): its rules are a capability. The local configuration file gives rules only to a product without the module, which has no cloud configuration; with the module, rules in the file are refused at start. Forwarding makes CFG-6 more valuable: without it, nothing is forwarded after a restart until the cloud's rules arrive again. Changed by the owner on 2026-12-12 (api-design.md, section 22). | Partial | `test_forwarder.py`; with `--state-dir` on Linux, the cloud's rules apply after a restart (CFG-6). Not forwarding before the cloud's rules is planned (api-design.md, section 22) |
 | FWD-32 | M | P | The `fwd` domain must fit the device's receive buffer (CFG-9). As the forwarder runs only on Linux, its builds can have a larger buffer than the constrained devices' default. | Done | `config/iotc_fwd_config.h`; forwarder guide, section 6 |
 | FWD-33 | M | P | The local configuration is a JSON file. Its `fwd` member has the same format as the remote domain, and both are read with the same code (REG-12) and checked by the same JSON Schema in `api/` (D-17). Secrets, such as the local broker's password, are in a separate file that the configuration names. | Done | `test_fwd_linux.c` |
 | FWD-34 | M | P | The integrator's guide sets the local broker for the forwarder, as PoC-3 measured them for Mosquitto: persistence on; an autosave policy chosen for the product, between losing the queue in a broker crash and writing to flash on every change; queue limits (`max_queued_messages`, `max_queued_bytes`) for the longest stall the product must survive; and QoS 0 not queued for disconnected clients (`queue_qos0_messages false`). | Done | `test_forwarder.py` |
@@ -390,7 +390,7 @@ reference devices (section 7) will replace them.
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
 | MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. | Done | `test_memory.py` (`check.sh firmware`). The 32 KiB target waits for TLS-9 |
-| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). | Partial | `scripts/size.sh`: the core, coreMQTT and PAL are 0.7 KB over, accepted for now (R-11) |
+| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). | Partial | `scripts/size.sh`: the core and coreMQTT are 28,647 B, 4.1 KB over, accepted for now (R-11); everything 90,303 B (2026-12-12) |
 | MEM-3 | M | R | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, sized from its measured peak and the pool's own overhead (architecture, R-15). | Done | Sizes set in `iotc_config.h`; the Mbed TLS pool (R-15) |
 | MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. | Done | `memory_report.py`, `test_memory.py` |
 | MEM-5 | M | P | Stack depth is measured on the RTOS build, and the client's task stack size is documented. | Done | At most 2,636 B (api-design.md, section 12) |

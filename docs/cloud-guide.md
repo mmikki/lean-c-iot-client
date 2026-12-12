@@ -166,6 +166,19 @@ and the device answers on `d2c/{serial}/config/{domain}/ack`
 { "v": 1, "version": "3", "result": "applied_next_connection" }
 ```
 
+**You are authoritative** (CFG-10). A domain that controls capabilities,
+what sends data or acts, starts with them off: `fwd` (the forwarder's
+rules) and the application's, such as the reference application's
+`telemetry`. The device does nothing with them until you send the domain.
+Send it complete: a setting you leave out is off, not a default. So you
+never need to know a firmware's defaults. The client's own `debug` and
+`mqtt` are parameters, with no "off". They start at built-in values:
+
+| Domain | Built-in values |
+|---|---|
+| `mqtt` | The keep-alive the application sets (the reference application: 60 s); reconnect backoff from 1 s to 60 s; 10 minutes after a refusal (CONN-9). A product may change them at build time, and documents its own. |
+| `debug` | Every module at the most detailed level the device was built with (`IOTC_LOG_LEVEL`: `debug` by default; LOG-3). A product may build with less, and documents its own. |
+
 **What to send, and when.** The registration's `config` section gives the
 version of each domain the device has. After storing the registration and
 sending `stored`, send every domain whose version differs from the
@@ -176,9 +189,15 @@ nothing.
 - **Versions are opaque strings,** compared for equality only, up to 64
   characters of `A-Z a-z 0-9 . _ : + = -`. A counter works; a hash of the
   content may come later (CFG-7).
-- **"0" means none.** The device keeps no configuration across a restart
-  yet, so after every boot it reports "0" for every domain, and you send
-  them all again (CFG-5). Plan the traffic for that.
+- **"0" means none:** the device has no configuration of that domain from
+  you. Its capabilities are off, or its parameters at their built-in
+  values. A device that keeps its configuration
+  (CFG-6; on Linux, the application gives the client a directory for it)
+  reports the versions it kept after a restart, every domain but `debug`,
+  which is never kept. One that doesn't reports "0" for every domain
+  after every boot, and you send them all again (CFG-5). Plan the
+  traffic for that. A kept domain that fails its check at start is
+  dropped, and reported as "0".
 - **Only after `stored`.** A domain that arrives before the device has
   its acknowledgement is ignored, without an answer. If the
   acknowledgement was lost, your resend covers it.

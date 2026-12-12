@@ -105,7 +105,11 @@ channels:
       One configuration domain (CFG-1). The client owns `debug` and `mqtt`
       (CFG-8), and the forwarding module `fwd` (FWD-25). The application
       owns the others, and documents their settings in its own interface
-      document.
+      document. The cloud is authoritative (CFG-10): a domain that controls
+      capabilities, such as `fwd` or an application's telemetry, starts
+      with them off, and the cloud enables them by sending the domain
+      complete; a setting left out is off. `debug` and `mqtt` are
+      parameters, which start at built-in values.
     parameters:
       serial:
         $ref: '#/components/parameters/serial'
@@ -293,7 +297,7 @@ components:
           $ref: './schemas/register.schema.json'
       examples:
         - name: first-boot
-          summary: A device on its built-in defaults, with an application section.
+          summary: A device with no configuration from the cloud yet, with an application section.
           payload:
             v: 1
             req: 9c1f2a07

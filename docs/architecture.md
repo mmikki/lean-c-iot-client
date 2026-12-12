@@ -1091,8 +1091,10 @@ Messages already in a slot or the down buffer keep the target their old
 rule gave them. The counters belong to a rule's name, so a rule whose
 target changes keeps its history, and the diagnostics say which version
 is in use. After a restart, the cloud's set the PAL kept applies at once
-(CFG-6); without storage, the file's rules apply as version 0 until the
-cloud sends `fwd` again after registration (FWD-31).
+(CFG-6); without storage, nothing is forwarded until the cloud sends
+`fwd` again after registration. With the registration module the rules
+are the cloud's alone; the local file's are for a product without it
+(FWD-31, CFG-10; owner, 2026-12-12).
 
 **Gaps the draft shows**, each **Open** until decided:
 

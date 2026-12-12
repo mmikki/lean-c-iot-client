@@ -2925,9 +2925,16 @@ identity instead of `"0"`, so the cloud can tell its defaults apart
 
 ### 22.2 Sub-steps
 
-- **22a. The contract and the documents:** CFG-10, CFG-5, FWD-31, the
-  schema and AsyncAPI descriptions, client-plan.md, the cloud guide and
-  the forwarder guide.
+- **22a. The contract and the documents.** **Done** on 2026-12-12:
+  CFG-10 (Open until 22c), CFG-5, CFG-6's fallback, FWD-31 (Partial until
+  22c); the `config` description in `register.schema.json`, the
+  configuration channel in `api/asyncapi.yaml`, the local file's `fwd`
+  in `fwd-local.schema.json`; client-plan.md, section 6 (6.3 now says
+  what CFG-6 built); the cloud guide's section 4, with the parameter
+  domains' built-in values; the forwarder guide; architecture.md's
+  section on applying rules; `fwd.rules` in log-events.md. No code
+  changes: the reference applications and the tests still start
+  telemetry and local rules as before, until 22b and 22c.
 - **22b. The reference applications and their tests:** `iotc-ref`, the
   firmware's application, the system and firmware tests, the new tests.
 - **22c. The forwarder's start with registration,** its tests and
