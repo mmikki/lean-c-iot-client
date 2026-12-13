@@ -23,6 +23,7 @@ interval and a command, and shows each step.
 | [docs/architecture.md](docs/architecture.md) | How it is built: the event loop, TLS, identity, the platform layer, decisions and risks |
 | [docs/api-design.md](docs/api-design.md) | The public API, the modules, and how they are tested |
 | [docs/client-plan.md](docs/client-plan.md) | Why authorization, registration and configuration work as they do |
+| [docs/config-reconciliation.md](docs/config-reconciliation.md) | A draft, not planned: a second configuration model, with local edits the cloud reconciles |
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring |

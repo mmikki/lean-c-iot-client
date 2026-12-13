@@ -1,0 +1,247 @@
+# Configuration reconciliation: a design draft
+
+**Status:** a draft for discussion, started on 2026-12-13. Nothing here is
+planned for implementation, and nothing here changes the client's contract.
+Whether it is built, and how, is a separate decision, to be taken only if
+the model can stay simple enough while being powerful enough.
+
+## 1. Why
+
+The client's configuration model (CFG-10, [client-plan.md](client-plan.md),
+section 6) is simple: the cloud is authoritative. Capabilities are off until
+the cloud enables them, the device keeps what it was given, and nothing on
+the device changes the configuration.
+
+Some products need more. A technician calibrates a sensor by hand in a
+plant; an automatic configuration pipeline has a gap that someone works
+around on site. These **local edits** are legitimate, but they take the
+device out of the cloud's control. The cloud must learn about them, and
+someone must bring the device back under automatic configuration.
+
+This draft is a second, separate model: a protocol of its own on top of
+MQTT, beside the simple model's, not an extension of its JSON registration.
+It covers every domain, the parameter domains (`mqtt`, `debug`) too. The
+simple model stays the default, and a product that doesn't need local edits
+pays nothing for this one.
+
+## 2. The model
+
+### 2.1 Each domain's state
+
+For each configuration domain, the device keeps and reports:
+
+| Field | Meaning |
+|---|---|
+| `schema` | The domain's schema version, such as `2`. The cloud provides the schemas, so a version is enough. |
+| `content` | The hash of the domain's current content. |
+| `base` | The hash of the content the cloud, or the factory system, last delivered. |
+
+- `content == base`: no local edits.
+- `content != base`: local edits on top of `base`.
+- **`base` always exists.** A new device's base is what it was given at
+  manufacture, or the empty domain (2.4); either way the cloud knows it. A
+  factory reset returns to a base the cloud knows.
+- The cloud identifies a configuration by the pair (`schema`, `content`):
+  the same bytes may mean different things under two schema versions.
+
+### 2.2 Deterministic content: CBOR
+
+The cloud must see when several devices have the same configuration, so the
+same configuration must give the same hash, whoever wrote it. The content is
+**deterministically encoded CBOR** (RFC 8949, section 4.2), and the hash is
+SHA-256 over those bytes, cut to its first **128 bits**.
+
+- **The device checks the encoding, but doesn't produce it.** The cloud and
+  the technician's tool write deterministic CBOR. The device checks it in
+  one pass, refuses anything else, and hashes the bytes as they are. The
+  device needs a CBOR decoder and SHA-256, but no encoder for the content.
+- CBOR is compact and has small decoders for microcontrollers. Its bytes
+  aren't readable by hand, but people can read them through tooling, such
+  as CBOR's diagnostic notation (RFC 8949, section 8). This kind of system
+  needs good tooling anyway.
+- **Integers only**, at first: a value with a fraction, such as a
+  calibration's, is fixed-point, in a unit the schema names (millidegrees,
+  for example). Floats can come later, with deterministic CBOR's shortest
+  form.
+- **Limits:** a device has at most a fixed number of domains, and a
+  domain's content has a fixed largest size, so it always fits one message
+  and is never split. A component whose configuration is larger owns
+  several domains. If that ever isn't enough, a new version of the
+  protocol can raise the limits.
+- **128 bits is enough to identify configurations**, but not against an
+  attacker who can author configurations: finding two with the same 128-bit
+  hash takes about 2^64 SHA-256 operations, which a well-funded attacker
+  can afford. The integrator's guide must warn about it: where a collision
+  would be critical, the product uses the full 256 bits. The length is the
+  product's choice, and the protocol carries both: a 16-byte hash is the
+  truncated SHA-256, a 32-byte one the full.
+- **Shared domains and per-device domains** are kept apart in the schemas.
+  A shared domain, such as the telemetry settings or the forwarder's rules,
+  can be the same on many devices, so grouping devices by hash is useful
+  for it. A per-device domain, such as a sensor's calibration, is unique to
+  its device by nature: its hash only tells the cloud whether it has the
+  current content.
+
+### 2.3 Every change reported: state and events apart
+
+- **The state** is the latest content of each domain: `schema`, `content`,
+  `base`. It is reported in the registration, and again after every
+  change. Only the latest state matters, so changes made while offline are
+  reported once, as one state.
+- **The audit trail** is a separate queue of events on the device, one for
+  each local edit: the domain, the hashes before and after, the time, the
+  technician's licence ID as the device verified it, and optionally a
+  reason code. The events are sent reliably and in order. The licence ID
+  identifies the technician only through the licensing server's database.
+- **The audit queue is kept across a restart**, in the device's storage:
+  the audit is as important as the state.
+- **The audit queue is circular.** When it is full while offline, the
+  newest event overwrites the oldest. The device counts what it
+  overwrote, and reports the count with the next events, so the cloud
+  knows its trail has a gap. The state is never lost this way: only the
+  history of how the device got there.
+
+When the cloud doesn't recognise a content hash, it asks the device for the
+domain's content, and stores it.
+
+### 2.4 A device without configuration
+
+The factory doesn't have to write a configuration. Default profiles are
+created in the cloud for each product, and the factory may write some of
+them into the device at manufacture. A domain the factory left out has the
+**empty domain** as its content and base: an empty CBOR map, whose hash is
+a constant everyone knows. A device reporting it says it has no
+configuration for that domain, and the cloud writes one, as any change
+(2.5). So `base` always exists, even then.
+
+### 2.5 Changes from the cloud, and conflicts
+
+The cloud sends a domain's new content with `if_match`: the content hash it
+believes the device has.
+
+- **It matches:** the device applies the change, and the new content becomes
+  the base.
+- **It doesn't match:** the device refuses, keeps what it has, and reports
+  its state. The device never decides between its own content and the
+  cloud's.
+
+A mismatch shouldn't happen in normal operation: it signals a probable
+communication mishap, such as a local edit not yet reported when the cloud
+made its change. The cloud marks the domain as a **conflict**, and it waits
+for the configuration management agent, a person or an automatic system.
+
+### 2.6 Drift and its resolution
+
+A domain whose content isn't its base has **drifted**. The cloud marks it,
+and the configuration management agent resolves it in one of three ways:
+
+- **Adopt:** the local content becomes a cloud-managed version. The cloud
+  sends it back as is, with `if_match`, and it becomes the base.
+- **Revert:** the cloud sends the base again.
+- **Replace:** the cloud sends a new version that includes the fix.
+
+### 2.7 Firmware updates and schema versions
+
+- **A backward-compatible schema** keeps the content as it is: the device
+  reports the new schema version with the same content.
+- **An incompatible schema:** the new firmware converts the content, and
+  the device reports the converted domain once, as part of the firmware
+  update's flow, which must handle configuration anyway. This is one
+  message per device and domain, and it isn't drift: the report says it is
+  a conversion, from which schema and content.
+- **A drifted domain** is converted on both sides. The device converts its
+  content; the cloud converts the base, which it has, since a base is by
+  definition what the cloud or the factory delivered. So every schema
+  change comes with a conversion that the firmware and the cloud both run,
+  and that gives the same bytes on both.
+- **A base the cloud doesn't know** can still happen: a factory system out
+  of step with the cloud, a cloud database restored from an old backup, a
+  device moved between cloud instances. The device can't send the base's
+  bytes, which it doesn't keep, so the cloud marks the domain as a
+  conflict for the configuration management agent.
+
+### 2.8 Local edits: the technician's licence
+
+A local edit needs a licence that the device verifies, without the cloud.
+A licence is for one device, at first, and lists the domains it allows to
+be edited:
+
+- The licensing server signs the technician's licence. The device holds the
+  licensing server's public key and verifies the signature offline, so an
+  edit works in a plant without connectivity. Only getting a new licence
+  needs the licensing server.
+- **Revocation can't be relied on** offline. Licences are short-lived
+  instead.
+- **Their expiry needs a time the device can trust.** Some important devices
+  may need secure time; at the least, a device's clock must never go back
+  past the last time it trusted.
+
+### 2.9 No secrets, no personal data
+
+**Configuration holds no secrets and no personal data.** Its content is
+hashed, uploaded, stored, and compared across the fleet. A hash of a
+low-entropy secret, such as a PIN, is found by trying every value. Systems
+built on this model use certificates and signed licences instead. Legacy
+systems may be tempted to put a PIN in their configuration, so the
+integrator's guide must warn against it.
+
+### 2.10 Domains are independent
+
+A change to one domain never needs a change to another to be applied with
+it. A product whose domains depend on each other isn't covered, at first.
+
+## 3. A first sketch of the messages
+
+In CBOR's diagnostic notation; the hashes are 16 bytes. The device's
+report of its state, at the start of each connection and after every
+change:
+
+```
+{
+  "domains": {
+    "telemetry":   { "schema": 2, "content": h'…', "base": h'…' },
+    "calibration": { "schema": 1, "content": h'…', "base": h'…' }
+  }
+}
+```
+
+A local edit's audit event:
+
+```
+{
+  "domain": "calibration", "schema": 1,
+  "before": h'…', "after": h'…',
+  "at": 1797160000, "licence": "…", "reason": 3
+}
+```
+
+A change from the cloud:
+
+```
+{ "domain": "telemetry", "schema": 2, "if_match": h'…', "content": h'…' }
+```
+
+## 4. Open questions
+
+1. **The limits' figures:** how many domains, and how large each may be.
+2. **The audit queue's size** in the device's storage.
+3. **The licence's format.**
+4. **The topics and messages** of the protocol, in full: first for the
+   client's own domains (`telemetry`, `fwd`, `mqtt`, `debug`), then for an
+   imagined complex domain.
+5. **Small devices:** what the model costs in code, RAM and storage, and
+   whether a FreeRTOS device can afford it. This is to be assessed once
+   the model is complete, and not assumed before. There is some hope
+   that CBOR and small product profiles keep it small enough.
+
+Decided by the owner on 2026-12-13, and written into section 2: integers
+only at first; limits on the number of domains and on each one's size,
+with large components owning several domains; 128-bit hashes by default,
+256 where a collision would be critical, told apart by length, with a
+warning; a circular audit queue, kept across a restart; domains
+independent; licences for one device, listing the domains they allow; a
+protocol of its own beside the simple model's, covering the parameter
+domains too; default profiles in the cloud, written at manufacture or not
+at all, and a device able to say it has no configuration; one report per
+device after an incompatible schema change, with the cloud converting a
+drifted domain's base.
