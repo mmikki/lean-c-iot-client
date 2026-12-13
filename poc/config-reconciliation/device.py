@@ -18,6 +18,9 @@ class Device:
         self.audit_capacity = audit_capacity
         self.online = False
         self.out: list[dict] = []
+        # Reports the cloud hasn't acknowledged, by number: in RAM only, as
+        # a restart's full report replaces them. Resent as they are, at QoS 0.
+        self.unacked: dict[int, dict] = {}
         # What survives a restart (the draft, 2.3): each domain's schema,
         # content and base, the audit queue and its counters.
         self.flash = {"domains": {}, "audit": [], "next_seq": 1, "lost": 0, "edits": 0, "report_seq": 0,
@@ -56,9 +59,28 @@ class Device:
     def disconnect(self) -> None:
         self.online = False
 
+    def restart(self) -> None:
+        self.online = False
+        self.out.clear()
+        self.unacked.clear()
+
     def _report(self, domain: str, **extra) -> None:
         if self.online:
             self._send({"t": "state", "seq": self._next_report(), "domains": {domain: self.entry(domain)}, **extra})
+
+    def resend(self) -> bool:
+        """The resend timer: every report not yet acknowledged, as it was
+        sent, and the audit events. The cloud acknowledges a report only
+        once it has stored it (the simple model's registration, 3)."""
+        if not self.online:
+            return False
+        for msg in self.unacked.values():
+            self.out.append(msg)
+        if self.flash["audit"]:
+            # Events not yet acknowledged; the count of lost ones rides with
+            # them, and grows only when an event is added.
+            self._send_audit()
+        return bool(self.out)
 
     def _next_report(self) -> int:
         """Each report's number, kept in storage, so the cloud can tell a
@@ -67,6 +89,13 @@ class Device:
         return self.flash["report_seq"]
 
     def _send(self, msg: dict) -> None:
+        if msg["t"] == "state":
+            # A newer report of the same domains replaces an older one: only
+            # the latest state matters (the draft, 2.3).
+            for seq, old in list(self.unacked.items()):
+                if msg.get("full") or (not old.get("full") and old["domains"].keys() <= msg["domains"].keys()):
+                    del self.unacked[seq]
+            self.unacked[msg["seq"]] = msg
         self.out.append(msg)
 
     def _send_audit(self) -> None:
@@ -81,10 +110,14 @@ class Device:
             d = self.flash["domains"].get(msg["domain"])
             if d is not None and h(d["content"]) == msg["hash"]:
                 self._send({"t": "content", "domain": msg["domain"], "schema": d["schema"], "content": d["content"]})
-            else:
-                self._send({"t": "content", "domain": msg["domain"], "missing": msg["hash"]})
+            elif d is not None:
+                # The cloud's view is old: a newer report of this domain was
+                # lost. Its current state answers, numbered and acknowledged.
+                self._report(msg["domain"])
         elif kind == "change":
             self._change(msg)
+        elif kind == "state_ack":
+            self.unacked.pop(msg["seq"], None)
         elif kind == "audit_ack":
             self.flash["audit"] = [e for e in self.flash["audit"] if e["seq"] > msg["seq"]]
         else:
@@ -93,6 +126,9 @@ class Device:
     def _change(self, msg: dict) -> None:
         domain = msg["domain"]
         d = self.flash["domains"].get(domain)
+        if d is not None and d.get("n", 0) == msg["n"]:
+            self._report(domain, change=msg["id"], result="applied")   # a resent copy: answered again
+            return
         if d is None or msg["schema"] != d["schema"]:
             self._report(domain, change=msg["id"], result="schema") if d else None
             return

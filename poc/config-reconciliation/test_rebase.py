@@ -50,7 +50,7 @@ def test_a_rebase_that_meets_a_new_edit_is_refused_and_a_conflict():
     w.connect("SN-1")
     w.edit("SN-1", "debug", {"level": 5})
     w.disconnect("SN-1")
-    w.cloud.resolve("SN-1", "debug", "adopt")              # the rebase waits in the session
+    w.cloud.resolve("SN-1", "debug", "adopt")              # offline: at QoS 0, nothing holds it
     w.run()
     w.devices["SN-1"].local_edit("debug", dcbor.encode({"level": 1}), w.licence("SN-1", ["debug"]), w.now)
     w.connect("SN-1")                                       # [0, 2] now, not the [0, 1] it expects

@@ -24,7 +24,7 @@ def status(world, domain):
 def test_a_lost_change_is_sent_again_at_the_next_connection(world):
     world.disconnect("SN-1")
     world.desire("SN-1", "debug", {"level": 4})
-    world.down["SN-1"].clear()                    # the session expired
+    assert not world.down["SN-1"]                  # at QoS 0, nothing held it
     world.connect("SN-1")
     world.check()
     assert world.content_of("SN-1", "debug") == {"level": 4}

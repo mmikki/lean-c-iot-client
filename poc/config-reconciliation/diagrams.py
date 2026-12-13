@@ -3,22 +3,27 @@ each scenario runs in a World that records what it delivers, and is
 written as a Mermaid diagram.
 
     python3 poc/config-reconciliation/diagrams.py > poc/config-reconciliation/diagrams.md
-    python3 poc/config-reconciliation/diagrams.py --html > build/diagrams.html
+    python3 poc/config-reconciliation/diagrams.py --html build/diagrams
 
 The Markdown renders on GitHub, and in VS Code with a Mermaid extension.
-The HTML page loads Mermaid from a CDN when opened in a browser.
+The HTML pages are tiny-test-harness's sequence pages, one per scenario,
+with each message's topic and payload in the panel beside the diagram;
+build/diagrams/index.html lists them. Their times are only the order of
+delivery: the simulation has no clock between messages.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 import dcbor   # noqa: E402
 from sim import World   # noqa: E402
 
+ROOT = Path(__file__).resolve().parents[2]   # the repository, for the code card
 FIRMWARE = {"telemetry": 1, "debug": 1}   # two domains, to keep the diagrams readable
 SN = "SN-1"
 
@@ -52,9 +57,11 @@ def label(msg: dict) -> str:
     if t == "fetch":
         return f"fetch {msg['domain']} {short(msg['hash'])}"
     if t == "content":
-        return f"content {msg['domain']}" + (" missing" if "missing" in msg else "")
+        return f"content {msg['domain']}"
     if t == "audit":
         return f"audit: {len(msg['events'])} events, {msg['lost']} lost"
+    if t == "state_ack":
+        return f"state ack {msg['seq']}: stored"
     if t == "audit_ack":
         return f"audit ack up to {msg['seq']}"
     return t
@@ -123,16 +130,27 @@ def conflict():
 
 
 def lost_change():
-    """The session expires while the device is away, and the change in it
-    is lost: the device's full report at its return shows it never came, and
-    the cloud sends it again."""
+    """A change for a device that is away: at QoS 0 nothing holds it, and it
+    is lost. The device's full report at its return shows it never came,
+    and the cloud sends it again."""
     w = world()
     w.connect(SN)
     w.disconnect(SN)
     w.desire(SN, "debug", {"level": 4})
-    w.down[SN].clear()
-    w.note("link", SN, "the session expired: the change is lost")
+    w.note("link", SN, "offline: the change is lost")
     w.connect(SN)
+    return w
+
+
+def failed_write():
+    """The cloud receives a report, records it, and acknowledges it only once
+    the database write has succeeded. Here the write fails: nothing is
+    acknowledged, the device's resend timer sends the report again, and
+    the second write succeeds."""
+    w = world()
+    w.connect(SN)
+    w.failing_writes = 1
+    w.edit(SN, "debug", {"level": 5})
     return w
 
 
@@ -171,37 +189,174 @@ def firmware_update_over_drift():
     return w
 
 
-SCENARIOS = [first_connection, local_edit_adopted, conflict, lost_change, resend_and_edit_back,
+SCENARIOS = [first_connection, failed_write, local_edit_adopted, conflict, lost_change, resend_and_edit_back,
              firmware_update_over_drift]
 
 
-HTML = """<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Configuration reconciliation: sequence diagrams</title>
-<style>body {{ font-family: sans-serif; max-width: 72rem; margin: 2rem auto; }} p {{ max-width: 48rem; }}</style>
-</head><body><h1>Sequence diagrams</h1>
-{body}
-<script type="module">
-import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-mermaid.initialize({{ startOnLoad: true, sequence: {{ wrap: true, width: 260 }} }});
-</script></body></html>
-"""
+# --- The harness's sequence page --------------------------------------------------------
+#
+# tiny-test-harness draws a test's journal as an HTML page with a panel for the
+# selected record. Its template reads a JSON model of participants and steps;
+# here the model is made from the simulation's trace, and drawn by the
+# harness's own render().
+
+TOPICS = {"up": "d2c/{serial}/cfg/{t}", "down": "c2d/{serial}/cfg/{t}"}   # provisional: the draft, 4.4
+
+PARTICIPANTS = [
+    {"id": "technician", "label": "Technician", "role": "technician's tool, with a licence", "side": "left"},
+    {"id": "device", "label": "Device", "role": "the device: its storage and reports", "side": "dut"},
+    {"id": "cloud", "label": "Cloud", "role": "views, desired versions, statuses", "side": "right"},
+    {"id": "agent", "label": "Operator or agent", "role": "changes and decisions", "side": "right"},
+]
 
 
-def html() -> str:
-    import html as h
-    parts = []
+def diag(v, indent: int = 0) -> str:
+    """CBOR's diagnostic notation (RFC 8949, section 8), with embedded
+    configuration content shown decoded, as <<...>>."""
+    pad = "  " * (indent + 1)
+    if isinstance(v, dict):
+        if not v:
+            return "{}"
+        items = [f"{pad}{diag(k)}: {diag(x, indent + 1)}" for k, x in v.items()]
+        return "{\n" + ",\n".join(items) + "\n" + "  " * indent + "}"
+    if isinstance(v, list):
+        return "[" + ", ".join(diag(x, indent) for x in v) + "]"
+    if isinstance(v, bytes):
+        if len(v) != 16:   # not a hash: perhaps a domain's content
+            try:
+                return "<<" + diag(dcbor.decode(v), indent) + ">>"
+            except ValueError:
+                pass
+        return f"h'{v.hex()}'"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if v is None:
+        return "null"
+    if isinstance(v, str):
+        return '"' + v + '"'
+    return str(v)
+
+
+STATUS_STYLE = {"ok": "infra", "pending": "infra", "fetching": "infra", "drifted": "warn",
+                "conflict": "rejected", "unknown_base": "warn", "write failed, not acknowledged": "rejected"}
+
+
+def model(name: str, doc: str, trace: list) -> dict:
+    steps, sent, received, connections = [], 0, 0, 0
+    for i, (kind, serial, what, size) in enumerate(trace, start=1):
+        step = {"seq": i, "t": i / 1000, "kind": "note", "source": "device", "target": None, "label": "",
+                "detail": "", "style": "infra", "reply": False, "via": None, "phase": "test", "group": "",
+                "checks": []}
+        record = {"seq": i, "type": kind, "channel": serial, "attributes": {}}
+        if kind in ("up", "down"):
+            wire = dcbor.encode(what)
+            topic = TOPICS[kind].format(serial=serial, t=what["t"])
+            step.update(kind="arrow", source="device" if kind == "up" else "cloud",
+                        target="cloud" if kind == "up" else "device", label=label(what), detail=topic,
+                        style="dut" if kind == "up" else "stimulus",
+                        reply=kind == "up" and "result" in what)
+            if what.get("result") in ("refused", "invalid", "schema"):
+                step["style"] = "rejected"
+            record.update(type="mqtt.publish", direction=kind, attributes={
+                "topic": topic, "qos": 0, "message": what["t"], "bytes": size, "wire": wire.hex()},
+                body=diag(what), body_length=size,
+                body_summary="deterministic CBOR, shown in diagnostic notation; <<...>> is a domain's content")
+            sent, received = (sent + size, received) if kind == "up" else (sent, received + size)
+        elif kind == "cloud":
+            domain, status = what.split(": ")
+            step.update(source="cloud", label=f"{domain} {status.replace('_', ' ')}",
+                        style=STATUS_STYLE.get(status, "infra"))
+            record.update(type="cloud.status", attributes={"domain": domain, "status": status})
+        elif kind == "link":
+            connections += what == "connected"
+            step.update(label=what)
+            record.update(type="link." + what.split(":")[0].replace(" ", "_"))
+        else:
+            step.update(kind="action", source="technician" if kind == "technician" else "agent",
+                        target="device" if kind == "technician" else "cloud", label=f"{kind}: {what}",
+                        style="stimulus")
+            record.update(type=kind, attributes={"action": what})
+        step["record"] = record
+        steps.append(step)
+    used = {p for st in steps for p in (st["source"], st["target"]) if p}
+    first = {p: next(st["seq"] for st in steps if p in (st["source"], st["target"])) for p in used}
+    return {
+        "test": {"id": f"poc/config-reconciliation/diagrams.py::{name}", "run_id": "simulation",
+                 "outcome": "passed", "message": None, "started_at": "2026-12-13T00:00:00Z",
+                 "duration": None, "records": len(steps)},
+        "participants": [{**p, "first_seq": first[p["id"]]} for p in PARTICIPANTS if p["id"] in used],
+        "steps": steps,
+        "recorded_checks": 0,
+        "data_use": [{"participant": "Device", "connections": connections, "sent": sent, "received": received}],
+        "data_budgets": [], "tls": [], "source": None,
+        # The heading is the scenario's name; its description is its
+        # docstring, in the code card.
+        "title": name.replace("_", " ").capitalize(), "subtitle": name.replace("_", " ").capitalize(),
+    }
+
+
+def html_pages(out: str) -> None:
+    """One page per scenario, drawn by the harness's template, and an index."""
+    from tiny_test_harness.reports import sequence
+
+    os.makedirs(out, exist_ok=True)
+    links = []
     for scenario in SCENARIOS:
         w = scenario()
         w.check(settled=False)
-        title = scenario.__name__.replace("_", " ").capitalize()
-        parts.append(f"<h2>{h.escape(title)}</h2>\n<p>{h.escape(' '.join(scenario.__doc__.split()))}</p>\n"
-                     f"<pre class=\"mermaid\">\n{h.escape(mermaid(w.trace))}\n</pre>")
-    return HTML.format(body="\n".join(parts))
+        m = model(scenario.__name__, scenario.__doc__, w.trace)
+        m["source"] = sequence.test_source(m["test"]["id"], ROOT)   # the scenario's code
+        page = adapt(sequence.TEMPLATE.read_text())
+        page = page.replace("{{TITLE}}", m["title"]).replace("{{DATA}}", _embed(m))
+        with open(os.path.join(out, scenario.__name__ + ".html"), "w") as f:
+            f.write(page)
+        links.append(f'<li><a href="{scenario.__name__}.html">{m["title"]}</a>: '
+                     f'{" ".join(scenario.__doc__.split())}</li>')
+    with open(os.path.join(out, "index.html"), "w") as f:
+        f.write("<!DOCTYPE html><meta charset=\"utf-8\"><title>Sequence diagrams</title>"
+                "<body style=\"font-family:sans-serif;max-width:48rem;margin:2rem auto\">"
+                "<h1>Configuration reconciliation: sequence diagrams</h1><ul>" + "".join(links) + "</ul>")
+
+
+# The template's fixed texts speak of the harness's journal; here they are
+# about the simulation. Each must be found, so that a change to the
+# template shows here.
+ADAPT = {
+    "Bytes on the wire, including TLS, per connection the device opened.":
+        "Payload bytes as deterministic CBOR, without MQTT's and TLS's own.",
+    '<section class="card" id="tls-card" hidden>': '<section class="card" id="tls-card" hidden style="display:none">',
+    "<li>Each row is one journal record, in the order the harness stored them. The left column is the time "
+    "from the start of the test function.</li>":
+        "<li>Each row is one message or action of the PoC's simulation, in the order it happened. The left "
+        "column is only that order: the simulation has no clock between messages.</li>",
+    "<li>Times are when the harness received or sent something, not when the device did.</li>":
+        "<li>Select a message to see its topic and its payload, in CBOR's diagnostic notation. A domain's "
+        "content inside a message is shown decoded, as &lt;&lt;...&gt;&gt;; hashes are 16 bytes.</li>",
+    "<li>MQTT messages are drawn from the device through the broker. The journal records who received them, "
+    "not who published them.</li>":
+        "<li>The topics are provisional: the draft hasn't settled them (its section 4).</li>",
+    "<li>The device's internal work is visible only through its log events, drawn as notes on its "
+    "lifeline.</li>":
+        "<li>Notes on the cloud are a domain's status changing: ok, pending, fetching, drifted, conflict, "
+        "unknown base.</li>",
+}
+
+
+def adapt(page: str) -> str:
+    for old, new in ADAPT.items():
+        assert page.count(old) == 1, old
+        page = page.replace(old, new)
+    return page
+
+
+def _embed(value) -> str:
+    import json
+    return json.dumps(value, separators=(",", ":")).replace("</", "<\\/")
 
 
 def main() -> None:
     if "--html" in sys.argv:
-        print(html())
+        html_pages(sys.argv[sys.argv.index("--html") + 1])
         return
     print("# Sequence diagrams\n")
     print("Made by [`diagrams.py`](diagrams.py) from the simulation's own messages, "

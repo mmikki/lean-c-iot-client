@@ -25,19 +25,26 @@ DEFAULTS = {
 }
 
 
+RESEND_S = 10   # the resend timers' period, device and cloud
+
+
 @dataclass
 class Faults:
-    """Phase 2's faults, as probabilities. MQTT's QoS 1 is at least once:
-    a message may come twice, and a copy may come after newer messages.
-    A persistent session may expire while the device is away, and its
-    queued messages with it. A restart loses what was only in RAM."""
+    """The transport's faults, as probabilities. Every message is QoS 0,
+    acknowledged by the application, as in the simple model: a message
+    may be lost, and nothing is queued for an offline device; a resend may
+    come twice, and a copy after newer messages. The cloud's database
+    write may fail, and then nothing is acknowledged. A restart loses what
+    was only in RAM."""
     duplicate: float = 0.0        # each delivered message comes again, later
-    session_expiry: float = 0.0   # at each disconnection, the queued messages go
+    loss: float = 0.0             # each message is lost on its way
+    db_failure: float = 0.0       # the cloud fails to record a message from a device
 
 
 class World:
     def __init__(self, audit_capacity: int = 32, faults: Faults | None = None, seed: int | None = None):
         self.faults = faults or Faults()
+        self.failing_writes = 0   # the cloud's next database writes that fail, for tests and diagrams
         self.trace: list | None = None   # a list to record into, for diagrams
         self.rng = random.Random(seed)
         self.up: dict[str, list[bytes]] = defaultdict(list)       # device to cloud, in flight
@@ -87,22 +94,19 @@ class World:
         self.run()
 
     def disconnect(self, serial: str) -> None:
-        """The connection drops: what is in flight to the cloud is resent
-        after the reconnection (QoS 1); the session's queue waits, unless
-        it expires."""
+        """The connection drops: at QoS 0, what is in flight either way is
+        lost. The device's full report at its return covers it."""
         self.note("link", serial, "disconnected")
         self.devices[serial].disconnect()
-        if self.rng.random() < self.faults.session_expiry:
-            self.down[serial].clear()
+        self.up[serial].clear()
+        self.down[serial].clear()
 
     def restart(self, serial: str) -> None:
         """The device restarts: its RAM is gone, its storage stays."""
         self.note("link", serial, "restart")
-        self.devices[serial].disconnect()
-        self.devices[serial].out.clear()
+        self.devices[serial].restart()
         self.up[serial].clear()
-        if self.rng.random() < self.faults.session_expiry:
-            self.down[serial].clear()
+        self.down[serial].clear()
 
     def _collect(self) -> None:
         for serial, dev in self.devices.items():
@@ -111,7 +115,23 @@ class World:
                 self.up[serial].append(self._encode("up." + msg["t"], msg))
         while self.cloud.out:
             serial, msg = self.cloud.out.pop(0)
-            self.down[serial].append(self._encode("down." + msg["t"], msg))
+            wire = self._encode("down." + msg["t"], msg)
+            if self.devices[serial].online:
+                self.down[serial].append(wire)   # else nothing holds it, at QoS 0
+
+    def tick(self) -> bool:
+        """The resend timers fire, on the devices and in the cloud, for the
+        devices online. False if nothing was waiting for an answer."""
+        self.now += RESEND_S
+        sent = False
+        for serial in self._online():
+            if self.devices[serial].resend():
+                sent = True
+            if self.cloud.resend(serial):
+                sent = True
+        if sent:
+            self.note("link", "", "resend timers")
+        return sent
 
     def _encode(self, kind: str, msg: dict) -> bytes:
         wire = dcbor.encode(msg)
@@ -128,6 +148,8 @@ class World:
             return False
         serial, queue, direction = self.rng.choice(queues) if self._faulty() else queues[0]
         wire = queue.pop(0)
+        if self.rng.random() < self.faults.loss:
+            return True
         if self.rng.random() < self.faults.duplicate:
             queue.insert(self.rng.randint(0, len(queue)), wire)   # again, maybe after newer ones
         if direction == "up":
@@ -137,10 +159,12 @@ class World:
         return True
 
     def run(self, limit: int = 100_000) -> None:
+        """Until quiet, and nothing waits for an answer: the resend timers
+        fire whenever the transport is quiet."""
         if not self._faulty():
             return self._sweep()
         for _ in range(limit):
-            if not self.step():
+            if not self.step() and not self.tick():
                 return
         raise AssertionError("never quiet")
 
@@ -170,10 +194,8 @@ class World:
                 wire = self._encode("down." + msg["t"], msg)
                 if self.devices[serial].online:
                     self._to_device(serial, wire)
-                else:
-                    self.down[serial].append(wire)
                 moved = True
-            if not moved:
+            if not moved and not self.tick():
                 return
         raise AssertionError("never quiet")
 
@@ -181,6 +203,12 @@ class World:
 
     def _to_cloud(self, serial: str, wire: bytes) -> None:
         msg = dcbor.decode(wire)
+        if self.failing_writes or self.rng.random() < self.faults.db_failure:
+            self.failing_writes = max(0, self.failing_writes - 1)
+            if self.trace is not None:
+                self.trace.append(("up", serial, msg, len(wire)))
+                self.trace.append(("cloud", serial, "database: write failed, not acknowledged", 0))
+            return
         before = dict(self.cloud.devices[serial].status)
         self.cloud.receive(serial, msg)
         if self.trace is not None:
@@ -203,7 +231,7 @@ class World:
             self.trace.append((who, serial, text, 0))
 
     def _faulty(self) -> bool:
-        return self.faults.duplicate > 0 or self.faults.session_expiry > 0
+        return self.faults.duplicate > 0 or self.faults.loss > 0 or self.faults.db_failure > 0
 
     # --- The invariants (the PoC's README, section 4) -----------------------------------
 

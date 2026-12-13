@@ -98,11 +98,10 @@ class Fleet:
                            {"enabled": True, "interval_s": 30})
 
     def offline_return(self) -> None:
-        """The offline devices come back; a quarter of their sessions had
-        expired, and their changes with them."""
+        """The offline devices come back. At QoS 0 nothing was queued for
+        them: each one's full report shows the change never came, and the
+        cloud sends it."""
         for serial in self.offline:
-            if self.rng.random() < 0.25:
-                self.world.down[serial].clear()
             self.world.devices[serial].connect()
 
     def firmware_update(self) -> None:

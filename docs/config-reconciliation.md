@@ -116,6 +116,16 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   last it applied for that domain: MQTT may deliver a late copy of an old
   report after a newer one, which would otherwise set the cloud's view back
   in time.
+- **Every message is QoS 0, acknowledged by the application**, as in the
+  simple model's registration. The cloud handles a report in four steps:
+  it receives it, records it in its database, sees the write succeed, and
+  only then acknowledges it, with the report's number. What the report
+  leads to, such as a fetch or a change, follows the acknowledgement. The
+  device resends a report as it was, by a timer, until it has the
+  acknowledgement; a newer report of the same domains replaces it. A
+  report recorded already, or older than one recorded, is acknowledged
+  again, and changes nothing. Nothing is queued for a device that is
+  away: its full report at its return shows what it missed.
 - **The audit trail** is a separate queue of events on the device, one for
   each local edit: the domain, the hashes before and after, the time, the
   technician's licence ID as the device verified it, and optionally a
@@ -130,7 +140,8 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   history of how the device got there.
 
 When the cloud doesn't recognise a content hash, it asks the device for the
-domain's content, and stores it.
+domain's content, and stores it. A device asked for a content it no longer
+has answers with its current state: a newer report was lost.
 
 ### 2.4 A device without configuration
 
@@ -156,9 +167,14 @@ new content with `expect`: the counts `[n, e]` it believes the device has.
 be lost, as may the change itself. What the device reports decides:
 
 - `n` is the change's number: applied.
-- The counts are still those the change expected: on its way. If the
-  report is a connection's full one, the change is taken as lost and sent
-  again; a late first copy is then refused, its counts being out of date.
+- The counts are still those the change expected, in the change's
+  schema: on its way. While the device is connected, the cloud resends
+  the change as it was, by a timer; the device answers a copy of a change
+  it has applied with its state again, not a refusal. If the report is a
+  connection's full one, the change is taken as lost and sent anew; a late
+  first copy is then refused, its counts being out of date. A report in
+  another schema, after a firmware update, makes the change void, and the
+  cloud decides again.
 - Anything else: the cloud decides again from that state. If the device
   has local edits, the change met a technician's: a **conflict**, which
   waits for the configuration management agent, a person or an automatic
@@ -172,7 +188,7 @@ offline period of the device.
 `e` change together, so the device's storage must write them atomically:
 a restart between two writes would leave a state that never was.
 
-(Found by the PoC, phase 2: [poc/config-reconciliation](../poc/config-reconciliation/README.md).)
+(Found by the PoC, phase 2, and with QoS 0: [poc/config-reconciliation](../poc/config-reconciliation/README.md).)
 
 ### 2.6 Drift and its resolution
 
@@ -269,6 +285,12 @@ had local edits, from schema 2 to 3:
     "calibration": { "schema": 1, "content": h'…', "base": [1, h'…'], "n": 2, "e": 0 }
   }
 }
+```
+
+The cloud's acknowledgement, once the report is stored:
+
+```
+{ "seq": 41 }
 ```
 
 A local edit's audit event:

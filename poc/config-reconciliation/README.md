@@ -52,7 +52,7 @@ can be replayed exactly:
 | **Factory** | Writes a default profile, or nothing, and tells the cloud, or forgets to. |
 | **Technician's tool** | Encodes an edit in deterministic CBOR, with a licence signed by the licensing server (Ed25519), for one device and a list of domains, short-lived. |
 | **Firmware update** | Moves a domain to a new schema, compatible or not, with a conversion that the device and the cloud both run. |
-| **Transport** | Between the device and the cloud, with MQTT's guarantees and their limits: QoS 1 is at least once, so messages may be duplicated; a connection can drop at any point; a device can be offline for long. Faults are injected by the seed. |
+| **Transport** | Between the device and the cloud. Since the acknowledgements below, every message is QoS 0 and acknowledged by the application, as in the simple model: a message may be lost, nothing is queued for an offline device, a resend may arrive twice or late, and the cloud's database write may fail; a connection can drop at any point; a device can be offline for long. Faults are injected by the seed. (Phases 1 to 3 ran on QoS 1.) |
 
 The transport is simulated rather than a real broker, so that the runs are
 deterministic and fast enough for thousands of devices. A real broker can
@@ -125,7 +125,7 @@ scripts/podman.sh python3 poc/config-reconciliation/measure.py
 scripts/podman.sh python3 poc/config-reconciliation/chaos.py --runs 1000
 scripts/podman.sh python3 poc/config-reconciliation/fleet.py --devices 10000
 scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py > poc/config-reconciliation/diagrams.md'
-scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html > build/diagrams.html'
+scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html build/diagrams'
 ```
 
 | File | What it is |
@@ -143,6 +143,7 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html > 
 | [`test_phase3.py`](test_phase3.py) | A small fleet through the same life, and the calibration's split |
 | [`diagrams.py`](diagrams.py), [`diagrams.md`](diagrams.md) | Sequence diagrams of the model's main situations, from the simulation's own messages |
 | [`test_rebase.py`](test_rebase.py) | The rebase: adopting with the hash, a wrong hash, a rebase meeting a new edit, a large domain |
+| [`test_acks.py`](test_acks.py) | Acknowledgements at QoS 0: lost reports and changes resent, a failed database write, a report recorded twice, a stale fetch |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -401,6 +402,55 @@ product is operated; the cloud's database; the C code and its cost on a
 device. The simulation of 10,000 devices takes about 70 s, most of it
 making the calibrations.
 
+### Acknowledgements by the application, at QoS 0 (2026-12-13)
+
+As in the simple model, every message is now QoS 0, and its delivery is
+the application's: what isn't answered is sent again by a timer. The
+cloud handles a report in four steps: it receives it, records it, sees
+the database write succeed, and only then acknowledges it, with
+`state_ack` and the report's number. What the report leads to, such as
+a fetch or a change, follows the acknowledgement. The randomised runs
+now lose 10 % of messages, fail 5 % of the cloud's writes, and duplicate
+10 %. **2,000 of 2,000 runs pass**, and so do the fleet's invariants and
+385 tests, after two fixes to the model.
+
+1. **The device resends a report as it was,** with the same number,
+   until it has the acknowledgement. The reports waiting for one are in
+   RAM: a restart's full report replaces them, and so does a newer
+   report of the same domains, so there is at most about one per
+   domain. A copy that arrives after its acknowledgement was lost is
+   recorded again, which changes nothing, and acknowledged again.
+
+2. **The cloud acknowledges a report only once it has stored it;** a
+   failed write sends nothing, and the device's resend brings the report
+   again. A report older than one already recorded is acknowledged too,
+   or the device would resend it forever.
+
+3. **The cloud's messages have no acknowledgement of their own:** the
+   device's next report is the answer, as the cloud judges by state
+   (phase 2). The cloud resends a change or a fetch not yet answered,
+   while the device is connected. A change already applied is answered
+   again with a report, not refused, so that a resend whose first copy
+   was answered can't look like a conflict. Nothing waits for a device
+   that is away: its full report at its return shows what it missed.
+
+4. **Two holes, found by the randomised runs under loss;** QoS 1 had
+   hidden them, as the report that settled them always came in the end.
+   - A fetch for a content the device no longer has, because the newer
+     report was lost, was answered "missing", and the cloud asked again
+     at once, forever. The device now answers with its current state, a
+     numbered report, and the cloud fetches the right content.
+   - A change for a schema the device had left, by a firmware update,
+     waited for an answer that couldn't come, and was resent forever:
+     the counts it expected were still the device's. It is now void when
+     the report is in another schema, and decided again, without a
+     conflict.
+
+5. **The cost is an 18-byte acknowledgement for each report:** the first
+   connection is 5.6 messages and 755 B per device (3.4 and 715 B at
+   QoS 1, whose PUBACKs, at least 4 B each, the simulation didn't
+   count); a change to the fleet, 2.9 messages and 216 B (2.0 and 199 B).
+
 ## Conclusions
 
 The model works: under duplicated and lost messages, restarts, firmware
@@ -416,6 +466,8 @@ draft didn't have, all small, none of them a reason to abandon it:
   content hashes, to say which version a device has and whether it has
   drifted;
 - revert as "discard the local edits", and adopt as a rebase (tried);
+- every message at QoS 0, a report acknowledged only once the cloud has
+  stored it, and resends by timer (tried);
 - for large domains, positional encoding.
 
 What the PoC can't answer: the cost in C on a small device. The device's

@@ -100,12 +100,20 @@ class Cloud:
         rec = self.devices[serial]
         kind = msg["t"]
         if kind == "state":
+            # 1. received; 2. recorded, with what it leads to; 3. the write
+            # succeeded (the simulation drops a message whose write fails,
+            # before this); 4. then acknowledged. A report already recorded,
+            # or older than one, is acknowledged too: the device resends
+            # until it has the acknowledgement.
+            # What the report leads to, such as a fetch or a change, follows
+            # the acknowledgement.
+            first = len(self.out)
             for domain, entry in msg["domains"].items():
                 self._state(rec, domain, entry, msg["seq"], msg.get("full", False))
+            self.out.insert(first, (serial, {"t": "state_ack", "seq": msg["seq"]}))
         elif kind == "content":
             domain = msg["domain"]
-            if "missing" not in msg:
-                self.store(msg["content"], domain, msg["schema"], delivered=False)
+            self.store(msg["content"], domain, msg["schema"], delivered=False)
             self._classify(rec, domain)
         elif kind == "audit":
             for e in msg["events"]:
@@ -128,7 +136,10 @@ class Cloud:
         rec.view[domain] = entry
         sent = rec.pending.get(domain)
         if sent is not None:
-            waiting = [entry["n"], entry["e"]] == sent["expect"]
+            # Still on its way: the state it was made for, in its schema. A
+            # domain converted to another schema since can't take it.
+            counts = [entry["n"], entry["e"]] == sent["expect"]
+            waiting = counts and entry["schema"] == sent["msg"]["schema"]
             if entry["n"] == sent["n"]:
                 del rec.pending[domain]                      # applied
             elif waiting and not full:
@@ -138,7 +149,7 @@ class Cloud:
                 # schema moved: decided again from this state. Over local
                 # edits, the change met a technician's: a conflict.
                 del rec.pending[domain]
-                if not waiting and entry["e"] > 0:
+                if not counts and entry["e"] > 0:
                     rec.status[domain] = CONFLICT
                     return
         if rec.status.get(domain) == CONFLICT:
@@ -204,12 +215,29 @@ class Cloud:
         entry = rec.view[domain]
         rec.n[domain] = max(rec.n.get(domain, 0), entry["n"]) + 1
         expect = [entry["n"], entry["e"]]
-        rec.pending[domain] = {"id": change, "n": rec.n[domain], "expect": expect, "content": h(content)}
+        body = {"rebase": h(content)} if rebase else {"content": content}
+        msg = {"t": "change", "id": change, "domain": domain, "schema": entry["schema"],
+               "n": rec.n[domain], "expect": expect, **body}
+        rec.pending[domain] = {"id": change, "n": rec.n[domain], "expect": expect, "content": h(content),
+                               "msg": msg}
         rec.status[domain] = PENDING
         self.delivered.add((domain, entry["schema"], h(content)))
-        body = {"rebase": h(content)} if rebase else {"content": content}
-        self._send(rec.serial, {"t": "change", "id": change, "domain": domain, "schema": entry["schema"],
-                                "n": rec.n[domain], "expect": expect, **body})
+        self._send(rec.serial, msg)
+
+    def resend(self, serial: str) -> bool:
+        """The resend timer, for a connected device: a change not yet
+        answered by a report, as it was sent, and a fetch not yet answered.
+        Both go at QoS 0; the device's next report is their answer."""
+        rec = self.devices[serial]
+        sent = False
+        for domain, pending in rec.pending.items():
+            self._send(serial, pending["msg"])
+            sent = True
+        for domain, status in rec.status.items():
+            if status == FETCHING:
+                self._send(serial, {"t": "fetch", "domain": domain, "hash": rec.view[domain]["content"]})
+                sent = True
+        return sent
 
     def _send(self, serial: str, msg: dict) -> None:
         self.out.append((serial, msg))

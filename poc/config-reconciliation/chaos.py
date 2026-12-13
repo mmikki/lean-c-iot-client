@@ -18,7 +18,7 @@ import dcbor   # noqa: E402
 from cloud import UNKNOWN_BASE   # noqa: E402
 from sim import Faults, World   # noqa: E402
 
-FAULTS = Faults(duplicate=0.1, session_expiry=0.2)
+FAULTS = Faults(duplicate=0.1, loss=0.1, db_failure=0.05)
 
 
 def value(rng, domain: str, schema: int) -> dict:
