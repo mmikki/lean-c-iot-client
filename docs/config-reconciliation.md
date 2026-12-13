@@ -34,7 +34,7 @@ For each configuration domain, the device keeps and reports:
 |---|---|
 | `schema` | The domain's schema version, such as `2`. The cloud provides the schemas, so a version is enough. |
 | `content` | The hash of the domain's current content. |
-| `base` | The hash of the content the cloud, or the factory system, last delivered. |
+| `base` | The content the cloud, or the factory system, last delivered: a pair, its schema version and its hash. It may be in an older schema than the content (2.7). |
 
 - `content == base`: no local edits.
 - `content != base`: local edits on top of `base`.
@@ -43,6 +43,17 @@ For each configuration domain, the device keeps and reports:
   factory reset returns to a base the cloud knows.
 - The cloud identifies a configuration by the pair (`schema`, `content`):
   the same bytes may mean different things under two schema versions.
+
+The cloud keeps a third version of each domain, its **desired** one: what
+an operator or a pipeline wants the device to have.
+
+- **Drift** is content ≠ base: the device has local edits (2.6).
+- **A change to send** is desired ≠ content, on a domain that hasn't
+  drifted. A change for a drifted domain waits until the agent resolves
+  the drift, so a change to the whole fleet skips drifted devices until
+  then.
+
+(Found by the PoC, phase 1: [poc/config-reconciliation](../poc/config-reconciliation/README.md).)
 
 ### 2.2 Deterministic content: CBOR
 
@@ -147,18 +158,24 @@ and the configuration management agent resolves it in one of three ways:
 - **An incompatible schema:** the new firmware converts the content, and
   the device reports the converted domain once, as part of the firmware
   update's flow, which must handle configuration anyway. This is one
-  message per device and domain, and it isn't drift: the report says it is
-  a conversion, from which schema and content.
-- **A drifted domain** is converted on both sides. The device converts its
-  content; the cloud converts the base, which it has, since a base is by
-  definition what the cloud or the factory delivered. So every schema
-  change comes with a conversion that the firmware and the cloud both run,
-  and that gives the same bytes on both.
+  message per device and domain, and it isn't drift: the report has
+  `from`, the schema and content hash before the conversion. The cloud
+  converts its own copy of that content, and its desired version, and
+  gets the same bytes: it knows the new content without asking for it.
+  Every incompatible schema change comes with a conversion that the
+  firmware and the cloud both run, and that gives the same bytes on both.
+- **A domain without local edits** moves its base too: content and base
+  are the same bytes, so the converted content is the converted base.
+- **A drifted domain** can't: the device converts its content, but it
+  doesn't keep the base's bytes. Its base stays in the old schema, and the
+  cloud, which has it, converts it to compare. The base catches up with
+  the content's schema at the next change from the cloud.
 - **A base the cloud doesn't know** can still happen: a factory system out
   of step with the cloud, a cloud database restored from an old backup, a
-  device moved between cloud instances. The device can't send the base's
-  bytes, which it doesn't keep, so the cloud marks the domain as a
-  conflict for the configuration management agent.
+  device moved between cloud instances. Without local edits, the content
+  is the base, so the cloud learns the base by fetching the content. Under
+  local edits, the device can't send the base, so the cloud marks the
+  domain as a conflict for the configuration management agent.
 
 ### 2.8 Local edits: the technician's licence
 
@@ -194,13 +211,15 @@ it. A product whose domains depend on each other isn't covered, at first.
 
 In CBOR's diagnostic notation; the hashes are 16 bytes. The device's
 report of its state, at the start of each connection and after every
-change:
+change. Here, a firmware update has just converted `telemetry`, which
+had local edits, from schema 2 to 3:
 
 ```
 {
   "domains": {
-    "telemetry":   { "schema": 2, "content": h'…', "base": h'…' },
-    "calibration": { "schema": 1, "content": h'…', "base": h'…' }
+    "telemetry":   { "schema": 3, "content": h'…', "base": [2, h'…'],
+                     "from": { "schema": 2, "content": h'…' } },
+    "calibration": { "schema": 1, "content": h'…', "base": [1, h'…'] }
   }
 }
 ```

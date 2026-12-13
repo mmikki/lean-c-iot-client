@@ -1,0 +1,163 @@
+"""The device: its storage, its reports, local edits with a licence, and
+changes from the cloud with if_match."""
+
+from __future__ import annotations
+
+import copy
+
+import dcbor
+from recon import EMPTY, SCHEMAS, convert, h, verify_licence
+
+
+class Device:
+    def __init__(self, serial: str, firmware: dict[str, int], licensing_public, audit_capacity: int = 32):
+        self.serial = serial
+        self.firmware = dict(firmware)       # domain -> schema version
+        self.licensing_public = licensing_public
+        self.audit_capacity = audit_capacity
+        self.online = False
+        self.out: list[dict] = []
+        # What survives a restart (the draft, 2.3): each domain's schema,
+        # content and base, the audit queue and its counters.
+        self.flash = {"domains": {}, "audit": [], "next_seq": 1, "lost": 0, "edits": 0,
+                      "trusted_time": 0, "overwrote": []}
+
+    # --- Manufacture -----------------------------------------------------
+
+    def manufacture(self, profile: dict[str, bytes] | None) -> None:
+        """The factory writes a profile, or some of it, or nothing: a domain
+        left out is the empty domain (the draft, 2.4)."""
+        profile = profile or {}
+        for domain, version in self.firmware.items():
+            content = profile.get(domain, EMPTY)
+            self._check(domain, version, content)
+            self.flash["domains"][domain] = {"schema": version, "content": content,
+                                             "base": [version, h(content)]}
+
+    # --- Reports -----------------------------------------------------------
+
+    def entry(self, domain: str) -> dict:
+        d = self.flash["domains"][domain]
+        e = {"schema": d["schema"], "content": h(d["content"]), "base": list(d["base"])}
+        if "from" in d:
+            e["from"] = d["from"]
+        return e
+
+    def connect(self) -> None:
+        self.online = True
+        self._send({"t": "state", "domains": {d: self.entry(d) for d in self.flash["domains"]}})
+        self._send_audit()
+
+    def disconnect(self) -> None:
+        self.online = False
+
+    def _report(self, domain: str, **extra) -> None:
+        if self.online:
+            self._send({"t": "state", "domains": {domain: self.entry(domain)}, **extra})
+
+    def _send(self, msg: dict) -> None:
+        self.out.append(msg)
+
+    def _send_audit(self) -> None:
+        if self.online and (self.flash["audit"] or self.flash["lost"]):
+            self._send({"t": "audit", "events": copy.deepcopy(self.flash["audit"]), "lost": self.flash["lost"]})
+
+    # --- From the cloud ------------------------------------------------------
+
+    def receive(self, msg: dict) -> None:
+        kind = msg["t"]
+        if kind == "fetch":
+            d = self.flash["domains"].get(msg["domain"])
+            if d is not None and h(d["content"]) == msg["hash"]:
+                self._send({"t": "content", "domain": msg["domain"], "schema": d["schema"], "content": d["content"]})
+            else:
+                self._send({"t": "content", "domain": msg["domain"], "missing": msg["hash"]})
+        elif kind == "change":
+            self._change(msg)
+        elif kind == "audit_ack":
+            self.flash["audit"] = [e for e in self.flash["audit"] if e["seq"] > msg["seq"]]
+        else:
+            raise ValueError(kind)
+
+    def _change(self, msg: dict) -> None:
+        domain = msg["domain"]
+        d = self.flash["domains"].get(domain)
+        if d is None or msg["schema"] != d["schema"]:
+            self._report(domain, change=msg["id"], result="schema") if d else None
+            return
+        try:
+            self._check(domain, d["schema"], msg["content"])
+        except ValueError:
+            self._report(domain, change=msg["id"], result="invalid")
+            return
+        if h(d["content"]) != msg["if_match"]:
+            self._report(domain, change=msg["id"], result="refused")   # the device never decides (2.5)
+            return
+        if h(d["content"]) != d["base"][1] or d["base"][0] != d["schema"]:
+            # Local edits overwritten: allowed only by an agent's decision,
+            # which the invariants look for.
+            self.flash["overwrote"].append((domain, h(d["content"])))
+        d["content"] = msg["content"]
+        d["base"] = [d["schema"], h(msg["content"])]
+        d.pop("from", None)
+        self._report(domain, change=msg["id"], result="applied")
+
+    # --- Local edits (the draft, 2.8) ------------------------------------------
+
+    def local_edit(self, domain: str, content: bytes, licence: bytes, now: int) -> str:
+        if now < self.flash["trusted_time"]:
+            return "clock"   # the clock went back past the last time trusted
+        d = self.flash["domains"].get(domain)
+        if d is None:
+            return "domain"
+        body, why = verify_licence(self.licensing_public, licence, self.serial, domain, now)
+        if body is None:
+            return why
+        try:
+            self._check(domain, d["schema"], content)
+        except ValueError:
+            return "invalid"
+        self.flash["trusted_time"] = now
+        before = h(d["content"])
+        d["content"] = content
+        d.pop("from", None)
+        self.flash["edits"] += 1
+        event = {"seq": self.flash["next_seq"], "domain": domain, "schema": d["schema"], "before": before,
+                 "after": h(content), "at": now, "licence": body["id"]}
+        self.flash["next_seq"] += 1
+        if len(self.flash["audit"]) >= self.audit_capacity:
+            self.flash["audit"].pop(0)
+            self.flash["lost"] += 1
+        self.flash["audit"].append(event)
+        self._report(domain)
+        self._send_audit()
+        return "ok"
+
+    # --- Firmware updates (the draft, 2.7) ----------------------------------------
+
+    def firmware_update(self, firmware: dict[str, int]) -> None:
+        for domain, new in firmware.items():
+            d = self.flash["domains"].get(domain)
+            if d is None:
+                self.flash["domains"][domain] = {"schema": new, "content": EMPTY, "base": [new, h(EMPTY)]}
+                continue
+            old = d["schema"]
+            if new == old:
+                continue
+            in_sync = d["base"] == [old, h(d["content"])]
+            prior = {"schema": old, "content": h(d["content"])}
+            d["content"] = convert(domain, d["content"], old, new)
+            d["schema"] = new
+            d["from"] = prior
+            if in_sync:
+                d["base"] = [new, h(d["content"])]
+            # else: the base stays in its old schema; the cloud converts it.
+        self.firmware = dict(firmware)
+
+    # --- Helpers ------------------------------------------------------------------
+
+    @staticmethod
+    def _check(domain: str, version: int, content: bytes) -> None:
+        value = dcbor.decode(content)   # raises NotDeterministic, a ValueError
+        if not SCHEMAS[(domain, version)].valid(value):
+            raise ValueError("not valid in its schema")

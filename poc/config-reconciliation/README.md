@@ -1,6 +1,7 @@
 # PoC: configuration reconciliation
 
-Status, 2026-12-13: **plan, for the owner's review.** No code yet.
+Status, 2026-12-13: **phase 1 done**, its findings below, for the owner's
+review before phase 2.
 
 The model this PoC checks is the draft in
 [config-reconciliation.md](../../docs/config-reconciliation.md): a
@@ -65,7 +66,8 @@ calibration, per device, large enough to need several domains.
 encoder and checker: integers, strings, byte strings, booleans, arrays
 and maps, with map keys in the bytewise order of their encoding. The
 common Python library, cbor2, sorts keys in the older canonical order of
-RFC 7049, which isn't the same.
+RFC 7049; the two orders differ only when a map mixes key types (finding
+5).
 
 ## 4. The invariants
 
@@ -118,13 +120,104 @@ before the next.
 ## 7. How it will run
 
 ```sh
-python3 -m pytest poc/config-reconciliation
-python3 poc/config-reconciliation/fleet.py --devices 10000 --seed 1
+scripts/podman.sh python3 -m pytest -q poc/config-reconciliation
+scripts/podman.sh python3 poc/config-reconciliation/measure.py
 ```
+
+| File | What it is |
+|---|---|
+| [`dcbor.py`](dcbor.py) | Deterministic CBOR: the encoder, and the checker the device runs |
+| [`recon.py`](recon.py) | Hashes, the domains' schemas with their conversions, licences |
+| [`device.py`](device.py) | The device: storage, reports, local edits, changes with `if_match`, firmware updates |
+| [`cloud.py`](cloud.py) | The cloud: contents, views, desired versions, statuses, the agent's decisions |
+| [`sim.py`](sim.py) | The world: factory, technician's tool, transport, and the invariants |
+| [`test_dcbor.py`](test_dcbor.py), [`test_phase1.py`](test_phase1.py) | The checker's tests, and phase 1's paths |
+| [`measure.py`](measure.py) | Phase 1's message sizes |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
 
 ## Findings
 
-None yet.
+### Phase 1: the happy paths (2026-12-13)
+
+57 tests pass: the checker's 39, and phase 1's 18 paths with the
+invariants checked after each. The model works on the happy paths. What
+it showed:
+
+1. **The cloud needs three versions per domain, not two.** The device
+   has its *content* and its *base*; the cloud also keeps its *desired*
+   version, what an operator or a pipeline wants. Drift is content ≠
+   base; a change to send is desired ≠ content on a domain that hasn't
+   drifted. A change for a drifted domain waits: fleet-wide changes skip
+   drifted devices until the agent resolves them. The draft should name
+   the three.
+
+2. **The base needs its own schema version.** After an incompatible
+   schema change, a device with local edits can convert its content, but
+   not its base, whose bytes it doesn't have. So `base` is a pair,
+   `[schema, hash]`, and may lag behind the content's schema until the
+   next change from the cloud; the cloud converts the base to compare.
+   Without local edits the device moves the base itself, since content
+   and base are the same bytes.
+
+3. **An unknown base matters only under local edits.** Without them,
+   the content's bytes are the base's: the cloud fetches the unknown
+   content, and so learns the base. The draft's "base the cloud doesn't
+   know" is a conflict only for a drifted domain. **A question for the
+   owner:** a device whose undrifted base the cloud never delivered (a
+   factory out of step) is then reconciled like any other, and its
+   desired version overwrites what the factory wrote. Should the cloud
+   flag it to the agent instead, as a sign of a broken factory flow?
+
+4. **A conversion costs no fetch.** The device reports a converted domain
+   with `from`: its schema and content hash before. The cloud converts
+   its copy of that content, and its desired version, and gets the same
+   bytes, so it knows the new content without asking. This rests on the
+   conversion being deterministic on both sides, which deterministic
+   encoding gives.
+
+5. **Deterministic CBOR is simpler than feared.** With text keys only,
+   RFC 8949's bytewise key order and RFC 7049's length-first order are
+   the same, so common libraries, cbor2's canonical mode among them,
+   produce it. The model can require text keys only (or integer keys
+   only), and the device's checker is then 62 lines of Python: shortest
+   arguments, keys ascending, no floats, tags or indefinite lengths, and
+   a depth limit.
+
+6. **A conflict arises in a normal situation.** With MQTT's persistent
+   sessions, a change sent while the device is offline waits for it. If
+   a technician edits the same domain meanwhile, the change arrives
+   stale and is refused (`if_match`): a conflict for the agent. Nothing
+   is lost, but it isn't a rare mishap: it happens whenever the cloud and
+   a technician touch the same domain during one offline period. Phase 2
+   measures how often.
+
+7. **Adopting costs the content's bytes downstream.** To adopt a local
+   edit, the cloud sends the device's own content back, so that the
+   device moves its base. A smaller message, a *rebase* with only the
+   hash, would do. A detail, but one that grows with the domain's size.
+
+8. **The sizes are small**, with the client's four domains (bytes, as
+   deterministic CBOR, with text keys):
+
+   | Message | 128-bit hash | 256-bit hash |
+   |---|---|---|
+   | state, one domain | 81 | 115 |
+   | state, all four domains | 275 | 411 |
+   | change (`if_match`, content) | 78 to 141 | 95 to 158 |
+   | fetch | 43 | 60 |
+   | content | 112 | 112 |
+   | audit, one event | 118 | 152 |
+
+   The defaults' contents are 8 to 71 B. The keys' names are a good part
+   of each message: integer keys would shrink them, at the cost of
+   readability in the tooling.
+
+9. **The invariants held**, and the "no silent overwrite" check needed
+   the cloud to record each decision with the hash it overrides: the
+   device can't tell an adopt from an overwrite, since both apply a
+   change over local edits. The record is what makes the audit complete.
+
+Not yet tried: anything lost, duplicated or reordered; restarts; the
+audit queue overflowing; many devices. These are phases 2 and 3.
