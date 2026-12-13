@@ -47,8 +47,9 @@ class World:
         self.failing_writes = 0   # the cloud's next database writes that fail, for tests and diagrams
         self.trace: list | None = None   # a list to record into, for diagrams
         self.rng = random.Random(seed)
-        self.up: dict[str, list[bytes]] = defaultdict(list)       # device to cloud, in flight
-        self.down: dict[str, list[bytes]] = defaultdict(list)     # cloud to device: in flight, or queued
+        # In flight, as (the topic's message type, the payload's bytes):
+        self.up: dict[str, list[tuple[str, bytes]]] = defaultdict(list)     # device to cloud
+        self.down: dict[str, list[tuple[str, bytes]]] = defaultdict(list)   # cloud to device
         self.now = 1_800_000_000
         self.cloud = Cloud()
         self.licensing = LicensingServer()
@@ -70,7 +71,8 @@ class World:
         own_encoded = {d: dcbor.encode(v) for d, v in (own or {}).items()}
         dev.manufacture({**written, **own_encoded})
         self.cloud.manufactured(serial, PRODUCT, profile,
-                                {d: (dev.firmware[d], c) for d, c in own_encoded.items()})
+                                {d: (dev.firmware[d], c) for d, c in {**written, **own_encoded}.items()
+                                 if d in dev.firmware}, own=tuple(own_encoded))
         self.devices[serial] = dev
         return dev
 
@@ -111,13 +113,13 @@ class World:
     def _collect(self) -> None:
         for serial, dev in self.devices.items():
             while dev.out:
-                msg = dev.out.pop(0)
-                self.up[serial].append(self._encode("up." + msg["t"], msg))
+                kind, msg = dev.out.pop(0)
+                self.up[serial].append((kind, self._encode("up", kind, msg)))
         while self.cloud.out:
-            serial, msg = self.cloud.out.pop(0)
-            wire = self._encode("down." + msg["t"], msg)
+            serial, kind, msg = self.cloud.out.pop(0)
+            wire = self._encode("down", kind, msg)
             if self.devices[serial].online:
-                self.down[serial].append(wire)   # else nothing holds it, at QoS 0
+                self.down[serial].append((kind, wire))   # else nothing holds it, at QoS 0
 
     def tick(self) -> bool:
         """The resend timers fire, on the devices and in the cloud, for the
@@ -133,9 +135,11 @@ class World:
             self.note("link", "", "resend timers")
         return sent
 
-    def _encode(self, kind: str, msg: dict) -> bytes:
+    def _encode(self, direction: str, kind: str, msg: dict) -> bytes:
+        """The payload, as deterministic CBOR; its type is in the topic. The
+        sizes are the payloads', without the topic."""
         wire = dcbor.encode(msg)
-        self.sizes[kind].append(len(wire))
+        self.sizes[f"{direction}.{kind}"].append(len(wire))
         return wire
 
     def step(self) -> bool:
@@ -147,15 +151,15 @@ class World:
         if not queues:
             return False
         serial, queue, direction = self.rng.choice(queues) if self._faulty() else queues[0]
-        wire = queue.pop(0)
+        kind, wire = queue.pop(0)
         if self.rng.random() < self.faults.loss:
             return True
         if self.rng.random() < self.faults.duplicate:
-            queue.insert(self.rng.randint(0, len(queue)), wire)   # again, maybe after newer ones
+            queue.insert(self.rng.randint(0, len(queue)), (kind, wire))   # again, maybe after newer ones
         if direction == "up":
-            self._to_cloud(serial, wire)
+            self._to_cloud(serial, kind, wire)
         else:
-            self._to_device(serial, wire)
+            self._to_device(serial, kind, wire)
         return True
 
     def run(self, limit: int = 100_000) -> None:
@@ -179,21 +183,21 @@ class World:
                     continue
                 queued = self.down.get(serial)
                 while queued:
-                    self._to_device(serial, queued.pop(0))
+                    self._to_device(serial, *queued.pop(0))
                     moved = True
                 sent = self.up.get(serial)
                 while sent:
-                    self._to_cloud(serial, sent.pop(0))
+                    self._to_cloud(serial, *sent.pop(0))
                     moved = True
                 while dev.out:
-                    msg = dev.out.pop(0)
-                    self._to_cloud(serial, self._encode("up." + msg["t"], msg))
+                    kind, msg = dev.out.pop(0)
+                    self._to_cloud(serial, kind, self._encode("up", kind, msg))
                     moved = True
             while self.cloud.out:
-                serial, msg = self.cloud.out.pop(0)
-                wire = self._encode("down." + msg["t"], msg)
+                serial, kind, msg = self.cloud.out.pop(0)
+                wire = self._encode("down", kind, msg)
                 if self.devices[serial].online:
-                    self._to_device(serial, wire)
+                    self._to_device(serial, kind, wire)
                 moved = True
             if not moved and not self.tick():
                 return
@@ -201,28 +205,28 @@ class World:
 
     # --- The trace, for sequence diagrams (diagrams.py) ------------------------------
 
-    def _to_cloud(self, serial: str, wire: bytes) -> None:
+    def _to_cloud(self, serial: str, kind: str, wire: bytes) -> None:
         msg = dcbor.decode(wire)
         if self.failing_writes or self.rng.random() < self.faults.db_failure:
             self.failing_writes = max(0, self.failing_writes - 1)
             if self.trace is not None:
-                self.trace.append(("up", serial, msg, len(wire)))
+                self.trace.append(("up", serial, (kind, msg), len(wire)))
                 self.trace.append(("cloud", serial, "database: write failed, not acknowledged", 0))
             return
         before = dict(self.cloud.devices[serial].status)
-        self.cloud.receive(serial, msg)
+        self.cloud.receive(serial, kind, msg)
         if self.trace is not None:
-            self.trace.append(("up", serial, msg, len(wire)))
+            self.trace.append(("up", serial, (kind, msg), len(wire)))
             after = self.cloud.devices[serial].status
             for domain, status in after.items():
                 if before.get(domain) != status:
                     self.trace.append(("cloud", serial, f"{domain}: {status}", 0))
 
-    def _to_device(self, serial: str, wire: bytes) -> None:
+    def _to_device(self, serial: str, kind: str, wire: bytes) -> None:
         msg = dcbor.decode(wire)
         if self.trace is not None:
-            self.trace.append(("down", serial, msg, len(wire)))
-        self.devices[serial].receive(msg)
+            self.trace.append(("down", serial, (kind, msg), len(wire)))
+        self.devices[serial].receive(kind, msg)
 
     def note(self, who: str, serial: str, text: str) -> None:
         """An action outside the messages: a technician, an operator, the
@@ -250,8 +254,7 @@ class World:
                 entry = dev.entry(domain)
                 view = rec.view[domain]
                 # 1: convergence.
-                assert {k: view[k] for k in ("schema", "content", "base")} == \
-                       {k: entry[k] for k in ("schema", "content", "base")}, ("view", serial, domain)
+                assert view == entry, ("view", serial, domain)
                 assert rec.status[domain] == OK, ("status", serial, domain, rec.status[domain])
                 # 4: the cloud has what it claims.
                 assert self.cloud.content(domain, entry["schema"], entry["content"]) is not None, \

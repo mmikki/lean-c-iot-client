@@ -88,7 +88,9 @@ def test_drift_adopted_makes_the_edit_the_managed_version(world):
     world.resolve("SN-1", "debug", "adopt")
     world.check()
     assert world.content_of("SN-1", "debug") == {"level": 5}
-    assert world.devices["SN-1"].flash["domains"]["debug"]["base"] == [1, h(dcbor.encode({"level": 5}))]
+    d = world.devices["SN-1"].flash["domains"]["debug"]
+    assert (d["n"], d["e"]) == (1, 0)
+    assert world.cloud.devices["SN-1"].bases["debug"] == {1: (1, h(dcbor.encode({"level": 5})))}   # the base of n
 
 
 def test_drift_reverted_brings_the_base_back(world):
@@ -178,7 +180,7 @@ def test_a_drifted_domain_converted_stays_drifted_and_can_be_adopted(world):
     world.edit("SN-1", "telemetry", {"enabled": True, "interval_s": 5})
     update(world, "SN-1", {"telemetry": 3, "fwd": 1, "mqtt": 1, "debug": 1})
     dev = world.devices["SN-1"].flash["domains"]["telemetry"]
-    assert dev["schema"] == 3 and dev["base"][0] == 1   # the base stays in its schema
+    assert dev["schema"] == 3 and dev["e"] == 1   # the cloud converts its record of the base
     assert statuses(world, "SN-1")["telemetry"] == DRIFTED
     world.resolve("SN-1", "telemetry", "adopt")
     world.check()
@@ -195,7 +197,9 @@ def out_of_step(world, serial):
     dev = rogue.manufacture(serial)
     dev.licensing_public = world.licensing.public
     world.devices[serial] = dev
-    world.cloud.manufactured(serial, "gateway", "default")
+    # What the factory says it wrote: the cloud's profile, not what it did write.
+    world.cloud.manufactured(serial, "gateway", "default",
+                             {d: (1, c) for d, (_, c) in world.cloud.profiles[("gateway", "default")].items()})
     return dev
 
 
@@ -247,7 +251,8 @@ def test_an_edit_back_to_the_base_is_still_drift(world):
     world.edit("SN-1", "debug", {"level": 5})
     world.edit("SN-1", "debug", {"level": 3})        # the base's bytes again
     entry = world.devices["SN-1"].entry("debug")
-    assert entry["content"] == entry["base"][1] and entry["e"] == 2
+    base = world.cloud.base(world.cloud.devices["SN-1"], "debug", 1, entry["n"])
+    assert entry["content"] == base and entry["e"] == 2
     assert statuses(world, "SN-1")["debug"] == DRIFTED
     world.desire("SN-1", "debug", {"level": 1})       # waits for the agent
     assert world.content_of("SN-1", "debug") == {"level": 3}

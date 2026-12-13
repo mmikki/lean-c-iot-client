@@ -36,35 +36,33 @@ def values(v: dict) -> str:
     return ", ".join(f"{k}={x}" for k, x in v.items())
 
 
-def label(msg: dict) -> str:
-    t = msg["t"]
-    if t == "state":
-        doms = msg["domains"]
+def label(kind: str, msg: dict) -> str:
+    """A message's label: its type, the topic's, and what matters of its
+    payload."""
+    if kind == "state":
         head = f"state, report {msg['seq']}" + (", full" if msg.get("full") else "")
         parts = []
-        for d, e in doms.items():
+        for d, e in msg["domains"].items():
             p = f"{d} n={e['n']} e={e['e']} content {short(e['content'])}"
-            if e["base"][0] != e["schema"]:
-                p += f" base in schema {e['base'][0]}"
             if "from" in e:
                 p += f" from schema {e['from']['schema']}"
             parts.append(p)
-        tail = f" ({msg['result']})" if "result" in msg else ""
+        tail = f" (rejects change {msg['rejected']})" if "rejected" in msg else ""
         return head + ": " + " / ".join(parts) + tail
-    if t == "change":
+    if kind == "change":
         what = f"rebase {short(msg['rebase'])}" if "rebase" in msg else values(dcbor.decode(msg["content"]))
         return f"change {msg['domain']} n={msg['n']} expect n={msg['expect'][0]} e={msg['expect'][1]}: {what}"
-    if t == "fetch":
+    if kind == "fetch":
         return f"fetch {msg['domain']} {short(msg['hash'])}"
-    if t == "content":
+    if kind == "content":
         return f"content {msg['domain']}"
-    if t == "audit":
+    if kind == "audit":
         return f"audit: {len(msg['events'])} events, {msg['lost']} lost"
-    if t == "state_ack":
+    if kind == "state/ack":
         return f"state ack {msg['seq']}: stored"
-    if t == "audit_ack":
+    if kind == "audit/ack":
         return f"audit ack up to {msg['seq']}"
-    return t
+    return kind
 
 
 def mermaid(trace: list) -> str:
@@ -73,9 +71,9 @@ def mermaid(trace: list) -> str:
            "    participant C as Cloud", "    participant O as Operator or agent"]
     for kind, _serial, what, size in trace:
         if kind == "up":
-            out.append(f"    D->>C: {label(what)} ({size} B)")
+            out.append(f"    D->>C: {label(*what)} ({size} B)")
         elif kind == "down":
-            out.append(f"    C->>D: {label(what)} ({size} B)")
+            out.append(f"    C->>D: {label(*what)} ({size} B)")
         elif kind == "cloud":
             out.append(f"    Note over C: {what}")
         elif kind == "link":
@@ -155,19 +153,24 @@ def failed_write():
 
 
 def resend_and_edit_back():
-    """ABA: a change is sent again while its first copy is still on its
-    way; the first is applied, a technician edits back to the old value,
-    and the second copy is refused, since it expects the counts from
-    before the first."""
+    """ABA: the cloud's resend timer sends change 1 again as the device
+    returns, and it is applied; the device's full report, sent before it,
+    arrives after it, so the cloud takes change 1 as lost and sends change
+    2. A technician edits back to the old value, and change 2 is refused:
+    it expects the counts from before change 1, not the old bytes."""
     w = world()
     w.connect(SN)
     w.disconnect(SN)
-    w.desire(SN, "debug", {"level": 4})
+    w.desire(SN, "debug", {"level": 4})                  # change 1, lost: the device is away
     dev = w.devices[SN]
     w.note("link", SN, "connected")
     dev.connect()
-    w._to_cloud(SN, dcbor.encode(dev.out.pop(0)))        # the full report first: the cloud sends again
-    w.step()                                             # the first copy arrives
+    kind, full = dev.out.pop(0)                          # the full report, on its way
+    w.note("link", SN, "resend timer in the cloud")
+    w.cloud.resend(SN)                                   # change 1 again
+    w._collect()
+    w.step()                                             # change 1 arrives, and is applied
+    w._to_cloud(SN, kind, dcbor.encode(full))            # the full report arrives: change 2
     w.edit(SN, "debug", {"level": 3})
     w.run()
     return w
@@ -200,7 +203,7 @@ SCENARIOS = [first_connection, failed_write, local_edit_adopted, conflict, lost_
 # here the model is made from the simulation's trace, and drawn by the
 # harness's own render().
 
-TOPICS = {"up": "d2c/{serial}/cfg/{t}", "down": "c2d/{serial}/cfg/{t}"}   # provisional: the draft, 4.4
+TOPICS = {"up": "d2c/{serial}/cfg/{t}", "down": "c2d/{serial}/cfg/{t}"}   # the message type is the last part
 
 PARTICIPANTS = [
     {"id": "technician", "label": "Technician", "role": "technician's tool, with a licence", "side": "left"},
@@ -250,15 +253,16 @@ def model(name: str, doc: str, trace: list) -> dict:
         record = {"seq": i, "type": kind, "channel": serial, "attributes": {}}
         if kind in ("up", "down"):
             wire = dcbor.encode(what)
-            topic = TOPICS[kind].format(serial=serial, t=what["t"])
+            t, what = what
+            topic = TOPICS[kind].format(serial=serial, t=t)
             step.update(kind="arrow", source="device" if kind == "up" else "cloud",
-                        target="cloud" if kind == "up" else "device", label=label(what), detail=topic,
+                        target="cloud" if kind == "up" else "device", label=label(t, what), detail=topic,
                         style="dut" if kind == "up" else "stimulus",
-                        reply=kind == "up" and "result" in what)
-            if what.get("result") in ("refused", "invalid", "schema"):
+                        reply=t.endswith("/ack"))
+            if "rejected" in what:
                 step["style"] = "rejected"
             record.update(type="mqtt.publish", direction=kind, attributes={
-                "topic": topic, "qos": 0, "message": what["t"], "bytes": size, "wire": wire.hex()},
+                "topic": topic, "qos": 0, "message": t, "bytes": size, "wire": wire.hex()},
                 body=diag(what), body_length=size,
                 body_summary="deterministic CBOR, shown in diagnostic notation; <<...>> is a domain's content")
             sent, received = (sent + size, received) if kind == "up" else (sent, received + size)

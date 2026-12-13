@@ -48,7 +48,7 @@ can be replayed exactly:
 |---|---|
 | **Cloud** | Its database: contents by (schema, hash), each device's view, default profiles per product, conflicts and drift. Schemas and their conversions. |
 | **Agent** | The configuration management agent: resolves drift and conflicts by a policy (adopt, revert, replace), as a person or an automatic system would. |
-| **Device** | Its storage: each domain's content and base hash, the audit queue, the last trusted time. It checks deterministic CBOR, verifies licences, and applies changes with `if_match`. It can restart at any step. |
+| **Device** | Its storage: each domain's content and counts (its base hash, until the cleanup below), the audit queue, the last trusted time. It checks deterministic CBOR, verifies licences, and applies changes with `if_match`. It can restart at any step. |
 | **Factory** | Writes a default profile, or nothing, and tells the cloud, or forgets to. |
 | **Technician's tool** | Encodes an edit in deterministic CBOR, with a licence signed by the licensing server (Ed25519), for one device and a list of domains, short-lived. |
 | **Firmware update** | Moves a domain to a new schema, compatible or not, with a conversion that the device and the cloud both run. |
@@ -143,7 +143,7 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html bu
 | [`test_phase3.py`](test_phase3.py) | A small fleet through the same life, and the calibration's split |
 | [`diagrams.py`](diagrams.py), [`diagrams.md`](diagrams.md) | Sequence diagrams of the model's main situations, from the simulation's own messages |
 | [`test_rebase.py`](test_rebase.py) | The rebase: adopting with the hash, a wrong hash, a rebase meeting a new edit, a large domain |
-| [`test_acks.py`](test_acks.py) | Acknowledgements at QoS 0: lost reports and changes resent, a failed database write, a report recorded twice, a stale fetch |
+| [`test_acks.py`](test_acks.py) | Acknowledgements at QoS 0: lost reports and changes resent, a failed database write, a report recorded twice, a stale fetch, a rejected change, contradicted and missing records |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -451,6 +451,76 @@ now lose 10 % of messages, fail 5 % of the cloud's writes, and duplicate
    QoS 1, whose PUBACKs, at least 4 B each, the simulation didn't
    count); a change to the fleet, 2.9 messages and 216 B (2.0 and 199 B).
 
+### Only what is needed in each message (2026-12-13)
+
+Every field of every message was checked for a use; the topic and the
+payload were checked for repeats. **2,000 of 2,000 randomised runs, the
+fleet's invariants and 385 tests pass.**
+
+1. **The message type is the topic's alone.** The payload repeated it as
+   `t`, a leftover of the simulation, which passed one dictionary around.
+   The topic must reach the cloud's ingester in any case, as the serial
+   number is only there: a bridge to a queue such as Kafka keeps it, in a
+   key or a header. Acknowledgements are on `cfg/state/ack` and
+   `cfg/audit/ack`, like the simple model's `register/ack`.
+
+2. **Every payload has `v`, the protocol's version,** as the simple
+   model's do. It was missing. A receiver ignores a version it doesn't
+   know, and the cloud doesn't acknowledge it.
+
+3. **A change's `id` is gone:** `n` numbers the change in its domain
+   already, and the two identify it.
+
+4. **The base is the cloud's alone.** It is change `n`'s content, or at
+   `n = 0` what the factory wrote, which the cloud has: the device's
+   `base` only repeated it. The cloud keeps a record of each change it
+   sent, back to the device's current `n`, and the factory's record of
+   each device. It checks them against the device twice: with `e = 0`
+   the content must be the base, and the audit event of the first edit on
+   change `n` has the base as its content before (events now carry `n`
+   and `e`). A wrong record does no harm to the device: no change
+   depends on the base. Revert sends the desired version, and adopt the
+   device's own hash.
+   - **The old check gave false alarms.** It had to trace the device's
+     base to a delivery through the reports the cloud had seen, and lost
+     or replaced reports broke the trail: 1,532 unknown bases in 2,000
+     runs where no record was wrong. With the records there are none,
+     and the tests show a wrong or missing record is still found.
+   - Two bugs on the way: a domain the factory left empty needs its
+     empty base recorded before its first change, and the records of a
+     domain without any must not be created by pruning.
+
+5. **A change rejected for itself must be said:** a content not valid in
+   its schema, or a rebase whose hash isn't the device's content. The
+   state can't show it, so the cloud took it for a change still on its
+   way, and resent it forever (3,334 times before the simulation gave
+   up). The answer's `result` said so, but the cloud never read it; the
+   other results the state shows. The report now has `rejected`, with
+   the change's number; the cloud stops, drops it as its desired
+   version, and the agent decides. The device checks `expect` before the
+   content, so a rebase for a state that has moved is refused, not
+   rejected.
+
+6. **The ABA case** no longer comes from a session's queue, which QoS 0
+   doesn't have, but from the cloud's resend timer: change 1 is resent
+   as the device returns, and applied, then the full report sent before
+   it makes the cloud send change 2 for the old counts. The test and the
+   diagram now show that; change 2 is still refused.
+
+7. **The sizes:**
+
+   | Message | Before | Now |
+   |---|---|---|
+   | Acknowledgement | 18 B | 9 B |
+   | Change, rebase | 86 B, 73 B | 74 B, 61 B |
+   | Full report, six domains | 487 B | 338 B |
+   | First connection, per device | 755 B | 506 B |
+   | A change to the fleet, per device | 216 B | 147 B |
+   | Per-domain records on a device | 24 B | 7 B |
+
+   The payloads only: a topic such as `d2c/SN-00001/cfg/state`, 22 B,
+   comes with each.
+
 ## Conclusions
 
 The model works: under duplicated and lost messages, restarts, firmware
@@ -468,6 +538,8 @@ draft didn't have, all small, none of them a reason to abandon it:
 - revert as "discard the local edits", and adopt as a rebase (tried);
 - every message at QoS 0, a report acknowledged only once the cloud has
   stored it, and resends by timer (tried);
+- the message type in the topic only, a version in every payload, and the
+  base kept by the cloud alone, checked against the device (tried);
 - for large domains, positional encoding.
 
 What the PoC can't answer: the cost in C on a small device. The device's

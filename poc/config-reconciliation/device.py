@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 
 import dcbor
-from recon import EMPTY, MAX_DOMAIN_BYTES, MAX_DOMAINS, SCHEMAS, convert, h, verify_licence
+from recon import EMPTY, MAX_DOMAIN_BYTES, MAX_DOMAINS, SCHEMAS, V, convert, h, verify_licence
 
 
 class Device:
@@ -17,12 +17,13 @@ class Device:
         self.licensing_public = licensing_public
         self.audit_capacity = audit_capacity
         self.online = False
-        self.out: list[dict] = []
+        self.out: list[tuple[str, dict]] = []   # (the topic's message type, the payload)
         # Reports the cloud hasn't acknowledged, by number: in RAM only, as
         # a restart's full report replaces them. Resent as they are, at QoS 0.
         self.unacked: dict[int, dict] = {}
         # What survives a restart (the draft, 2.3): each domain's schema,
-        # content and base, the audit queue and its counters.
+        # content and counts, the audit queue and its counters. No base: the
+        # cloud knows it from n, the change it sent or the factory's record.
         self.flash = {"domains": {}, "audit": [], "next_seq": 1, "lost": 0, "edits": 0, "report_seq": 0,
                       "trusted_time": 0, "overwrote": []}
 
@@ -36,24 +37,22 @@ class Device:
         for domain, version in self.firmware.items():
             content = profile.get(domain, EMPTY)
             self._check(domain, version, content)
-            self.flash["domains"][domain] = {"schema": version, "content": content,
-                                             "base": [version, h(content)]}
+            self.flash["domains"][domain] = {"schema": version, "content": content, "n": 0, "e": 0}
 
     # --- Reports -----------------------------------------------------------
 
     def entry(self, domain: str) -> dict:
         d = self.flash["domains"][domain]
         # n: the last change from the cloud applied; e: local edits since.
-        e = {"schema": d["schema"], "content": h(d["content"]), "base": list(d["base"]),
-             "n": d.get("n", 0), "e": d.get("e", 0)}
+        e = {"schema": d["schema"], "content": h(d["content"]), "n": d["n"], "e": d["e"]}
         if "from" in d:
             e["from"] = d["from"]
         return e
 
     def connect(self) -> None:
         self.online = True
-        self._send({"t": "state", "full": True, "seq": self._next_report(),
-                    "domains": {d: self.entry(d) for d in self.flash["domains"]}})
+        self._send("state", {"full": True, "seq": self._next_report(),
+                             "domains": {d: self.entry(d) for d in self.flash["domains"]}})
         self._send_audit()
 
     def disconnect(self) -> None:
@@ -66,7 +65,7 @@ class Device:
 
     def _report(self, domain: str, **extra) -> None:
         if self.online:
-            self._send({"t": "state", "seq": self._next_report(), "domains": {domain: self.entry(domain)}, **extra})
+            self._send("state", {"seq": self._next_report(), "domains": {domain: self.entry(domain)}, **extra})
 
     def resend(self) -> bool:
         """The resend timer: every report not yet acknowledged, as it was
@@ -75,7 +74,7 @@ class Device:
         if not self.online:
             return False
         for msg in self.unacked.values():
-            self.out.append(msg)
+            self.out.append(("state", msg))
         if self.flash["audit"]:
             # Events not yet acknowledged; the count of lost ones rides with
             # them, and grows only when an event is added.
@@ -88,55 +87,70 @@ class Device:
         self.flash["report_seq"] += 1
         return self.flash["report_seq"]
 
-    def _send(self, msg: dict) -> None:
-        if msg["t"] == "state":
+    def _send(self, kind: str, msg: dict) -> None:
+        msg = {"v": V, **msg}
+        if kind == "state":
             # A newer report of the same domains replaces an older one: only
             # the latest state matters (the draft, 2.3).
             for seq, old in list(self.unacked.items()):
                 if msg.get("full") or (not old.get("full") and old["domains"].keys() <= msg["domains"].keys()):
                     del self.unacked[seq]
             self.unacked[msg["seq"]] = msg
-        self.out.append(msg)
+        self.out.append((kind, msg))
 
     def _send_audit(self) -> None:
         if self.online and (self.flash["audit"] or self.flash["lost"]):
-            self._send({"t": "audit", "events": copy.deepcopy(self.flash["audit"]), "lost": self.flash["lost"]})
+            self._send("audit", {"events": copy.deepcopy(self.flash["audit"]), "lost": self.flash["lost"]})
 
     # --- From the cloud ------------------------------------------------------
 
-    def receive(self, msg: dict) -> None:
-        kind = msg["t"]
+    def receive(self, kind: str, msg: dict) -> None:
+        """A message from the cloud: its type is the topic's, the payload
+        has the rest."""
+        if msg.get("v") != V:
+            return   # a protocol this firmware doesn't know
         if kind == "fetch":
             d = self.flash["domains"].get(msg["domain"])
             if d is not None and h(d["content"]) == msg["hash"]:
-                self._send({"t": "content", "domain": msg["domain"], "schema": d["schema"], "content": d["content"]})
+                self._send("content", {"domain": msg["domain"], "schema": d["schema"], "content": d["content"]})
             elif d is not None:
                 # The cloud's view is old: a newer report of this domain was
                 # lost. Its current state answers, numbered and acknowledged.
                 self._report(msg["domain"])
         elif kind == "change":
             self._change(msg)
-        elif kind == "state_ack":
+        elif kind == "state/ack":
             self.unacked.pop(msg["seq"], None)
-        elif kind == "audit_ack":
+        elif kind == "audit/ack":
             self.flash["audit"] = [e for e in self.flash["audit"] if e["seq"] > msg["seq"]]
         else:
             raise ValueError(kind)
 
     def _change(self, msg: dict) -> None:
+        """A change, identified by its domain and its number n. The report
+        that follows is its answer: the state shows it applied (n), refused
+        for a state the cloud didn't know of (the counts), or for a schema
+        the device has left. Only a change refused for itself, a content
+        not valid in its schema or a rebase that isn't the device's
+        content, needs saying: "rejected", with its number."""
         domain = msg["domain"]
         d = self.flash["domains"].get(domain)
-        if d is not None and d.get("n", 0) == msg["n"]:
-            self._report(domain, change=msg["id"], result="applied")   # a resent copy: answered again
+        if d is None:
             return
-        if d is None or msg["schema"] != d["schema"]:
-            self._report(domain, change=msg["id"], result="schema") if d else None
+        if d["n"] == msg["n"]:
+            self._report(domain)   # a resent copy of a change applied: answered again
+            return
+        # The state the change was made for, by the two writers' counts: a
+        # content can come back to earlier bytes (ABA), a count can't. The
+        # device never decides (2.5).
+        if msg["schema"] != d["schema"] or [d["n"], d["e"]] != msg["expect"]:
+            self._report(domain)
             return
         if "rebase" in msg:
             # Adopting the device's own content: only its hash comes, and
             # it must be what the device has (the draft, 2.6).
             if msg["rebase"] != h(d["content"]):
-                self._report(domain, change=msg["id"], result="refused")
+                self._report(domain, rejected=msg["n"])
                 return
             new = d["content"]
         else:
@@ -144,23 +158,17 @@ class Device:
             try:
                 self._check(domain, d["schema"], new)
             except ValueError:
-                self._report(domain, change=msg["id"], result="invalid")
+                self._report(domain, rejected=msg["n"])
                 return
-        # The state the change was made for, by the two writers' counts: a
-        # content can come back to earlier bytes (ABA), a count can't.
-        if [d.get("n", 0), d.get("e", 0)] != msg["expect"]:
-            self._report(domain, change=msg["id"], result="refused")   # the device never decides (2.5)
-            return
-        if d.get("e", 0) > 0 and "rebase" not in msg:
+        if d["e"] > 0 and "rebase" not in msg:
             # Local edits overwritten: allowed only by an agent's decision,
             # which the invariants look for.
             self.flash["overwrote"].append((domain, h(d["content"])))
         d["content"] = new
-        d["base"] = [d["schema"], h(new)]
-        d["n"] = msg["n"]   # the newest change applied, kept with the base
+        d["n"] = msg["n"]   # the newest change applied: the cloud knows its content
         d["e"] = 0
         d.pop("from", None)
-        self._report(domain, change=msg["id"], result="applied")
+        self._report(domain)
 
     # --- Local edits (the draft, 2.8) ------------------------------------------
 
@@ -179,14 +187,15 @@ class Device:
             return "invalid"
         self.flash["trusted_time"] = now
         before = h(d["content"])
-        if d["base"] == [d["schema"], h(content)]:
-            self.flash["back_to_base"] = self.flash.get("back_to_base", 0) + 1
         d["content"] = content
-        d["e"] = d.get("e", 0) + 1   # drift, even if back at the base's bytes
+        d["e"] += 1   # drift, even if back at the base's bytes
         d.pop("from", None)
         self.flash["edits"] += 1
-        event = {"seq": self.flash["next_seq"], "domain": domain, "schema": d["schema"], "before": before,
-                 "after": h(content), "at": now, "licence": body["id"]}
+        # n and e say which edit this is, on which change: the first edit on
+        # change n (e = 1) has the base as its content before, which the
+        # cloud checks against its own record of n.
+        event = {"seq": self.flash["next_seq"], "domain": domain, "schema": d["schema"], "n": d["n"], "e": d["e"],
+                 "before": before, "after": h(content), "at": now, "licence": body["id"]}
         self.flash["next_seq"] += 1
         if len(self.flash["audit"]) >= self.audit_capacity:
             self.flash["audit"].pop(0)
@@ -202,19 +211,18 @@ class Device:
         for domain, new in firmware.items():
             d = self.flash["domains"].get(domain)
             if d is None:
-                self.flash["domains"][domain] = {"schema": new, "content": EMPTY, "base": [new, h(EMPTY)]}
+                self.flash["domains"][domain] = {"schema": new, "content": EMPTY, "n": 0, "e": 0}
                 continue
             old = d["schema"]
             if new == old:
                 continue
-            in_sync = d["base"] == [old, h(d["content"])]
+            # The counts stay: the cloud converts its record of change n, as
+            # the device converted the content, and with "from" it can
+            # convert what it has of the content too.
             prior = {"schema": old, "content": h(d["content"])}
             d["content"] = convert(domain, d["content"], old, new)
             d["schema"] = new
             d["from"] = prior
-            if in_sync:
-                d["base"] = [new, h(d["content"])]
-            # else: the base stays in its old schema; the cloud converts it.
         self.firmware = dict(firmware)
 
     # --- Helpers ------------------------------------------------------------------

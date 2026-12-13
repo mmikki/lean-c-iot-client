@@ -21,27 +21,26 @@ def test_adopting_sends_a_rebase_without_the_content():
     w.connect("SN-1")
     w.edit("SN-1", "mqtt", {"keep_alive_s": 30, "backoff_min_ms": 500, "backoff_max_ms": 30000,
                             "refused_delay_s": 300})
-    sent = []
-    w.cloud._send = lambda serial, msg, send=w.cloud._send: (sent.append(msg), send(serial, msg))
+    w.trace = []
     w.resolve("SN-1", "mqtt", "adopt")
-    assert [m for m in sent if m["t"] == "change"] == [
-        {"t": "change", "id": sent[0]["id"], "domain": "mqtt", "schema": 1, "n": 1, "expect": [0, 1],
-         "rebase": w.hash_of("SN-1", "mqtt")}]
+    assert [what[1] for kind, _, what, _ in w.trace if kind == "down" and what[0] == "change"] == [
+        {"v": 1, "domain": "mqtt", "schema": 1, "n": 1, "expect": [0, 1], "rebase": w.hash_of("SN-1", "mqtt")}]
     w.check()
     d = w.devices["SN-1"].flash["domains"]["mqtt"]
-    assert d["base"] == [1, h(d["content"])] and (d["n"], d["e"]) == (1, 0)
+    assert (d["n"], d["e"]) == (1, 0)
+    assert w.cloud.devices["SN-1"].bases["mqtt"] == {1: (1, h(d["content"]))}
 
 
-def test_a_rebase_for_another_content_is_refused():
+def test_a_rebase_for_another_content_is_rejected():
     w = World()
     w.manufacture("SN-1")
     w.connect("SN-1")
     dev = w.devices["SN-1"]
     before = dict(dev.flash["domains"]["debug"])
-    dev.receive({"t": "change", "id": 99, "domain": "debug", "schema": 1, "n": 1, "expect": [0, 0],
-                 "rebase": b"\x00" * 16})
+    dev.receive("change", {"v": 1, "domain": "debug", "schema": 1, "n": 1, "expect": [0, 0],
+                           "rebase": b"\x00" * 16})
     assert dev.flash["domains"]["debug"] == before
-    assert dev.out[-1]["result"] == "refused"
+    assert dev.out[-1][0] == "state" and dev.out[-1][1]["rejected"] == 1
 
 
 def test_a_rebase_that_meets_a_new_edit_is_refused_and_a_conflict():

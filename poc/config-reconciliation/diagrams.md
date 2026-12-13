@@ -13,18 +13,18 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: state, report 1, full: debug n=0 e=0 content c19a / telemetry n=0 e=0 content c19a (173 B)
+    D->>C: state, report 1, full: debug n=0 e=0 content c19a / telemetry n=0 e=0 content c19a (120 B)
     Note over C: debug: pending
     Note over C: telemetry: pending
-    C->>D: state ack 1: stored (18 B)
-    C->>D: change debug n=1 expect n=0 e=0: level=3 (65 B)
-    C->>D: change telemetry n=1 expect n=0 e=0: enabled=True, interval_s=60 (84 B)
-    D->>C: state, report 2: debug n=1 e=0 content f53f (applied) (116 B)
+    C->>D: state ack 1: stored (9 B)
+    C->>D: change debug n=1 expect n=0 e=0: level=3 (55 B)
+    C->>D: change telemetry n=1 expect n=0 e=0: enabled=True, interval_s=60 (74 B)
+    D->>C: state, report 2: debug n=1 e=0 content f53f (64 B)
     Note over C: debug: ok
-    D->>C: state, report 3: telemetry n=1 e=0 content 11b5 (applied) (120 B)
+    D->>C: state, report 3: telemetry n=1 e=0 content 11b5 (68 B)
     Note over C: telemetry: ok
-    C->>D: state ack 2: stored (18 B)
-    C->>D: state ack 3: stored (18 B)
+    C->>D: state ack 2: stored (9 B)
+    C->>D: state ack 3: stored (9 B)
 ```
 
 ## Failed write
@@ -38,21 +38,21 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
+    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: state ack 1: stored (18 B)
+    C->>D: state ack 1: stored (9 B)
     T->>D: edit debug
-    D->>C: state, report 2: debug n=0 e=1 content d310 (93 B)
+    D->>C: state, report 2: debug n=0 e=1 content d310 (64 B)
     Note over C: database: write failed, not acknowledged
-    D->>C: audit: 1 events, 0 lost (119 B)
-    C->>D: audit ack up to 1 (18 B)
+    D->>C: audit: 1 events, 0 lost (120 B)
+    C->>D: audit ack up to 1 (9 B)
     Note over D: resend timers
-    D->>C: state, report 2: debug n=0 e=1 content d310 (93 B)
+    D->>C: state, report 2: debug n=0 e=1 content d310 (64 B)
     Note over C: debug: fetching
-    C->>D: state ack 2: stored (18 B)
-    C->>D: fetch debug d310 (44 B)
-    D->>C: content debug (49 B)
+    C->>D: state ack 2: stored (9 B)
+    C->>D: fetch debug d310 (39 B)
+    D->>C: content debug (42 B)
     Note over C: debug: drifted
 ```
 
@@ -67,24 +67,24 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
+    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: state ack 1: stored (18 B)
+    C->>D: state ack 1: stored (9 B)
     T->>D: edit debug
-    D->>C: state, report 2: debug n=0 e=1 content d310 (93 B)
+    D->>C: state, report 2: debug n=0 e=1 content d310 (64 B)
     Note over C: debug: fetching
-    D->>C: audit: 1 events, 0 lost (119 B)
-    C->>D: state ack 2: stored (18 B)
-    C->>D: fetch debug d310 (44 B)
-    C->>D: audit ack up to 1 (18 B)
-    D->>C: content debug (49 B)
+    D->>C: audit: 1 events, 0 lost (120 B)
+    C->>D: state ack 2: stored (9 B)
+    C->>D: fetch debug d310 (39 B)
+    C->>D: audit ack up to 1 (9 B)
+    D->>C: content debug (42 B)
     Note over C: debug: drifted
     O->>C: agent: adopt debug
-    C->>D: change debug n=1 expect n=0 e=1: rebase d310 (72 B)
-    D->>C: state, report 3: debug n=1 e=0 content d310 (applied) (116 B)
+    C->>D: change debug n=1 expect n=0 e=1: rebase d310 (62 B)
+    D->>C: state, report 3: debug n=1 e=0 content d310 (64 B)
     Note over C: debug: ok
-    C->>D: state ack 3: stored (18 B)
+    C->>D: state ack 3: stored (9 B)
 ```
 
 ## Conflict
@@ -98,24 +98,24 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
+    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: state ack 1: stored (18 B)
+    C->>D: state ack 1: stored (9 B)
     Note over D: disconnected
     O->>C: operator: wants debug level: 2
     T->>D: edit debug
     Note over D: connected
-    D->>C: state, report 2, full: debug n=0 e=1 content d310 / telemetry n=0 e=0 content 11b5 (173 B)
+    D->>C: state, report 2, full: debug n=0 e=1 content d310 / telemetry n=0 e=0 content 11b5 (120 B)
     Note over C: debug: conflict
-    D->>C: audit: 1 events, 0 lost (119 B)
-    C->>D: state ack 2: stored (18 B)
-    C->>D: audit ack up to 1 (18 B)
+    D->>C: audit: 1 events, 0 lost (120 B)
+    C->>D: state ack 2: stored (9 B)
+    C->>D: audit ack up to 1 (9 B)
     O->>C: agent: replace debug
-    C->>D: change debug n=2 expect n=0 e=1: level=4 (65 B)
-    D->>C: state, report 3: debug n=2 e=0 content 135c (applied) (116 B)
+    C->>D: change debug n=2 expect n=0 e=1: level=4 (55 B)
+    D->>C: state, report 3: debug n=2 e=0 content 135c (64 B)
     Note over C: debug: ok
-    C->>D: state ack 3: stored (18 B)
+    C->>D: state ack 3: stored (9 B)
 ```
 
 ## Lost change
@@ -129,25 +129,25 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
+    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: state ack 1: stored (18 B)
+    C->>D: state ack 1: stored (9 B)
     Note over D: disconnected
     O->>C: operator: wants debug level: 4
     Note over D: offline: the change is lost
     Note over D: connected
-    D->>C: state, report 2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
-    C->>D: state ack 2: stored (18 B)
-    C->>D: change debug n=2 expect n=0 e=0: level=4 (65 B)
-    D->>C: state, report 3: debug n=2 e=0 content 135c (applied) (116 B)
+    D->>C: state, report 2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    C->>D: state ack 2: stored (9 B)
+    C->>D: change debug n=2 expect n=0 e=0: level=4 (55 B)
+    D->>C: state, report 3: debug n=2 e=0 content 135c (64 B)
     Note over C: debug: ok
-    C->>D: state ack 3: stored (18 B)
+    C->>D: state ack 3: stored (9 B)
 ```
 
 ## Resend and edit back
 
-ABA: a change is sent again while its first copy is still on its way; the first is applied, a technician edits back to the old value, and the second copy is refused, since it expects the counts from before the first.
+ABA: the cloud's resend timer sends change 1 again as the device returns, and it is applied; the device's full report, sent before it, arrives after it, so the cloud takes change 1 as lost and sends change 2. A technician edits back to the old value, and change 2 is refused: it expects the counts from before change 1, not the old bytes.
 
 ```mermaid
 sequenceDiagram
@@ -156,24 +156,29 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
+    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: state ack 1: stored (18 B)
+    C->>D: state ack 1: stored (9 B)
     Note over D: disconnected
     O->>C: operator: wants debug level: 4
     Note over D: connected
-    D->>C: state, report 2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
-    C->>D: state ack 2: stored (18 B)
+    Note over D: resend timer in the cloud
+    C->>D: change debug n=1 expect n=0 e=0: level=4 (55 B)
+    D->>C: state, report 2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
     T->>D: edit debug
-    C->>D: change debug n=2 expect n=0 e=0: level=4 (65 B)
-    D->>C: state, report 3: debug n=0 e=1 content f53f (93 B)
-    Note over C: debug: conflict
-    D->>C: audit: 1 events, 0 lost (119 B)
-    D->>C: state, report 4: debug n=0 e=1 content f53f (refused) (116 B)
-    C->>D: state ack 3: stored (18 B)
-    C->>D: audit ack up to 1 (18 B)
-    C->>D: state ack 4: stored (18 B)
+    D->>C: state, report 3: debug n=1 e=0 content 135c (64 B)
+    Note over C: debug: ok
+    D->>C: state, report 4: debug n=1 e=1 content f53f (64 B)
+    Note over C: debug: drifted
+    D->>C: audit: 1 events, 0 lost (120 B)
+    C->>D: state ack 2: stored (9 B)
+    C->>D: change debug n=2 expect n=0 e=0: level=4 (55 B)
+    C->>D: state ack 3: stored (9 B)
+    C->>D: state ack 4: stored (9 B)
+    C->>D: audit ack up to 1 (9 B)
+    D->>C: state, report 5: debug n=1 e=1 content f53f (64 B)
+    C->>D: state ack 5: stored (9 B)
 ```
 
 ## Firmware update over drift
@@ -187,28 +192,28 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (173 B)
+    D->>C: state, report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: state ack 1: stored (18 B)
+    C->>D: state ack 1: stored (9 B)
     T->>D: edit telemetry
-    D->>C: state, report 2: telemetry n=0 e=1 content 371c (97 B)
+    D->>C: state, report 2: telemetry n=0 e=1 content 371c (68 B)
     Note over C: telemetry: fetching
-    D->>C: audit: 1 events, 0 lost (123 B)
-    C->>D: state ack 2: stored (18 B)
-    C->>D: fetch telemetry 371c (48 B)
-    C->>D: audit ack up to 1 (18 B)
-    D->>C: content telemetry (67 B)
+    D->>C: audit: 1 events, 0 lost (124 B)
+    C->>D: state ack 2: stored (9 B)
+    C->>D: fetch telemetry 371c (43 B)
+    C->>D: audit ack up to 1 (9 B)
+    D->>C: content telemetry (60 B)
     Note over C: telemetry: drifted
     Note over D: restart
     Note over D: firmware: telemetry schema 1 to 3
     Note over D: connected
-    D->>C: state, report 3, full: debug n=0 e=0 content f53f / telemetry n=0 e=1 content e844 base in schema 1 from schema 1 (212 B)
-    C->>D: state ack 3: stored (18 B)
+    D->>C: state, report 3, full: debug n=0 e=0 content f53f / telemetry n=0 e=1 content e844 from schema 1 (159 B)
+    C->>D: state ack 3: stored (9 B)
     O->>C: agent: revert telemetry
-    C->>D: change telemetry n=1 expect n=0 e=1: enabled=True, interval_ms=60000 (87 B)
-    D->>C: state, report 4: telemetry n=1 e=0 content 68f3 (applied) (120 B)
+    C->>D: change telemetry n=1 expect n=0 e=1: enabled=True, interval_ms=60000 (77 B)
+    D->>C: state, report 4: telemetry n=1 e=0 content 68f3 (68 B)
     Note over C: telemetry: ok
-    C->>D: state ack 4: stored (18 B)
+    C->>D: state ack 4: stored (9 B)
 ```
 

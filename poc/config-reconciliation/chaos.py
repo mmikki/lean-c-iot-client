@@ -139,9 +139,9 @@ class Run:
         w = self.world
         self.stats["reports.stale_ignored"] += w.cloud.stale
         self.stats["reports"] += len(w.sizes["up.state"])
+        self.stats["records.contradicted"] += sum(len(r.contradicted) for r in w.cloud.devices.values())
         for serial, dev in w.devices.items():
             self.stats["overwrote.decided"] += len(dev.flash["overwrote"])
-            self.stats["edit.back_to_base"] += dev.flash.get("back_to_base", 0)
         return self.stats
 
 

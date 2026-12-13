@@ -44,28 +44,35 @@ def test_a_lost_answer_is_read_from_the_next_report(world):
 def test_a_late_copy_of_an_old_report_is_ignored(world):
     dev = world.devices["SN-1"]
     world.edit("SN-1", "debug", {"level": 5})
-    old = dcbor.encode({"t": "state", "seq": 1, "full": True,
+    old = dcbor.encode({"v": 1, "seq": 1, "full": True,
                         "domains": {"debug": {**dev.entry("debug"), "content": b"\0" * 16}}})
-    world.up["SN-1"].append(old)
+    world.up["SN-1"].append(("state", old))
     world.run()
     assert world.cloud.stale == 1
     assert status(world, "debug") == DRIFTED
 
 
 def test_a_change_resent_while_the_first_is_on_its_way_cant_undo_an_edit_back(world):
-    """ABA: change 1 applied; the technician edits back to the old bytes;
-    change 2, the same change resent, expected the state before change 1,
-    so the device refuses it."""
+    """ABA: the cloud's timer resends change 1 as the device returns, and
+    it is applied; the full report, sent before it, arrives after it, and
+    the cloud sends change 2 for the counts before change 1. The
+    technician edits back to the old bytes; change 2 is refused."""
     dev = world.devices["SN-1"]
     world.disconnect("SN-1")
-    world.desire("SN-1", "debug", {"level": 4})            # change 1, queued
-    dev.connect()                                           # full report: content still the old
-    world.cloud.receive("SN-1", dcbor.decode(dcbor.encode(dev.out.pop(0))))   # the cloud resends: change 2
+    world.desire("SN-1", "debug", {"level": 4})            # change 1, lost: the device is away
+    dev.connect()
+    kind, full = dev.out.pop(0)                             # the full report, on its way
+    world.cloud.resend("SN-1")                              # change 1 again
+    world._collect()
     world.step()                                            # change 1 arrives, applied
+    assert world.content_of("SN-1", "debug") == {"level": 4}
+    world.cloud.receive("SN-1", kind, full)                 # the late full report: change 2
+    change2 = world.cloud.out[-1][2]
+    assert change2["n"] == 2 and change2["expect"] == [0, 0]
     dev.local_edit("debug", dcbor.encode({"level": 3}), world.licence("SN-1", ["debug"]), world.now)
     world.run()                                             # change 2 arrives: refused
     assert world.content_of("SN-1", "debug") == {"level": 3}
-    assert status(world, "debug") in (DRIFTED, CONFLICT)
+    assert status(world, "debug") in (DRIFTED, CONFLICT)   # by which report the cloud saw first
     world.check(settled=False)
 
 

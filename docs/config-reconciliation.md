@@ -34,20 +34,29 @@ For each configuration domain, the device keeps and reports:
 |---|---|
 | `schema` | The domain's schema version, such as `2`. The cloud provides the schemas, so a version is enough. |
 | `content` | The hash of the domain's current content. |
-| `base` | The content the cloud, or the factory system, last delivered: a pair, its schema version and its hash. It may be in an older schema than the content (2.7). |
 | `n` | The number of the last change from the cloud that the device applied: the cloud's count. |
 | `e` | The local edits since then: the technician's count, back to 0 at each change from the cloud. |
 
+The **base** is the content the cloud, or the factory system, last
+delivered: change `n`'s content, or at `n = 0` what the factory wrote. The
+device doesn't keep it or report it: **the cloud keeps it**, as its record
+of each change it sent and the factory's record of each device.
+
 - `e == 0`: no local edits; the content is the base.
-- `e > 0`: local edits on top of `base`, **even if they brought the content
+- `e > 0`: local edits on top of the base, **even if they brought the content
   back to the base's bytes**. The content alone can't say whether someone
   acted: a content can come back, a count can't.
 - The two counts are a version vector of the domain's two writers, the
   cloud and the technician. They say which version a device has; the
   hashes say what is in it, for grouping and fetching.
-- **`base` always exists.** A new device's base is what it was given at
-  manufacture, or the empty domain (2.4); either way the cloud knows it. A
-  factory reset returns to a base the cloud knows.
+- **The base always exists.** A new device's base is what it was given at
+  manufacture, or the empty domain (2.4), and the factory system tells the
+  cloud which, per serial number. A factory reset returns to it.
+- **The cloud checks its record** against what the device says, twice:
+  with `e == 0`, the content must be the base; and the audit event of the
+  first edit on change `n` (2.3) has the base as its content before. A
+  record the device contradicts, or none at all, is an **unknown base**
+  (2.7).
 - The cloud identifies a configuration by the pair (`schema`, `content`):
   the same bytes may mean different things under two schema versions.
 
@@ -108,7 +117,7 @@ SHA-256 over those bytes, cut to its first **128 bits**.
 ### 2.3 Every change reported: state and events apart
 
 - **The state** is the latest content of each domain: `schema`, `content`,
-  `base`, `n` and `e`. It is reported in full at each connection, and for
+  `n` and `e`. It is reported in full at each connection, and for
   a domain after each of its changes. Only the latest state matters, so
   changes made while offline are reported once, as one state.
 - **Reports are numbered**, by a count the device keeps in its storage.
@@ -127,9 +136,9 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   again, and changes nothing. Nothing is queued for a device that is
   away: its full report at its return shows what it missed.
 - **The audit trail** is a separate queue of events on the device, one for
-  each local edit: the domain, the hashes before and after, the time, the
-  technician's licence ID as the device verified it, and optionally a
-  reason code. The events are sent reliably and in order. The licence ID
+  each local edit: the domain, its schema, the counts `n` and `e` after
+  the edit, the hashes before and after, the time, the technician's
+  licence ID as the device verified it, and optionally a reason code. The events are sent reliably and in order. The licence ID
   identifies the technician only through the licensing server's database.
 - **The audit queue is kept across a restart**, in the device's storage:
   the audit is as important as the state.
@@ -151,17 +160,25 @@ them into the device at manufacture. A domain the factory left out has the
 **empty domain** as its content and base: an empty CBOR map, whose hash is
 a constant everyone knows. A device reporting it says it has no
 configuration for that domain, and the cloud writes one, as any change
-(2.5). So `base` always exists, even then.
+(2.5). So the base always exists, even then: a domain the factory system
+reports nothing for has the empty domain as its base.
 
 ### 2.5 Changes from the cloud, and conflicts
 
 The cloud numbers its changes, per device and domain, and sends a domain's
 new content with `expect`: the counts `[n, e]` it believes the device has.
 
-- **They match:** the device applies the change. The new content becomes
-  the base, `n` the change's number, and `e` 0.
+- **They match:** the device applies the change. `n` becomes the change's
+  number, and `e` 0; the cloud records the change's content as the base of
+  `n`.
 - **They don't:** the device refuses, keeps what it has, and reports its
   state. The device never decides between its own content and the cloud's.
+- **The change itself is wrong:** a content not valid in its schema, or a
+  rebase (2.6) whose hash isn't the device's content. The device rejects
+  it, and its report says so, with `rejected` and the change's number: the
+  state can't show it, and without it the cloud would resend the change
+  forever. The cloud stops, drops it as its desired version, and the
+  domain waits for the agent: the cloud's tooling sent a bad change.
 
 **The cloud judges by the state, not by the device's answer**, which may
 be lost, as may the change itself. What the device reports decides:
@@ -184,8 +201,8 @@ A conflict signals a communication mishap, but not a rare one: it happens
 whenever the cloud and a technician change the same domain during one
 offline period of the device.
 
-**A domain's record is written at once.** The content, the base, `n` and
-`e` change together, so the device's storage must write them atomically:
+**A domain's record is written at once.** The content, `n` and `e` change
+together, so the device's storage must write them atomically:
 a restart between two writes would leave a state that never was.
 
 (Found by the PoC, phase 2, and with QoS 0: [poc/config-reconciliation](../poc/config-reconciliation/README.md).)
@@ -197,11 +214,11 @@ and the configuration management agent resolves it in one of three ways:
 
 - **Adopt:** the local content becomes a cloud-managed version. The cloud
   sends a **rebase**: the change's number and the content's hash, not the
-  content, which the device has. The device checks the hash, and the
-  content becomes its base. For a large domain, such as a calibration,
-  this saves sending its bytes back (the PoC, phase 3: 73 B in place of
-  980 B, 93 % less). The device checks that the hash is its content's,
-  and `expect` as for any change.
+  content, which the device has. The device checks that the hash is its
+  content's, and `expect` as for any change; the cloud records the content
+  as the base of the rebase's `n`. For a large domain, such as a
+  calibration, this saves sending its bytes back (the PoC, phase 3: 73 B in
+  place of 980 B, 93 % less; 61 B with the cleaned-up messages).
 - **Revert:** the local edits are discarded, and the device gets what the
   cloud wants now: its desired version. That is the base only if nothing
   was desired since; a change to the whole fleet, which skipped the
@@ -226,18 +243,17 @@ conflict given the desired version.
   gets the same bytes: it knows the new content without asking for it.
   Every incompatible schema change comes with a conversion that the
   firmware and the cloud both run, and that gives the same bytes on both.
-- **A domain without local edits** moves its base too: content and base
-  are the same bytes, so the converted content is the converted base.
-- **A drifted domain** can't: the device converts its content, but it
-  doesn't keep the base's bytes. Its base stays in the old schema, and the
-  cloud, which has it, converts it to compare. The base catches up with
-  the content's schema at the next change from the cloud.
+- **The base follows by conversion.** The cloud's record of change `n` is
+  in the schema the change was sent in; when the device's domain is in a
+  newer one, the cloud converts the record, as the device converted its
+  content. With or without local edits, the counts stay as they were.
 - **A base the cloud doesn't know** can still happen: a factory system out
   of step with the cloud, a cloud database restored from an old backup, a
-  device moved between cloud instances. Without local edits, the content
-  is the base, so the cloud learns the base by fetching the content. Under
-  local edits, the device can't send the base, so the cloud marks the
-  domain as a conflict for the configuration management agent.
+  device moved between cloud instances, a device's storage copied from
+  another. The cloud has no record of `n`, or the device contradicts it
+  (2.1), and marks the domain for the configuration management agent. A
+  wrong record does no harm to the device: no change depends on the base.
+  Revert sends the desired version, adopt the device's own hash.
 
 ### 2.8 Local edits: the technician's licence
 
@@ -271,6 +287,26 @@ it. A product whose domains depend on each other isn't covered, at first.
 
 ## 3. A first sketch of the messages
 
+**The topic says who and what; the payload has the rest.** The device's
+serial number is in the topic, where the broker's policy checks it, never
+in the payload. The message's type is the topic's last part, and the
+payload doesn't repeat it. Every payload starts with `v`, the protocol's
+version. Provisional topics, beside the simple model's:
+
+| Topic | Message |
+|---|---|
+| `d2c/{serial}/cfg/state` | The device's state report |
+| `c2d/{serial}/cfg/state/ack` | Its acknowledgement, once stored |
+| `d2c/{serial}/cfg/audit` | Audit events |
+| `c2d/{serial}/cfg/audit/ack` | Their acknowledgement |
+| `c2d/{serial}/cfg/change` | A change, or a rebase |
+| `c2d/{serial}/cfg/fetch` | A request for a content |
+| `d2c/{serial}/cfg/content` | The content asked for |
+
+The domain stays in the payload, unlike the simple model's
+`config/{domain}`: a report covers several domains, and one rule for every
+message is simpler.
+
 In CBOR's diagnostic notation; the hashes are 16 bytes. The device's
 report of its state, at the start of each connection and after every
 change. Here, a firmware update has just converted `telemetry`, which
@@ -278,42 +314,48 @@ had local edits, from schema 2 to 3:
 
 ```
 {
-  "seq": 41, "full": true,
+  "v": 1, "seq": 41, "full": true,
   "domains": {
-    "telemetry":   { "schema": 3, "content": h'…', "base": [2, h'…'], "n": 7, "e": 1,
+    "telemetry":   { "schema": 3, "content": h'…', "n": 7, "e": 1,
                      "from": { "schema": 2, "content": h'…' } },
-    "calibration": { "schema": 1, "content": h'…', "base": [1, h'…'], "n": 2, "e": 0 }
+    "calibration": { "schema": 1, "content": h'…', "n": 2, "e": 0 }
   }
 }
 ```
 
-The cloud's acknowledgement, once the report is stored:
+The cloud's acknowledgement, once the report is stored (9 B):
 
 ```
-{ "seq": 41 }
+{ "v": 1, "seq": 41 }
 ```
 
-A local edit's audit event:
+A local edit's audit event, in the `events` of an audit message:
 
 ```
 {
-  "domain": "calibration", "schema": 1,
+  "seq": 12, "domain": "calibration", "schema": 1, "n": 2, "e": 1,
   "before": h'…', "after": h'…',
   "at": 1797160000, "licence": "…", "reason": 3
 }
 ```
 
-A change from the cloud:
+A change from the cloud, identified by its domain and `n`:
 
 ```
-{ "domain": "telemetry", "schema": 3, "n": 8, "expect": [7, 0], "content": h'…' }
+{ "v": 1, "domain": "telemetry", "schema": 3, "n": 8, "expect": [7, 0], "content": <<…>> }
 ```
 
 A rebase, to adopt the device's own content: as a change, with the
 content's hash in place of its bytes:
 
 ```
-{ "domain": "cal0", "schema": 1, "n": 3, "expect": [2, 1], "rebase": h'…' }
+{ "v": 1, "domain": "cal0", "schema": 1, "n": 3, "expect": [2, 1], "rebase": h'…' }
+```
+
+A report answering a change the device rejected for itself:
+
+```
+{ "v": 1, "seq": 42, "domains": { "telemetry": { … } }, "rejected": 8 }
 ```
 
 ## 4. Open questions
@@ -324,9 +366,9 @@ content's hash in place of its bytes:
    of contents for six domains (the PoC, phase 3). Its events could be
    smaller: the licence as an index, times as differences.
 3. **The licence's format.**
-4. **The topics and messages** of the protocol, in full: first for the
-   client's own domains (`telemetry`, `fwd`, `mqtt`, `debug`), then for an
-   imagined complex domain.
+4. **The topics and messages** of the protocol, in full, from the sketch
+   in section 3: first for the client's own domains (`telemetry`, `fwd`,
+   `mqtt`, `debug`), then for an imagined complex domain.
 5. **Small devices:** what the model costs in code, RAM and storage, and
    whether a FreeRTOS device can afford it. The PoC shows the device's
    side is small in logic: the checker (62 lines of Python), SHA-256, two
@@ -343,4 +385,6 @@ protocol of its own beside the simple model's, covering the parameter
 domains too; default profiles in the cloud, written at manufacture or not
 at all, and a device able to say it has no configuration; one report per
 device after an incompatible schema change, with the cloud converting a
-drifted domain's base.
+drifted domain's base; every message at QoS 0, acknowledged by the
+application; the message type in the topic only, and the base kept by the
+cloud alone.

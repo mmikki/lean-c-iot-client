@@ -173,7 +173,7 @@ class Fleet:
     def storage(self, serial: str) -> dict[str, int]:
         dev = self.world.devices[serial]
         domains = dev.flash["domains"]
-        meta = 1 + 1 + recon.HASH_LEN + 4 + 2   # schema, base schema and hash, n, e
+        meta = 1 + 4 + 2   # schema, n, e: no base, which the cloud keeps
         return {"contents": sum(len(d["content"]) for d in domains.values()),
                 "per-domain records": meta * len(domains),
                 "audit queue": dev.audit_capacity * AUDIT_EVENT_MAX,
@@ -209,7 +209,8 @@ def main() -> None:
     print(f"\nstorage on a device with {len(fleet.world.devices[one].flash['domains'])} domains:",
           ", ".join(f"{k} {v} B" for k, v in st.items()), f"= {sum(st.values())} B")
     dev = fleet.world.devices[one]
-    full = dcbor.encode({"t": "state", "seq": 1, "full": True, "domains": {d: dev.entry(d) for d in dev.flash["domains"]}})
+    full = dcbor.encode({"v": recon.V, "seq": 1, "full": True,
+                         "domains": {d: dev.entry(d) for d in dev.flash["domains"]}})
     print(f"its full state report: {len(full)} B")
     cal = calibration(fleet.rng)
     keyed = len(dcbor.encode({"channels": cal}))

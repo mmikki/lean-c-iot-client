@@ -16,6 +16,7 @@ HASH_LEN = 16   # 128 bits; 32 for the full SHA-256 (the draft, 2.2)
 
 # The limits (the draft, 2.2): a component whose configuration is larger
 # owns several domains.
+V = 1   # the protocol's version, in every payload; the message type is in the topic
 MAX_DOMAINS = 16
 MAX_DOMAIN_BYTES = 1024
 
