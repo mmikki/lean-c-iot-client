@@ -4,7 +4,9 @@ is decoded by the checker, so the sizes are real ones."""
 
 from __future__ import annotations
 
+import random
 from collections import defaultdict
+from dataclasses import dataclass
 
 import dcbor
 from cloud import Cloud, NEEDS_AGENT, OK
@@ -23,14 +25,27 @@ DEFAULTS = {
 }
 
 
+@dataclass
+class Faults:
+    """Phase 2's faults, as probabilities. MQTT's QoS 1 is at least once:
+    a message may come twice, and a copy may come after newer messages.
+    A persistent session may expire while the device is away, and its
+    queued messages with it. A restart loses what was only in RAM."""
+    duplicate: float = 0.0        # each delivered message comes again, later
+    session_expiry: float = 0.0   # at each disconnection, the queued messages go
+
+
 class World:
-    def __init__(self, audit_capacity: int = 32):
+    def __init__(self, audit_capacity: int = 32, faults: Faults | None = None, seed: int | None = None):
+        self.faults = faults or Faults()
+        self.rng = random.Random(seed)
+        self.up: dict[str, list[bytes]] = defaultdict(list)       # device to cloud, in flight
+        self.down: dict[str, list[bytes]] = defaultdict(list)     # cloud to device: in flight, or queued
         self.now = 1_800_000_000
         self.cloud = Cloud()
         self.licensing = LicensingServer()
         self.devices: dict[str, Device] = {}
         self.audit_capacity = audit_capacity
-        self.queued: dict[str, list[bytes]] = defaultdict(list)   # to each device, while offline
         self.sizes: dict[str, list[int]] = defaultdict(list)
         self.cloud.add_profile(PRODUCT, "default", DEFAULTS)
 
@@ -61,65 +76,95 @@ class World:
     # --- The transport ---------------------------------------------------------------
 
     def connect(self, serial: str) -> None:
-        dev = self.devices[serial]
-        dev.connect()
-        self.run()
-        for wire in self.queued.pop(serial, []):   # a persistent session's messages
-            dev.receive(dcbor.decode(wire))
+        self.devices[serial].connect()
         self.run()
 
     def disconnect(self, serial: str) -> None:
+        """The connection drops: what is in flight to the cloud is resent
+        after the reconnection (QoS 1); the session's queue waits, unless
+        it expires."""
         self.devices[serial].disconnect()
+        if self.rng.random() < self.faults.session_expiry:
+            self.down[serial].clear()
 
-    def run(self) -> None:
-        """Deliver until quiet: in order, nothing lost (phase 1)."""
-        while True:
-            moved = False
-            for serial, dev in self.devices.items():
-                while dev.out:
-                    msg = dev.out.pop(0)
-                    self.cloud.receive(serial, self._wire("up." + msg["t"], msg))
-                    moved = True
-            while self.cloud.out:
-                serial, msg = self.cloud.out.pop(0)
-                wire = dcbor.encode(msg)
-                self.sizes["down." + msg["t"]].append(len(wire))
-                if self.devices[serial].online:
-                    self.devices[serial].receive(dcbor.decode(wire))
-                else:
-                    self.queued[serial].append(wire)
-                moved = True
-            if not moved:
-                return
+    def restart(self, serial: str) -> None:
+        """The device restarts: its RAM is gone, its storage stays."""
+        self.devices[serial].disconnect()
+        self.devices[serial].out.clear()
+        self.up[serial].clear()
+        if self.rng.random() < self.faults.session_expiry:
+            self.down[serial].clear()
 
-    def _wire(self, kind: str, msg: dict) -> dict:
+    def _collect(self) -> None:
+        for serial, dev in self.devices.items():
+            while dev.out:
+                msg = dev.out.pop(0)
+                self.up[serial].append(self._encode("up." + msg["t"], msg))
+        while self.cloud.out:
+            serial, msg = self.cloud.out.pop(0)
+            self.down[serial].append(self._encode("down." + msg["t"], msg))
+
+    def _encode(self, kind: str, msg: dict) -> bytes:
         wire = dcbor.encode(msg)
         self.sizes[kind].append(len(wire))
-        return dcbor.decode(wire)
+        return wire
+
+    def step(self) -> bool:
+        """Deliver one message, from a queue of an online device: the first
+        one without faults, a random one with them. False when quiet."""
+        self._collect()
+        queues = [(s, q, d) for s, dev in self.devices.items() if dev.online
+                  for q, d in ((self.up[s], "up"), (self.down[s], "down")) if q]
+        if not queues:
+            return False
+        serial, queue, direction = self.rng.choice(queues) if self._faulty() else queues[0]
+        wire = queue.pop(0)
+        if self.rng.random() < self.faults.duplicate:
+            queue.insert(self.rng.randint(0, len(queue)), wire)   # again, maybe after newer ones
+        if direction == "up":
+            self.cloud.receive(serial, dcbor.decode(wire))
+        else:
+            self.devices[serial].receive(dcbor.decode(wire))
+        return True
+
+    def run(self, limit: int = 100_000) -> None:
+        for _ in range(limit):
+            if not self.step():
+                return
+        raise AssertionError("never quiet")
+
+    def _faulty(self) -> bool:
+        return self.faults.duplicate > 0 or self.faults.session_expiry > 0
 
     # --- The invariants (the PoC's README, section 4) -----------------------------------
 
-    def check(self, settled: bool = True) -> None:
+    def check(self, settled: bool = True, audit: bool = True) -> None:
+        """2 always; 1, 3 and 4 once settled: every device online, the
+        transport quiet, nothing waiting for the agent."""
         for serial, dev in self.devices.items():
             rec = self.cloud.devices[serial]
+            # 2: no silent overwrite: every overwritten local edit was decided.
+            for domain, local, schema, base in dev.flash["overwrote"]:
+                if self.cloud._base_in_schema(domain, base, schema) == local:
+                    continue   # an edit back to the base: no drift, by the model's definition
+                assert any(d["serial"] == serial and d["domain"] == domain and d["overrides"] == local
+                           for d in self.cloud.decisions), ("overwrite", serial, domain)
+            if not (settled and dev.online):
+                continue
             for domain in dev.flash["domains"]:
                 entry = dev.entry(domain)
+                view = rec.view[domain]
+                # 1: convergence.
+                assert {k: view[k] for k in ("schema", "content", "base")} == \
+                       {k: entry[k] for k in ("schema", "content", "base")}, ("view", serial, domain)
+                assert rec.status[domain] == OK, ("status", serial, domain, rec.status[domain])
                 # 4: the cloud has what it claims.
-                if serial in self._online() and rec.status.get(domain) not in ("fetching", "unknown_base"):
-                    assert self.cloud.content(domain, entry["schema"], entry["content"]) is not None, (serial, domain)
-                # 1: convergence, once online and nothing waits for the agent.
-                if settled and dev.online:
-                    view = rec.view[domain]
-                    assert {k: view[k] for k in ("schema", "content", "base")} == \
-                           {k: entry[k] for k in ("schema", "content", "base")}, (serial, domain)
-                    assert rec.status[domain] == OK, (serial, domain, rec.status[domain])
-            # 2: no silent overwrite: every overwritten local edit was decided.
-            for domain, local in dev.flash["overwrote"]:
-                assert any(d["serial"] == serial and d["domain"] == domain and d["overrides"] == local
-                           for d in self.cloud.decisions), (serial, domain)
+                assert self.cloud.content(domain, entry["schema"], entry["content"]) is not None, \
+                    ("content", serial, domain)
             # 3: the audit: received events and counted gaps cover every edit.
-            if dev.online:
-                assert len(rec.audit) + rec.lost == dev.flash["edits"], (serial, len(rec.audit), rec.lost)
+            if audit:
+                assert len(rec.audit) + rec.lost == dev.flash["edits"], \
+                    ("audit", serial, len(rec.audit), rec.lost, dev.flash["edits"])
 
     def _online(self) -> set[str]:
         return {s for s, d in self.devices.items() if d.online}

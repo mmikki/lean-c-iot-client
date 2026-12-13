@@ -19,7 +19,7 @@ class Device:
         self.out: list[dict] = []
         # What survives a restart (the draft, 2.3): each domain's schema,
         # content and base, the audit queue and its counters.
-        self.flash = {"domains": {}, "audit": [], "next_seq": 1, "lost": 0, "edits": 0,
+        self.flash = {"domains": {}, "audit": [], "next_seq": 1, "lost": 0, "edits": 0, "report_seq": 0,
                       "trusted_time": 0, "overwrote": []}
 
     # --- Manufacture -----------------------------------------------------
@@ -38,14 +38,15 @@ class Device:
 
     def entry(self, domain: str) -> dict:
         d = self.flash["domains"][domain]
-        e = {"schema": d["schema"], "content": h(d["content"]), "base": list(d["base"])}
+        e = {"schema": d["schema"], "content": h(d["content"]), "base": list(d["base"]), "n": d.get("n", 0)}
         if "from" in d:
             e["from"] = d["from"]
         return e
 
     def connect(self) -> None:
         self.online = True
-        self._send({"t": "state", "domains": {d: self.entry(d) for d in self.flash["domains"]}})
+        self._send({"t": "state", "full": True, "seq": self._next_report(),
+                    "domains": {d: self.entry(d) for d in self.flash["domains"]}})
         self._send_audit()
 
     def disconnect(self) -> None:
@@ -53,7 +54,13 @@ class Device:
 
     def _report(self, domain: str, **extra) -> None:
         if self.online:
-            self._send({"t": "state", "domains": {domain: self.entry(domain)}, **extra})
+            self._send({"t": "state", "seq": self._next_report(), "domains": {domain: self.entry(domain)}, **extra})
+
+    def _next_report(self) -> int:
+        """Each report's number, kept in storage, so the cloud can tell a
+        late copy of an old report from a new one."""
+        self.flash["report_seq"] += 1
+        return self.flash["report_seq"]
 
     def _send(self, msg: dict) -> None:
         self.out.append(msg)
@@ -90,15 +97,19 @@ class Device:
         except ValueError:
             self._report(domain, change=msg["id"], result="invalid")
             return
-        if h(d["content"]) != msg["if_match"]:
+        # The state the change was made for: the content, and the last
+        # change applied, so that content going back to earlier bytes (ABA)
+        # isn't taken for the state the cloud saw.
+        if h(d["content"]) != msg["if_match"] or d.get("n", 0) != msg["expect"]:
             self._report(domain, change=msg["id"], result="refused")   # the device never decides (2.5)
             return
         if h(d["content"]) != d["base"][1] or d["base"][0] != d["schema"]:
             # Local edits overwritten: allowed only by an agent's decision,
             # which the invariants look for.
-            self.flash["overwrote"].append((domain, h(d["content"])))
+            self.flash["overwrote"].append((domain, h(d["content"]), d["schema"], list(d["base"])))
         d["content"] = msg["content"]
         d["base"] = [d["schema"], h(msg["content"])]
+        d["n"] = msg["n"]   # the newest change applied, kept with the base
         d.pop("from", None)
         self._report(domain, change=msg["id"], result="applied")
 

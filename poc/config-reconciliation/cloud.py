@@ -14,7 +14,7 @@ from recon import EMPTY, convert, h
 OK = "ok"                    # content is its base: the device has what it was given
 DRIFTED = "drifted"          # local edits on the base (the draft, 2.6)
 CONFLICT = "conflict"        # a change refused by if_match (2.5)
-UNKNOWN_BASE = "unknown_base"    # a base the cloud doesn't have (2.7)
+UNKNOWN_BASE = "unknown_base"    # a base the cloud never delivered (2.7)
 FETCHING = "fetching"        # content the cloud doesn't have yet, asked for
 PENDING = "pending"          # a change sent, not yet answered
 
@@ -28,7 +28,9 @@ class Record:
     view: dict = field(default_factory=dict)       # domain -> the device's last report
     status: dict = field(default_factory=dict)     # domain -> a status above
     desired: dict = field(default_factory=dict)    # domain -> (schema, content)
-    pending: dict = field(default_factory=dict)    # domain -> change id
+    pending: dict = field(default_factory=dict)    # domain -> the change sent: id, if_match, content
+    seq: dict = field(default_factory=dict)        # domain -> the newest report applied
+    n: dict = field(default_factory=dict)          # domain -> the last change's number
     audit: dict = field(default_factory=dict)      # seq -> event
     lost: int = 0
 
@@ -36,21 +38,27 @@ class Record:
 class Cloud:
     def __init__(self):
         self.contents: dict[tuple[str, int, bytes], bytes] = {}
+        # What the cloud or the factory delivered, or converted from that:
+        # a base must be one of these. Contents learned from devices aren't.
+        self.delivered: set[tuple[str, int, bytes]] = set()
         self.profiles: dict[tuple[str, str], dict[str, tuple[int, bytes]]] = {}
         self.devices: dict[str, Record] = {}
         self.decisions: list[dict] = []
         self.out: list[tuple[str, dict]] = []
         self._ids = itertools.count(1)
-        self.store(EMPTY)   # known in every schema
-        self.empty_known = True
+        self.stale = 0   # late copies of older reports, ignored
 
     # --- Contents and profiles -------------------------------------------------
 
-    def store(self, content: bytes, domain: str | None = None, schema: int | None = None) -> bytes:
+    def store(self, content: bytes, domain: str, schema: int, delivered: bool = True) -> bytes:
         key = h(content)
-        if domain is not None:
-            self.contents[(domain, schema, key)] = content
+        self.contents[(domain, schema, key)] = content
+        if delivered:
+            self.delivered.add((domain, schema, key))
         return key
+
+    def was_delivered(self, domain: str, schema: int, key: bytes) -> bool:
+        return key == h(EMPTY) or (domain, schema, key) in self.delivered
 
     def content(self, domain: str, schema: int, key: bytes) -> bytes | None:
         if key == h(EMPTY):
@@ -88,11 +96,11 @@ class Cloud:
         kind = msg["t"]
         if kind == "state":
             for domain, entry in msg["domains"].items():
-                self._state(rec, domain, entry, msg.get("change"), msg.get("result"))
+                self._state(rec, domain, entry, msg["seq"], msg.get("full", False))
         elif kind == "content":
             domain = msg["domain"]
             if "missing" not in msg:
-                self.store(msg["content"], domain, msg["schema"])
+                self.store(msg["content"], domain, msg["schema"], delivered=False)
             self._classify(rec, domain)
         elif kind == "audit":
             for e in msg["events"]:
@@ -102,18 +110,35 @@ class Cloud:
         else:
             raise ValueError(kind)
 
-    def _state(self, rec: Record, domain: str, entry: dict, change, result) -> None:
+    def _state(self, rec: Record, domain: str, entry: dict, seq: int, full: bool) -> None:
+        """Judged by the state, not by the change's answer, which may be
+        lost: what the device has says whether a change was applied."""
+        if seq <= rec.seq.get(domain, 0):
+            self.stale += 1
+            return   # a late copy of an older report
+        rec.seq[domain] = seq
         prior = rec.view.get(domain)
         if "from" in entry and prior is not None:
             self._converted(rec, domain, entry)
         rec.view[domain] = entry
-        if change is not None and rec.pending.get(domain) == change:
-            del rec.pending[domain]
-            if result != "applied":
-                rec.status[domain] = CONFLICT
-                return
-        if rec.status.get(domain) == CONFLICT and change is None:
-            return   # stays until the agent resolves it
+        sent = rec.pending.get(domain)
+        if sent is not None:
+            waiting = entry["n"] == sent["expect"] and sent["if_match"] in (
+                entry["content"], entry.get("from", {}).get("content"))
+            if entry["n"] == sent["n"]:
+                del rec.pending[domain]                      # applied
+            elif waiting and not full:
+                return                                       # not yet: still on its way
+            else:
+                # Lost, refused for a state the cloud saw too late, or the
+                # schema moved: decided again from this state. Over local
+                # edits, the change met a technician's: a conflict.
+                del rec.pending[domain]
+                if not waiting and self._drifted(domain, entry):
+                    rec.status[domain] = CONFLICT
+                    return
+        if rec.status.get(domain) == CONFLICT:
+            return   # until the agent resolves it
         self._classify(rec, domain)
 
     def _converted(self, rec: Record, domain: str, entry: dict) -> None:
@@ -123,7 +148,7 @@ class Cloud:
         before = self.content(domain, old, entry["from"]["content"])
         if before is not None:
             after = convert(domain, before, old, new)
-            self.store(after, domain, new)
+            self.store(after, domain, new, self.was_delivered(domain, old, entry["from"]["content"]))
         if domain in rec.desired and rec.desired[domain][0] == old:
             after = convert(domain, rec.desired[domain][1], old, new)
             self.store(after, domain, new)
@@ -131,20 +156,23 @@ class Cloud:
 
     def _base_in_schema(self, domain: str, base: list, schema: int) -> bytes | None:
         """The base's hash in the content's schema, converting it if the
-        device couldn't; None if the cloud doesn't have the base."""
+        device couldn't; None if the cloud never delivered the base."""
         bschema, bkey = base
         content = self.content(domain, bschema, bkey)
-        if content is None:
+        if content is None or not self.was_delivered(domain, bschema, bkey):
             return None
         if bschema != schema:
             content = convert(domain, content, bschema, schema)
             self.store(content, domain, schema)
         return h(content)
 
+    def _drifted(self, domain: str, entry: dict) -> bool:
+        base = self._base_in_schema(domain, entry["base"], entry["schema"])
+        return base != entry["content"]
+
     def _classify(self, rec: Record, domain: str) -> None:
         entry = rec.view[domain]
         if domain in rec.pending:
-            rec.status[domain] = PENDING
             return
         if self.content(domain, entry["schema"], entry["content"]) is None:
             rec.status[domain] = FETCHING
@@ -171,11 +199,15 @@ class Cloud:
 
     def _change(self, rec: Record, domain: str, content: bytes) -> None:
         change = next(self._ids)
-        rec.pending[domain] = change
-        rec.status[domain] = PENDING
         entry = rec.view[domain]
+        rec.n[domain] = max(rec.n.get(domain, 0), entry["n"]) + 1
+        rec.pending[domain] = {"id": change, "n": rec.n[domain], "expect": entry["n"],
+                               "if_match": entry["content"], "content": h(content)}
+        rec.status[domain] = PENDING
+        self.delivered.add((domain, entry["schema"], h(content)))
         self._send(rec.serial, {"t": "change", "id": change, "domain": domain, "schema": entry["schema"],
-                                "if_match": entry["content"], "content": content})
+                                "n": rec.n[domain],
+                                "expect": entry["n"], "if_match": entry["content"], "content": content})
 
     def _send(self, serial: str, msg: dict) -> None:
         self.out.append((serial, msg))

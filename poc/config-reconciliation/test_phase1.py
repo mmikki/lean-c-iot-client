@@ -199,14 +199,19 @@ def out_of_step(world, serial):
     return dev
 
 
-def test_an_unknown_base_without_edits_is_learned_by_fetching_the_content(world):
-    # Content is base, so the content's bytes are the base's: the cloud
-    # learns it, and then sends its desired version as to any device.
+def test_an_unknown_base_without_edits_is_flagged_to_the_agent(world):
+    # Content is base, so the cloud learns the bytes by fetching them, but
+    # it never delivered them: a sign of a broken factory flow (owner,
+    # 2026-12-13). The agent adopts what the factory wrote, or replaces it.
     out_of_step(world, "SN-1")
     world.connect("SN-1")
-    world.check()
     assert len(world.sizes["down.fetch"]) == 1
-    assert world.content_of("SN-1", "debug") == {"level": 3}
+    assert world.needing_agent() == [("SN-1", "debug", UNKNOWN_BASE)]
+    with pytest.raises(ValueError):
+        world.resolve("SN-1", "debug", "revert")
+    world.resolve("SN-1", "debug", "adopt")
+    world.check()
+    assert world.content_of("SN-1", "debug") == {"level": 1}
 
 
 def test_an_unknown_base_under_local_edits_waits_for_the_agent(world):

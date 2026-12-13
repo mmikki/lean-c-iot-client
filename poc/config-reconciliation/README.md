@@ -1,7 +1,7 @@
 # PoC: configuration reconciliation
 
-Status, 2026-12-13: **phase 1 done**, its findings below, for the owner's
-review before phase 2.
+Status, 2026-12-13: **phases 1 and 2 done**, their findings below, for the
+owner's review before phase 3.
 
 The model this PoC checks is the draft in
 [config-reconciliation.md](../../docs/config-reconciliation.md): a
@@ -122,6 +122,7 @@ before the next.
 ```sh
 scripts/podman.sh python3 -m pytest -q poc/config-reconciliation
 scripts/podman.sh python3 poc/config-reconciliation/measure.py
+scripts/podman.sh python3 poc/config-reconciliation/chaos.py --runs 1000
 ```
 
 | File | What it is |
@@ -133,6 +134,8 @@ scripts/podman.sh python3 poc/config-reconciliation/measure.py
 | [`sim.py`](sim.py) | The world: factory, technician's tool, transport, and the invariants |
 | [`test_dcbor.py`](test_dcbor.py), [`test_phase1.py`](test_phase1.py) | The checker's tests, and phase 1's paths |
 | [`measure.py`](measure.py) | Phase 1's message sizes |
+| [`chaos.py`](chaos.py) | Phase 2's randomised runs: operations under faults, then healing, then the invariants |
+| [`test_phase2.py`](test_phase2.py) | A test for each of phase 2's fixes, and 300 randomised runs |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -221,3 +224,75 @@ it showed:
 
 Not yet tried: anything lost, duplicated or reordered; restarts; the
 audit queue overflowing; many devices. These are phases 2 and 3.
+
+### Phase 2: faults (2026-12-13)
+
+The transport now duplicates messages (10 %), sometimes after newer ones,
+and loses a session's queue at a disconnection (20 %); devices restart
+and lose what was in RAM. A randomised run is 4 devices and 300 random
+operations (connections, restarts, edits, changes, firmware updates, the
+agent), then a healing phase without faults where every device comes
+back and an automatic agent, deciding at random, resolves everything;
+then the invariants. **1,000 of 1,000 runs pass**, after four changes to
+the model. At first, 26 of 200 passed.
+
+1. **The cloud judges by state, not by answers.** A change, or the
+   device's answer to it, can be lost: the cloud waited for an answer
+   that never came, and the domain stayed `pending` forever. Now the
+   answer is only a hint. What decides is what the device reports:
+   the change's number, applied; the expected state still, on its way,
+   or lost if the report is a connection's full one, and sent again;
+   anything else, decided again from that state, a conflict if over
+   local edits. (Without the answer at all, the runs still converge:
+   checked by removing it.)
+
+2. **Reports need a number.** A late copy of an old report set the
+   cloud's view back in time. Each report now has a number, kept in the
+   device's storage; the cloud applies a domain's entry only if it is
+   newer than the last it applied for that domain. With 10 % of messages
+   duplicated, 15 % of reports were late copies (15,426 of 98,484).
+
+3. **`if_match` on the content alone is open to ABA.** A change, resent
+   because the first copy seemed lost, arrived after the first had been
+   applied and a technician had edited the content back to its old bytes:
+   `if_match` held, and the change silently overwrote the edit. Now each
+   change has a number, per device and domain; the device keeps the last
+   one applied, `n`, with its base, and reports it; a change carries
+   `expect`, the `n` it was made for, and applies only if both the
+   content and `n` match.
+
+4. **An edit back to the base is invisible.** A technician who sets a
+   domain back to the base's bytes leaves content equal to base: by the
+   model's definition, no drift. The cloud then sends its desired version
+   over it, and only the audit trail shows that someone had acted. It
+   happened 7 times in 36,225 edits here, where values are drawn from
+   small sets; how often in a plant depends on how technicians work
+   ("try a value, then put it back" is plausible). **A question for the
+   owner**, with the options below.
+
+5. **Two writers want two counters.** The cloud and the technician both
+   write a domain. Findings 3 and 4 come from identifying versions by
+   content: a content can come back. A count per writer can't: the
+   cloud's `n`, and the technician's edits since the base, `e`, reset by
+   each change from the cloud. Together they are a version vector of the
+   two writers: `e > 0` is drift, even back at the base's bytes (finding
+   4), and `if_match` could be `(n, e)` instead of a hash. The hashes
+   would then only identify content, for grouping and fetching. This is
+   the owner's first idea, `local_edits`, as a count.
+
+6. **A domain's state must be written at once.** The content, the base
+   and `n` change together, and a restart between two writes would leave
+   a state that never was. The device's storage must write a domain's
+   record atomically: a requirement on the platform, which the simulation
+   assumes.
+
+7. **The healing worked with a naive agent.** An agent deciding at random
+   among adopt, revert and replace resolved every drift and conflict
+   (18,100 and 4,781 here) within a few rounds. It sometimes couldn't
+   adopt yet (646 times), because the cloud was still fetching the
+   device's content, and retried. The counts say nothing about real
+   rates: the operations' mix is arbitrary. Phase 3 is for rates.
+
+The randomised runs also found one fault in the simulation itself, not in
+the model: a firmware update without a restart, which no device does.
+
