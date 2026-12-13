@@ -1,7 +1,7 @@
 # PoC: configuration reconciliation
 
-Status, 2026-12-13: **phases 1 and 2 done**, their findings below, for the
-owner's review before phase 3.
+Status, 2026-12-13: **phases 1 to 3 done**, their findings below, for the
+owner's review.
 
 The model this PoC checks is the draft in
 [config-reconciliation.md](../../docs/config-reconciliation.md): a
@@ -123,6 +123,7 @@ before the next.
 scripts/podman.sh python3 -m pytest -q poc/config-reconciliation
 scripts/podman.sh python3 poc/config-reconciliation/measure.py
 scripts/podman.sh python3 poc/config-reconciliation/chaos.py --runs 1000
+scripts/podman.sh python3 poc/config-reconciliation/fleet.py --devices 10000
 ```
 
 | File | What it is |
@@ -136,6 +137,8 @@ scripts/podman.sh python3 poc/config-reconciliation/chaos.py --runs 1000
 | [`measure.py`](measure.py) | Phase 1's message sizes |
 | [`chaos.py`](chaos.py) | Phase 2's randomised runs: operations under faults, then healing, then the invariants |
 | [`test_phase2.py`](test_phase2.py) | A test for each of phase 2's fixes, and 300 randomised runs |
+| [`fleet.py`](fleet.py) | Phase 3: a fleet through its life, with each device's calibration, and its costs |
+| [`test_phase3.py`](test_phase3.py) | A small fleet through the same life, and the calibration's split |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -317,4 +320,97 @@ carries `expect: [n, e]` in place of a content hash; drift is `e > 0`.
 - The device's checks are simpler: it compares two numbers, not hashes,
   and it no longer needs the base's bytes or a conversion to know whether
   it has drifted.
+
+### Phase 3: the fleet and the complex domain (2026-12-13)
+
+10,000 devices through a life: manufacture (70 % with the product's
+profile written, each with its own 64-channel calibration), the first
+connection, a change to the whole fleet's telemetry while 10 % are offline
+and 2 % have a technician's edit on it, the offline devices' return (a
+quarter of their sessions expired), an automatic agent, an incompatible
+firmware update, an on-site recalibration of 5 % of the devices, and the
+agent again. An agent by rules: a technician's calibration is adopted,
+other drift reverted, a conflict or unknown base given the desired
+version. **The invariants hold**, and 366 tests pass.
+
+1. **Revert must mean "discard the local edits", not "back to the
+   base".** The fleet's change skipped the drifted devices, as it should;
+   the agent then reverted them to their base, which was older than the
+   fleet's change, and so they silently missed it: `telemetry` ended with
+   two versions across the fleet. Revert now sends the cloud's desired
+   version, which is the base only if nothing was desired since; it then
+   needs no base, even an unknown one. The fleet ends with one version of
+   each shared domain. The draft's section 2.6 says otherwise.
+
+2. **Adopting a large domain is expensive for nothing.** Adopting a
+   technician's calibration sends its 962 B back to the device, only to
+   move its base: 1,002 domains, 980 KiB downstream. A *rebase* message,
+   with the change's number and the content's hash, about 60 B, would do
+   (phase 1, finding 7): 94 % less. For large domains, it should be in
+   the protocol.
+
+3. **Text keys are most of a large domain.** A 64-channel calibration is
+   1,826 B with text keys, two domains under the 1 KiB limit; the same
+   values as arrays (`[ch, offset, gain, tc]`) are 674 B, one domain.
+   Large domains want positional arrays or integer keys in their schema,
+   and tooling to show them.
+
+4. **Grouping works where it should.** Each shared domain has one
+   version across the 10,000 devices, which the cloud stores once; each
+   calibration has 10,000, as expected. With calibration in it, the
+   cloud's store (18.9 MB) is about what the devices hold (19.7 MB):
+   for a per-device domain, the hash only tells the cloud whether it
+   has the content.
+
+5. **The costs per device** (messages, bytes):
+
+   | Event | Per device |
+   |---|---|
+   | First connection (30 % unconfigured) | 3.4 messages, 715 B |
+   | A change to the fleet | 2.0 messages, 199 B |
+   | The offline devices' return | 0.4 messages, 75 B |
+   | An incompatible firmware update | 1 message, 487 B: a full report, no fetch |
+   | Recalibration of 5 % of devices | 0.5 messages, 128 B, then 110 B for the agent |
+
+   The full state report with six domains is 487 B, about 75 B a domain:
+   with the 16-domain limit, about 1.2 KB.
+
+6. **Storage on a device is mostly the audit queue.** With six domains:
+   2.0 KB of contents, 144 B of per-domain records (schema, base, `n`,
+   `e`), and 4.2 KB for an audit queue of 32 events: 6.3 KB in all. The
+   queue's size is the main choice for a small device, and its events
+   could be smaller (the licence as an index, times as differences).
+
+7. **The faults of phase 2 cost little at scale.** Of the 1,000 offline
+   devices, a quarter had lost their session; the full report at their
+   return had the cloud send their changes again: 994 changes in all, no
+   agent needed.
+
+Not covered: real rates of edits and conflicts, which depend on how a
+product is operated; the cloud's database; the C code and its cost on a
+device. The simulation of 10,000 devices takes about 70 s, most of it
+making the calibrations.
+
+## Conclusions
+
+The model works: under duplicated and lost messages, restarts, firmware
+updates, local edits, conflicts and a fleet of 10,000 devices, every
+device converges with the cloud, no local edit is lost without a
+decision, and the audit accounts for every edit. It needed changes the
+draft didn't have, all small, none of them a reason to abandon it:
+
+- the cloud's desired version, beside the device's content and base;
+- the base with its own schema version;
+- the cloud judging by state, not by answers; reports numbered;
+- two counts, the cloud's `n` and the technician's `e`, instead of
+  content hashes, to say which version a device has and whether it has
+  drifted;
+- revert as "discard the local edits", and adopt as a rebase;
+- for large domains, positional encoding.
+
+What the PoC can't answer: the cost in C on a small device. The device's
+side is small in logic: the checker, SHA-256, two counts per domain, the
+audit queue, a licence's Ed25519 signature check. Its storage, about
+6 KB here, is mostly the audit queue. That is for a C spike, if the
+model goes further.
 

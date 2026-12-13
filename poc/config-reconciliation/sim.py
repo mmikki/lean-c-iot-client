@@ -52,13 +52,17 @@ class World:
     # --- The factory -------------------------------------------------------------
 
     def manufacture(self, serial: str, write: bool = True, profile: str = "default",
-                    firmware: dict | None = None) -> Device:
+                    firmware: dict | None = None, own: dict[str, dict] | None = None) -> Device:
         """The factory writes the profile, or nothing (the draft, 2.4), and
-        tells the cloud which profile the device should have."""
+        the device's own contents, such as its calibration; it tells the
+        cloud which profile the device should have, and what it wrote."""
         dev = Device(serial, firmware or FIRMWARE_1, self.licensing.public, self.audit_capacity)
         values = self.cloud.profiles[(PRODUCT, profile)]
-        dev.manufacture({d: c for d, (_, c) in values.items()} if write else None)
-        self.cloud.manufactured(serial, PRODUCT, profile)
+        written = {d: c for d, (_, c) in values.items()} if write else {}
+        own_encoded = {d: dcbor.encode(v) for d, v in (own or {}).items()}
+        dev.manufacture({**written, **own_encoded})
+        self.cloud.manufactured(serial, PRODUCT, profile,
+                                {d: (dev.firmware[d], c) for d, c in own_encoded.items()})
         self.devices[serial] = dev
         return dev
 
@@ -128,8 +132,43 @@ class World:
         return True
 
     def run(self, limit: int = 100_000) -> None:
+        if not self._faulty():
+            return self._sweep()
         for _ in range(limit):
             if not self.step():
+                return
+        raise AssertionError("never quiet")
+
+    def _sweep(self) -> None:
+        """Without faults: every message in order, devices first, then the
+        cloud, until quiet. One pass over the fleet at a time, for
+        thousands of devices."""
+        for _ in range(10_000):
+            moved = False
+            for serial, dev in self.devices.items():
+                if not dev.online:
+                    continue
+                queued = self.down.get(serial)
+                while queued:
+                    dev.receive(dcbor.decode(queued.pop(0)))
+                    moved = True
+                sent = self.up.get(serial)
+                while sent:
+                    self.cloud.receive(serial, dcbor.decode(sent.pop(0)))
+                    moved = True
+                while dev.out:
+                    msg = dev.out.pop(0)
+                    self.cloud.receive(serial, dcbor.decode(self._encode("up." + msg["t"], msg)))
+                    moved = True
+            while self.cloud.out:
+                serial, msg = self.cloud.out.pop(0)
+                wire = self._encode("down." + msg["t"], msg)
+                if self.devices[serial].online:
+                    self.devices[serial].receive(dcbor.decode(wire))
+                else:
+                    self.down[serial].append(wire)
+                moved = True
+            if not moved:
                 return
         raise AssertionError("never quiet")
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 
 import dcbor
-from recon import EMPTY, SCHEMAS, convert, h, verify_licence
+from recon import EMPTY, MAX_DOMAIN_BYTES, MAX_DOMAINS, SCHEMAS, convert, h, verify_licence
 
 
 class Device:
@@ -29,6 +29,7 @@ class Device:
         """The factory writes a profile, or some of it, or nothing: a domain
         left out is the empty domain (the draft, 2.4)."""
         profile = profile or {}
+        assert len(self.firmware) <= MAX_DOMAINS
         for domain, version in self.firmware.items():
             content = profile.get(domain, EMPTY)
             self._check(domain, version, content)
@@ -175,6 +176,8 @@ class Device:
 
     @staticmethod
     def _check(domain: str, version: int, content: bytes) -> None:
+        if len(content) > MAX_DOMAIN_BYTES:
+            raise ValueError("larger than a domain may be")
         value = dcbor.decode(content)   # raises NotDeterministic, a ValueError
         if not SCHEMAS[(domain, version)].valid(value):
             raise ValueError("not valid in its schema")

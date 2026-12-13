@@ -81,6 +81,11 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   calibration's, is fixed-point, in a unit the schema names (millidegrees,
   for example). Floats can come later, with deterministic CBOR's shortest
   form.
+- **Large domains are positional.** Text keys are most of a large
+  domain's bytes: a 64-channel calibration is 1,826 B with text keys, and
+  674 B with each channel as an array, `[ch, offset, gain, tc]` (the PoC,
+  phase 3). The schema of a large domain uses arrays or integer keys, and
+  the tooling shows their names.
 - **Limits:** a device has at most a fixed number of domains, and a
   domain's content has a fixed largest size, so it always fits one message
   and is never split. A component whose configuration is larger owns
@@ -171,13 +176,24 @@ a restart between two writes would leave a state that never was.
 
 ### 2.6 Drift and its resolution
 
-A domain whose content isn't its base has **drifted**. The cloud marks it,
+A domain with local edits (`e > 0`) has **drifted**. The cloud marks it,
 and the configuration management agent resolves it in one of three ways:
 
 - **Adopt:** the local content becomes a cloud-managed version. The cloud
-  sends it back as is, as a change, and it becomes the base.
-- **Revert:** the cloud sends the base again.
+  sends a **rebase**: the change's number and the content's hash, not the
+  content, which the device has. The device checks the hash, and the
+  content becomes its base. For a large domain, such as a calibration,
+  this saves sending its bytes back (the PoC, phase 3: 94 % less).
+- **Revert:** the local edits are discarded, and the device gets what the
+  cloud wants now: its desired version. That is the base only if nothing
+  was desired since; a change to the whole fleet, which skipped the
+  drifted device, reaches it this way. A revert needs no base, so it also
+  resolves a base the cloud doesn't know.
 - **Replace:** the cloud sends a new version that includes the fix.
+
+The agent can be a person, or an automatic system with rules: in the PoC,
+a technician's calibration is adopted, other drift reverted, and a
+conflict given the desired version.
 
 ### 2.7 Firmware updates and schema versions
 
@@ -269,18 +285,29 @@ A change from the cloud:
 { "domain": "telemetry", "schema": 3, "n": 8, "expect": [7, 0], "content": h'…' }
 ```
 
+A rebase, to adopt the device's own content: as a change, with the
+content's hash in place of its bytes:
+
+```
+{ "domain": "cal0", "schema": 1, "n": 3, "expect": [2, 1], "rebase": h'…' }
+```
+
 ## 4. Open questions
 
 1. **The limits' figures:** how many domains, and how large each may be.
-2. **The audit queue's size** in the device's storage.
+2. **The audit queue's size** in the device's storage. It is most of the
+   model's storage: 32 events of about 130 B are 4.2 KB, against 2.0 KB
+   of contents for six domains (the PoC, phase 3). Its events could be
+   smaller: the licence as an index, times as differences.
 3. **The licence's format.**
 4. **The topics and messages** of the protocol, in full: first for the
    client's own domains (`telemetry`, `fwd`, `mqtt`, `debug`), then for an
    imagined complex domain.
 5. **Small devices:** what the model costs in code, RAM and storage, and
-   whether a FreeRTOS device can afford it. This is to be assessed once
-   the model is complete, and not assumed before. There is some hope
-   that CBOR and small product profiles keep it small enough.
+   whether a FreeRTOS device can afford it. The PoC shows the device's
+   side is small in logic: the checker (62 lines of Python), SHA-256, two
+   counts per domain, the audit queue, an Ed25519 signature check. Its
+   cost in C is for a spike, if the model goes further.
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,

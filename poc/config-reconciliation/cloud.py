@@ -74,12 +74,17 @@ class Cloud:
         self.profiles[(product, name)] = {d: (values[d][0], encoded[d]) for d in values}
         return encoded
 
-    def manufactured(self, serial: str, product: str, profile: str | None, written: bool = True) -> None:
+    def manufactured(self, serial: str, product: str, profile: str | None,
+                     own: dict[str, tuple[int, bytes]] | None = None) -> None:
         """The factory tells the cloud about a device: the profile it
-        should have, and whether the factory wrote it."""
+        should have, and the per-device contents it wrote, such as a
+        calibration, which are delivered too."""
         rec = self.devices.setdefault(serial, Record(serial, product))
         if profile is not None:
             rec.desired = dict(self.profiles[(product, profile)])
+        for domain, (schema, content) in (own or {}).items():
+            self.store(content, domain, schema)
+            rec.desired[domain] = (schema, content)
 
     def desire(self, serial: str, domain: str, schema: int, value: dict) -> None:
         """An operator's or a pipeline's change: what the device should
@@ -210,7 +215,9 @@ class Cloud:
 
     def resolve(self, serial: str, domain: str, how: str, value: dict | None = None, by: str = "agent") -> None:
         """adopt: the device's content becomes the managed version.
-        revert: the device gets its base again. replace: a new version."""
+        revert: the local edits are discarded, and the device gets what the
+        cloud wants now: its desired version, the base only if nothing was
+        desired since (phase 3). replace: a new version."""
         rec = self.devices[serial]
         entry = rec.view[domain]
         schema = entry["schema"]
@@ -219,6 +226,8 @@ class Cloud:
             if local is None:
                 raise ValueError("adopt needs the device's content")
             content = local
+        elif how == "revert" and rec.desired.get(domain, (None,))[0] == schema:
+            content = rec.desired[domain][1]
         elif how == "revert":
             base = self._base_in_schema(domain, entry["base"], schema)
             if base is None:

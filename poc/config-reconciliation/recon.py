@@ -14,6 +14,11 @@ import dcbor
 
 HASH_LEN = 16   # 128 bits; 32 for the full SHA-256 (the draft, 2.2)
 
+# The limits (the draft, 2.2): a component whose configuration is larger
+# owns several domains.
+MAX_DOMAINS = 16
+MAX_DOMAIN_BYTES = 1024
+
 
 def h(content: bytes) -> bytes:
     return hashlib.sha256(content).digest()[:HASH_LEN]
@@ -90,6 +95,13 @@ schema("fwd", 1, {"rules": (RULE, True)})
 schema("mqtt", 1, {"keep_alive_s": (int, True), "backoff_min_ms": (int, True), "backoff_max_ms": (int, True),
                    "refused_delay_s": (int, True)})
 schema("debug", 1, {"level": (int, True)})
+
+# Phase 3's complex domain: a multichannel sensor's calibration, unique to
+# each device, in fixed point, split over as many domains as the limit asks.
+CHANNEL = {"ch": (int, True), "offset": (int, True), "gain": (int, True), "tc": (int, True)}
+CAL_DOMAINS = [f"cal{i}" for i in range(8)]
+for _d in CAL_DOMAINS:
+    schema(_d, 1, {"channels": (CHANNEL, True)})
 
 
 def convert(domain: str, content: bytes, old: int, new: int) -> bytes:
