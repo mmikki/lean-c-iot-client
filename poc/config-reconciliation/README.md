@@ -124,6 +124,8 @@ scripts/podman.sh python3 -m pytest -q poc/config-reconciliation
 scripts/podman.sh python3 poc/config-reconciliation/measure.py
 scripts/podman.sh python3 poc/config-reconciliation/chaos.py --runs 1000
 scripts/podman.sh python3 poc/config-reconciliation/fleet.py --devices 10000
+scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py > poc/config-reconciliation/diagrams.md'
+scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html > build/diagrams.html'
 ```
 
 | File | What it is |
@@ -139,6 +141,7 @@ scripts/podman.sh python3 poc/config-reconciliation/fleet.py --devices 10000
 | [`test_phase2.py`](test_phase2.py) | A test for each of phase 2's fixes, and 300 randomised runs |
 | [`fleet.py`](fleet.py) | Phase 3: a fleet through its life, with each device's calibration, and its costs |
 | [`test_phase3.py`](test_phase3.py) | A small fleet through the same life, and the calibration's split |
+| [`diagrams.py`](diagrams.py), [`diagrams.md`](diagrams.md) | Sequence diagrams of the model's main situations, from the simulation's own messages |
 | [`test_rebase.py`](test_rebase.py) | The rebase: adopting with the hash, a wrong hash, a rebase meeting a new edit, a large domain |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
