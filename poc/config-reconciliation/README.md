@@ -139,6 +139,7 @@ scripts/podman.sh python3 poc/config-reconciliation/fleet.py --devices 10000
 | [`test_phase2.py`](test_phase2.py) | A test for each of phase 2's fixes, and 300 randomised runs |
 | [`fleet.py`](fleet.py) | Phase 3: a fleet through its life, with each device's calibration, and its costs |
 | [`test_phase3.py`](test_phase3.py) | A small fleet through the same life, and the calibration's split |
+| [`test_rebase.py`](test_rebase.py) | The rebase: adopting with the hash, a wrong hash, a rebase meeting a new edit, a large domain |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -346,8 +347,14 @@ version. **The invariants hold**, and 366 tests pass.
    technician's calibration sends its 962 B back to the device, only to
    move its base: 1,002 domains, 980 KiB downstream. A *rebase* message,
    with the change's number and the content's hash, about 60 B, would do
-   (phase 1, finding 7): 94 % less. For large domains, it should be in
-   the protocol.
+   (phase 1, finding 7). For large domains, it should be in the protocol.
+   **Done**, after phase 3: adopting sends a rebase, `rebase` with the
+   content's hash in place of `content`; the device checks that the hash
+   is its content's, and `expect` as for any change. In the fleet, the
+   1,002 adoptions now cost 73 B each, 72 KiB in all: 93 % less. Its
+   tests ([`test_rebase.py`](test_rebase.py)) fail without the device's
+   hash check, and with the content sent again; 370 tests and 1,000
+   randomised runs pass.
 
 3. **Text keys are most of a large domain.** A 64-channel calibration is
    1,826 B with text keys, two domains under the 1 KiB limit; the same
@@ -405,7 +412,7 @@ draft didn't have, all small, none of them a reason to abandon it:
 - two counts, the cloud's `n` and the technician's `e`, instead of
   content hashes, to say which version a device has and whether it has
   drifted;
-- revert as "discard the local edits", and adopt as a rebase;
+- revert as "discard the local edits", and adopt as a rebase (tried);
 - for large domains, positional encoding.
 
 What the PoC can't answer: the cost in C on a small device. The device's

@@ -197,7 +197,9 @@ class Cloud:
             return
         self._change(rec, domain, content)
 
-    def _change(self, rec: Record, domain: str, content: bytes) -> None:
+    def _change(self, rec: Record, domain: str, content: bytes, rebase: bool = False) -> None:
+        """A change, or with rebase, the device's own content adopted: its
+        hash in place of its bytes, which the device has."""
         change = next(self._ids)
         entry = rec.view[domain]
         rec.n[domain] = max(rec.n.get(domain, 0), entry["n"]) + 1
@@ -205,8 +207,9 @@ class Cloud:
         rec.pending[domain] = {"id": change, "n": rec.n[domain], "expect": expect, "content": h(content)}
         rec.status[domain] = PENDING
         self.delivered.add((domain, entry["schema"], h(content)))
+        body = {"rebase": h(content)} if rebase else {"content": content}
         self._send(rec.serial, {"t": "change", "id": change, "domain": domain, "schema": entry["schema"],
-                                "n": rec.n[domain], "expect": expect, "content": content})
+                                "n": rec.n[domain], "expect": expect, **body})
 
     def _send(self, serial: str, msg: dict) -> None:
         self.out.append((serial, msg))
@@ -241,7 +244,7 @@ class Cloud:
         self.decisions.append({"serial": serial, "domain": domain, "how": how, "by": by,
                                "overrides": entry["content"]})
         rec.desired[domain] = (schema, content)
-        self._change(rec, domain, content)
+        self._change(rec, domain, content, rebase=how == "adopt")
 
     # --- Views for the tests -----------------------------------------------------
 

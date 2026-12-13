@@ -96,22 +96,31 @@ class Device:
         if d is None or msg["schema"] != d["schema"]:
             self._report(domain, change=msg["id"], result="schema") if d else None
             return
-        try:
-            self._check(domain, d["schema"], msg["content"])
-        except ValueError:
-            self._report(domain, change=msg["id"], result="invalid")
-            return
+        if "rebase" in msg:
+            # Adopting the device's own content: only its hash comes, and
+            # it must be what the device has (the draft, 2.6).
+            if msg["rebase"] != h(d["content"]):
+                self._report(domain, change=msg["id"], result="refused")
+                return
+            new = d["content"]
+        else:
+            new = msg["content"]
+            try:
+                self._check(domain, d["schema"], new)
+            except ValueError:
+                self._report(domain, change=msg["id"], result="invalid")
+                return
         # The state the change was made for, by the two writers' counts: a
         # content can come back to earlier bytes (ABA), a count can't.
         if [d.get("n", 0), d.get("e", 0)] != msg["expect"]:
             self._report(domain, change=msg["id"], result="refused")   # the device never decides (2.5)
             return
-        if d.get("e", 0) > 0:
+        if d.get("e", 0) > 0 and "rebase" not in msg:
             # Local edits overwritten: allowed only by an agent's decision,
             # which the invariants look for.
             self.flash["overwrote"].append((domain, h(d["content"])))
-        d["content"] = msg["content"]
-        d["base"] = [d["schema"], h(msg["content"])]
+        d["content"] = new
+        d["base"] = [d["schema"], h(new)]
         d["n"] = msg["n"]   # the newest change applied, kept with the base
         d["e"] = 0
         d.pop("from", None)

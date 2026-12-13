@@ -183,7 +183,9 @@ and the configuration management agent resolves it in one of three ways:
   sends a **rebase**: the change's number and the content's hash, not the
   content, which the device has. The device checks the hash, and the
   content becomes its base. For a large domain, such as a calibration,
-  this saves sending its bytes back (the PoC, phase 3: 94 % less).
+  this saves sending its bytes back (the PoC, phase 3: 73 B in place of
+  980 B, 93 % less). The device checks that the hash is its content's,
+  and `expect` as for any change.
 - **Revert:** the local edits are discarded, and the device gets what the
   cloud wants now: its desired version. That is the base only if nothing
   was desired since; a change to the whole fleet, which skipped the
