@@ -1,5 +1,6 @@
 """The device: its storage, its reports, local edits with a licence, and
-changes from the cloud with if_match."""
+changes from the cloud, each for the state it expects: the two writers'
+counters, n and e."""
 
 from __future__ import annotations
 
@@ -38,7 +39,9 @@ class Device:
 
     def entry(self, domain: str) -> dict:
         d = self.flash["domains"][domain]
-        e = {"schema": d["schema"], "content": h(d["content"]), "base": list(d["base"]), "n": d.get("n", 0)}
+        # n: the last change from the cloud applied; e: local edits since.
+        e = {"schema": d["schema"], "content": h(d["content"]), "base": list(d["base"]),
+             "n": d.get("n", 0), "e": d.get("e", 0)}
         if "from" in d:
             e["from"] = d["from"]
         return e
@@ -97,19 +100,19 @@ class Device:
         except ValueError:
             self._report(domain, change=msg["id"], result="invalid")
             return
-        # The state the change was made for: the content, and the last
-        # change applied, so that content going back to earlier bytes (ABA)
-        # isn't taken for the state the cloud saw.
-        if h(d["content"]) != msg["if_match"] or d.get("n", 0) != msg["expect"]:
+        # The state the change was made for, by the two writers' counts: a
+        # content can come back to earlier bytes (ABA), a count can't.
+        if [d.get("n", 0), d.get("e", 0)] != msg["expect"]:
             self._report(domain, change=msg["id"], result="refused")   # the device never decides (2.5)
             return
-        if h(d["content"]) != d["base"][1] or d["base"][0] != d["schema"]:
+        if d.get("e", 0) > 0:
             # Local edits overwritten: allowed only by an agent's decision,
             # which the invariants look for.
-            self.flash["overwrote"].append((domain, h(d["content"]), d["schema"], list(d["base"])))
+            self.flash["overwrote"].append((domain, h(d["content"])))
         d["content"] = msg["content"]
         d["base"] = [d["schema"], h(msg["content"])]
         d["n"] = msg["n"]   # the newest change applied, kept with the base
+        d["e"] = 0
         d.pop("from", None)
         self._report(domain, change=msg["id"], result="applied")
 
@@ -130,7 +133,10 @@ class Device:
             return "invalid"
         self.flash["trusted_time"] = now
         before = h(d["content"])
+        if d["base"] == [d["schema"], h(content)]:
+            self.flash["back_to_base"] = self.flash.get("back_to_base", 0) + 1
         d["content"] = content
+        d["e"] = d.get("e", 0) + 1   # drift, even if back at the base's bytes
         d.pop("from", None)
         self.flash["edits"] += 1
         event = {"seq": self.flash["next_seq"], "domain": domain, "schema": d["schema"], "before": before,

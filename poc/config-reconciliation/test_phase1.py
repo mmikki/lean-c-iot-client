@@ -39,7 +39,7 @@ def test_a_device_without_configuration_gets_its_profile_from_the_cloud(world):
 
 # --- Changes from the cloud ---------------------------------------------------------
 
-def test_a_change_from_the_cloud_is_applied_when_if_match_holds(world):
+def test_a_change_from_the_cloud_is_applied_when_its_expected_state_holds(world):
     world.manufacture("SN-1")
     world.connect("SN-1")
     world.desire("SN-1", "telemetry", {"enabled": True, "interval_s": 10})
@@ -223,14 +223,28 @@ def test_an_unknown_base_under_local_edits_waits_for_the_agent(world):
     world.check()
 
 
-def test_a_change_refused_by_if_match_is_a_conflict(world):
+def test_a_change_meeting_local_edits_is_refused_and_a_conflict(world):
     world.manufacture("SN-1")
     world.connect("SN-1")
     world.disconnect("SN-1")
-    world.desire("SN-1", "debug", {"level": 2})       # queued, if_match the old content
+    world.desire("SN-1", "debug", {"level": 2})       # queued, expecting no local edits
     world.devices["SN-1"].local_edit("debug", dcbor.encode({"level": 5}),
                                      world.licence("SN-1", ["debug"]), world.now)
     world.connect("SN-1")
     assert statuses(world, "SN-1")["debug"] == CONFLICT
     world.resolve("SN-1", "debug", "replace", {"level": 2})
     world.check()
+
+
+def test_an_edit_back_to_the_base_is_still_drift(world):
+    # The technician's count, e, says so; the content alone can't (phase 2,
+    # finding 4).
+    world.manufacture("SN-1")
+    world.connect("SN-1")
+    world.edit("SN-1", "debug", {"level": 5})
+    world.edit("SN-1", "debug", {"level": 3})        # the base's bytes again
+    entry = world.devices["SN-1"].entry("debug")
+    assert entry["content"] == entry["base"][1] and entry["e"] == 2
+    assert statuses(world, "SN-1")["debug"] == DRIFTED
+    world.desire("SN-1", "debug", {"level": 1})       # waits for the agent
+    assert world.content_of("SN-1", "debug") == {"level": 3}

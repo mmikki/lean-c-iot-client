@@ -296,3 +296,25 @@ the model. At first, 26 of 200 passed.
 The randomised runs also found one fault in the simulation itself, not in
 the model: a firmware update without a restart, which no device does.
 
+### Phase 2, continued: the two counters (2026-12-13)
+
+Adopted by the owner after finding 5. Each domain keeps `n`, the last
+change from the cloud applied, and `e`, the local edits since; a change
+carries `expect: [n, e]` in place of a content hash; drift is `e > 0`.
+
+- **1,000 of 1,000 runs pass**, and the 364 tests, one new: an edit back
+  to the base's bytes is drift, and a change from the cloud waits for the
+  agent over it. Without the `expect` check, the ABA test and the
+  conflict test fail.
+- **The edits back to the base were many more than finding 4 counted:**
+  9,341 of 36,215 edits here landed on the base's bytes (finding 4
+  counted only those the cloud then overwrote). All are now drift, which
+  is why the agent had more to resolve: 23,017 drifts and 7,316
+  conflicts, from 18,100 and 4,781.
+- **A change no longer depends on the hash's length:** 65 to 128 B with
+  either. The state report grew by the counts: 92 to 310 B for one to
+  four domains with 128-bit hashes, 126 to 446 B with 256-bit ones.
+- The device's checks are simpler: it compares two numbers, not hashes,
+  and it no longer needs the base's bytes or a conversion to know whether
+  it has drifted.
+

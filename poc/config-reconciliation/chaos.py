@@ -140,9 +140,8 @@ class Run:
         self.stats["reports.stale_ignored"] += w.cloud.stale
         self.stats["reports"] += len(w.sizes["up.state"])
         for serial, dev in w.devices.items():
-            for domain, local, schema, base in dev.flash["overwrote"]:
-                back = w.cloud._base_in_schema(domain, base, schema) == local
-                self.stats["overwrote." + ("edit_back_to_base" if back else "decided")] += 1
+            self.stats["overwrote.decided"] += len(dev.flash["overwrote"])
+            self.stats["edit.back_to_base"] += dev.flash.get("back_to_base", 0)
         return self.stats
 
 

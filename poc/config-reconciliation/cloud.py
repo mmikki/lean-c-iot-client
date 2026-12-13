@@ -13,7 +13,7 @@ from recon import EMPTY, convert, h
 # A domain's status in the cloud's view:
 OK = "ok"                    # content is its base: the device has what it was given
 DRIFTED = "drifted"          # local edits on the base (the draft, 2.6)
-CONFLICT = "conflict"        # a change refused by if_match (2.5)
+CONFLICT = "conflict"        # a change met local edits (2.5)
 UNKNOWN_BASE = "unknown_base"    # a base the cloud never delivered (2.7)
 FETCHING = "fetching"        # content the cloud doesn't have yet, asked for
 PENDING = "pending"          # a change sent, not yet answered
@@ -28,7 +28,7 @@ class Record:
     view: dict = field(default_factory=dict)       # domain -> the device's last report
     status: dict = field(default_factory=dict)     # domain -> a status above
     desired: dict = field(default_factory=dict)    # domain -> (schema, content)
-    pending: dict = field(default_factory=dict)    # domain -> the change sent: id, if_match, content
+    pending: dict = field(default_factory=dict)    # domain -> the change sent: id, n, expect, content
     seq: dict = field(default_factory=dict)        # domain -> the newest report applied
     n: dict = field(default_factory=dict)          # domain -> the last change's number
     audit: dict = field(default_factory=dict)      # seq -> event
@@ -123,8 +123,7 @@ class Cloud:
         rec.view[domain] = entry
         sent = rec.pending.get(domain)
         if sent is not None:
-            waiting = entry["n"] == sent["expect"] and sent["if_match"] in (
-                entry["content"], entry.get("from", {}).get("content"))
+            waiting = [entry["n"], entry["e"]] == sent["expect"]
             if entry["n"] == sent["n"]:
                 del rec.pending[domain]                      # applied
             elif waiting and not full:
@@ -134,7 +133,7 @@ class Cloud:
                 # schema moved: decided again from this state. Over local
                 # edits, the change met a technician's: a conflict.
                 del rec.pending[domain]
-                if not waiting and self._drifted(domain, entry):
+                if not waiting and entry["e"] > 0:
                     rec.status[domain] = CONFLICT
                     return
         if rec.status.get(domain) == CONFLICT:
@@ -166,10 +165,6 @@ class Cloud:
             self.store(content, domain, schema)
         return h(content)
 
-    def _drifted(self, domain: str, entry: dict) -> bool:
-        base = self._base_in_schema(domain, entry["base"], entry["schema"])
-        return base != entry["content"]
-
     def _classify(self, rec: Record, domain: str) -> None:
         entry = rec.view[domain]
         if domain in rec.pending:
@@ -181,8 +176,8 @@ class Cloud:
         base = self._base_in_schema(domain, entry["base"], entry["schema"])
         if base is None:
             rec.status[domain] = UNKNOWN_BASE
-        elif base != entry["content"]:
-            rec.status[domain] = DRIFTED
+        elif entry["e"] > 0:
+            rec.status[domain] = DRIFTED     # local edits, even back at the base's bytes
         else:
             rec.status[domain] = OK
             self._reconcile(rec, domain)
@@ -201,13 +196,12 @@ class Cloud:
         change = next(self._ids)
         entry = rec.view[domain]
         rec.n[domain] = max(rec.n.get(domain, 0), entry["n"]) + 1
-        rec.pending[domain] = {"id": change, "n": rec.n[domain], "expect": entry["n"],
-                               "if_match": entry["content"], "content": h(content)}
+        expect = [entry["n"], entry["e"]]
+        rec.pending[domain] = {"id": change, "n": rec.n[domain], "expect": expect, "content": h(content)}
         rec.status[domain] = PENDING
         self.delivered.add((domain, entry["schema"], h(content)))
         self._send(rec.serial, {"t": "change", "id": change, "domain": domain, "schema": entry["schema"],
-                                "n": rec.n[domain],
-                                "expect": entry["n"], "if_match": entry["content"], "content": content})
+                                "n": rec.n[domain], "expect": expect, "content": content})
 
     def _send(self, serial: str, msg: dict) -> None:
         self.out.append((serial, msg))

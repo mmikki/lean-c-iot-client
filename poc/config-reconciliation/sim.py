@@ -144,9 +144,7 @@ class World:
         for serial, dev in self.devices.items():
             rec = self.cloud.devices[serial]
             # 2: no silent overwrite: every overwritten local edit was decided.
-            for domain, local, schema, base in dev.flash["overwrote"]:
-                if self.cloud._base_in_schema(domain, base, schema) == local:
-                    continue   # an edit back to the base: no drift, by the model's definition
+            for domain, local in dev.flash["overwrote"]:
                 assert any(d["serial"] == serial and d["domain"] == domain and d["overrides"] == local
                            for d in self.cloud.decisions), ("overwrite", serial, domain)
             if not (settled and dev.online):

@@ -35,9 +35,16 @@ For each configuration domain, the device keeps and reports:
 | `schema` | The domain's schema version, such as `2`. The cloud provides the schemas, so a version is enough. |
 | `content` | The hash of the domain's current content. |
 | `base` | The content the cloud, or the factory system, last delivered: a pair, its schema version and its hash. It may be in an older schema than the content (2.7). |
+| `n` | The number of the last change from the cloud that the device applied: the cloud's count. |
+| `e` | The local edits since then: the technician's count, back to 0 at each change from the cloud. |
 
-- `content == base`: no local edits.
-- `content != base`: local edits on top of `base`.
+- `e == 0`: no local edits; the content is the base.
+- `e > 0`: local edits on top of `base`, **even if they brought the content
+  back to the base's bytes**. The content alone can't say whether someone
+  acted: a content can come back, a count can't.
+- The two counts are a version vector of the domain's two writers, the
+  cloud and the technician. They say which version a device has; the
+  hashes say what is in it, for grouping and fetching.
 - **`base` always exists.** A new device's base is what it was given at
   manufacture, or the empty domain (2.4); either way the cloud knows it. A
   factory reset returns to a base the cloud knows.
@@ -47,7 +54,7 @@ For each configuration domain, the device keeps and reports:
 The cloud keeps a third version of each domain, its **desired** one: what
 an operator or a pipeline wants the device to have.
 
-- **Drift** is content ≠ base: the device has local edits (2.6).
+- **Drift** is `e > 0`: the device has local edits (2.6).
 - **A change to send** is desired ≠ content, on a domain that hasn't
   drifted. A change for a drifted domain waits until the agent resolves
   the drift, so a change to the whole fleet skips drifted devices until
@@ -96,9 +103,14 @@ SHA-256 over those bytes, cut to its first **128 bits**.
 ### 2.3 Every change reported: state and events apart
 
 - **The state** is the latest content of each domain: `schema`, `content`,
-  `base`. It is reported in the registration, and again after every
-  change. Only the latest state matters, so changes made while offline are
-  reported once, as one state.
+  `base`, `n` and `e`. It is reported in full at each connection, and for
+  a domain after each of its changes. Only the latest state matters, so
+  changes made while offline are reported once, as one state.
+- **Reports are numbered**, by a count the device keeps in its storage.
+  The cloud applies a domain's entry only if its number is newer than the
+  last it applied for that domain: MQTT may deliver a late copy of an old
+  report after a newer one, which would otherwise set the cloud's view back
+  in time.
 - **The audit trail** is a separate queue of events on the device, one for
   each local edit: the domain, the hashes before and after, the time, the
   technician's licence ID as the device verified it, and optionally a
@@ -127,19 +139,35 @@ configuration for that domain, and the cloud writes one, as any change
 
 ### 2.5 Changes from the cloud, and conflicts
 
-The cloud sends a domain's new content with `if_match`: the content hash it
-believes the device has.
+The cloud numbers its changes, per device and domain, and sends a domain's
+new content with `expect`: the counts `[n, e]` it believes the device has.
 
-- **It matches:** the device applies the change, and the new content becomes
-  the base.
-- **It doesn't match:** the device refuses, keeps what it has, and reports
-  its state. The device never decides between its own content and the
-  cloud's.
+- **They match:** the device applies the change. The new content becomes
+  the base, `n` the change's number, and `e` 0.
+- **They don't:** the device refuses, keeps what it has, and reports its
+  state. The device never decides between its own content and the cloud's.
 
-A mismatch shouldn't happen in normal operation: it signals a probable
-communication mishap, such as a local edit not yet reported when the cloud
-made its change. The cloud marks the domain as a **conflict**, and it waits
-for the configuration management agent, a person or an automatic system.
+**The cloud judges by the state, not by the device's answer**, which may
+be lost, as may the change itself. What the device reports decides:
+
+- `n` is the change's number: applied.
+- The counts are still those the change expected: on its way. If the
+  report is a connection's full one, the change is taken as lost and sent
+  again; a late first copy is then refused, its counts being out of date.
+- Anything else: the cloud decides again from that state. If the device
+  has local edits, the change met a technician's: a **conflict**, which
+  waits for the configuration management agent, a person or an automatic
+  system.
+
+A conflict signals a communication mishap, but not a rare one: it happens
+whenever the cloud and a technician change the same domain during one
+offline period of the device.
+
+**A domain's record is written at once.** The content, the base, `n` and
+`e` change together, so the device's storage must write them atomically:
+a restart between two writes would leave a state that never was.
+
+(Found by the PoC, phase 2: [poc/config-reconciliation](../poc/config-reconciliation/README.md).)
 
 ### 2.6 Drift and its resolution
 
@@ -147,7 +175,7 @@ A domain whose content isn't its base has **drifted**. The cloud marks it,
 and the configuration management agent resolves it in one of three ways:
 
 - **Adopt:** the local content becomes a cloud-managed version. The cloud
-  sends it back as is, with `if_match`, and it becomes the base.
+  sends it back as is, as a change, and it becomes the base.
 - **Revert:** the cloud sends the base again.
 - **Replace:** the cloud sends a new version that includes the fix.
 
@@ -216,10 +244,11 @@ had local edits, from schema 2 to 3:
 
 ```
 {
+  "seq": 41, "full": true,
   "domains": {
-    "telemetry":   { "schema": 3, "content": h'…', "base": [2, h'…'],
+    "telemetry":   { "schema": 3, "content": h'…', "base": [2, h'…'], "n": 7, "e": 1,
                      "from": { "schema": 2, "content": h'…' } },
-    "calibration": { "schema": 1, "content": h'…', "base": [1, h'…'] }
+    "calibration": { "schema": 1, "content": h'…', "base": [1, h'…'], "n": 2, "e": 0 }
   }
 }
 ```
@@ -237,7 +266,7 @@ A local edit's audit event:
 A change from the cloud:
 
 ```
-{ "domain": "telemetry", "schema": 2, "if_match": h'…', "content": h'…' }
+{ "domain": "telemetry", "schema": 3, "n": 8, "expect": [7, 0], "content": h'…' }
 ```
 
 ## 4. Open questions
