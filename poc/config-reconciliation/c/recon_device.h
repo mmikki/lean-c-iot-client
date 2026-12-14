@@ -1,8 +1,9 @@
 /* The device's side of configuration reconciliation: a C spike of the
  * PoC's device.py (docs/config-reconciliation.md). Transport-agnostic: a
  * message comes in and goes out as its type, the topic's last part, and
- * its CBOR payload. No allocation: everything is in recon_device_t, whose
- * size the build's limits set (recon_config.h). Not thread-safe. */
+ * its CBOR payload. No allocation: RAM is recon_device_t, whose size the
+ * build's limits set (recon_config.h), and what survives a restart is in
+ * the platform's storage, as records. Not thread-safe. */
 #ifndef RECON_DEVICE_H
 #define RECON_DEVICE_H
 
@@ -23,7 +24,7 @@ typedef enum {
     RECON_CONTENT,      /* d2c: the content asked for */
 } recon_type_t;
 
-/* A local edit's result, and the verifier's answers. */
+/* A result, and the verifier's answers. */
 typedef enum {
     RECON_OK,
     RECON_E_NOT_ALLOWED,    /* a device without local edits */
@@ -35,7 +36,13 @@ typedef enum {
     RECON_E_LICENCE_ID,     /* longer than the audit keeps */
     RECON_E_INVALID,        /* not deterministic CBOR, too large, or not valid in its schema */
     RECON_E_FULL,           /* no room for another domain */
+    RECON_E_STORAGE,        /* storage refused a write: nothing changed */
 } recon_result_t;
+
+/* The records in storage, by number. */
+#define RECON_ID_COUNTS 0u                                /* the counters */
+#define RECON_ID_DOMAIN(slot) (1u + (uint32_t)(slot))     /* a domain: its header, then its content */
+#define RECON_ID_EVENT(seq) (1u + RECON_MAX_DOMAINS + (uint32_t)((seq) % (RECON_AUDIT_EVENTS ? RECON_AUDIT_EVENTS : 1)))
 
 /* What the device asks of its platform and its application. */
 typedef struct {
@@ -45,101 +52,111 @@ typedef struct {
     /* Is the content, deterministic CBOR already, valid in the domain's
      * schema? The empty map is valid in every schema (2.4). */
     bool (*valid)(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len);
-    /* A firmware update's conversion of a content from one schema to a
-     * later one: its length in out, or -1. */
-    long (*convert)(void *ctx, const char *domain, uint32_t from, uint32_t to,
-                    const uint8_t *in, size_t len, uint8_t *out, size_t cap);
     /* The integrator's licence verifier (2.8): RECON_OK and the licence
      * ID's length in *id_len, its first cap bytes in id; or why not. */
     recon_result_t (*verify)(void *ctx, const uint8_t *licence, size_t len, const char *serial,
                              const char *domain, uint64_t now, uint8_t *id, size_t cap, size_t *id_len);
     /* A message to send, at QoS 0, on d2c/{serial}/cfg/<type>. */
     void (*send)(void *ctx, recon_type_t type, const uint8_t *payload, size_t len);
-    /* A part of what survives a restart changed: write it to storage,
-     * atomically (2.5). index is the domain's for RECON_KEEP_DOMAIN. */
-    void (*keep)(void *ctx, int what, int index);
+    /* Storage: records by number. read gives up to len bytes of a record
+     * from offset, and how many it gave, or -1 if there is no record.
+     * write replaces a record with head followed by body, atomically:
+     * after a power failure the record is the old one or the new one,
+     * never a mix. false if it couldn't, and then the record is the old. */
+    long (*read)(void *ctx, uint32_t id, size_t offset, uint8_t *buf, size_t len);
+    bool (*write)(void *ctx, uint32_t id, const uint8_t *head, size_t head_len, const uint8_t *body,
+                  size_t body_len);
 } recon_hooks_t;
 
-#define RECON_KEEP_DOMAIN 0
-#define RECON_KEEP_AUDIT 1
-#define RECON_KEEP_COUNTS 2
-
-/* A domain's record in storage. */
+/* A domain's record in storage, its header: what RAM keeps of it too. Its
+ * content follows it in the record. */
 typedef struct {
-    char name[RECON_NAME_BYTES + 1];
+    uint8_t format;             /* the record's format, for later firmware */
     uint8_t name_len;
-    bool has_from;              /* converted by a firmware update, not yet reported as applied */
-    uint16_t len;
+    uint8_t slot;
+    uint8_t has_from;           /* converted by a firmware update, not yet reported as applied */
+    uint16_t len;               /* the content's */
+    uint16_t reserved;
     uint32_t schema;
     uint32_t n;                 /* the last change from the cloud applied */
     uint32_t e;                 /* local edits since */
     uint32_t from_schema;
+    uint32_t edit_seq;          /* the audit event of the last local edit */
+    uint64_t edited_at;         /* its time: the last time trusted, after a restart */
+    uint8_t hash[RECON_HASH_BYTES];
     uint8_t from_hash[RECON_HASH_BYTES];
-    uint8_t content[RECON_DOMAIN_BYTES];
-} recon_domain_t;
+    char name[RECON_NAME_BYTES + 1];
+} recon_head_t;
 
 #if RECON_AUDIT_EVENTS
+/* An audit event's record. A void one marks an event whose edit never
+ * happened, as power failed between the two writes. */
 typedef struct {
+    uint8_t format;
+    uint8_t is_void;
+    uint8_t domain;             /* its domain's slot */
+    uint8_t licence_len;
+    int32_t reason;             /* -1: none */
     uint32_t seq;
     uint32_t schema;
     uint32_t n;
     uint32_t e;
+    uint32_t lost;              /* the events lost so far, with this one written */
     uint64_t at;
-    int32_t reason;             /* -1: none */
-    uint8_t domain;             /* its index */
-    uint8_t licence_len;
     uint8_t before[RECON_HASH_BYTES];
     uint8_t after[RECON_HASH_BYTES];
     uint8_t licence[RECON_LICENCE_ID_BYTES];
 } recon_event_t;
 #endif
 
-/* What survives a restart. */
+/* The counters' record. */
 typedef struct {
-    recon_domain_t domains[RECON_MAX_DOMAINS];   /* in the order of their names' CBOR encodings */
-    /* Reports are numbered block * 65536 + count: the block here, a new
-     * one at each start and when the count runs out, the count in RAM.
-     * Numbers rise across restarts; storage is written once a start. */
-    uint32_t report_block;
+    uint8_t format;
+    uint32_t report_block;      /* reports are numbered block * 65536 + count */
+    uint32_t acked;             /* the audit's events up to this one are stored in the cloud */
+    uint32_t lost;
+} recon_counts_t;
+
+typedef struct {
+    recon_head_t head;
+    uint64_t sent;              /* the report it was last sent in, until acknowledged; 0 once it is */
+} recon_domain_t;
+
+typedef struct {
+    const recon_hooks_t *hooks;
+    const char *serial;
+    bool online;
     uint8_t count;
+    recon_domain_t domains[RECON_MAX_DOMAINS];   /* in the order of their names' CBOR encodings */
+    recon_counts_t counts;
+    uint32_t in_block;          /* the reports in this block */
+    uint64_t full;              /* a full report waiting for its acknowledgement */
 #if RECON_LOCAL_EDITS
     uint64_t trusted_time;
 #endif
 #if RECON_AUDIT_EVENTS
-    recon_event_t audit[RECON_AUDIT_EVENTS];     /* a ring, oldest first */
-    uint16_t audit_first;
-    uint16_t audit_count;
     uint32_t next_seq;
-    uint32_t lost;
+    uint16_t queued;            /* events stored and not yet acknowledged */
 #endif
-} recon_store_t;
-
-typedef struct {
-    recon_store_t store;
-    /* RAM only. */
-    const recon_hooks_t *hooks;
-    const char *serial;
-    bool online;
-    uint8_t hash[RECON_MAX_DOMAINS][RECON_HASH_BYTES];   /* each content's */
-    /* The report each domain was last sent in, until acknowledged; 0 once
-     * it is. A full report waiting is resent full. No copies: a resend
-     * carries what the domains have now (2.3). */
-    uint64_t sent[RECON_MAX_DOMAINS];
-    uint64_t full;
-    uint32_t count;              /* the reports in this block */
-    uint8_t buf[RECON_MAX_PACKET];   /* the message being written */
+    uint8_t buf[RECON_MAX_PACKET];   /* the message being written, or a content being moved */
 } recon_device_t;
 
-/* A new device, with an empty store; or, with keep true, one restarting
- * from the store it had, which takes a new block of report numbers. */
-void recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const char *serial, bool keep);
+/* The device at a start: what storage holds, a new block of report
+ * numbers, and the recovery of a local edit that power cut short. Empty
+ * storage is a new device. */
+recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const char *serial);
 
 /* Manufacture, or a firmware update that brings a domain: its first
  * content, n and e at 0. */
 recon_result_t recon_add_domain(recon_device_t *dev, const char *name, uint32_t schema,
                                 const uint8_t *content, size_t len);
-/* A firmware update that moves a domain to a later schema. */
-recon_result_t recon_update_schema(recon_device_t *dev, const char *name, uint32_t schema);
+/* A domain's content, read into buf: its length, or -1. */
+long recon_read_content(recon_device_t *dev, const char *name, uint8_t *buf, size_t cap);
+/* A firmware update that moves a domain to a later schema: the firmware
+ * converts the content, read with recon_read_content, in its own buffer
+ * (2.7), and gives it here. */
+recon_result_t recon_update_schema(recon_device_t *dev, const char *name, uint32_t schema,
+                                   const uint8_t *content, size_t len);
 
 void recon_connect(recon_device_t *dev);
 void recon_disconnect(recon_device_t *dev);

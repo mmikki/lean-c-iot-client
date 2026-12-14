@@ -227,6 +227,15 @@ a restart between two writes would leave a state that never was.
 
 (Found by the PoC, phase 2, and with QoS 0: [poc/config-reconciliation](../poc/config-reconciliation/README.md).)
 
+A local edit writes two records, its audit event and its domain: **the
+event first**. Power failing between the two leaves an event newer than
+the domain's last edit, whose number the domain's record keeps; at the
+next start the device marks that event void, as its edit never
+happened. The other order would leave an edit without an event, which
+the audit couldn't account for. (Tried by the C spike, with power
+failing at every write: the PoC's README, "The C spike's storage, in
+records".)
+
 ### 2.6 Drift and its resolution
 
 A domain with local edits (`e > 0`) has **drifted**. The cloud marks it,
@@ -493,20 +502,22 @@ state instead:
 3. **Small devices:** what the model costs on a FreeRTOS target. The C
    spike of the device's side (the PoC's README, "The C spike") answers
    most of it, on a Cortex-M4 at `-Os`:
-   - **code:** 3.9 KB to 5.4 KB, an optional module on its own line;
-     1.4 KB less without local edits;
+   - **code:** 4.0 KB to 5.9 KB, an optional module on its own line;
+     1.7 KB less without local edits;
    - **crypto:** 657 B of glue: SHA-256 and ECDSA P-256 verification are
      Mbed TLS's, which TLS links already;
-   - **stack:** 216 B in its deepest frame;
+   - **stack:** 328 B in its deepest frame;
+   - **storage:** the platform's, records each written whole: the
+     counters, a domain's header and content, an audit event. RAM keeps
+     only the headers, 96 B a domain: 1.6 KB for the gateway's
+     defaults, 6.2 KB for the turbine, 432 B for the mast, beside the
+     message buffer;
    - **behaviour:** the C device passes every test and randomised run of
-     the PoC, in the simulation in place of the Python device.
+     the PoC, in the simulation in place of the Python device, and the
+     invariants hold with power failing at any write.
 
-   **Still open: the storage.** The spike gives each domain a slot of the
-   largest size and keeps it all in RAM: 20 KB for the gateway's
-   defaults, 313 KB for the turbine, 1.2 KB for the mast. A real device
-   keeps the contents in flash, packed, and in RAM about 70 B for each
-   domain's counts and hash. That layout, with its atomic writes (2.5),
-   and a run on FreeRTOS in QEMU, are the spike's next steps.
+   **Still open:** a run on FreeRTOS in QEMU, and the module inside the
+   client, on its topics and PAL.
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,

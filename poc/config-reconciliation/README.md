@@ -172,6 +172,7 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html bu
 | [`c/`](c/) | The C spike: the device's side ([`recon_device.c`](c/recon_device.c)), its CBOR ([`recon_cbor.c`](c/recon_cbor.c)), its build-time limits ([`recon_config.h`](c/recon_config.h)), the PSA hooks ([`recon_psa.c`](c/recon_psa.c)), and [`size.sh`](c/size.sh) |
 | [`cdevice.py`](cdevice.py) | The C device in the simulation, through `ctypes`, with `RECON_DEVICE=c` |
 | [`test_c_cbor.py`](test_c_cbor.py), [`test_c_psa.py`](test_c_psa.py) | The C checker against Python's; the C hash and licence verifier against Python's |
+| [`test_c_storage.py`](test_c_storage.py) | The C device's storage: power failing at every write of a scenario, a write storage refuses, report blocks across restarts |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -690,8 +691,10 @@ TLS links already; the PoC's licences are P-256 now too.
    reading a content when it is fetched or replaced. That layout, and
    its atomic writes (the draft, 2.5), is the next step.
 
-Not covered yet: a run on FreeRTOS in QEMU, the storage above, and the
-module inside the client, on its topics and PAL.
+   Done since: "The C spike's storage, in records" below.
+
+Not covered yet: a run on FreeRTOS in QEMU, and the module inside the
+client, on its topics and PAL.
 
 ### Resending what the domains have now, numbered by blocks (2026-12-14)
 
@@ -736,6 +739,88 @@ an older report's acknowledgement clears nothing reported since; numbers
 rise across a restart, with one storage write; a block that runs out
 takes the next; a lost rejection.
 
+### The C spike's storage, in records (2026-12-14)
+
+The spike's weak point was its storage: a slot of the largest size for
+each domain, and all of it in RAM. Now storage is the platform's,
+behind two hooks, and RAM keeps only what each message needs.
+
+1. **Storage is records, by number,** each replaced whole: `read(id,
+   offset, buf, len)` and `write(id, head, body)`. After a power failure
+   a record is the old one or the new one, never a mix, which a flash
+   file system or a key-value store gives (LittleFS, NVS, a file renamed
+   over another). The records:
+   - **the counters** (16 B): the report block, the audit's last
+     acknowledged event, and the count of lost events;
+   - **a domain** for each slot: its header (88 B: name, schema, `n`,
+     `e`, hash, `from`, the last edit's event and time), then its
+     content, so content and counts change in one write (2.5);
+   - **an audit event** for each place in the queue (104 B), its slot
+     the event's number modulo the queue's length.
+
+2. **RAM keeps the headers only:** 96 B a domain with the report it was
+   last sent in. A content is read from storage when it is fetched,
+   straight into the message buffer, and when a rebase writes the
+   record again. An event is read when the audit is sent, twice: once to
+   count what fits a packet, once to write it.
+
+3. **A local edit writes two records: the event first, then the
+   domain.** Power failing between the two leaves an event newer than
+   its domain's last edit, whose number the domain's header keeps. At
+   the next start the device finds it and marks it void: that edit never
+   happened, and is never sent. An event written the other way round
+   would leave an edit with no event, which the audit can't account for.
+   If the domain's write is refused, the device marks the event void at
+   once.
+
+4. **A lost event is counted in the event that overwrites it.** When
+   the queue is full the new event takes the oldest one's place, and
+   carries the count of lost events, so the count survives a power
+   failure without a write of the counters. At a start the device takes
+   the largest count it finds; a void event keeps its count, as the
+   event it overwrote is gone all the same.
+
+5. **The start recovers the rest from the records:** the domains from
+   their slots, the next event's number from the events and the
+   domains' headers, which events are still queued, and the last trusted
+   time from the domains' last edits. The firmware converts a domain to
+   a new schema itself, reading the content with `recon_read_content`
+   and giving the converted one to `recon_update_schema`. If power
+   fails, it converts again at the next start.
+
+6. **Power fails at every write, and the invariants hold.** A scenario
+   of 17 writes (an edit adopted, a change, three edits offline
+   overflowing an audit queue of 2, a firmware update, a restart, a
+   change to the new schema) is run once for each write, with power
+   failing there, the write done or not. The device restarts from
+   storage, connects, and the invariants hold in all 34 runs. With the
+   void check removed, 3 tests fail; with the events' counts of lost
+   events ignored at a start, 2 fail. An event that forgets the count
+   when it overwrites nothing fails none: the cloud has the count by
+   then, from the batch that carried it. Seven new tests in all; **470
+   tests and 2,000 of 2,000 randomised runs pass** on the C device.
+
+7. **Its cost on a Cortex-M4, at `-Os`** ([`size.sh`](c/size.sh)).
+   Storage is now the records at most, each domain full, not RAM:
+
+   | Device | Code | PSA hooks | Storage at most | RAM | Message buffer | Deepest frame |
+   |---|---|---|---|---|---|---|
+   | Gateway (defaults) | 5,817 B | 657 B | 21,136 B | 1,600 B | 4,096 B | 328 B |
+   | Without local edits | 4,086 B | 72 B | 17,808 B | 1,584 B | 4,096 B | 216 B |
+   | Without an audit queue | 4,360 B | 657 B | 17,808 B | 1,592 B | 4,096 B | 216 B |
+   | Turbine | 5,945 B | 657 B | 319,792 B | 6,208 B | 16,384 B | 336 B |
+   | Met mast | 4,034 B | 72 B | 1,392 B | 432 B | 512 B | 216 B |
+
+   - **RAM: 1.6 KB for the gateway, 6.2 KB for the turbine,** down from
+     21 KB and 315 KB. What is left is the headers, 96 B a domain, and
+     the message buffer.
+   - **Code: 450 B more,** for the reads, the records and the recovery.
+   - **The deepest frame is 328 B,** a local edit with its event on the
+     stack.
+   - **Storage at most is what the records take with every domain
+     full.** A store that packs records takes what the contents use:
+     the turbine's 20 KB of contents and 52 KB of audit, not 262 KB.
+
 ## Conclusions
 
 The model works: under duplicated and lost messages, restarts, firmware
@@ -765,8 +850,10 @@ code, announced by the device; the wind farm shows the model at an
 industrial scale.
 
 The C spike answers most of what the PoC couldn't: the device's side
-is 3.9 KB to 5.4 KB of code on a Cortex-M4, its crypto is what TLS links
+is 4.0 KB to 5.9 KB of code on a Cortex-M4, its crypto is what TLS links
 already, its stack is small, and it behaves as the model in every test
-and randomised run. What is left is its storage: contents in flash,
-packed, with only counts and hashes in RAM.
+and randomised run. Its storage is records, written whole, with only
+the headers in RAM (1.6 KB for the gateway, 6.2 KB for the turbine), and
+a power failure at any write leaves the invariants holding. What is
+left is a run on FreeRTOS in QEMU, and the module inside the client.
 

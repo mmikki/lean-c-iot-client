@@ -1,7 +1,8 @@
 """The C spike's device (c/), in the simulation in place of device.py's:
 the same interface, so the tests, the randomised runs, the fleet and the
 wind farm can run on the C code. Its limits are build-time settings, so
-each set of limits is its own build, made on first use.
+each set of limits is its own build, made on first use. Its storage is
+Storage: records written whole, which can lose power at any write.
 
     RECON_DEVICE=c python3 -m pytest -q poc/config-reconciliation
 """
@@ -24,25 +25,67 @@ WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wpedantic", "-Wshadow", "-Wstrict-p
 
 TYPES = ["state", "state/ack", "audit", "audit/ack", "change", "fetch", "content"]
 RESULTS = ["ok", "not allowed", "clock", "domain", "signature", "device", "expired", "licence id", "invalid",
-           "full"]
+           "full", "storage"]
 
 HASH = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
                         ctypes.POINTER(ctypes.c_uint8))
 VALID = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32,
                          ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
-CONVERT = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_uint32,
-                           ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8),
-                           ctypes.c_size_t)
 VERIFY = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
                           ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8),
                           ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
 SEND = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
-KEEP = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
+READ = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t,
+                        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+WRITE = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8),
+                         ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+
+E_AT = 16   # a domain header's e: after format, name_len, slot, has_from, len, reserved, schema, n
 
 
 class Hooks(ctypes.Structure):
-    _fields_ = [("ctx", ctypes.c_void_p), ("hash", HASH), ("valid", VALID), ("convert", CONVERT),
-                ("verify", VERIFY), ("send", SEND), ("keep", KEEP)]
+    _fields_ = [("ctx", ctypes.c_void_p), ("hash", HASH), ("valid", VALID), ("verify", VERIFY),
+                ("send", SEND), ("read", READ), ("write", WRITE)]
+
+
+class Storage:
+    """The platform's storage: records by number, each written whole, so
+    a record is the old one or the new one (the draft, 2.5).
+
+    cut: the number of the write at which power fails, with that write
+    done (applied) or not; from then on the device is off, until a
+    restart. refuse: the numbers of writes storage refuses, the device
+    carrying on."""
+
+    def __init__(self, domains: int):
+        self.records: dict[int, bytes] = {}
+        self.domains = domains
+        self.writes = 0
+        self.cut: int | None = None
+        self.applied = False
+        self.refuse: set[int] = set()
+        self.off = False
+        self.edits = 0   # local edits that happened: a domain record written with e one higher
+
+    def read(self, rid: int) -> bytes | None:
+        return self.records.get(rid)
+
+    def write(self, rid: int, data: bytes) -> bool:
+        if self.off:
+            return False
+        self.writes += 1
+        if self.writes in self.refuse:
+            return False
+        if self.writes == self.cut:
+            self.off = True
+            if not self.applied:
+                return False
+        old = self.records.get(rid)
+        if 1 <= rid <= self.domains and old is not None and \
+                int.from_bytes(data[E_AT:E_AT + 4], "little") == int.from_bytes(old[E_AT:E_AT + 4], "little") + 1:
+            self.edits += 1
+        self.records[rid] = data
+        return not self.off
 
 
 def defines(limits: Limits) -> list[str]:
@@ -77,9 +120,11 @@ def library(limits: Limits) -> ctypes.CDLL:
     lib.recon_test_dump.argtypes = [p, p, ctypes.c_size_t]
     lib.recon_test_waiting.argtypes = [p]
     lib.recon_test_set_count.argtypes = [p, ctypes.c_uint32]
-    lib.recon_init.argtypes = [p, p, ctypes.c_char_p, ctypes.c_bool]
+    lib.recon_init.argtypes = [p, p, ctypes.c_char_p]
     lib.recon_add_domain.argtypes = [p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t]
-    lib.recon_update_schema.argtypes = [p, ctypes.c_char_p, ctypes.c_uint32]
+    lib.recon_update_schema.argtypes = [p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t]
+    lib.recon_read_content.restype = ctypes.c_long
+    lib.recon_read_content.argtypes = [p, ctypes.c_char_p, p, ctypes.c_size_t]
     lib.recon_connect.argtypes = lib.recon_disconnect.argtypes = lib.recon_resend.argtypes = [p]
     lib.recon_resend.restype = ctypes.c_bool
     lib.recon_receive.argtypes = [p, ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
@@ -105,12 +150,12 @@ class CDevice:
         self._serial = serial.encode()
         self._why = "ok"
         self._error: BaseException | None = None
-        self._edits = 0
         self._overwrote: list = []
         self._view: dict | None = None
-        self._hooks = Hooks(None, HASH(self._hash), VALID(self._valid), CONVERT(self._convert),
-                            VERIFY(self._verify), SEND(self._send), KEEP(self._keep))
-        self._call(self._lib.recon_init, self._serial, False)
+        self.storage = Storage(limits.domains)
+        self._hooks = Hooks(None, HASH(self._hash), VALID(self._valid), VERIFY(self._verify), SEND(self._send),
+                            READ(self._read), WRITE(self._write))
+        self._start()
 
     # --- The hooks -----------------------------------------------------------------------
 
@@ -134,14 +179,6 @@ class CDevice:
         return SCHEMAS[(domain.decode(), schema)].valid(dcbor.decode(ctypes.string_at(content, length)))
 
     @_guard
-    def _convert(self, _ctx, domain, old, new, data, length, out, cap):
-        converted = convert(domain.decode(), ctypes.string_at(data, length), old, new)
-        if len(converted) > cap:
-            return -1
-        ctypes.memmove(out, converted, len(converted))
-        return len(converted)
-
-    @_guard
     def _verify(self, _ctx, licence, length, device, domain, now, out, cap, out_len):
         licence_id, why = self.verifier(ctypes.string_at(licence, length), device.decode(), domain.decode(), now)
         self._why = why
@@ -154,14 +191,34 @@ class CDevice:
 
     @_guard
     def _send(self, _ctx, kind, payload, length):
+        if self.storage.off:
+            return   # power is gone
         wire = ctypes.string_at(payload, length)
         msg = dcbor.decode(wire)              # deterministic, or the checker raises
         assert dcbor.encode(msg) == wire      # and written as every producer would
         self.out.append((TYPES[kind], msg))
 
     @_guard
-    def _keep(self, _ctx, what, index):
-        pass
+    def _read(self, _ctx, rid, offset, buf, length):
+        record = self.storage.read(rid)
+        if record is None:
+            return -1
+        part = record[offset:offset + length]
+        ctypes.memmove(buf, part, len(part))
+        return len(part)
+
+    @_guard
+    def _write(self, _ctx, rid, head, head_len, body, body_len):
+        data = ctypes.string_at(head, head_len) + (ctypes.string_at(body, body_len) if body_len else b"")
+        done = self.storage.write(rid, data)
+        if self.storage.off:
+            self.online = False   # power is gone: the link with it
+        return done
+
+    def _start(self) -> None:
+        got = self._call(self._lib.recon_init, self._serial)
+        if got != 0 and not self.storage.off:
+            raise ValueError(RESULTS[got])
 
     def _call(self, fn, *args):
         self._view = None
@@ -181,7 +238,7 @@ class CDevice:
             n = self._lib.recon_test_dump(ctypes.byref(self._mem), buf, len(buf))
             dump = dcbor.decode(buf.raw[:n])
             self._view = {"domains": dump["domains"], "audit": dump["audit"], "lost": dump["lost"],
-                          "trusted_time": dump["trusted"], "report_block": dump["block"], "edits": self._edits,
+                          "trusted_time": dump["trusted"], "report_block": dump["block"], "edits": self.storage.edits,
                           "overwrote": self._overwrote}
         return self._view
 
@@ -226,9 +283,13 @@ class CDevice:
         self._call(self._lib.recon_disconnect)
 
     def restart(self) -> None:
+        """Power back, or a reset: RAM from storage."""
         self.online = False
         self.out.clear()
-        self._call(self._lib.recon_init, self._serial, True)
+        self.storage.off = False
+        self.storage.cut = None
+        self._start()
+        self._migrate()
 
     def resend(self) -> bool:
         if not self.online:
@@ -253,19 +314,29 @@ class CDevice:
         got = self._call(self._lib.recon_local_edit, domain.encode(), content, len(content), licence, len(licence),
                          now, -1 if reason is None else reason)
         if got == 0:
-            self._edits += 1
-            self._view = None
             return "ok"
         if RESULTS[got] in ("signature", "device", "expired") or (RESULTS[got] == "domain" and self._why != "ok"):
             return self._why
         return RESULTS[got]
 
     def firmware_update(self, firmware: dict[str, int]) -> None:
-        for domain, new in firmware.items():
+        self.firmware = dict(firmware)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """The firmware's domains in storage, at their schemas: at an
+        update, and at each start, as power may have failed in between."""
+        for domain, new in self.firmware.items():
             if domain not in self.flash["domains"]:
                 got = self._call(self._lib.recon_add_domain, domain.encode(), new, EMPTY, len(EMPTY))
+            elif self.flash["domains"][domain]["schema"] != new:
+                # The firmware converts the content in its own buffer (2.7).
+                d = self.flash["domains"][domain]
+                content = convert(domain, d["content"], d["schema"], new)
+                got = self._call(self._lib.recon_update_schema, domain.encode(), new, content, len(content))
             else:
-                got = self._call(self._lib.recon_update_schema, domain.encode(), new)
+                continue
+            if self.storage.off:
+                return   # power is gone: the next start converts
             if got != 0:
                 raise ValueError(RESULTS[got])
-        self.firmware = dict(firmware)
