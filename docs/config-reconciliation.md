@@ -97,9 +97,9 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   the tooling shows their names.
 - **Limits:** a device has at most a fixed number of domains, and a
   domain's content has a fixed largest size, so it always fits one message
-  and is never split. A component whose configuration is larger owns
-  several domains. If that ever isn't enough, a new version of the
-  protocol can raise the limits.
+  and is never split. Both are the integrator's, set at build time, and
+  announced by the device (2.11): devices differ too much for one figure.
+  A component whose configuration is larger owns several domains.
 - **128 bits is enough to identify configurations**, but not against an
   attacker who can author configurations: finding two with the same 128-bit
   hash takes about 2^64 SHA-256 operations, which a well-funded attacker
@@ -138,9 +138,15 @@ SHA-256 over those bytes, cut to its first **128 bits**.
 - **The audit trail** is a separate queue of events on the device, one for
   each local edit: the domain, its schema, the counts `n` and `e` after
   the edit, the hashes before and after, the time, the technician's
-  licence ID as the device verified it, and perhaps a reason code (open
-  question 4). The events are sent reliably and in order. The licence ID
-  identifies the technician only through the licensing server's database.
+  licence ID as the device verified it, and the edit's reason code, if the
+  technician's tool gave one (2.11). The events are sent reliably and in
+  order, in messages that each fit one packet. The licence ID identifies
+  the technician only through the licensing server's database.
+- **The audit queue's length is the integrator's** (2.11): hundreds of
+  events on a large Linux device, a few on a small one, or none. Without a
+  queue, the device still counts its local edits in `e`, so drift is still
+  seen, but not who made an edit or when; and the cloud checks its record
+  of the base only by the content (2.1).
 - **The audit queue is kept across a restart**, in the device's storage:
   the audit is as important as the state.
 - **The audit queue is circular.** When it is full while offline, the
@@ -266,6 +272,13 @@ be edited:
   licensing server's public key and verifies the signature offline, so an
   edit works in a plant without connectivity. Only getting a new licence
   needs the licensing server.
+- **The licence's format is the integrator's.** The client defines only
+  the verifier it calls: given the licence, the device's serial number,
+  the domain and the time, the verifier says yes or no, and gives the
+  licence ID that the audit event keeps, as opaque bytes up to a length
+  set at build time. The protocol never reads a licence. The client's
+  example is the PoC's: Ed25519, for one device, listing the domains it
+  allows, short-lived.
 - **Revocation can't be relied on** offline. Licences are short-lived
   instead.
 - **Their expiry needs a time the device can trust.** Some important devices
@@ -285,6 +298,41 @@ integrator's guide must warn against it.
 
 A change to one domain never needs a change to another to be applied with
 it. A product whose domains depend on each other isn't covered, at first.
+
+### 2.11 What the integrator chooses
+
+The protocol is the same on every device; its sizes and policies are the
+integrator's, set at build time, as the client's other limits are.
+Devices and clouds differ too much for one figure: a FreeRTOS sensor and
+a Linux controller with gigabytes of storage.
+
+| Choice | What it sets |
+|---|---|
+| Domains | The most a device has |
+| Domain size | The largest content of one domain, at most what fits one message |
+| Local edits | Allowed or not |
+| Audit queue | Its length in events, 0 for none |
+| Licence verifier | The integrator's function, and the licence ID's largest length |
+| Reason codes | Passed through or not; their meaning is the product's |
+
+- **The device announces its choices** in the registration's `config`
+  section (REG-10), at each connection; registration is an optional
+  module (REG-1), and a product without it must tell its cloud in its own
+  exchange. The cloud checks a change against
+  them before it sends it, rather than learn of a limit from a refusal,
+  and it knows not to expect events from a device without an audit queue.
+- **A device without local edits** is the smallest: no licence
+  verification, no audit queue, no Ed25519. It refuses every local edit,
+  so `e` stays 0 and it never drifts; it keeps the rest of the model:
+  contents by hash, the counts, conversions, and changes that expect a
+  state. The cloud learns of a change the device missed, and groups its
+  devices by content.
+- **The reason code is passed through, never read.** The technician's
+  tool may give an integer with an edit; the device keeps it in the audit
+  event and sends it as it is. The client defines no codes. Its example
+  suggests a few, such as commissioning, repair, recalibration and
+  troubleshooting, for a review of drift to tell an expected edit from an
+  unexplained one. A product that sees no value in it never sends it.
 
 ## 3. A first sketch of the messages
 
@@ -354,6 +402,9 @@ many the device's queue has dropped:
 }
 ```
 
+`licence` is the ID the integrator's verifier gave, and `reason`, if the
+tool gave one, the product's own code (2.11).
+
 **`c2d/{serial}/cfg/audit/ack`**: the events up to `seq` are stored; the
 device drops them from its queue:
 
@@ -391,27 +442,26 @@ state instead:
 
 ## 4. Open questions
 
-1. **The limits' figures:** how many domains, and how large each may be.
-2. **The audit queue's size** in the device's storage. It is most of the
-   model's storage: 32 events of about 130 B are 4.2 KB, against 2.0 KB
-   of contents for six domains (the PoC, phase 3). Its events could be
-   smaller: the licence as an index, times as differences.
-3. **The licence's format.**
-4. **The audit event's reason code:** whether an edit records why it was
-   made, such as commissioning, repair, recalibration or troubleshooting.
-   It would let a review of drift tell an expected edit from an
-   unexplained one, at about 2 B an event. Undecided: the codes, who
-   chooses one (presumably the technician, in their tool), whether the
-   device checks it, and whether a product can add its own. Section 3's
-   example shows it, but the PoC doesn't send it.
-5. **The topics and messages** of the protocol, in full, from the sketch
+1. **The topics and messages** of the protocol, in full, from the sketch
    in section 3: first for the client's own domains (`telemetry`, `fwd`,
-   `mqtt`, `debug`), then for an imagined complex domain.
-6. **Small devices:** what the model costs in code, RAM and storage, and
-   whether a FreeRTOS device can afford it. The PoC shows the device's
-   side is small in logic: the checker (62 lines of Python), SHA-256, two
-   counts per domain, the audit queue, an Ed25519 signature check. Its
-   cost in C is for a spike, if the model goes further.
+   `mqtt`, `debug`), then for a large industrial example, to show what
+   contents by hash are for: an imagined wind farm. A turbine's
+   controller could have domains such as the grid code's settings, the
+   same for every turbine in one country; the power curve and operating
+   limits, the same for one model; curtailment schedules for noise,
+   shadow flicker or bats, per site and some per turbine; a calibration
+   for each blade's pitch; and the condition monitoring's vibration
+   sensors, tens of KB over several domains. Three hundred turbines on two
+   grid codes are two contents in the cloud; a technician's recalibration
+   of one blade is drift on one domain. These domains are invented for
+   the example, not taken from a real turbine.
+2. **The client's default limits:** the figures a build gets without
+   choosing (2.11), from the wind farm's example and the C spike.
+3. **Small devices:** what the model costs in code, RAM and storage, on
+   Linux and on a FreeRTOS target, with and without local edits. The PoC
+   shows the device's side is small in logic: the checker (62 lines of
+   Python), SHA-256, two counts per domain, the audit queue, an Ed25519
+   signature check. A C spike of the device's side measures it.
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,
@@ -426,3 +476,13 @@ device after an incompatible schema change, with the cloud converting a
 drifted domain's base; every message at QoS 0, acknowledged by the
 application; the message type in the topic only, and the base kept by the
 cloud alone.
+
+Decided by the owner on 2026-12-14, and written into section 2.11: the
+limits, the audit queue's length (0 too), and whether local edits are
+allowed are the integrator's, set at build time and announced by the
+device; a device without local edits is a mode of its own; the licence's
+format is the integrator's, behind a verifier the client calls, with an
+Ed25519 example; the reason code is passed through, its codes the
+product's. The investigation goes on: the PoC grows a device without
+audit, one without local edits, the announced limits and the wind farm,
+and then a C spike of the device's side.

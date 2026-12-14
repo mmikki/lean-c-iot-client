@@ -128,10 +128,10 @@ before the next.
 
 ## 6. Not in it
 
-- The client's C code, and its cost on a device: question 4 gives only a
-  first sign. The cost is assessed once the model is complete.
+- The client's C code, and its cost on a device: the PoC gives only a
+  first sign. A C spike measures it (the design's open question 3).
 - A real MQTT broker. The topics and the messages are the design's
-  first sketch, to be settled with the protocol (its open question 5).
+  first sketch, to be settled with the protocol (its open question 1).
 - A cloud's database technology, its scale, and its user interface.
 - Domains that depend on each other, and licences wider than one device
   (excluded by the draft, at first).
