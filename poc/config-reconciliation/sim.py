@@ -4,6 +4,7 @@ is decoded by the checker, so the sizes are real ones."""
 
 from __future__ import annotations
 
+import os
 import random
 from collections import defaultdict
 from dataclasses import dataclass
@@ -11,7 +12,11 @@ from dataclasses import dataclass
 import dcbor
 from cloud import Cloud, NEEDS_AGENT, OK
 from device import Device
-from recon import Limits, LicensingServer, ed25519_verifier, h
+
+# RECON_DEVICE=c runs the C spike's device (c/, cdevice.py) in place of device.py's.
+if os.environ.get("RECON_DEVICE") == "c":
+    from cdevice import CDevice as Device   # noqa: F811
+from recon import Limits, LicensingServer, licence_verifier, h
 
 FIRMWARE_1 = {"telemetry": 1, "fwd": 1, "mqtt": 1, "debug": 1}
 PRODUCT = "gateway"
@@ -68,7 +73,7 @@ class World:
         the device's own contents, such as its calibration; it tells the
         cloud which profile the device should have, and what it wrote."""
         limits = limits or self.limits
-        verifier = ed25519_verifier(self.licensing.public) if limits.local_edits else None
+        verifier = licence_verifier(self.licensing.public) if limits.local_edits else None
         dev = Device(serial, firmware or FIRMWARE_1, verifier, limits)
         values = self.cloud.profiles[(product, profile)]
         written = {d: c for d, (_, c) in values.items()} if write else {}

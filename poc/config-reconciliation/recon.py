@@ -7,7 +7,10 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Callable
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.exceptions import InvalidSignature
 
 import dcbor
@@ -158,38 +161,50 @@ def convert(domain: str, content: bytes, old: int, new: int) -> bytes:
 
 
 # --- Licences (the draft, 2.8) ---------------------------------------------------
+#
+# The client's example, on ECDSA P-256 with SHA-256, which a device that
+# speaks TLS links already: the signature as r || s, 64 bytes, as PSA
+# Crypto verifies it (the C spike's recon_psa.c).
 
 @dataclass
 class LicensingServer:
-    key: Ed25519PrivateKey = field(default_factory=Ed25519PrivateKey.generate)
+    key: ec.EllipticCurvePrivateKey = field(default_factory=lambda: ec.generate_private_key(ec.SECP256R1()))
 
     @property
-    def public(self) -> Ed25519PublicKey:
+    def public(self) -> ec.EllipticCurvePublicKey:
         return self.key.public_key()
+
+    def point(self) -> bytes:
+        """The public key as an uncompressed point, 65 bytes, for PSA."""
+        return self.public.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
 
     def issue(self, licence_id: str, device: str, domains: list[str], not_after: int) -> bytes:
         body = dcbor.encode({"id": licence_id, "device": device, "domains": sorted(domains),
                              "not_after": not_after})
-        return dcbor.encode({"body": body, "sig": self.key.sign(body)})
+        r, s = decode_dss_signature(self.key.sign(body, ec.ECDSA(hashes.SHA256())))
+        return dcbor.encode({"body": body, "sig": r.to_bytes(32, "big") + s.to_bytes(32, "big")})
 
 
-def ed25519_verifier(public: Ed25519PublicKey):
-    """The client's example of the integrator's licence verifier (the
-    draft, 2.8): given the licence, the device's serial number, the domain
-    and the time, the licence ID, or None and why not. The protocol never
-    reads a licence."""
+def licence_verifier(public: ec.EllipticCurvePublicKey):
+    """The client's example of the integrator's licence verifier: given
+    the licence, the device's serial number, the domain and the time, the
+    licence ID, or None and why not. The protocol never reads a licence."""
     def verify(licence: bytes, device: str, domain: str, now: int) -> tuple[str | None, str]:
         body, why = verify_licence(public, licence, device, domain, now)
         return (body["id"] if body else None), why
     return verify
 
 
-def verify_licence(public: Ed25519PublicKey, licence: bytes, device: str, domain: str,
+def verify_licence(public: ec.EllipticCurvePublicKey, licence: bytes, device: str, domain: str,
                    now: int) -> tuple[dict | None, str]:
     """The licence's body, or None and why not."""
     try:
         outer = dcbor.decode(licence)
-        public.verify(outer["sig"], outer["body"])
+        sig = outer["sig"]
+        if len(sig) != 64:
+            raise InvalidSignature
+        der = encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big"))
+        public.verify(der, outer["body"], ec.ECDSA(hashes.SHA256()))
         body = dcbor.decode(outer["body"])
     except (dcbor.NotDeterministic, InvalidSignature, KeyError, TypeError):
         return None, "signature"

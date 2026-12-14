@@ -278,8 +278,9 @@ be edited:
   the domain and the time, the verifier says yes or no, and gives the
   licence ID that the audit event keeps, as opaque bytes up to a length
   set at build time. The protocol never reads a licence. The client's
-  example is the PoC's: Ed25519, for one device, listing the domains it
-  allows, short-lived.
+  example is the PoC's: signed with ECDSA P-256, which a device that
+  speaks TLS has already, for one device, listing the domains it allows,
+  short-lived.
 - **Revocation can't be relied on** offline. Licences are short-lived
   instead.
 - **Their expiry needs a time the device can trust.** Some important devices
@@ -328,7 +329,7 @@ a Linux controller with gigabytes of storage.
   **over limit**, and waits for the configuration management agent to
   replace it with a content that fits.
 - **A device without local edits** is the smallest: no licence
-  verification, no audit queue, no Ed25519. It refuses every local edit,
+  verification, no audit queue, no signature check. It refuses every local edit,
   so `e` stays 0 and it never drifts; it keeps the rest of the model:
   contents by hash, the counts, conversions, and changes that expect a
   state. The cloud learns of a change the device missed, and groups its
@@ -475,11 +476,28 @@ state instead:
    256 B, 60 B of storage and a full report of 115 B. The PoC's gateway
    defaults, 16 domains of 1 KB and 32 events, fit neither. The C spike
    gives the rest: what each setting costs in RAM and storage.
-3. **Small devices:** what the model costs in code, RAM and storage, on
-   Linux and on a FreeRTOS target, with and without local edits. The PoC
-   shows the device's side is small in logic: the checker (62 lines of
-   Python), SHA-256, two counts per domain, the audit queue, an Ed25519
-   signature check. A C spike of the device's side measures it.
+3. **Small devices:** what the model costs on a FreeRTOS target. The C
+   spike of the device's side (the PoC's README, "The C spike") answers
+   most of it, on a Cortex-M4 at `-Os`:
+   - **code:** 3.7 KB to 5.3 KB, an optional module on its own line;
+     1.4 KB less without local edits;
+   - **crypto:** 657 B of glue: SHA-256 and ECDSA P-256 verification are
+     Mbed TLS's, which TLS links already;
+   - **stack:** 216 B in its deepest frame;
+   - **behaviour:** the C device passes every test and randomised run of
+     the PoC, in the simulation in place of the Python device.
+
+   **Still open: the storage.** The spike gives each domain a slot of the
+   largest size and keeps it all in RAM: 20 KB for the gateway's
+   defaults, 313 KB for the turbine, 1.2 KB for the mast. A real device
+   keeps the contents in flash, packed, and in RAM about 70 B for each
+   domain's counts and hash. That layout, with its atomic writes (2.5),
+   and a run on FreeRTOS in QEMU, are the spike's next steps.
+
+   The spike also resends a report that waits for its acknowledgement
+   with the domains' current state and a new number, not as it was sent
+   (2.3): the device keeps no copies, and the randomised runs send as
+   many reports.
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,
@@ -500,7 +518,9 @@ limits, the audit queue's length (0 too), and whether local edits are
 allowed are the integrator's, set at build time and announced by the
 device; a device without local edits is a mode of its own; the licence's
 format is the integrator's, behind a verifier the client calls, with an
-Ed25519 example; the reason code is passed through, its codes the
+example on ECDSA P-256 (changed from Ed25519 for the C spike, which Mbed
+TLS doesn't have); the reason code is passed through, its codes the
 product's. The investigation goes on. The PoC has tried a device
 without an audit queue, one without local edits, the announced limits
-and the wind farm (2026-12-14); next is a C spike of the device's side.
+and the wind farm, and a C spike of the device's side, standalone at
+first (2026-12-14).

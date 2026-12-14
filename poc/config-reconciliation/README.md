@@ -50,7 +50,7 @@ can be replayed exactly:
 | **Agent** | The configuration management agent: resolves drift and conflicts by a policy (adopt, revert, replace), as a person or an automatic system would. |
 | **Device** | Its storage: each domain's schema, content and counts `n` and `e`, the audit queue, the last trusted time. It checks deterministic CBOR, verifies licences, and applies a change only if its `expect` is the device's counts. It can restart at any step. |
 | **Factory** | Writes a default profile, or nothing, and tells the cloud, or forgets to. |
-| **Technician's tool** | Encodes an edit in deterministic CBOR, with a licence signed by the licensing server (Ed25519), for one device and a list of domains, short-lived. |
+| **Technician's tool** | Encodes an edit in deterministic CBOR, with a licence signed by the licensing server (ECDSA P-256), for one device and a list of domains, short-lived. |
 | **Firmware update** | Moves a domain to a new schema, compatible or not, with a conversion that the device and the cloud both run. |
 | **Transport** | Between the device and the cloud. Since the acknowledgements below, every message is QoS 0 and acknowledged by the application, as in the simple model: a message may be lost, nothing is queued for an offline device, a resend may arrive twice or late, and the cloud's database write may fail; a connection can drop at any point; a device can be offline for long. Faults are injected by the seed. (Phases 1 to 3 ran on QoS 1.) |
 
@@ -144,6 +144,9 @@ scripts/podman.sh python3 poc/config-reconciliation/measure.py
 scripts/podman.sh python3 poc/config-reconciliation/chaos.py --runs 1000
 scripts/podman.sh python3 poc/config-reconciliation/fleet.py --devices 10000
 scripts/podman.sh python3 poc/config-reconciliation/windfarm.py
+scripts/podman.sh env RECON_DEVICE=c python3 -m pytest -q poc/config-reconciliation   # on the C device
+scripts/podman.sh env RECON_DEVICE=c python3 poc/config-reconciliation/chaos.py --runs 2000
+scripts/podman.sh poc/config-reconciliation/c/size.sh
 scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py > poc/config-reconciliation/diagrams.md'
 scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html build/diagrams'
 ```
@@ -166,6 +169,9 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html bu
 | [`test_acks.py`](test_acks.py) | Acknowledgements at QoS 0: lost reports and changes resent, a failed database write, a report recorded twice, a stale fetch, a rejected change, contradicted and missing records |
 | [`test_limits.py`](test_limits.py) | What the integrator chooses: the limits announced and checked, a device without local edits, one without an audit queue, the audit in batches, the licence verifier, the reason code |
 | [`windfarm.py`](windfarm.py), [`test_windfarm.py`](test_windfarm.py) | An imagined wind farm: turbines with large calibrations, and met masts without local edits |
+| [`c/`](c/) | The C spike: the device's side ([`recon_device.c`](c/recon_device.c)), its CBOR ([`recon_cbor.c`](c/recon_cbor.c)), its build-time limits ([`recon_config.h`](c/recon_config.h)), the PSA hooks ([`recon_psa.c`](c/recon_psa.c)), and [`size.sh`](c/size.sh) |
+| [`cdevice.py`](cdevice.py) | The C device in the simulation, through `ctypes`, with `RECON_DEVICE=c` |
+| [`test_c_cbor.py`](test_c_cbor.py), [`test_c_psa.py`](test_c_psa.py) | The C checker against Python's; the C hash and licence verifier against Python's |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -581,7 +587,7 @@ mixed in each, and the fleet's and the wind farm's invariants.
    4,096 B packet.
 
 6. **The licence verifier is the integrator's,** a function the device
-   calls; the PoC's Ed25519 licence is its example. A licence ID longer
+   calls; the PoC's signed licence is its example. A licence ID longer
    than the audit keeps is refused. **The reason code** is passed
    through, or left out where the product doesn't want it.
 
@@ -624,6 +630,67 @@ mixed in each, and the fleet's and the wind farm's invariants.
    adding up the rows' sizes takes 5 s. Tooling that splits domains
    must do the same.
 
+### The C spike (2026-12-14)
+
+The device's side in C ([`c/`](c/)), standalone: a message comes in and
+goes out as its type and its CBOR payload, storage is behind a hook, and
+the limits are build-time settings. The owner's decisions: standalone
+first, and the example licence on ECDSA P-256, which a device that speaks
+TLS links already; the PoC's licences are P-256 now too.
+
+1. **It behaves as the model.** With `RECON_DEVICE=c` the simulation
+   runs the C device in place of Python's, a build for each set of
+   limits: **all 458 tests, 2,000 of 2,000 randomised runs**, the fleet
+   of 10,000 and the wind farm pass on it. Every message it writes is
+   decoded by Python's checker and encoded again to the same bytes. A
+   deliberate bug in the C device, an edit that doesn't count, fails 16
+   tests.
+
+2. **Its checker is Python's.** The same verdict on the known cases, on
+   100,000 random byte strings and on 50,000 mutations of real messages.
+   The C hash and the P-256 verifier, against the client's build of
+   Mbed TLS, give Python's answers in all 11 cases.
+
+3. **A report waiting for its acknowledgement isn't kept as it was
+   sent.** The device keeps only which domains' latest reports wait, and
+   the resend timer sends what they have now, numbered anew. The latest
+   state is all the cloud uses, so this saves a copy of up to a packet
+   for each waiting report, and costs nothing: the randomised runs sent
+   153,466 reports, against 154,219 from the Python device. The draft
+   says a report is resent as it was; it could say this instead.
+
+4. **Its cost on a Cortex-M4, at `-Os`** ([`size.sh`](c/size.sh)):
+
+   | Device | Code | PSA hooks | Storage | RAM beside it | Message buffer | Deepest frame |
+   |---|---|---|---|---|---|---|
+   | Gateway (defaults) | 5,223 B | 657 B | 20,320 B | 336 B | 4,096 B | 216 B |
+   | Without local edits | 3,860 B | 72 B | 17,224 B | 336 B | 4,096 B | 136 B |
+   | Without an audit queue | 4,110 B | 657 B | 17,232 B | 336 B | 4,096 B | 136 B |
+   | Turbine | 5,317 B | 657 B | 313,504 B | 1,296 B | 16,384 B | 216 B |
+   | Met mast | 3,740 B | 72 B | 1,240 B | 96 B | 512 B | 136 B |
+
+   - **Code: 3.7 KB to 5.3 KB**, as an optional module on its own line,
+     as the registration is. The checker, reader and writer are 294
+     lines of C, the device 583. Without local edits it loses 1.4 KB.
+   - **Crypto: 657 B of glue.** SHA-256 and ECDSA P-256 verification
+     are Mbed TLS's, which TLS needs for the server's certificate, so
+     they add no code. Without local edits only the hash is left: 72 B.
+   - **The stack is small:** the deepest frame is 216 B, a local edit.
+     The first build had a 4,208 B frame: a domain's record, content and
+     all, built on the stack. It is now written in place.
+
+5. **Storage is the spike's weak point.** Each domain has a slot of the
+   largest size, and the spike keeps the whole store in RAM, as its
+   `recon_device_t`. The gateway reserves 16 KB for 2 KB of contents,
+   the turbine 262 KB for 20 KB. Only the mast's, 1.2 KB, is small
+   enough as it is. A real device keeps the contents in flash, packed,
+   and in RAM only each domain's counts and hash (about 70 B a domain),
+   reading a content when it is fetched or replaced. That layout, and
+   its atomic writes (the draft, 2.5), is the next step.
+
+Not covered yet: a run on FreeRTOS in QEMU, the storage above, and the
+module inside the client, on its topics and PAL.
+
 ## Conclusions
 
 The model works: under duplicated and lost messages, restarts, firmware
@@ -650,9 +717,9 @@ none, a device without local edits, the licence verifier and the reason
 code, announced by the device; the wind farm shows the model at an
 industrial scale.
 
-What the PoC can't answer: the cost in C on a small device. The device's
-side is small in logic: the checker, SHA-256, two counts per domain, the
-audit queue, a licence's Ed25519 signature check. Its storage, about
-6 KB here, is mostly the audit queue. That is for a C spike, if the
-model goes further.
+The C spike answers most of what the PoC couldn't: the device's side
+is 3.7 KB to 5.3 KB of code on a Cortex-M4, its crypto is what TLS links
+already, its stack is small, and it behaves as the model in every test
+and randomised run. What is left is its storage: contents in flash,
+packed, with only counts and hashes in RAM.
 
