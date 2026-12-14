@@ -76,6 +76,7 @@ def library(limits: Limits) -> ctypes.CDLL:
     lib.recon_test_dump.restype = ctypes.c_size_t
     lib.recon_test_dump.argtypes = [p, p, ctypes.c_size_t]
     lib.recon_test_waiting.argtypes = [p]
+    lib.recon_test_set_count.argtypes = [p, ctypes.c_uint32]
     lib.recon_init.argtypes = [p, p, ctypes.c_char_p, ctypes.c_bool]
     lib.recon_add_domain.argtypes = [p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t]
     lib.recon_update_schema.argtypes = [p, ctypes.c_char_p, ctypes.c_uint32]
@@ -180,7 +181,8 @@ class CDevice:
             n = self._lib.recon_test_dump(ctypes.byref(self._mem), buf, len(buf))
             dump = dcbor.decode(buf.raw[:n])
             self._view = {"domains": dump["domains"], "audit": dump["audit"], "lost": dump["lost"],
-                          "trusted_time": dump["trusted"], "edits": self._edits, "overwrote": self._overwrote}
+                          "trusted_time": dump["trusted"], "report_block": dump["block"], "edits": self._edits,
+                          "overwrote": self._overwrote}
         return self._view
 
     @property
@@ -189,6 +191,14 @@ class CDevice:
         no copies, only which domains' latest reports wait: one entry for
         each, and one for a full report."""
         return dict.fromkeys(range(self._lib.recon_test_waiting(ctypes.byref(self._mem))))
+
+    @property
+    def count(self) -> int:
+        raise AttributeError("write-only: the C device's count is in its RAM")
+
+    @count.setter
+    def count(self, n: int) -> None:
+        self._lib.recon_test_set_count(ctypes.byref(self._mem), n)
 
     def entry(self, domain: str) -> dict:
         d = self.flash["domains"][domain]

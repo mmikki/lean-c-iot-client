@@ -6,6 +6,7 @@
 #include "recon_cbor.h"
 
 #define V 1   /* the protocol's version, in every payload */
+#define BLOCK 0x10000u   /* report numbers in a block */
 #define NONE UINT64_MAX
 
 /* --- Domains ---------------------------------------------------------------------- */
@@ -58,17 +59,22 @@ static bool before(const char *a, size_t alen, const char *b, size_t blen)
 
 void recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const char *serial, bool kept)
 {
-    if (!kept) {
-        memset(&dev->store, 0, sizeof dev->store);
-#if RECON_AUDIT_EVENTS
-        dev->store.next_seq = 1;
-#endif
-    }
     dev->hooks = hooks;
     dev->serial = serial;
     dev->online = false;
     memset(dev->sent, 0, sizeof dev->sent);
     dev->full = 0;
+    dev->count = 0;
+    if (!kept) {
+        memset(&dev->store, 0, sizeof dev->store);
+        dev->store.report_block = 1;
+#if RECON_AUDIT_EVENTS
+        dev->store.next_seq = 1;
+#endif
+    } else {
+        dev->store.report_block++;   /* a new block: the start's one write */
+    }
+    keep(dev, RECON_KEEP_COUNTS, 0);
     for (int i = 0; i < dev->store.count; i++) {
         rehash(dev, i);
     }
@@ -180,17 +186,28 @@ static void send(recon_device_t *dev, recon_type_t type, const recon_writer_t *w
     }
 }
 
-/* A report of the domains marked in want, or of all with full; with
- * rejected, the number of a change the device refused for itself. Numbered
- * from storage, so the cloud can tell a late copy of an old report. */
+/* A report's number, rising across restarts, so the cloud can tell a late
+ * copy of an old report from a new one. */
+static uint64_t next_report(recon_device_t *dev)
+{
+    if (++dev->count == BLOCK) {
+        dev->store.report_block++;   /* the count ran out: a new block */
+        keep(dev, RECON_KEEP_COUNTS, 0);
+        dev->count = 1;
+    }
+    return (uint64_t)dev->store.report_block * BLOCK + dev->count;
+}
+
+/* A report of the domains marked in want as they are now, or of all with
+ * full; with rejected, the number of a change the device refused for
+ * itself. */
 static void report(recon_device_t *dev, const bool *want, bool full, uint64_t rejected)
 {
     if (!dev->online) {
         return;
     }
     recon_store_t *s = &dev->store;
-    uint32_t seq = ++s->report_seq;
-    keep(dev, RECON_KEEP_COUNTS, 0);
+    uint64_t seq = next_report(dev);
     int count = 0;
     for (int i = 0; i < s->count; i++) {
         count += full || want[i];

@@ -6,6 +6,13 @@
 size_t recon_test_size(void);
 size_t recon_test_dump(const recon_device_t *dev, uint8_t *buf, size_t cap);
 int recon_test_waiting(const recon_device_t *dev);
+void recon_test_set_count(recon_device_t *dev, uint32_t count);
+
+/* As if count reports were sent in this block. */
+void recon_test_set_count(recon_device_t *dev, uint32_t count)
+{
+    dev->count = count;
+}
 
 /* The reports waiting for an acknowledgement: how many domains' latest
  * reports, and one more for a full report. */
@@ -23,14 +30,14 @@ size_t recon_test_size(void)
     return sizeof(recon_device_t);
 }
 
-/* {"lost", "audit", "domains", "trusted"}: each domain with its content's
+/* {"lost", "audit", "block", "domains", "trusted"}: each domain with its content's
  * bytes, not its hash; each event as the audit message has it. */
 size_t recon_test_dump(const recon_device_t *dev, uint8_t *buf, size_t cap)
 {
     const recon_store_t *s = &dev->store;
     recon_writer_t w;
     recon_w_init(&w, buf, cap);
-    recon_w_head(&w, 5, 4);
+    recon_w_head(&w, 5, 5);
     recon_w_text(&w, "lost");
 #if RECON_AUDIT_EVENTS
     recon_w_uint(&w, s->lost);
@@ -44,6 +51,8 @@ size_t recon_test_dump(const recon_device_t *dev, uint8_t *buf, size_t cap)
     recon_w_text(&w, "audit");
     recon_w_head(&w, 4, 0);
 #endif
+    recon_w_text(&w, "block");
+    recon_w_uint(&w, s->report_block);
     recon_w_text(&w, "domains");
     recon_w_head(&w, 5, s->count);
     for (int i = 0; i < s->count; i++) {

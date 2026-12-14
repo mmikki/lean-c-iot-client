@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(__file__))
 
 import dcbor   # noqa: E402
+from recon import BLOCK   # noqa: E402
 from sim import World   # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]   # the repository, for the code card
@@ -36,10 +37,15 @@ def values(v: dict) -> str:
     return ", ".join(f"{k}={x}" for k, x in v.items())
 
 
+def number(seq: int) -> str:
+    """A report's number as its block and its count in the block: 1.3."""
+    return f"{seq // BLOCK}.{seq % BLOCK}"
+
+
 def summary(kind: str, msg: dict) -> str:
     """What matters of a message's payload; its type is the topic's."""
     if kind == "state":
-        head = f"report {msg['seq']}" + (", full" if msg.get("full") else "")
+        head = f"report {number(msg['seq'])}" + (", full" if msg.get("full") else "")
         parts = []
         for d, e in msg["domains"].items():
             p = f"{d} n={e['n']} e={e['e']} content {short(e['content'])}"
@@ -59,7 +65,7 @@ def summary(kind: str, msg: dict) -> str:
         n = len(msg['events'])
         return f"{n} event{'s' if n != 1 else ''}, {msg['lost']} lost"
     if kind == "state/ack":
-        return f"report {msg['seq']} stored"
+        return f"report {number(msg['seq'])} stored"
     if kind == "audit/ack":
         return f"events up to {msg['seq']} stored"
     return ""
@@ -152,8 +158,8 @@ def lost_change():
 def failed_write():
     """The cloud receives a report, records it, and acknowledges it only once
     the database write has succeeded. Here the write fails: nothing is
-    acknowledged, the device's resend timer sends the report again, and
-    the second write succeeds."""
+    acknowledged, the device's resend timer sends the domain's state
+    again, in a new report, and the second write succeeds."""
     w = world()
     w.connect(SN)
     w.failing_writes = 1

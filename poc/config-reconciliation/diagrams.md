@@ -13,23 +13,23 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 1, full: debug n=0 e=0 content c19a / telemetry n=0 e=0 content c19a (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.1, full: debug n=0 e=0 content c19a / telemetry n=0 e=0 content c19a (124 B)
     Note over C: debug: pending
     Note over C: telemetry: pending
-    C->>D: c2d/SN-1/cfg/state/ack · report 1 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.1 stored (13 B)
     C->>D: c2d/SN-1/cfg/change · debug n=1 expect n=0 e=0: level=3 (55 B)
     C->>D: c2d/SN-1/cfg/change · telemetry n=1 expect n=0 e=0: enabled=True, interval_s=60 (74 B)
-    D->>C: d2c/SN-1/cfg/state · report 2: debug n=1 e=0 content f53f (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.2: debug n=1 e=0 content f53f (68 B)
     Note over C: debug: ok
-    D->>C: d2c/SN-1/cfg/state · report 3: telemetry n=1 e=0 content 11b5 (68 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.3: telemetry n=1 e=0 content 11b5 (72 B)
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 2 stored (9 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 3 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.2 stored (13 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.3 stored (13 B)
 ```
 
 ## Failed write
 
-The cloud receives a report, records it, and acknowledges it only once the database write has succeeded. Here the write fails: nothing is acknowledged, the device's resend timer sends the report again, and the second write succeeds.
+The cloud receives a report, records it, and acknowledges it only once the database write has succeeded. Here the write fails: nothing is acknowledged, the device's resend timer sends the domain's state again, in a new report, and the second write succeeds.
 
 ```mermaid
 sequenceDiagram
@@ -38,19 +38,19 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 1 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.1 stored (13 B)
     T->>D: edit debug
-    D->>C: d2c/SN-1/cfg/state · report 2: debug n=0 e=1 content d310 (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.2: debug n=0 e=1 content d310 (68 B)
     Note over C: database: write failed, not acknowledged
     D->>C: d2c/SN-1/cfg/audit · 1 event, 0 lost (120 B)
     C->>D: c2d/SN-1/cfg/audit/ack · events up to 1 stored (9 B)
     Note over D: resend timers
-    D->>C: d2c/SN-1/cfg/state · report 2: debug n=0 e=1 content d310 (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.3: debug n=0 e=1 content d310 (68 B)
     Note over C: debug: fetching
-    C->>D: c2d/SN-1/cfg/state/ack · report 2 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.3 stored (13 B)
     C->>D: c2d/SN-1/cfg/fetch · debug d310 (39 B)
     D->>C: d2c/SN-1/cfg/content · debug (42 B)
     Note over C: debug: drifted
@@ -67,24 +67,24 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 1 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.1 stored (13 B)
     T->>D: edit debug
-    D->>C: d2c/SN-1/cfg/state · report 2: debug n=0 e=1 content d310 (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.2: debug n=0 e=1 content d310 (68 B)
     Note over C: debug: fetching
     D->>C: d2c/SN-1/cfg/audit · 1 event, 0 lost (120 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 2 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.2 stored (13 B)
     C->>D: c2d/SN-1/cfg/fetch · debug d310 (39 B)
     C->>D: c2d/SN-1/cfg/audit/ack · events up to 1 stored (9 B)
     D->>C: d2c/SN-1/cfg/content · debug (42 B)
     Note over C: debug: drifted
     O->>C: agent: adopt debug
     C->>D: c2d/SN-1/cfg/change · debug n=1 expect n=0 e=1: rebase d310 (62 B)
-    D->>C: d2c/SN-1/cfg/state · report 3: debug n=1 e=0 content d310 (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.3: debug n=1 e=0 content d310 (68 B)
     Note over C: debug: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 3 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.3 stored (13 B)
 ```
 
 ## Conflict
@@ -98,24 +98,24 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 1 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.1 stored (13 B)
     Note over D: disconnected
     O->>C: operator: wants debug level: 2
     T->>D: edit debug
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 2, full: debug n=0 e=1 content d310 / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.2, full: debug n=0 e=1 content d310 / telemetry n=0 e=0 content 11b5 (124 B)
     Note over C: debug: conflict
     D->>C: d2c/SN-1/cfg/audit · 1 event, 0 lost (120 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 2 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.2 stored (13 B)
     C->>D: c2d/SN-1/cfg/audit/ack · events up to 1 stored (9 B)
     O->>C: agent: replace debug
     C->>D: c2d/SN-1/cfg/change · debug n=2 expect n=0 e=1: level=4 (55 B)
-    D->>C: d2c/SN-1/cfg/state · report 3: debug n=2 e=0 content 135c (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.3: debug n=2 e=0 content 135c (68 B)
     Note over C: debug: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 3 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.3 stored (13 B)
 ```
 
 ## Lost change
@@ -129,20 +129,20 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 1 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.1 stored (13 B)
     Note over D: disconnected
     O->>C: operator: wants debug level: 4
     Note over D: offline: the change is lost
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 2 stored (9 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.2 stored (13 B)
     C->>D: c2d/SN-1/cfg/change · debug n=2 expect n=0 e=0: level=4 (55 B)
-    D->>C: d2c/SN-1/cfg/state · report 3: debug n=2 e=0 content 135c (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.3: debug n=2 e=0 content 135c (68 B)
     Note over C: debug: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 3 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.3 stored (13 B)
 ```
 
 ## Resend and edit back
@@ -156,29 +156,29 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 1 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.1 stored (13 B)
     Note over D: disconnected
     O->>C: operator: wants debug level: 4
     Note over D: connected
     Note over D: resend timer in the cloud
     C->>D: c2d/SN-1/cfg/change · debug n=1 expect n=0 e=0: level=4 (55 B)
-    D->>C: d2c/SN-1/cfg/state · report 2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.2, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
     T->>D: edit debug
-    D->>C: d2c/SN-1/cfg/state · report 3: debug n=1 e=0 content 135c (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.3: debug n=1 e=0 content 135c (68 B)
     Note over C: debug: ok
-    D->>C: d2c/SN-1/cfg/state · report 4: debug n=1 e=1 content f53f (64 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.4: debug n=1 e=1 content f53f (68 B)
     Note over C: debug: drifted
     D->>C: d2c/SN-1/cfg/audit · 1 event, 0 lost (120 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 2 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.2 stored (13 B)
     C->>D: c2d/SN-1/cfg/change · debug n=2 expect n=0 e=0: level=4 (55 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 3 stored (9 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 4 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.3 stored (13 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.4 stored (13 B)
     C->>D: c2d/SN-1/cfg/audit/ack · events up to 1 stored (9 B)
-    D->>C: d2c/SN-1/cfg/state · report 5: debug n=1 e=1 content f53f (64 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 5 stored (9 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.5: debug n=1 e=1 content f53f (68 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.5 stored (13 B)
 ```
 
 ## Firmware update over drift
@@ -192,15 +192,15 @@ sequenceDiagram
     participant C as Cloud
     participant O as Operator or agent
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (120 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.1, full: debug n=0 e=0 content f53f / telemetry n=0 e=0 content 11b5 (124 B)
     Note over C: debug: ok
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 1 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.1 stored (13 B)
     T->>D: edit telemetry
-    D->>C: d2c/SN-1/cfg/state · report 2: telemetry n=0 e=1 content 371c (68 B)
+    D->>C: d2c/SN-1/cfg/state · report 1.2: telemetry n=0 e=1 content 371c (72 B)
     Note over C: telemetry: fetching
     D->>C: d2c/SN-1/cfg/audit · 1 event, 0 lost (124 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 2 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 1.2 stored (13 B)
     C->>D: c2d/SN-1/cfg/fetch · telemetry 371c (43 B)
     C->>D: c2d/SN-1/cfg/audit/ack · events up to 1 stored (9 B)
     D->>C: d2c/SN-1/cfg/content · telemetry (60 B)
@@ -208,12 +208,12 @@ sequenceDiagram
     Note over D: restart
     Note over D: firmware: telemetry schema 1 to 3
     Note over D: connected
-    D->>C: d2c/SN-1/cfg/state · report 3, full: debug n=0 e=0 content f53f / telemetry n=0 e=1 content e844 from schema 1 (159 B)
-    C->>D: c2d/SN-1/cfg/state/ack · report 3 stored (9 B)
+    D->>C: d2c/SN-1/cfg/state · report 2.1, full: debug n=0 e=0 content f53f / telemetry n=0 e=1 content e844 from schema 1 (163 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 2.1 stored (13 B)
     O->>C: agent: revert telemetry
     C->>D: c2d/SN-1/cfg/change · telemetry n=1 expect n=0 e=1: enabled=True, interval_ms=60000 (77 B)
-    D->>C: d2c/SN-1/cfg/state · report 4: telemetry n=1 e=0 content 68f3 (68 B)
+    D->>C: d2c/SN-1/cfg/state · report 2.2: telemetry n=1 e=0 content 68f3 (72 B)
     Note over C: telemetry: ok
-    C->>D: c2d/SN-1/cfg/state/ack · report 4 stored (9 B)
+    C->>D: c2d/SN-1/cfg/state/ack · report 2.2 stored (13 B)
 ```
 

@@ -1,6 +1,7 @@
 """The wind farm at a tenth of its size: the same life as windfarm.py's."""
 
 import dcbor
+from recon import FIRST_REPORT
 from windfarm import CMS_DOMAINS, MAST, TURBINE, Farm
 
 
@@ -28,7 +29,7 @@ def test_a_turbines_domains_and_reports_fit_its_limits():
         assert len(dev.flash["domains"]) <= TURBINE.domains
         assert all(len(d["content"]) <= TURBINE.domain_bytes for d in dev.flash["domains"].values())
         assert sum(d in dev.flash["domains"] for d in CMS_DOMAINS) == 5
-        full = dcbor.encode({"v": 1, "seq": 1, "full": True,
+        full = dcbor.encode({"v": 1, "seq": FIRST_REPORT, "full": True,
                              "domains": {d: dev.entry(d) for d in dev.flash["domains"]}})
         assert len(full) <= TURBINE.max_packet
     for serial in farm.masts:

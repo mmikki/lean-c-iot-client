@@ -315,7 +315,7 @@ def main() -> None:
     for serial in (next(iter(farm.turbines)), next(iter(farm.masts))):
         dev = w.devices[serial]
         st = farm.storage(serial)
-        full = dcbor.encode({"v": recon.V, "seq": 1, "full": True,
+        full = dcbor.encode({"v": recon.V, "seq": recon.FIRST_REPORT, "full": True,
                              "domains": {d: dev.entry(d) for d in dev.flash["domains"]}})
         print(f"\n{serial}, {len(dev.flash['domains'])} domains: storage",
               ", ".join(f"{k} {v} B" for k, v in st.items()), f"= {sum(st.values())} B;",

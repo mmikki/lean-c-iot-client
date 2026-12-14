@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 
 import dcbor
-from recon import EMPTY, SCHEMAS, V, Limits, convert, h
+from recon import BLOCK, EMPTY, SCHEMAS, V, Limits, convert, h
 
 
 class Device:
@@ -23,13 +23,17 @@ class Device:
         self.limits = limits
         self.online = False
         self.out: list[tuple[str, dict]] = []   # (the topic's message type, the payload)
-        # Reports the cloud hasn't acknowledged, by number: in RAM only, as
-        # a restart's full report replaces them. Resent as they are, at QoS 0.
-        self.unacked: dict[int, dict] = {}
+        # The reports the cloud hasn't acknowledged: for each domain, the
+        # number of the last report that carried it, and a full report's.
+        # No copies: a resend carries what the domains have now (the draft,
+        # 2.3). In RAM only, as a restart's full report replaces them.
+        self.sent: dict[str, int] = {}
+        self.full = 0
+        self.count = 0   # the reports in this block, in RAM
         # What survives a restart (the draft, 2.3): each domain's schema,
         # content and counts, the audit queue and its counters. No base: the
         # cloud knows it from n, the change it sent or the factory's record.
-        self.flash = {"domains": {}, "audit": [], "next_seq": 1, "lost": 0, "edits": 0, "report_seq": 0,
+        self.flash = {"domains": {}, "audit": [], "next_seq": 1, "lost": 0, "edits": 0, "report_block": 1,
                       "trusted_time": 0, "overwrote": []}
 
     # --- Manufacture -----------------------------------------------------
@@ -60,30 +64,57 @@ class Device:
         taken as delivered); then the full report."""
         self.online = True
         self.out.append(("register", {"config": self.limits.announce()}))
-        self._send("state", {"full": True, "seq": self._next_report(),
-                             "domains": {d: self.entry(d) for d in self.flash["domains"]}})
+        self._state(list(self.flash["domains"]), full=True)
         self._send_audit()
 
     def disconnect(self) -> None:
         self.online = False
 
     def restart(self) -> None:
+        """RAM is lost; a new block of report numbers, the start's one
+        write to storage."""
         self.online = False
         self.out.clear()
-        self.unacked.clear()
+        self.sent.clear()
+        self.full = 0
+        self.flash["report_block"] += 1
+        self.count = 0
 
     def _report(self, domain: str, **extra) -> None:
-        if self.online:
-            self._send("state", {"seq": self._next_report(), "domains": {domain: self.entry(domain)}, **extra})
+        self._state([domain], **extra)
+
+    def _state(self, domains: list[str], full: bool = False, **extra) -> None:
+        """A report of these domains as they are now, numbered anew. Each
+        domain waits for this report's acknowledgement, and a newer report
+        of it replaces this one."""
+        if not self.online:
+            return
+        seq = self._next_report()
+        msg = {"seq": seq, "domains": {d: self.entry(d) for d in domains}, **extra}
+        if full:
+            msg["full"] = True
+            self.full = seq
+        for d in domains:
+            self.sent[d] = seq
+        self._send("state", msg)
+
+    @property
+    def unacked(self) -> dict:
+        """The reports waiting for an acknowledgement: each domain's
+        latest, and a full report's."""
+        return {seq: None for seq in {*self.sent.values(), self.full} if seq}
 
     def resend(self) -> bool:
-        """The resend timer: every report not yet acknowledged, as it was
-        sent, and the audit events. The cloud acknowledges a report only
-        once it has stored it (the simple model's registration, 3)."""
+        """The resend timer: what the domains whose reports wait for an
+        acknowledgement have now, in a new report, and the audit events.
+        The cloud acknowledges a report only once it has stored it (the
+        simple model's registration, 3)."""
         if not self.online:
             return False
-        for msg in self.unacked.values():
-            self.out.append(("state", msg))
+        if self.full:
+            self._state(list(self.flash["domains"]), full=True)
+        elif self.sent:
+            self._state([d for d in self.flash["domains"] if d in self.sent])
         if self.flash["audit"]:
             # Events not yet acknowledged; the count of lost ones rides with
             # them, and grows only when an event is added.
@@ -91,21 +122,17 @@ class Device:
         return bool(self.out)
 
     def _next_report(self) -> int:
-        """Each report's number, kept in storage, so the cloud can tell a
-        late copy of an old report from a new one."""
-        self.flash["report_seq"] += 1
-        return self.flash["report_seq"]
+        """Each report's number, rising across restarts, so the cloud can
+        tell a late copy of an old report from a new one: the block from
+        storage, the count in RAM."""
+        self.count += 1
+        if self.count == BLOCK:
+            self.flash["report_block"] += 1   # the count ran out: a new block
+            self.count = 1
+        return self.flash["report_block"] * BLOCK + self.count
 
     def _send(self, kind: str, msg: dict) -> None:
-        msg = {"v": V, **msg}
-        if kind == "state":
-            # A newer report of the same domains replaces an older one: only
-            # the latest state matters (the draft, 2.3).
-            for seq, old in list(self.unacked.items()):
-                if msg.get("full") or (not old.get("full") and old["domains"].keys() <= msg["domains"].keys()):
-                    del self.unacked[seq]
-            self.unacked[msg["seq"]] = msg
-        self.out.append((kind, msg))
+        self.out.append((kind, {"v": V, **msg}))
 
     def _send_audit(self) -> None:
         """The oldest events that fit one packet, with the count of those
@@ -139,7 +166,11 @@ class Device:
         elif kind == "change":
             self._change(msg)
         elif kind == "state/ack":
-            self.unacked.pop(msg["seq"], None)
+            # Only a domain's latest report clears it: an older one's
+            # acknowledgement says nothing of what it has now.
+            self.sent = {d: seq for d, seq in self.sent.items() if seq != msg["seq"]}
+            if self.full == msg["seq"]:
+                self.full = 0
         elif kind == "audit/ack":
             before = len(self.flash["audit"])
             self.flash["audit"] = [e for e in self.flash["audit"] if e["seq"] > msg["seq"]]

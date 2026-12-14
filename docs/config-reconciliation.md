@@ -120,20 +120,32 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   `n` and `e`. It is reported in full at each connection, and for
   a domain after each of its changes. Only the latest state matters, so
   changes made while offline are reported once, as one state.
-- **Reports are numbered**, by a count the device keeps in its storage.
-  The cloud applies a domain's entry only if its number is newer than the
+- **Reports are numbered**, and the numbers rise across restarts. The
+  cloud applies a domain's entry only if its number is newer than the
   last it applied for that domain: MQTT may deliver a late copy of an old
   report after a newer one, which would otherwise set the cloud's view back
   in time.
+- **A report's number is a block and a count:** block × 65,536 + count.
+  The block is kept in storage: the device takes the next one at each
+  start, and when a block's 65,535 numbers run out. The count is in RAM.
+  So storage is written once a start, not once a report, which matters
+  for flash while the device resends. The number is one integer on the
+  wire, 5 bytes in CBOR.
 - **Every message is QoS 0, acknowledged by the application**, as in the
   simple model's registration. The cloud handles a report in four steps:
   it receives it, records it in its database, sees the write succeed, and
   only then acknowledges it, with the report's number. What the report
-  leads to, such as a fetch or a change, follows the acknowledgement. The
-  device resends a report as it was, by a timer, until it has the
-  acknowledgement; a newer report of the same domains replaces it. A
+  leads to, such as a fetch or a change, follows the acknowledgement. A
   report recorded already, or older than one recorded, is acknowledged
-  again, and changes nothing. Nothing is queued for a device that is
+  again, and changes nothing.
+- **The device resends what the domains have now.** It keeps, for each
+  domain, the number of the last report that carried it, until that
+  report is acknowledged; an acknowledgement of an older report clears
+  nothing. By a timer, it sends the waiting domains' current state in a
+  new report, or a new full report if the full one waits. It keeps no
+  copy of a report sent: the latest state is all the cloud uses. A
+  report that rejected a change (2.5) may be lost this way; the cloud
+  then resends the change, and the device rejects it again. Nothing is queued for a device that is
   away: its full report at its return shows what it missed.
 - **The audit trail** is a separate queue of events on the device, one for
   each local edit: the domain, its schema, the counts `n` and `e` after
@@ -373,7 +385,7 @@ from schema 2 to 3:
 
 ```
 {
-  "v": 1, "seq": 41, "full": true,
+  "v": 1, "seq": 196649, "full": true,
   "domains": {
     "telemetry":   { "schema": 3, "content": h'…', "n": 7, "e": 1,
                      "from": { "schema": 2, "content": h'…' } },
@@ -382,17 +394,19 @@ from schema 2 to 3:
 }
 ```
 
+`seq` 196649 is block 3, the device's third start, and count 41.
+
 A report after a change has only the domain it changed, without `full`.
 One answering a change the device rejected for itself names the change:
 
 ```
-{ "v": 1, "seq": 42, "domains": { "telemetry": { … } }, "rejected": 8 }
+{ "v": 1, "seq": 196650, "domains": { "telemetry": { … } }, "rejected": 8 }
 ```
 
-**`c2d/{serial}/cfg/state/ack`**: once the report is stored (9 B):
+**`c2d/{serial}/cfg/state/ack`**: once the report is stored (13 B):
 
 ```
-{ "v": 1, "seq": 41 }
+{ "v": 1, "seq": 196649 }
 ```
 
 **`d2c/{serial}/cfg/audit`**: the events not yet acknowledged, and how
@@ -479,7 +493,7 @@ state instead:
 3. **Small devices:** what the model costs on a FreeRTOS target. The C
    spike of the device's side (the PoC's README, "The C spike") answers
    most of it, on a Cortex-M4 at `-Os`:
-   - **code:** 3.7 KB to 5.3 KB, an optional module on its own line;
+   - **code:** 3.9 KB to 5.4 KB, an optional module on its own line;
      1.4 KB less without local edits;
    - **crypto:** 657 B of glue: SHA-256 and ECDSA P-256 verification are
      Mbed TLS's, which TLS links already;
@@ -493,11 +507,6 @@ state instead:
    keeps the contents in flash, packed, and in RAM about 70 B for each
    domain's counts and hash. That layout, with its atomic writes (2.5),
    and a run on FreeRTOS in QEMU, are the spike's next steps.
-
-   The spike also resends a report that waits for its acknowledgement
-   with the domains' current state and a new number, not as it was sent
-   (2.3): the device keeps no copies, and the randomised runs send as
-   many reports.
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,
@@ -524,3 +533,8 @@ product's. The investigation goes on. The PoC has tried a device
 without an audit queue, one without local edits, the announced limits
 and the wind farm, and a C spike of the device's side, standalone at
 first (2026-12-14).
+
+Decided by the owner on 2026-12-14, and written into section 2.3: the
+device resends what the unacknowledged domains have now, in a new
+report, and keeps no copies; report numbers are a block from storage,
+taken at each start, and a count in RAM.

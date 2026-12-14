@@ -60,7 +60,7 @@ type is its last part, and the payload has the rest, starting with `v`:
 
 | Topic | Message | Resent |
 |---|---|---|
-| `d2c/{serial}/cfg/state` | The device's state report: a full one at each connection, then the domains that changed | By the device, as it was, until acknowledged |
+| `d2c/{serial}/cfg/state` | The device's state report: a full one at each connection, then the domains that changed | By the device, with what the domains have now, in a new report, until acknowledged |
 | `c2d/{serial}/cfg/state/ack` | The report is stored | No: a resent report is acknowledged again |
 | `d2c/{serial}/cfg/audit` | The audit events, and how many were lost | By the device, while events wait |
 | `c2d/{serial}/cfg/audit/ack` | The events up to a number are stored | No: as for the state |
@@ -640,7 +640,7 @@ TLS links already; the PoC's licences are P-256 now too.
 
 1. **It behaves as the model.** With `RECON_DEVICE=c` the simulation
    runs the C device in place of Python's, a build for each set of
-   limits: **all 458 tests, 2,000 of 2,000 randomised runs**, the fleet
+   limits: **all 463 tests, 2,000 of 2,000 randomised runs**, the fleet
    of 10,000 and the wind farm pass on it. Every message it writes is
    decoded by Python's checker and encoded again to the same bytes. A
    deliberate bug in the C device, an edit that doesn't count, fails 16
@@ -655,21 +655,23 @@ TLS links already; the PoC's licences are P-256 now too.
    sent.** The device keeps only which domains' latest reports wait, and
    the resend timer sends what they have now, numbered anew. The latest
    state is all the cloud uses, so this saves a copy of up to a packet
-   for each waiting report, and costs nothing: the randomised runs sent
-   153,466 reports, against 154,219 from the Python device. The draft
-   says a report is resent as it was; it could say this instead.
+   for each waiting report. The owner adopted it for the model, with
+   report numbers by blocks: the next section.
 
 4. **Its cost on a Cortex-M4, at `-Os`** ([`size.sh`](c/size.sh)):
 
    | Device | Code | PSA hooks | Storage | RAM beside it | Message buffer | Deepest frame |
    |---|---|---|---|---|---|---|
-   | Gateway (defaults) | 5,223 B | 657 B | 20,320 B | 336 B | 4,096 B | 216 B |
-   | Without local edits | 3,860 B | 72 B | 17,224 B | 336 B | 4,096 B | 136 B |
-   | Without an audit queue | 4,110 B | 657 B | 17,232 B | 336 B | 4,096 B | 136 B |
-   | Turbine | 5,317 B | 657 B | 313,504 B | 1,296 B | 16,384 B | 216 B |
-   | Met mast | 3,740 B | 72 B | 1,240 B | 96 B | 512 B | 136 B |
+   | Gateway (defaults) | 5,363 B | 657 B | 20,320 B | 416 B | 4,096 B | 216 B |
+   | Without local edits | 4,002 B | 72 B | 17,224 B | 416 B | 4,096 B | 136 B |
+   | Without an audit queue | 4,248 B | 657 B | 17,232 B | 416 B | 4,096 B | 136 B |
+   | Turbine | 5,441 B | 657 B | 313,504 B | 1,568 B | 16,384 B | 216 B |
+   | Met mast | 3,878 B | 72 B | 1,240 B | 128 B | 512 B | 136 B |
 
-   - **Code: 3.7 KB to 5.3 KB**, as an optional module on its own line,
+   With the next section's report numbers, 64 bits in RAM for each
+   domain.
+
+   - **Code: 3.9 KB to 5.4 KB**, as an optional module on its own line,
      as the registration is. The checker, reader and writer are 294
      lines of C, the device 583. Without local edits it loses 1.4 KB.
    - **Crypto: 657 B of glue.** SHA-256 and ECDSA P-256 verification
@@ -691,6 +693,49 @@ TLS links already; the PoC's licences are P-256 now too.
 Not covered yet: a run on FreeRTOS in QEMU, the storage above, and the
 module inside the client, on its topics and PAL.
 
+### Resending what the domains have now, numbered by blocks (2026-12-14)
+
+The owner's decision, from the C spike, for the model: the Python device
+and the C device both work this way now (the draft, 2.3). **463 tests
+and 2,000 of 2,000 randomised runs pass on each**, and the fleet's and
+the wind farm's invariants hold.
+
+1. **The device resends what the domains have now.** For each domain it
+   keeps the number of the last report that carried it, until that report
+   is acknowledged; an acknowledgement of an older report clears nothing.
+   The resend timer sends the waiting domains' current state in a new
+   report, or a new full report if the full one waits. No copies of
+   reports are kept. The randomised runs send as many reports as before:
+   153,753 from the Python device, 153,466 from the C device.
+
+2. **A resend that kept its number would write storage each time.** The
+   number must rise across restarts, so it was kept in storage; the
+   resend timer, every 10 s while the cloud doesn't answer, would write
+   it each time. **Report numbers are now a block and a count:** block ×
+   65,536 + count. The block is in storage, the next one taken at each
+   start and when a block's numbers run out; the count is in RAM.
+   Storage is written once a start, and once every 65,535 reports.
+
+3. **It costs 4 bytes in each report and acknowledgement:** a number
+   from 65,537 up is 5 bytes in CBOR. An acknowledgement is 13 B (9 B
+   before), a six-domain full report 342 B (338 B), the first connection
+   524 B per device (506 B), a change to the fleet 155 B (147 B). A
+   smaller block would save 2 of those bytes, at a storage write every
+   255 reports.
+
+4. **A lost rejection costs one more round.** A report that rejected a
+   change has `rejected`; if it is lost, the resend has only the state.
+   The cloud then resends the change, and the device rejects it again.
+
+5. **The diagrams show a number as block and count,** "report 1.3", and
+   now show a resend as a new report: in "Failed write", the report the
+   cloud couldn't store comes again as report 1.3, not report 2 again.
+
+Five new tests: a resend carries the edits made since the lost report;
+an older report's acknowledgement clears nothing reported since; numbers
+rise across a restart, with one storage write; a block that runs out
+takes the next; a lost rejection.
+
 ## Conclusions
 
 The model works: under duplicated and lost messages, restarts, firmware
@@ -710,6 +755,8 @@ draft didn't have, all small, none of them a reason to abandon it:
   stored it, and resends by timer (tried);
 - the message type in the topic only, a version in every payload, and the
   base kept by the cloud alone, checked against the device (tried);
+- a resend with what the domains have now, and report numbers by blocks,
+  so storage is written once a start (tried);
 - for large domains, positional encoding.
 
 The integrator's choices (tried): limits, the audit queue's length or
@@ -718,7 +765,7 @@ code, announced by the device; the wind farm shows the model at an
 industrial scale.
 
 The C spike answers most of what the PoC couldn't: the device's side
-is 3.7 KB to 5.3 KB of code on a Cortex-M4, its crypto is what TLS links
+is 3.9 KB to 5.4 KB of code on a Cortex-M4, its crypto is what TLS links
 already, its stack is small, and it behaves as the model in every test
 and randomised run. What is left is its storage: contents in flash,
 packed, with only counts and hashes in RAM.

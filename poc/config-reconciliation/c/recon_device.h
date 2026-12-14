@@ -97,7 +97,10 @@ typedef struct {
 /* What survives a restart. */
 typedef struct {
     recon_domain_t domains[RECON_MAX_DOMAINS];   /* in the order of their names' CBOR encodings */
-    uint32_t report_seq;
+    /* Reports are numbered block * 65536 + count: the block here, a new
+     * one at each start and when the count runs out, the count in RAM.
+     * Numbers rise across restarts; storage is written once a start. */
+    uint32_t report_block;
     uint8_t count;
 #if RECON_LOCAL_EDITS
     uint64_t trusted_time;
@@ -119,14 +122,16 @@ typedef struct {
     bool online;
     uint8_t hash[RECON_MAX_DOMAINS][RECON_HASH_BYTES];   /* each content's */
     /* The report each domain was last sent in, until acknowledged; 0 once
-     * it is. A full report waiting is resent full. */
-    uint32_t sent[RECON_MAX_DOMAINS];
-    uint32_t full;
+     * it is. A full report waiting is resent full. No copies: a resend
+     * carries what the domains have now (2.3). */
+    uint64_t sent[RECON_MAX_DOMAINS];
+    uint64_t full;
+    uint32_t count;              /* the reports in this block */
     uint8_t buf[RECON_MAX_PACKET];   /* the message being written */
 } recon_device_t;
 
 /* A new device, with an empty store; or, with keep true, one restarting
- * from the store it had. */
+ * from the store it had, which takes a new block of report numbers. */
 void recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const char *serial, bool keep);
 
 /* Manufacture, or a firmware update that brings a domain: its first

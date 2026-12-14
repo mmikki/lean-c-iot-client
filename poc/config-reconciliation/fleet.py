@@ -209,7 +209,7 @@ def main() -> None:
     print(f"\nstorage on a device with {len(fleet.world.devices[one].flash['domains'])} domains:",
           ", ".join(f"{k} {v} B" for k, v in st.items()), f"= {sum(st.values())} B")
     dev = fleet.world.devices[one]
-    full = dcbor.encode({"v": recon.V, "seq": 1, "full": True,
+    full = dcbor.encode({"v": recon.V, "seq": recon.FIRST_REPORT, "full": True,
                          "domains": {d: dev.entry(d) for d in dev.flash["domains"]}})
     print(f"its full state report: {len(full)} B")
     cal = calibration(fleet.rng)

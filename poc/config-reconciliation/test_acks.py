@@ -5,7 +5,7 @@ has succeeded."""
 
 import dcbor
 from cloud import DRIFTED, OK, PENDING, REJECTED, UNKNOWN_BASE
-from recon import h
+from recon import BLOCK, FIRST_REPORT, h
 from sim import Faults, World
 
 
@@ -53,7 +53,7 @@ def test_a_report_already_recorded_is_acknowledged_again():
     w = world()
     dev = w.devices["SN-1"]
     full = w.sizes["up.state"][0]
-    first = dcbor.encode({"v": 1, "seq": 1, "full": True,
+    first = dcbor.encode({"v": 1, "seq": FIRST_REPORT, "full": True,
                           "domains": {d: dev.entry(d) for d in dev.flash["domains"]}})
     assert len(first) == full
     acks = len(w.sizes["down.state/ack"])
@@ -166,3 +166,88 @@ def test_a_record_that_agrees_is_plain_drift():
     w.edit("SN-1", "debug", {"level": 5})
     assert w.cloud.devices["SN-1"].status["debug"] == DRIFTED
     assert not w.cloud.devices["SN-1"].contradicted
+
+
+# --- Resending what the domains have now, numbered by blocks (2026-12-14) ------------------
+
+def test_a_resend_carries_what_the_domain_has_now_in_a_new_report():
+    """No copy of the lost report: the timer sends the domain's current
+    state, which already holds the edit made since."""
+    w = world()
+    dev = w.devices["SN-1"]
+    lic = w.licence("SN-1", ["debug"])
+    dev.local_edit("debug", dcbor.encode({"level": 5}), lic, w.now)
+    dev.local_edit("debug", dcbor.encode({"level": 6}), lic, w.now)
+    lost = [m for k, m in dev.out if k == "state"]
+    dev.out.clear()                                     # both reports, and the audit, lost
+    assert dev.unacked
+    assert dev.resend()
+    again = [m for k, m in dev.out if k == "state"]
+    assert len(again) == 1 and again[0]["seq"] > lost[-1]["seq"]
+    assert again[0]["domains"]["debug"]["e"] == 2       # the edits since, not the first report's 1
+    w.run()
+    assert not dev.unacked
+    assert w.cloud.devices["SN-1"].view["debug"]["e"] == 2
+
+
+def test_an_acknowledgement_of_an_older_report_clears_nothing_reported_since():
+    w = world()
+    dev = w.devices["SN-1"]
+    lic = w.licence("SN-1", ["debug"])
+    dev.local_edit("debug", dcbor.encode({"level": 5}), lic, w.now)
+    first = next(m for k, m in dev.out if k == "state")
+    dev.local_edit("debug", dcbor.encode({"level": 6}), lic, w.now)
+    dev.out.clear()
+    dev.receive("state/ack", {"v": 1, "seq": first["seq"]})   # the older report's
+    assert dev.unacked                                  # the newer one still waits
+    w.run()
+    assert not dev.unacked
+    w.check(settled=False)
+
+
+def test_report_numbers_rise_across_a_restart_and_storage_is_written_once_a_start():
+    w = world()
+    dev = w.devices["SN-1"]
+    block = dev.flash["report_block"]
+    for level in range(20):
+        w.edit("SN-1", "debug", {"level": level % 5})
+    assert dev.flash["report_block"] == block           # twenty reports, no write of the counter
+    seqs = [s for s in w.cloud.devices["SN-1"].seq.values()]
+    w.restart("SN-1")
+    assert dev.flash["report_block"] == block + 1       # one write, at the start
+    w.connect("SN-1")
+    assert min(w.cloud.devices["SN-1"].seq.values()) > max(seqs)   # not taken for late copies
+    w.resolve("SN-1", "debug", "adopt")
+    w.check()
+
+
+def test_a_block_that_runs_out_takes_the_next():
+    w = world()
+    dev = w.devices["SN-1"]
+    block = dev.flash["report_block"]
+    dev.count = BLOCK - 2                               # as if 65,534 reports were sent
+    seqs = []
+    for level in range(3):
+        w.edit("SN-1", "debug", {"level": level})
+        seqs.append(w.cloud.devices["SN-1"].seq["debug"])
+    assert dev.flash["report_block"] == block + 1
+    assert seqs == [block * BLOCK + BLOCK - 1, (block + 1) * BLOCK + 1, (block + 1) * BLOCK + 2]
+    w.resolve("SN-1", "debug", "adopt")
+    w.check()
+
+
+def test_a_lost_rejection_costs_one_more_round():
+    """The report that says a change was rejected is lost; the resend has
+    only the state. The cloud sends the change again, and the device
+    rejects it again."""
+    w = world()
+    w.cloud.desire("SN-1", "debug", 1, {"level": "loud"})
+    w._collect()
+    w.step()                                            # the change arrives: rejected
+    w._collect()
+    w.up["SN-1"].clear()                                # the report that says so, lost
+    w.run()
+    assert w.cloud.devices["SN-1"].status["debug"] == REJECTED
+    assert len(w.sizes["down.change"]) == 2
+    w.resolve("SN-1", "debug", "replace", {"level": 2})
+    w.check()

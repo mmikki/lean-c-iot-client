@@ -19,6 +19,13 @@ HASH_LEN = 16   # 128 bits; 32 for the full SHA-256 (the draft, 2.2)
 
 V = 1   # the protocol's version, in every payload; the message type is in the topic
 
+# A report's number is block * BLOCK + count: the block is kept in storage,
+# a new one at each start and when the count runs out; the count is in RAM.
+# Numbers rise across restarts, and storage is written once a start, not
+# once a report (the draft, 2.3).
+BLOCK = 1 << 16
+FIRST_REPORT = BLOCK + 1   # a new device's first report: block 1, count 1
+
 # The gateway's limits, the PoC's defaults (the draft, 2.2): a component
 # whose configuration is larger owns several domains.
 MAX_DOMAINS = 16
