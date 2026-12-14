@@ -36,11 +36,10 @@ def values(v: dict) -> str:
     return ", ".join(f"{k}={x}" for k, x in v.items())
 
 
-def label(kind: str, msg: dict) -> str:
-    """A message's label: its type, the topic's, and what matters of its
-    payload."""
+def summary(kind: str, msg: dict) -> str:
+    """What matters of a message's payload; its type is the topic's."""
     if kind == "state":
-        head = f"state, report {msg['seq']}" + (", full" if msg.get("full") else "")
+        head = f"report {msg['seq']}" + (", full" if msg.get("full") else "")
         parts = []
         for d, e in msg["domains"].items():
             p = f"{d} n={e['n']} e={e['e']} content {short(e['content'])}"
@@ -51,29 +50,39 @@ def label(kind: str, msg: dict) -> str:
         return head + ": " + " / ".join(parts) + tail
     if kind == "change":
         what = f"rebase {short(msg['rebase'])}" if "rebase" in msg else values(dcbor.decode(msg["content"]))
-        return f"change {msg['domain']} n={msg['n']} expect n={msg['expect'][0]} e={msg['expect'][1]}: {what}"
+        return f"{msg['domain']} n={msg['n']} expect n={msg['expect'][0]} e={msg['expect'][1]}: {what}"
     if kind == "fetch":
-        return f"fetch {msg['domain']} {short(msg['hash'])}"
+        return f"{msg['domain']} {short(msg['hash'])}"
     if kind == "content":
-        return f"content {msg['domain']}"
+        return msg["domain"]
     if kind == "audit":
-        return f"audit: {len(msg['events'])} events, {msg['lost']} lost"
+        n = len(msg['events'])
+        return f"{n} event{'s' if n != 1 else ''}, {msg['lost']} lost"
     if kind == "state/ack":
-        return f"state ack {msg['seq']}: stored"
+        return f"report {msg['seq']} stored"
     if kind == "audit/ack":
-        return f"audit ack up to {msg['seq']}"
-    return kind
+        return f"events up to {msg['seq']} stored"
+    return ""
+
+
+def topic(direction: str, serial: str, kind: str) -> str:
+    return TOPICS[direction].format(serial=serial, t=kind)
+
+
+def label(direction: str, serial: str, kind: str, msg: dict) -> str:
+    """An arrow's label: the topic, then what matters of the payload."""
+    return f"{topic(direction, serial, kind)} · {summary(kind, msg)}"
 
 
 def mermaid(trace: list) -> str:
     out = ["sequenceDiagram",
            "    participant T as Technician", "    participant D as Device",
            "    participant C as Cloud", "    participant O as Operator or agent"]
-    for kind, _serial, what, size in trace:
+    for kind, serial, what, size in trace:
         if kind == "up":
-            out.append(f"    D->>C: {label(*what)} ({size} B)")
+            out.append(f"    D->>C: {label(kind, serial, *what)} ({size} B)")
         elif kind == "down":
-            out.append(f"    C->>D: {label(*what)} ({size} B)")
+            out.append(f"    C->>D: {label(kind, serial, *what)} ({size} B)")
         elif kind == "cloud":
             out.append(f"    Note over C: {what}")
         elif kind == "link":
@@ -254,15 +263,16 @@ def model(name: str, doc: str, trace: list) -> dict:
         if kind in ("up", "down"):
             wire = dcbor.encode(what)
             t, what = what
-            topic = TOPICS[kind].format(serial=serial, t=t)
+            where = topic(kind, serial, t)
             step.update(kind="arrow", source="device" if kind == "up" else "cloud",
-                        target="cloud" if kind == "up" else "device", label=label(t, what), detail=topic,
+                        target="cloud" if kind == "up" else "device", label=label(kind, serial, t, what),
+                        detail=f"QoS 0, {size} B",
                         style="dut" if kind == "up" else "stimulus",
                         reply=t.endswith("/ack"))
             if "rejected" in what:
                 step["style"] = "rejected"
             record.update(type="mqtt.publish", direction=kind, attributes={
-                "topic": topic, "qos": 0, "message": t, "bytes": size, "wire": wire.hex()},
+                "topic": where, "qos": 0, "message": t, "bytes": size, "wire": wire.hex()},
                 body=diag(what), body_length=size,
                 body_summary="deterministic CBOR, shown in diagnostic notation; <<...>> is a domain's content")
             sent, received = (sent + size, received) if kind == "up" else (sent, received + size)
@@ -364,9 +374,11 @@ def main() -> None:
         return
     print("# Sequence diagrams\n")
     print("Made by [`diagrams.py`](diagrams.py) from the simulation's own messages, "
-          "with their sizes as deterministic CBOR. Hashes are shown by their first "
-          "four hexadecimal digits. Each device here has two domains, `telemetry` "
-          "and `debug`.\n")
+          "with their sizes as deterministic CBOR. Each message is labelled with its "
+          "topic, whose last part is its type, then what matters of its payload; "
+          "every message is QoS 0. The topics are provisional (the draft, section 3). "
+          "Hashes are shown by their first four hexadecimal digits. Each device here "
+          "has two domains, `telemetry` and `debug`.\n")
     for scenario in SCENARIOS:
         w = scenario()
         w.check(settled=False)
