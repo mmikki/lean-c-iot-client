@@ -4,7 +4,7 @@ import pytest
 
 import dcbor
 from cloud import CONFLICT, DRIFTED, OK, UNKNOWN_BASE
-from recon import EMPTY_HASH, h
+from recon import EMPTY_HASH, ed25519_verifier, h
 from sim import DEFAULTS, World
 
 
@@ -195,7 +195,7 @@ def out_of_step(world, serial):
     rogue = World()
     rogue.cloud.add_profile("gateway", "default", {**DEFAULTS, "debug": (1, {"level": 1})})
     dev = rogue.manufacture(serial)
-    dev.licensing_public = world.licensing.public
+    dev.verifier = ed25519_verifier(world.licensing.public)
     world.devices[serial] = dev
     # What the factory says it wrote: the cloud's profile, not what it did write.
     world.cloud.manufactured(serial, "gateway", "default",

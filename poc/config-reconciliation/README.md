@@ -143,6 +143,7 @@ scripts/podman.sh python3 -m pytest -q poc/config-reconciliation
 scripts/podman.sh python3 poc/config-reconciliation/measure.py
 scripts/podman.sh python3 poc/config-reconciliation/chaos.py --runs 1000
 scripts/podman.sh python3 poc/config-reconciliation/fleet.py --devices 10000
+scripts/podman.sh python3 poc/config-reconciliation/windfarm.py
 scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py > poc/config-reconciliation/diagrams.md'
 scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html build/diagrams'
 ```
@@ -163,6 +164,8 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html bu
 | [`diagrams.py`](diagrams.py), [`diagrams.md`](diagrams.md) | Sequence diagrams of the model's main situations, from the simulation's own messages |
 | [`test_rebase.py`](test_rebase.py) | The rebase: adopting with the hash, a wrong hash, a rebase meeting a new edit, a large domain |
 | [`test_acks.py`](test_acks.py) | Acknowledgements at QoS 0: lost reports and changes resent, a failed database write, a report recorded twice, a stale fetch, a rejected change, contradicted and missing records |
+| [`test_limits.py`](test_limits.py) | What the integrator chooses: the limits announced and checked, a device without local edits, one without an audit queue, the audit in batches, the licence verifier, the reason code |
+| [`windfarm.py`](windfarm.py), [`test_windfarm.py`](test_windfarm.py) | An imagined wind farm: turbines with large calibrations, and met masts without local edits |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
 signatures. Nothing else.
@@ -540,6 +543,87 @@ fleet's invariants and 385 tests pass.**
    The payloads only: a topic such as `d2c/SN-00001/cfg/state`, 22 B,
    comes with each.
 
+### What the integrator chooses, and a wind farm (2026-12-14)
+
+The owner's decisions of 2026-12-14 (the draft, 2.11), tried. **404
+tests pass, 2,000 of 2,000 randomised runs** with four kinds of device
+mixed in each, and the fleet's and the wind farm's invariants.
+
+1. **The integrator's choices are one set of limits** (`Limits` in
+   [`recon.py`](recon.py)): the domains, a domain's size, local edits
+   or not, the audit queue's length, the licence ID's length, the
+   reason code, and the largest packet. A domain must fit one message,
+   and a device without local edits has no audit queue: both are
+   refused at build time.
+
+2. **The device announces them** in its registration, at each
+   connection. The simple model's registration isn't simulated: it is
+   taken as delivered before the full report. The cloud refuses at once
+   an operator's change larger than the device takes. A change desired
+   before the cloud knew the limits waits for the agent, as
+   `over_limit`, rather than be sent and rejected.
+
+3. **A device without local edits** needs no licence verifier, sends no
+   audit, and never drifts; it takes changes as any device. A met mast's
+   sensor node in the wind farm: 2 domains, 60 B of storage, a full
+   report of 115 B.
+
+4. **Without an audit queue**, a local edit is still drift, by `e`; the
+   cloud gets no event and expects none. The invariant on the audit now
+   asks each device for what its queue can give.
+
+5. **The audit goes in batches**, each the oldest events that fit one
+   packet, the next once these are acknowledged, so they arrive in
+   order. 200 events in packets of 1,024 B arrive complete, and 100
+   events through a queue of 64 under 20 % loss and duplicates give 64
+   events and 36 counted lost. The gateway's default queue already
+   needs two batches: 32 events of about 130 B are more than its
+   4,096 B packet.
+
+6. **The licence verifier is the integrator's,** a function the device
+   calls; the PoC's Ed25519 licence is its example. A licence ID longer
+   than the audit keeps is refused. **The reason code** is passed
+   through, or left out where the product doesn't want it.
+
+7. **The wind farm** ([`windfarm.py`](windfarm.py)): 300 turbines of
+   two models on three sites in two countries, and a met mast per site.
+   Every domain is invented for the example. A turbine has 14 domains,
+   19.8 KB: its condition monitoring's calibration is 1,152 rows over
+   5 domains of up to 4 KB, written as positional tables.
+
+   | Domain | Distinct contents | Size |
+   |---|---|---|
+   | Grid code, per country (revised in one) | 2 | 979 B |
+   | Power curve, per model | 2 | 480 B |
+   | Curtailment: flicker, a site's bats, noise near houses | 3 | 17 B to 26 B |
+   | Yaw, icing, SCADA points | 1 each | 34 B to 158 B |
+   | Blade pitch calibrations, three | 300 each | 33 B |
+   | Vibration sensors' calibration, five domains | 300 each | up to 4,088 B |
+
+   - **Hashes group what is shared,** not what is unique: the cloud
+     holds 5,341 KiB of contents against 5,813 KiB on the devices, as 91 % of
+     the bytes are each turbine's own calibrations. What the grouping
+     gives is elsewhere: a grid code's revision is one content sent to
+     200 turbines (200 changes of 1,027 B), and which turbines run which
+     version is a question about hashes.
+   - **A technician's edit costs its bytes upstream once:** the cloud
+     fetches the new content (3,518 B for a sensor's domain), and the
+     agent's adoption is a 61 B rebase, not those bytes back.
+   - **A turbine's full report is 665 B** for 14 domains; a mast's, 115 B.
+   - **The audit queue dominates storage again:** 500 events of about
+     130 B are 65 KB on a turbine, against 20 KB of contents. On a Linux
+     controller that is nothing; it is why a small device has a short
+     queue or none.
+   - For the client's default limits (the draft, open question 2): the
+     turbine needed 14 domains of up to 4 KB, the mast 2 of 256 B. The
+     gateway's 16 domains of 1 KB fit neither end, which is why the
+     limits are the integrator's.
+
+8. **A finding on the way:** splitting a large domain by encoding it
+   again for every row is quadratic, and took two minutes for the farm;
+   adding up the rows' sizes takes 5 s. Tooling that splits domains
+   must do the same.
+
 ## Conclusions
 
 The model works: under duplicated and lost messages, restarts, firmware
@@ -560,6 +644,11 @@ draft didn't have, all small, none of them a reason to abandon it:
 - the message type in the topic only, a version in every payload, and the
   base kept by the cloud alone, checked against the device (tried);
 - for large domains, positional encoding.
+
+The integrator's choices (tried): limits, the audit queue's length or
+none, a device without local edits, the licence verifier and the reason
+code, announced by the device; the wind farm shows the model at an
+industrial scale.
 
 What the PoC can't answer: the cost in C on a small device. The device's
 side is small in logic: the checker, SHA-256, two counts per domain, the

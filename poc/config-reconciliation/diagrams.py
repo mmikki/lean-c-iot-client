@@ -174,6 +174,7 @@ def resend_and_edit_back():
     dev = w.devices[SN]
     w.note("link", SN, "connected")
     dev.connect()
+    w._registered("SN-1", *dev.out.pop(0))               # the registration, first
     kind, full = dev.out.pop(0)                          # the full report, on its way
     w.note("link", SN, "resend timer in the cloud")
     w.cloud.resend(SN)                                   # change 1 again

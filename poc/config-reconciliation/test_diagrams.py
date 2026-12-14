@@ -11,3 +11,4 @@ def test_each_scenario_keeps_the_invariants_and_draws(scenario):
     w.check(settled=False)
     text = mermaid(w.trace)
     assert text.startswith("sequenceDiagram") and "->>" in text and ";" not in text
+    assert "register" not in text                 # the simple model's, not drawn

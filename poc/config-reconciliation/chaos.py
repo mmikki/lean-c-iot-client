@@ -16,9 +16,15 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import dcbor   # noqa: E402
 from cloud import UNKNOWN_BASE   # noqa: E402
+from recon import NO_EDITS, Limits   # noqa: E402
 from sim import Faults, World   # noqa: E402
 
 FAULTS = Faults(duplicate=0.1, loss=0.1, db_failure=0.05)
+
+# The integrator's choices, mixed in a run (the draft, 2.11): the gateway's
+# defaults, a device without local edits, one without an audit queue, and
+# one with a long queue sent in small batches.
+LIMITS = [Limits(), NO_EDITS, Limits(audit_events=0), Limits(audit_events=200, domain_bytes=512, max_packet=1024)]
 
 
 def value(rng, domain: str, schema: int) -> dict:
@@ -46,7 +52,7 @@ class Run:
         self.steps = steps
         self.stats: Counter = Counter()
         for i in range(devices):
-            self.world.manufacture(f"SN-{i}", write=self.rng.random() < 0.7)
+            self.world.manufacture(f"SN-{i}", write=self.rng.random() < 0.7, limits=self.rng.choice(LIMITS))
         self.serials = list(self.world.devices)
 
     # --- Operations ----------------------------------------------------------------

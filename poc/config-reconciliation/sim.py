@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import dcbor
 from cloud import Cloud, NEEDS_AGENT, OK
 from device import Device
-from recon import LicensingServer, h
+from recon import Limits, LicensingServer, ed25519_verifier, h
 
 FIRMWARE_1 = {"telemetry": 1, "fwd": 1, "mqtt": 1, "debug": 1}
 PRODUCT = "gateway"
@@ -42,7 +42,8 @@ class Faults:
 
 
 class World:
-    def __init__(self, audit_capacity: int = 32, faults: Faults | None = None, seed: int | None = None):
+    def __init__(self, audit_capacity: int = 32, faults: Faults | None = None, seed: int | None = None,
+                 limits: Limits | None = None):
         self.faults = faults or Faults()
         self.failing_writes = 0   # the cloud's next database writes that fail, for tests and diagrams
         self.trace: list | None = None   # a list to record into, for diagrams
@@ -54,23 +55,26 @@ class World:
         self.cloud = Cloud()
         self.licensing = LicensingServer()
         self.devices: dict[str, Device] = {}
-        self.audit_capacity = audit_capacity
+        self.limits = limits or Limits(audit_events=audit_capacity)   # each device's, unless given
         self.sizes: dict[str, list[int]] = defaultdict(list)
         self.cloud.add_profile(PRODUCT, "default", DEFAULTS)
 
     # --- The factory -------------------------------------------------------------
 
     def manufacture(self, serial: str, write: bool = True, profile: str = "default",
-                    firmware: dict | None = None, own: dict[str, dict] | None = None) -> Device:
+                    firmware: dict | None = None, own: dict[str, dict] | None = None,
+                    limits: Limits | None = None, product: str = PRODUCT) -> Device:
         """The factory writes the profile, or nothing (the draft, 2.4), and
         the device's own contents, such as its calibration; it tells the
         cloud which profile the device should have, and what it wrote."""
-        dev = Device(serial, firmware or FIRMWARE_1, self.licensing.public, self.audit_capacity)
-        values = self.cloud.profiles[(PRODUCT, profile)]
+        limits = limits or self.limits
+        verifier = ed25519_verifier(self.licensing.public) if limits.local_edits else None
+        dev = Device(serial, firmware or FIRMWARE_1, verifier, limits)
+        values = self.cloud.profiles[(product, profile)]
         written = {d: c for d, (_, c) in values.items()} if write else {}
         own_encoded = {d: dcbor.encode(v) for d, v in (own or {}).items()}
         dev.manufacture({**written, **own_encoded})
-        self.cloud.manufactured(serial, PRODUCT, profile,
+        self.cloud.manufactured(serial, product, profile,
                                 {d: (dev.firmware[d], c) for d, c in {**written, **own_encoded}.items()
                                  if d in dev.firmware}, own=tuple(own_encoded))
         self.devices[serial] = dev
@@ -81,10 +85,11 @@ class World:
     def licence(self, serial: str, domains: list[str], valid_s: int = 3600, licence_id: str = "lic-1") -> bytes:
         return self.licensing.issue(licence_id, serial, domains, self.now + valid_s)
 
-    def edit(self, serial: str, domain: str, value: dict, licence: bytes | None = None) -> str:
+    def edit(self, serial: str, domain: str, value: dict, licence: bytes | None = None,
+             reason: int | None = None) -> str:
         licence = licence or self.licence(serial, [domain])
         self.note("technician", serial, f"edit {domain}")
-        result = self.devices[serial].local_edit(domain, dcbor.encode(value), licence, self.now)
+        result = self.devices[serial].local_edit(domain, dcbor.encode(value), licence, self.now, reason)
         self.run()
         return result
 
@@ -114,7 +119,8 @@ class World:
         for serial, dev in self.devices.items():
             while dev.out:
                 kind, msg = dev.out.pop(0)
-                self.up[serial].append((kind, self._encode("up", kind, msg)))
+                if not self._registered(serial, kind, msg):
+                    self.up[serial].append((kind, self._encode("up", kind, msg)))
         while self.cloud.out:
             serial, kind, msg = self.cloud.out.pop(0)
             wire = self._encode("down", kind, msg)
@@ -191,7 +197,8 @@ class World:
                     moved = True
                 while dev.out:
                     kind, msg = dev.out.pop(0)
-                    self._to_cloud(serial, kind, self._encode("up", kind, msg))
+                    if not self._registered(serial, kind, msg):
+                        self._to_cloud(serial, kind, self._encode("up", kind, msg))
                     moved = True
             while self.cloud.out:
                 serial, kind, msg = self.cloud.out.pop(0)
@@ -204,6 +211,15 @@ class World:
         raise AssertionError("never quiet")
 
     # --- The trace, for sequence diagrams (diagrams.py) ------------------------------
+
+    def _registered(self, serial: str, kind: str, msg: dict) -> bool:
+        """The simple model's registration, with the limits in its config
+        section (the draft, 2.11): its own module, reliable on its own, so
+        not simulated here: taken as delivered, before the full report."""
+        if kind != "register":
+            return False
+        self.cloud.registered(serial, msg["config"])
+        return True
 
     def _to_cloud(self, serial: str, kind: str, wire: bytes) -> None:
         msg = dcbor.decode(wire)
@@ -259,9 +275,11 @@ class World:
                 # 4: the cloud has what it claims.
                 assert self.cloud.content(domain, entry["schema"], entry["content"]) is not None, \
                     ("content", serial, domain)
-            # 3: the audit: received events and counted gaps cover every edit.
+            # 3: the audit: received events and counted gaps cover every
+            # edit; a device without an audit queue sends none.
             if audit:
-                assert len(rec.audit) + rec.lost == dev.flash["edits"], \
+                expected = dev.flash["edits"] if dev.limits.audit_events else 0
+                assert len(rec.audit) + rec.lost == expected, \
                     ("audit", serial, len(rec.audit), rec.lost, dev.flash["edits"])
 
     def _online(self) -> set[str]:

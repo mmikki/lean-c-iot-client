@@ -7,15 +7,20 @@ from __future__ import annotations
 import copy
 
 import dcbor
-from recon import EMPTY, MAX_DOMAIN_BYTES, MAX_DOMAINS, SCHEMAS, V, convert, h, verify_licence
+from recon import EMPTY, SCHEMAS, V, Limits, convert, h
 
 
 class Device:
-    def __init__(self, serial: str, firmware: dict[str, int], licensing_public, audit_capacity: int = 32):
+    def __init__(self, serial: str, firmware: dict[str, int], verifier=None, limits: Limits = Limits()):
+        """verifier: the integrator's licence verifier (the draft, 2.8),
+        none for a device without local edits; limits: the integrator's
+        choices, set at build time (2.11)."""
+        if limits.local_edits and verifier is None:
+            raise ValueError("local edits need a licence verifier")
         self.serial = serial
         self.firmware = dict(firmware)       # domain -> schema version
-        self.licensing_public = licensing_public
-        self.audit_capacity = audit_capacity
+        self.verifier = verifier
+        self.limits = limits
         self.online = False
         self.out: list[tuple[str, dict]] = []   # (the topic's message type, the payload)
         # Reports the cloud hasn't acknowledged, by number: in RAM only, as
@@ -33,7 +38,7 @@ class Device:
         """The factory writes a profile, or some of it, or nothing: a domain
         left out is the empty domain (the draft, 2.4)."""
         profile = profile or {}
-        assert len(self.firmware) <= MAX_DOMAINS
+        assert len(self.firmware) <= self.limits.domains
         for domain, version in self.firmware.items():
             content = profile.get(domain, EMPTY)
             self._check(domain, version, content)
@@ -50,7 +55,11 @@ class Device:
         return e
 
     def connect(self) -> None:
+        """The registration first, with the limits in its config section
+        (the simple model's, which the simulation doesn't model: it is
+        taken as delivered); then the full report."""
         self.online = True
+        self.out.append(("register", {"config": self.limits.announce()}))
         self._send("state", {"full": True, "seq": self._next_report(),
                              "domains": {d: self.entry(d) for d in self.flash["domains"]}})
         self._send_audit()
@@ -99,8 +108,18 @@ class Device:
         self.out.append((kind, msg))
 
     def _send_audit(self) -> None:
-        if self.online and (self.flash["audit"] or self.flash["lost"]):
-            self._send("audit", {"events": copy.deepcopy(self.flash["audit"]), "lost": self.flash["lost"]})
+        """The oldest events that fit one packet, with the count of those
+        lost; the next ones once these are acknowledged, so the cloud gets
+        them in order (the draft, 2.3)."""
+        if not (self.online and (self.flash["audit"] or self.flash["lost"])):
+            return
+        msg = {"v": V, "events": [], "lost": self.flash["lost"]}
+        for event in self.flash["audit"]:
+            msg["events"].append(event)
+            if len(dcbor.encode(msg)) > self.limits.max_packet and len(msg["events"]) > 1:
+                msg["events"].pop()
+                break
+        self._send("audit", {"events": copy.deepcopy(msg["events"]), "lost": msg["lost"]})
 
     # --- From the cloud ------------------------------------------------------
 
@@ -122,7 +141,10 @@ class Device:
         elif kind == "state/ack":
             self.unacked.pop(msg["seq"], None)
         elif kind == "audit/ack":
+            before = len(self.flash["audit"])
             self.flash["audit"] = [e for e in self.flash["audit"] if e["seq"] > msg["seq"]]
+            if self.flash["audit"] and len(self.flash["audit"]) < before:
+                self._send_audit()   # the next batch
         else:
             raise ValueError(kind)
 
@@ -172,15 +194,21 @@ class Device:
 
     # --- Local edits (the draft, 2.8) ------------------------------------------
 
-    def local_edit(self, domain: str, content: bytes, licence: bytes, now: int) -> str:
+    def local_edit(self, domain: str, content: bytes, licence: bytes, now: int, reason: int | None = None) -> str:
+        """reason: the technician's tool's code, passed through, never read
+        (the draft, 2.11)."""
+        if not self.limits.local_edits:
+            return "not allowed"   # a device without local edits never drifts
         if now < self.flash["trusted_time"]:
             return "clock"   # the clock went back past the last time trusted
         d = self.flash["domains"].get(domain)
         if d is None:
             return "domain"
-        body, why = verify_licence(self.licensing_public, licence, self.serial, domain, now)
-        if body is None:
+        licence_id, why = self.verifier(licence, self.serial, domain, now)
+        if licence_id is None:
             return why
+        if len(licence_id.encode()) > self.limits.licence_id_bytes:
+            return "licence id"
         try:
             self._check(domain, d["schema"], content)
         except ValueError:
@@ -195,14 +223,19 @@ class Device:
         # change n (e = 1) has the base as its content before, which the
         # cloud checks against its own record of n.
         event = {"seq": self.flash["next_seq"], "domain": domain, "schema": d["schema"], "n": d["n"], "e": d["e"],
-                 "before": before, "after": h(content), "at": now, "licence": body["id"]}
+                 "before": before, "after": h(content), "at": now, "licence": licence_id}
+        if reason is not None and self.limits.reasons:
+            event["reason"] = reason
         self.flash["next_seq"] += 1
-        if len(self.flash["audit"]) >= self.audit_capacity:
+        self._report(domain)
+        if self.limits.audit_events == 0:
+            return "ok"   # no audit queue: e still counts the edit
+        if len(self.flash["audit"]) >= self.limits.audit_events:
             self.flash["audit"].pop(0)
             self.flash["lost"] += 1
         self.flash["audit"].append(event)
-        self._report(domain)
-        self._send_audit()
+        if len(self.flash["audit"]) == 1:
+            self._send_audit()   # else a batch is on its way, and its ack sends the rest
         return "ok"
 
     # --- Firmware updates (the draft, 2.7) ----------------------------------------
@@ -211,6 +244,7 @@ class Device:
         for domain, new in firmware.items():
             d = self.flash["domains"].get(domain)
             if d is None:
+                assert len(self.flash["domains"]) < self.limits.domains
                 self.flash["domains"][domain] = {"schema": new, "content": EMPTY, "n": 0, "e": 0}
                 continue
             old = d["schema"]
@@ -227,9 +261,8 @@ class Device:
 
     # --- Helpers ------------------------------------------------------------------
 
-    @staticmethod
-    def _check(domain: str, version: int, content: bytes) -> None:
-        if len(content) > MAX_DOMAIN_BYTES:
+    def _check(self, domain: str, version: int, content: bytes) -> None:
+        if len(content) > self.limits.domain_bytes:
             raise ValueError("larger than a domain may be")
         value = dcbor.decode(content)   # raises NotDeterministic, a ValueError
         if not SCHEMAS[(domain, version)].valid(value):

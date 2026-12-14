@@ -14,11 +14,41 @@ import dcbor
 
 HASH_LEN = 16   # 128 bits; 32 for the full SHA-256 (the draft, 2.2)
 
-# The limits (the draft, 2.2): a component whose configuration is larger
-# owns several domains.
 V = 1   # the protocol's version, in every payload; the message type is in the topic
+
+# The gateway's limits, the PoC's defaults (the draft, 2.2): a component
+# whose configuration is larger owns several domains.
 MAX_DOMAINS = 16
 MAX_DOMAIN_BYTES = 1024
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What the integrator chooses at build time (the draft, 2.11). The
+    device announces what the cloud needs in its registration, at each
+    connection."""
+    domains: int = MAX_DOMAINS            # the most a device has
+    domain_bytes: int = MAX_DOMAIN_BYTES  # the largest content of one domain
+    local_edits: bool = True              # False: no licences, no audit queue, never drifts
+    audit_events: int = 32                # the audit queue's length; 0 for none
+    licence_id_bytes: int = 32            # the largest licence ID the audit keeps
+    reasons: bool = True                  # the tool's reason code passed through
+    max_packet: int = 4096                # the client's largest packet (the simple model's registration)
+
+    def __post_init__(self):
+        if not self.local_edits and self.audit_events:
+            raise ValueError("a device without local edits has no audit queue")
+        if self.domain_bytes > self.max_packet - 128:
+            raise ValueError("a domain must fit one message")
+
+    def announce(self) -> dict:
+        """The registration's config section: what the cloud checks."""
+        return {"domains": self.domains, "domain_bytes": self.domain_bytes,
+                "local_edits": self.local_edits, "audit_events": self.audit_events,
+                "max_packet": self.max_packet}
+
+
+NO_EDITS = Limits(local_edits=False, audit_events=0)
 
 
 def h(content: bytes) -> bytes:
@@ -31,9 +61,15 @@ EMPTY_HASH = h(EMPTY)
 
 # --- Schemas ----------------------------------------------------------------
 
-# A field: (type, required). Types: int, bool, str, or a list of a schema
-# (a dict of fields) for a list of maps.
+# A field: (type, required). Types: int, bool, str, a list of a schema (a
+# dict of fields) for a list of maps, or Rows(n): a positional table, rows
+# of n integers, for a large domain (the draft, 2.2).
 Fields = dict[str, tuple[object, bool]]
+
+
+@dataclass(frozen=True)
+class Rows:
+    columns: int
 
 
 @dataclass(frozen=True)
@@ -59,7 +95,12 @@ def _valid(fields: Fields, value) -> bool:
                 return False
             continue
         v = value[name]
-        if isinstance(kind, dict):
+        if isinstance(kind, Rows):
+            if not isinstance(v, list) or not all(
+                    isinstance(r, list) and len(r) == kind.columns
+                    and all(isinstance(x, int) and not isinstance(x, bool) for x in r) for r in v):
+                return False
+        elif isinstance(kind, dict):
             if not isinstance(v, list) or not all(_valid(kind, x) for x in v):
                 return False
         elif kind is int:
@@ -130,6 +171,17 @@ class LicensingServer:
         body = dcbor.encode({"id": licence_id, "device": device, "domains": sorted(domains),
                              "not_after": not_after})
         return dcbor.encode({"body": body, "sig": self.key.sign(body)})
+
+
+def ed25519_verifier(public: Ed25519PublicKey):
+    """The client's example of the integrator's licence verifier (the
+    draft, 2.8): given the licence, the device's serial number, the domain
+    and the time, the licence ID, or None and why not. The protocol never
+    reads a licence."""
+    def verify(licence: bytes, device: str, domain: str, now: int) -> tuple[str | None, str]:
+        body, why = verify_licence(public, licence, device, domain, now)
+        return (body["id"] if body else None), why
+    return verify
 
 
 def verify_licence(public: Ed25519PublicKey, licence: bytes, device: str, domain: str,

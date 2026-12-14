@@ -18,8 +18,9 @@ UNKNOWN_BASE = "unknown_base"    # no record of the base, or a record the device
 REJECTED = "rejected"        # the device rejected a change for itself: the cloud sent a bad one
 FETCHING = "fetching"        # content the cloud doesn't have yet, asked for
 PENDING = "pending"          # a change sent, not yet answered
+OVER_LIMIT = "over_limit"    # the desired content is larger than the device announced it takes
 
-NEEDS_AGENT = {DRIFTED, CONFLICT, UNKNOWN_BASE, REJECTED}
+NEEDS_AGENT = {DRIFTED, CONFLICT, UNKNOWN_BASE, REJECTED, OVER_LIMIT}
 HELD = {CONFLICT, REJECTED}  # until the agent resolves it
 
 
@@ -40,6 +41,7 @@ class Record:
     contradicted: dict = field(default_factory=dict)   # domain -> the n whose record the audit contradicted
     audit: dict = field(default_factory=dict)      # seq -> event
     lost: int = 0
+    limits: dict | None = None   # the registration's config section (the draft, 2.11), once connected
 
 
 class Cloud:
@@ -87,10 +89,21 @@ class Cloud:
             if domain in own:
                 rec.desired[domain] = (schema, content)
 
+    def registered(self, serial: str, config: dict) -> None:
+        """The device's limits, from its registration at each connection:
+        the cloud checks a change against them before it sends it."""
+        self.devices[serial].limits = dict(config)
+
+    def fits(self, rec: Record, content: bytes) -> bool:
+        return rec.limits is None or len(content) <= rec.limits["domain_bytes"]
+
     def desire(self, serial: str, domain: str, schema: int, value: dict) -> None:
         """An operator's or a pipeline's change: what the device should
-        have. Sent when the device's view allows it."""
+        have. Sent when the device's view allows it; refused at once if the
+        device announced it can't take it."""
         content = dcbor.encode(value)
+        if not self.fits(self.devices[serial], content):
+            raise ValueError(f"{len(content)} B, larger than {serial} takes in a domain")
         self.store(content, domain, schema)
         self.devices[serial].desired[domain] = (schema, content)
         self._reconcile(self.devices[serial], domain)
@@ -246,12 +259,17 @@ class Cloud:
         entry = rec.view[domain]
         if schema != entry["schema"] or h(content) == entry["content"]:
             return
+        if not self.fits(rec, content):
+            rec.status[domain] = OVER_LIMIT   # desired before the limits were known
+            return
         self._change(rec, domain, content)
 
     def _change(self, rec: Record, domain: str, content: bytes, rebase: bool = False) -> None:
         """A change, numbered by n in its domain; or with rebase, the
         device's own content adopted: its hash in place of its bytes, which
         the device has. Recorded as the base of n."""
+        if not rebase and not self.fits(rec, content):
+            raise ValueError("larger than the device takes in a domain")
         entry = rec.view[domain]
         n = rec.n[domain] = max(rec.n.get(domain, 0), entry["n"]) + 1
         expect = [entry["n"], entry["e"]]

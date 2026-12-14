@@ -61,6 +61,7 @@ def test_a_change_resent_while_the_first_is_on_its_way_cant_undo_an_edit_back(wo
     world.disconnect("SN-1")
     world.desire("SN-1", "debug", {"level": 4})            # change 1, lost: the device is away
     dev.connect()
+    world._registered("SN-1", *dev.out.pop(0))              # the registration, first
     kind, full = dev.out.pop(0)                             # the full report, on its way
     world.cloud.resend("SN-1")                              # change 1 again
     world._collect()

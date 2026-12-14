@@ -176,7 +176,7 @@ class Fleet:
         meta = 1 + 4 + 2   # schema, n, e: no base, which the cloud keeps
         return {"contents": sum(len(d["content"]) for d in domains.values()),
                 "per-domain records": meta * len(domains),
-                "audit queue": dev.audit_capacity * AUDIT_EVENT_MAX,
+                "audit queue": dev.limits.audit_events * AUDIT_EVENT_MAX,
                 "counters": 4 * 5}
 
 
