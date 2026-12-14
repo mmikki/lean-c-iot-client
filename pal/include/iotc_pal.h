@@ -137,14 +137,23 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);
 
 /* --- Storage (CFG-6), optional ------------------------------------------------------- */
 
-/* Records the registration module keeps across a restart, one for each
- * configuration domain, named by the domain: [a-z][a-z0-9_]{0,31}. The
- * module checks each record it reads, so a PAL needn't make writes atomic.
- * A PAL without storage gives IOTC_E_NOT_FOUND from both. */
+/* Records the modules keep across a restart, named [a-z][a-z0-9_]{0,31}:
+ * the registration module's, one for each configuration domain, named by
+ * the domain; configuration reconciliation's (src/recon), named recon_*.
+ * The registration module checks each record it reads, so for it a PAL
+ * needn't make writes atomic; configuration reconciliation needs them
+ * atomic: after a power loss, a record is the old one or the new one,
+ * never a mix. A PAL without storage gives IOTC_E_NOT_FOUND from each. */
 
 /* Read the record named name into buf: IOTC_E_NOT_FOUND if there is none,
  * IOTC_E_TOO_LARGE if it doesn't fit cap. */
 iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size_t cap, size_t *len);
+
+/* Read up to len bytes of the record named name from offset into buf, and
+ * in *got how many: fewer at its end, none past it. IOTC_E_NOT_FOUND if
+ * there is none. For a record's header without its content. */
+iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *name, size_t offset, uint8_t *buf, size_t len,
+                                size_t *got);
 
 /* Replace the record named name with the parts, one after the other. May
  * block for as long as the medium takes. */

@@ -170,7 +170,7 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html bu
 | [`test_acks.py`](test_acks.py) | Acknowledgements at QoS 0: lost reports and changes resent, a failed database write, a report recorded twice, a stale fetch, a rejected change, contradicted and missing records |
 | [`test_limits.py`](test_limits.py) | What the integrator chooses: the limits announced and checked, a device without local edits, one without an audit queue, the audit in batches, the licence verifier, the reason code |
 | [`windfarm.py`](windfarm.py), [`test_windfarm.py`](test_windfarm.py) | An imagined wind farm: turbines with large calibrations, and met masts without local edits |
-| [`c/`](c/) | The C spike: the device's side ([`recon_device.c`](c/recon_device.c)), its CBOR ([`recon_cbor.c`](c/recon_cbor.c)), its build-time limits ([`recon_config.h`](c/recon_config.h)), the PSA hooks ([`recon_psa.c`](c/recon_psa.c)), and [`size.sh`](c/size.sh) |
+| [`c/`](c/) | What only the PoC uses of the C device: [`recon_test.c`](c/recon_test.c) for `ctypes`, the PSA checks, and [`size.sh`](c/size.sh). The device itself is now the client's: [`src/recon/`](../../src/recon/) and [`include/iotc/recon/`](../../include/iotc/recon/) |
 | [`cdevice.py`](cdevice.py) | The C device in the simulation, through `ctypes`, with `RECON_DEVICE=c` |
 | [`test_c_cbor.py`](test_c_cbor.py), [`test_c_psa.py`](test_c_psa.py) | The C checker against Python's; the C hash and licence verifier against Python's |
 | [`fw/`](fw/) | The C device on FreeRTOS in QEMU's mps2-an386: [`record.py`](fw/record.py) records what it was given and did in the simulation, [`replay.c`](fw/replay.c) gives a firmware the same and compares, [`run.sh`](fw/run.sh) runs it all |
@@ -880,7 +880,88 @@ Two things the recorder had wrong, neither in the device:
 
 Not covered by the replay: real flash, as the records are in RAM behind
 the hooks; time, as QEMU isn't cycle-accurate; and the module inside
-the client, on its topics and PAL.
+the client, on its topics and PAL (since: "The module inside the
+client" below).
+
+### The module inside the client (2026-12-14)
+
+The C device is now a module of the client, optional as the
+registration module is: [`iotc/iotc_recon.h`](../../include/iotc/iotc_recon.h),
+[`src/recon/`](../../src/recon/), the `iotc_recon` library. The PoC
+builds the same sources: its tests, the randomised runs and the QEMU
+replay all run on the module's own device. The replay passes again,
+all 128,414 operations in 16 builds, in at most 1.6 KB of stack.
+
+1. **What it does on the client.**
+   - It subscribes to `c2d/{serial}/cfg/#` and sends on
+     `d2c/{serial}/cfg/<type>`, at QoS 0, through the module interface.
+   - Its first full report waits for the registration (the gate,
+     REG-8). The registration announces the module and its limits in its
+     `config` section: `register.schema.json` takes that beside the
+     domains' versions.
+   - **The registration module registers; this one configures.** With
+     the announcement, the registration module refuses domains of its
+     own: one model at a time.
+   - An application domain is a name, a schema version, `valid`,
+     `apply`, a conversion from older schemas, and an initial content.
+     At start, each domain is the stored content or the initial one,
+     converted if the firmware's schema is newer, then applied, all
+     before the first step.
+   - Storage is the PAL's: one record each, `recon_c`, `recon_d<slot>`
+     and `recon_e<n>`, replaced whole. The PAL contract now asks for
+     that atomic replace, and for `pal_store_read_at`, a part of a record
+     from an offset, which the device's reads need.
+
+2. **Messages are answered in the step that read them.** A message
+   arrives inside the client's read, where the module mustn't publish.
+   So the device now only marks what it owes: a full report, a domain's
+   report, a rejection, a content asked for, the audit. The module's
+   step sends it all (`recon_flush`). Where the client's queue is full,
+   the rest stays owed for the next try, 100 ms later.
+   - With a flush after each operation, the messages are the same
+     bytes: the PoC's **470 tests pass** on the C device.
+   - Flushing at random instead (`RECON_FLUSH=random`) merges reports.
+     **2,000 of 2,000 randomised runs pass.** The 8 tests that fail
+     expect a message at once or a count of messages.
+
+3. **The checker is a loop now, not a recursion.** The client has no
+   recursion, so its stack has a bound (EVT-9). The open containers are
+   an array of `RECON_MAX_DEPTH`. It judges random bytes and mutated
+   messages as Python's does ([`test_c_cbor.py`](test_c_cbor.py)).
+
+4. **Tested in the client.**
+   - **16 unit tests** ([`test_recon.c`](../../tests/unit/test_recon.c)),
+     on the fake PAL and broker. They cover the start from storage, from
+     the initial content and through a schema's conversion; reports and
+     resends; changes, refused contents and fetches; local edits with
+     their audit; a restart; and the gate and announcement with the
+     registration module.
+   - **4 system tests** ([`test_reconciliation.py`](../../tests/system/test_reconciliation.py)):
+     the reference application, `iotc-ref --register --recon`, against
+     this PoC's cloud, through Mosquitto with the test broker's access
+     rules, on MQTT 5 and 3.1.1. They cover the announcement and the
+     full report, a change applied, a content the device rejects, a
+     restart that applies what storage kept, and a cloud that fetches a
+     content it lost.
+   - With `--recon`, the reference application's telemetry domain is
+     reconciled: the same settings, as CBOR.
+
+5. **Its cost, again** ([`size.sh`](c/size.sh)): the gateway's code is
+   6,259 B, up from 5,817 B, for what the device owes and the
+   iterative checker. Its RAM is 1,736 B, 8 B more a domain for what
+   it owes. The checker's frame is now
+   200 B, once, in place of a small frame for each level. The deepest
+   frame is still a local edit's, 336 B for the turbine.
+
+Not done yet:
+- **Storage on FreeRTOS.** Its PAL has none yet, for any module, so
+  the module can't start there until the board port gives it.
+- **Local edits in the reference application.** It has no licence
+  verifier, so it refuses every local edit. The unit tests and the PoC
+  cover them.
+- **The client's own domains,** `mqtt` and `debug`, as CBOR domains.
+- **The formal documents:** the requirements, the API design, the
+  AsyncAPI document's topics and the log events.
 
 ## Conclusions
 
@@ -918,6 +999,7 @@ the headers in RAM (1.6 KB for the gateway, 6.2 KB for the turbine), and
 a power failure at any write leaves the invariants holding. On
 FreeRTOS in QEMU, a Cortex-M4 firmware replays 128,414 operations of
 the simulation with the same messages, records and results, verifying
-each licence with its own Mbed TLS, in 1.6 KB of stack. What is left is
-the module inside the client, on its topics and PAL.
+each licence with its own Mbed TLS, in 1.6 KB of stack. It is now a
+module of the client, which answers the PoC's cloud over a broker, on
+Linux; storage on FreeRTOS and the formal documents are what is left.
 

@@ -1,0 +1,529 @@
+/* Configuration reconciliation in the client (docs/config-reconciliation.md):
+ * the module on the real core over the fake PAL and the fake broker. The
+ * device's behaviour itself is the PoC's to test (poc/config-reconciliation,
+ * RECON_DEVICE=c): here, what the module adds, the topics, the storage, the
+ * step that sends what a message from the cloud owes, the domains'
+ * handlers, the gate and the registration's config section. */
+#include <psa/crypto.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "fixture.h"
+#include "iotc/iotc_recon.h"
+#include "iotc/iotc_reg.h"
+#include "recon_cbor.h"
+
+#define SERIAL "SX100-000300"
+#define FILTER "c2d/" SERIAL "/cfg/#"
+#define IN(type) "c2d/" SERIAL "/cfg/" type
+#define OUT(type) "d2c/" SERIAL "/cfg/" type
+#define RESEND_MS 5000U
+
+static iotc_recon_t recon;
+static uint32_t debug_schema = 1;   /* the firmware's, for the debug domain */
+static iotc_recon_config_t rcfg;
+static iotc_reg_t reg;
+
+/* The application's domains: what each applied last, and how often. */
+typedef struct {
+    uint8_t content[RECON_DOMAIN_BYTES];
+    size_t len;
+    unsigned int applied;
+    bool refuse;            /* valid() says no */
+} app_domain_t;
+static app_domain_t app[2];
+
+static bool valid(void *ctx, uint32_t schema, const uint8_t *content, size_t len)
+{
+    const app_domain_t *d = ctx;
+
+    (void)schema, (void)content, (void)len;
+    return !d->refuse;
+}
+
+static void apply(void *ctx, const uint8_t *content, size_t len)
+{
+    app_domain_t *d = ctx;
+
+    memcpy(d->content, content, len);
+    d->len = len;
+    d->applied++;
+}
+
+/* Schema 1 to 2: the content as it was, as the conversion's example. */
+static long convert(void *ctx, uint32_t from, const uint8_t *in, size_t len, uint8_t *out, size_t cap)
+{
+    (void)ctx;
+    if (from != 1U || len > cap) {
+        return -1;
+    }
+    memcpy(out, in, len);
+    return (long)len;
+}
+
+static const uint8_t level3[] = { 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0x03 };   /* {"level": 3} */
+static const uint8_t level5[] = { 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0x05 };   /* {"level": 5} */
+
+static iotc_recon_domain_t domains[2] = {
+    { "debug", 1, valid, apply, convert, level3, sizeof(level3), &app[0] },
+    { "telemetry", 1, valid, apply, NULL, NULL, 0, &app[1] },
+};
+
+/* Licences: "ok" is lic-7's. */
+static recon_result_t verify(void *ctx, const uint8_t *licence, size_t len, const char *serial, const char *domain,
+                             uint64_t now, uint8_t *id, size_t cap, size_t *id_len)
+{
+    (void)ctx, (void)serial, (void)domain, (void)now;
+    if (len != 2U || memcmp(licence, "ok", 2) != 0) {
+        return RECON_E_SIGNATURE;
+    }
+    *id_len = 5;
+    memcpy(id, "lic-7", cap < 5U ? cap : 5U);
+    return RECON_OK;
+}
+
+static void defaults(void)
+{
+    memset(&recon, 0, sizeof(recon));
+    memset(&rcfg, 0, sizeof(rcfg));
+    memset(app, 0, sizeof(app));
+    domains[0].schema = debug_schema;
+    rcfg.domains = domains;
+    rcfg.n_domains = 2;
+    rcfg.verify = verify;
+    rcfg.resend_ms = RESEND_MS;
+    cfg.keep_alive_s = 3600;   /* no PINGREQ within any test's time */
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_crypto_init());
+}
+
+static void attach(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_init(&recon, &client, &rcfg));
+}
+
+/* The module's SUBSCRIBE, answered. */
+static void suback(void)
+{
+    fake_broker_suback(&pal, sent_sub(0x80, FILTER), 0, NULL);
+    (void)settle();
+}
+
+/* The next message the module sent: on d2c/{serial}/cfg/<type>, QoS 0,
+ * deterministic CBOR. */
+static recon_span_t sent_cbor(const char *topic)
+{
+    fake_publish_t p = sent_publish();
+    recon_span_t s = { p.payload, p.payload_len };
+
+    TEST_ASSERT_EQUAL_STRING(topic, p.topic);
+    TEST_ASSERT_EQUAL_UINT8(0, p.qos);
+    TEST_ASSERT_TRUE(recon_cbor_check(p.payload, p.payload_len));
+    return s;
+}
+
+static uint64_t get_uint(recon_span_t map, const char *key)
+{
+    recon_span_t v;
+    uint64_t n = 0;
+
+    TEST_ASSERT_TRUE(recon_cbor_get(map, key, &v));
+    TEST_ASSERT_TRUE(recon_cbor_uint(v, &n));
+    return n;
+}
+
+static recon_span_t get(recon_span_t map, const char *key)
+{
+    recon_span_t v;
+
+    TEST_ASSERT_TRUE(recon_cbor_get(map, key, &v));
+    return v;
+}
+
+/* A report's entry for a domain. */
+static recon_span_t entry(recon_span_t report, const char *domain)
+{
+    return get(get(report, "domains"), domain);
+}
+
+/* The cloud's message, in CBOR. */
+static void from_cloud(const char *topic, const recon_writer_t *w)
+{
+    TEST_ASSERT_TRUE(w->ok);
+    fake_broker_publish(&pal, topic, w->buf, w->len, 0, 0);
+    (void)settle();
+}
+
+static void ack(const char *topic, uint64_t seq)
+{
+    uint8_t buf[32];
+    recon_writer_t w;
+
+    recon_w_init(&w, buf, sizeof(buf));
+    recon_w_head(&w, 5, 2);
+    recon_w_text(&w, "v");
+    recon_w_uint(&w, 1);
+    recon_w_text(&w, "seq");
+    recon_w_uint(&w, seq);
+    from_cloud(topic, &w);
+}
+
+/* A change to debug, for the counts (n, e) the cloud expects. */
+static void change(uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content, size_t len)
+{
+    uint8_t buf[128];
+    recon_writer_t w;
+
+    recon_w_init(&w, buf, sizeof(buf));
+    recon_w_head(&w, 5, 6);   /* v, n, domain, expect, schema, content: CBOR's key order */
+    recon_w_text(&w, "n");
+    recon_w_uint(&w, n);
+    recon_w_text(&w, "v");
+    recon_w_uint(&w, 1);
+    recon_w_text(&w, "domain");
+    recon_w_text(&w, "debug");
+    recon_w_text(&w, "expect");
+    recon_w_head(&w, 4, 2);
+    recon_w_uint(&w, en);
+    recon_w_uint(&w, ee);
+    recon_w_text(&w, "schema");
+    recon_w_uint(&w, 1);
+    recon_w_text(&w, "content");
+    recon_w_bytes(&w, RECON_CBOR_BSTR, content, len);
+    from_cloud(IN("change"), &w);
+}
+
+/* Connected, subscribed, and the full report read. */
+static recon_span_t online_report(void)
+{
+    defaults();
+    after_init = attach;
+    connected();
+    suback();
+    recon_span_t report = sent_cbor(OUT("state"));
+    recon_span_t full = get(report, "full");
+    TEST_ASSERT_EQUAL_UINT8(0xf5, full.p[0]);   /* true */
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_ONLINE, iotc_recon_state(&recon));
+    return report;
+}
+
+/* The same: the full report's number. */
+static uint64_t online(void)
+{
+    return get_uint(online_report(), "seq");
+}
+
+/* --- Starting -------------------------------------------------------------------------- */
+
+static void test_a_new_device_starts_each_domain_from_its_initial_content_and_applies_it(void)
+{
+    size_t len = 0;
+
+    defaults();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+    TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));
+    TEST_ASSERT_EQUAL_UINT(1, app[1].applied);
+    TEST_ASSERT_EQUAL_size_t(1, app[1].len);
+    TEST_ASSERT_EQUAL_HEX8(0xa0, app[1].content[0]);   /* the empty map (2.4) */
+    /* Records in the PAL's storage: the counters, and each domain's. */
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_c", &len));
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d0", &len));
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d1", &len));
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_OFFLINE, iotc_recon_state(&recon));
+}
+
+static void test_a_configuration_that_cant_work_is_refused(void)
+{
+    static const iotc_recon_domain_t bad_name[1] = { { "Debug", 1, NULL, apply, NULL, NULL, 0, &app[0] } };
+    static const iotc_recon_domain_t no_apply[1] = { { "debug", 1, NULL, NULL, NULL, NULL, 0, &app[0] } };
+    static const iotc_recon_domain_t twice[2] = {
+        { "debug", 1, NULL, apply, NULL, NULL, 0, &app[0] },
+        { "debug", 1, NULL, apply, NULL, NULL, 0, &app[1] },
+    };
+
+    defaults();
+    memset(&client, 0, sizeof(client));   /* not the last test's */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(NULL, &client, &rcfg));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_STATE, iotc_recon_init(&recon, &client, &rcfg));   /* before iotc_init() */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    rcfg.domains = bad_name;
+    rcfg.n_domains = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.domains = no_apply;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.domains = twice;
+    rcfg.n_domains = 2;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.domains = domains;
+    app[0].refuse = true;   /* the initial content isn't valid in its schema */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+}
+
+static void test_without_storage_it_cant_start(void)
+{
+    defaults();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    pal.store.none = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_INTERNAL, iotc_recon_init(&recon, &client, &rcfg));
+}
+
+/* --- Reporting --------------------------------------------------------------------------- */
+
+static void test_connected_and_subscribed_it_sends_its_full_report(void)
+{
+    defaults();
+    after_init = attach;
+    connected();
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_SUBSCRIBING, iotc_recon_state(&recon));
+    suback();
+    recon_span_t report = sent_cbor(OUT("state"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(report, "v"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "debug"), "schema"));
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "debug"), "n"));
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "telemetry"), "e"));
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+static void test_a_report_is_resent_until_acknowledged(void)
+{
+    uint64_t seq = online();
+
+    pal.now_ms += RESEND_MS;
+    (void)settle();
+    uint64_t again = get_uint(sent_cbor(OUT("state")), "seq");
+    TEST_ASSERT_TRUE(again > seq);   /* numbered anew */
+    ack(IN("state/ack"), again);
+    pal.now_ms += RESEND_MS;
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+static void test_a_change_is_applied_and_answered_in_the_step_that_read_it(void)
+{
+    uint64_t seq = online();
+
+    ack(IN("state/ack"), seq);
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT(2, app[0].applied);
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
+    recon_span_t report = sent_cbor(OUT("state"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "debug"), "n"));
+    TEST_ASSERT_FALSE(recon_cbor_get(get(report, "domains"), "telemetry", &report));   /* only the one changed */
+}
+
+static void test_a_change_for_another_state_is_answered_with_the_state_and_not_applied(void)
+{
+    (void)online();
+    change(1, 4, 0, level5, sizeof(level5));   /* made for n = 4 */
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+    recon_span_t report = sent_cbor(OUT("state"));
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "debug"), "n"));
+}
+
+static void test_a_content_the_application_refuses_is_rejected(void)
+{
+    (void)online();
+    app[0].refuse = true;
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(sent_cbor(OUT("state")), "rejected"));
+}
+
+static void test_a_fetch_is_answered_with_the_content(void)
+{
+    uint8_t hash[32];
+    size_t n = 0;
+    uint8_t buf[64];
+    recon_writer_t w;
+
+    (void)online();
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_hash_compute(PSA_ALG_SHA_256, level3, sizeof(level3), hash, sizeof(hash),
+                                                        &n));
+    recon_w_init(&w, buf, sizeof(buf));
+    recon_w_head(&w, 5, 3);
+    recon_w_text(&w, "v");
+    recon_w_uint(&w, 1);
+    recon_w_text(&w, "hash");
+    recon_w_bytes(&w, RECON_CBOR_BSTR, hash, RECON_HASH_BYTES);
+    recon_w_text(&w, "domain");
+    recon_w_text(&w, "debug");
+    from_cloud(IN("fetch"), &w);
+    recon_span_t content = sent_cbor(OUT("content"));
+    recon_span_t bytes;
+    TEST_ASSERT_TRUE(recon_cbor_bytes(get(content, "content"), RECON_CBOR_BSTR, &bytes));
+    TEST_ASSERT_EQUAL_size_t(sizeof(level3), bytes.len);
+    TEST_ASSERT_EQUAL_MEMORY(level3, bytes.p, sizeof(level3));
+}
+
+static void test_messages_of_unknown_types_and_before_the_full_report_are_ignored(void)
+{
+    defaults();
+    after_init = attach;
+    connected();
+    change(1, 0, 0, level5, sizeof(level5));   /* subscribing: not yet reporting */
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+    suback();
+    (void)sent_cbor(OUT("state"));
+    fake_broker_publish(&pal, IN("later"), "x", 1, 0, 0);
+    fake_broker_publish(&pal, IN("change"), "not cbor", 8, 0, 0);
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+/* --- Local edits (2.8) ------------------------------------------------------------------------- */
+
+static void test_a_local_edit_with_a_licence_is_applied_reported_and_audited(void)
+{
+    (void)online();
+    TEST_ASSERT_EQUAL_INT(RECON_E_SIGNATURE, iotc_recon_local_edit(&recon, "debug", level5, sizeof(level5),
+                                                                   (const uint8_t *)"no", 2, 1800000000U, -1));
+    TEST_ASSERT_EQUAL_INT(RECON_OK, iotc_recon_local_edit(&recon, "debug", level5, sizeof(level5),
+                                                          (const uint8_t *)"ok", 2, 1800000000U, 3));
+    TEST_ASSERT_EQUAL_UINT(2, app[0].applied);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(sent_cbor(OUT("state")), "debug"), "e"));
+    recon_span_t audit = sent_cbor(OUT("audit"));
+    recon_span_t event;
+    uint64_t count = 0;
+    TEST_ASSERT_TRUE(recon_cbor_array(get(audit, "events"), &count, &event));
+    TEST_ASSERT_EQUAL_UINT64(1, count);
+    TEST_ASSERT_EQUAL_UINT64(3, get_uint(event, "reason"));
+    TEST_ASSERT_EQUAL_UINT64(1800000000U, get_uint(event, "at"));
+    ack(IN("audit/ack"), get_uint(event, "seq"));
+    pal.now_ms += RESEND_MS;
+    (void)settle();
+    (void)sent_cbor(OUT("state"));   /* the report isn't acknowledged: again */
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* but the audit is */
+}
+
+static void test_without_a_verifier_every_local_edit_is_refused(void)
+{
+    defaults();
+    rcfg.verify = NULL;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    attach();
+    TEST_ASSERT_EQUAL_INT(RECON_E_NOT_ALLOWED, iotc_recon_local_edit(&recon, "debug", level5, sizeof(level5),
+                                                                     (const uint8_t *)"ok", 2, 1800000000U, -1));
+}
+
+/* --- Restarts and firmware updates -------------------------------------------------------- */
+
+/* The device restarts: RAM gone, storage kept. */
+static void restart(void)
+{
+    static fake_store_t store;
+
+    store = pal.store;
+    tearDown();
+    setUp();
+    pal.store = store;
+    memset(app, 0, sizeof(app));
+}
+
+static void test_after_a_restart_it_applies_what_storage_kept_and_numbers_reports_higher(void)
+{
+    uint64_t seq = online();
+
+    change(1, 0, 0, level5, sizeof(level5));
+    restart();
+    uint64_t later = online();
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));   /* not the initial content */
+    TEST_ASSERT_TRUE(later > seq + 1U);   /* a new block */
+}
+
+static void test_a_firmware_with_a_later_schema_converts_the_content(void)
+{
+    (void)online();
+    restart();
+    debug_schema = 2;   /* the new firmware's */
+    recon_span_t debug = entry(online_report(), "debug");
+    debug_schema = 1;
+    TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));   /* converted as it was */
+    TEST_ASSERT_EQUAL_UINT64(2, get_uint(debug, "schema"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(get(debug, "from"), "schema"));
+}
+
+/* --- With the registration (2.11) --------------------------------------------------------- */
+
+static void attach_both(void)
+{
+    static iotc_reg_config_t gcfg;
+
+    memset(&gcfg, 0, sizeof(gcfg));
+    gcfg.config = iotc_recon_announce;
+    gcfg.config_ctx = &recon;
+    memset(&reg, 0, sizeof(reg));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_reg_init(&reg, &client, &gcfg));
+    attach();
+}
+
+static void test_it_reports_once_registered_and_the_registration_announces_its_limits(void)
+{
+    char reply[128];
+    iotc_json_t j;
+    iotc_json_t config;
+    const char *model;
+    size_t len;
+    uint32_t n = 0;
+
+    defaults();
+    after_init = attach_both;
+    connected();
+    /* The registration's subscription, the module's: no config/{domain}. */
+    fake_broker_suback(&pal, sent_sub(0x80, "c2d/" SERIAL "/register/ack"), 0, NULL);
+    fake_broker_suback(&pal, sent_sub(0x80, FILTER), 0, NULL);
+    (void)settle();
+    fake_publish_t p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING("d2c/" SERIAL "/register", p.topic);
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* no report before the registration is stored */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_parse(&j, (const char *)p.payload, p.payload_len));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_obj(&j, "config", &config));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&config, "model", &model, &len));
+    TEST_ASSERT_EQUAL_INT(0, strncmp(model, "recon", len));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_u32(&config, "domain_bytes", &n));
+    TEST_ASSERT_EQUAL_UINT32(RECON_DOMAIN_BYTES, n);
+
+    const char *req;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&j, "req", &req, &len));
+    (void)snprintf(reply, sizeof(reply), "{\"v\":1,\"req\":\"%.*s\",\"result\":\"stored\"}", (int)len, req);
+    fake_broker_publish(&pal, "c2d/" SERIAL "/register/ack", reply, strlen(reply), 0, 0);
+    (void)settle();
+    (void)sent_cbor(OUT("state"));   /* registered: the full report */
+}
+
+static void test_the_registration_refuses_domains_beside_another_model(void)
+{
+    static iotc_cfg_domain_t simple[1];
+    iotc_reg_config_t gcfg;
+
+    defaults();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    memset(&gcfg, 0, sizeof(gcfg));
+    gcfg.config = iotc_recon_announce;
+    gcfg.domains = simple;
+    gcfg.n_domains = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_reg_init(&reg, &client, &gcfg));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_a_new_device_starts_each_domain_from_its_initial_content_and_applies_it);
+    RUN_TEST(test_a_configuration_that_cant_work_is_refused);
+    RUN_TEST(test_without_storage_it_cant_start);
+    RUN_TEST(test_connected_and_subscribed_it_sends_its_full_report);
+    RUN_TEST(test_a_report_is_resent_until_acknowledged);
+    RUN_TEST(test_a_change_is_applied_and_answered_in_the_step_that_read_it);
+    RUN_TEST(test_a_change_for_another_state_is_answered_with_the_state_and_not_applied);
+    RUN_TEST(test_a_content_the_application_refuses_is_rejected);
+    RUN_TEST(test_a_fetch_is_answered_with_the_content);
+    RUN_TEST(test_messages_of_unknown_types_and_before_the_full_report_are_ignored);
+    RUN_TEST(test_a_local_edit_with_a_licence_is_applied_reported_and_audited);
+    RUN_TEST(test_without_a_verifier_every_local_edit_is_refused);
+    RUN_TEST(test_after_a_restart_it_applies_what_storage_kept_and_numbers_reports_higher);
+    RUN_TEST(test_a_firmware_with_a_later_schema_converts_the_content);
+    RUN_TEST(test_it_reports_once_registered_and_the_registration_announces_its_limits);
+    RUN_TEST(test_the_registration_refuses_domains_beside_another_model);
+    return UNITY_END();
+}

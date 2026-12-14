@@ -75,91 +75,112 @@ static bool utf8(const uint8_t *s, size_t n)
     return true;
 }
 
-/* Checks one item from pos, and gives where it ends; 0 if it isn't
- * deterministic CBOR of the subset. */
-static size_t item(const uint8_t *d, size_t len, size_t pos, int depth)
+/* A container being checked: its items still to come (a map's keys and
+ * values each count), and for a map whether a key comes next and where the
+ * last key was. */
+typedef struct {
+    size_t left;
+    size_t last, last_len;
+    bool map, key_next;
+} open_t;
+
+/* One scalar, or a container's head, from pos; where it ends, 0 if it
+ * isn't deterministic CBOR of the subset. A container's head gives its
+ * count in n. */
+static size_t one(const uint8_t *d, size_t len, size_t pos, int *major, uint64_t *n)
 {
-    if (depth < 0) {
-        return 0;
-    }
     size_t start = pos;
-    int major;
-    uint64_t n;
-    pos = head(d, len, pos, &major, &n);
+    pos = head(d, len, pos, major, n);
     if (pos == 0) {
         return 0;
     }
-    switch (major) {
+    switch (*major) {
     case 0:
     case 1:
         return pos;
     case 2:
     case 3:
-        if (n > len - pos) {
+        if (*n > len - pos || (*major == 3 && !utf8(d + pos, (size_t)*n))) {
             return 0;
         }
-        if (major == 3 && !utf8(d + pos, (size_t)n)) {
-            return 0;
-        }
-        return pos + (size_t)n;
+        return pos + (size_t)*n;
     case 4:
-        for (uint64_t i = 0; i < n; i++) {
-            pos = item(d, len, pos, depth - 1);
-            if (pos == 0) {
-                return 0;
-            }
-        }
-        return pos;
-    case 5: {
-        size_t last = 0, last_len = 0;
-        for (uint64_t i = 0; i < n; i++) {
-            size_t kstart = pos;
-            int kmajor;
-            uint64_t karg;
-            if (head(d, len, pos, &kmajor, &karg) == 0 || kmajor == 4 || kmajor == 5) {
-                return 0;   /* a key is a scalar */
-            }
-            pos = item(d, len, pos, depth - 1);
-            if (pos == 0) {
-                return 0;
-            }
-            size_t klen = pos - kstart;
-            if (i > 0) {
-                /* Keys in the bytewise order of their encodings, none repeated. */
-                size_t common = klen < last_len ? klen : last_len;
-                int c = memcmp(d + kstart, d + last, common);
-                if (c < 0 || (c == 0 && klen <= last_len)) {
-                    return 0;
-                }
-            }
-            last = kstart, last_len = klen;
-            pos = item(d, len, pos, depth - 1);
-            if (pos == 0) {
-                return 0;
-            }
-        }
-        return pos;
-    }
+    case 5:
+        /* Each item takes a byte at least: a count beyond what's left can't be. */
+        return *n <= (len - pos) / (*major == 5 ? 2U : 1U) ? pos : 0;
     case 7:
-        if (d[start] == 0xF4 || d[start] == 0xF5 || d[start] == 0xF6) {
-            return pos;
-        }
-        return 0;   /* a float or another simple value */
+        return d[start] == 0xF4 || d[start] == 0xF5 || d[start] == 0xF6 ? pos : 0;   /* not a float */
     default:
         return 0;   /* a tag */
     }
 }
 
+/* Checks one item from pos, and gives where it ends; 0 if it isn't
+ * deterministic CBOR of the subset nested at most RECON_MAX_DEPTH deep.
+ * A loop over the open containers, not a recursion: the stack has a bound
+ * (EVT-9). */
+static size_t item(const uint8_t *d, size_t len, size_t pos)
+{
+    open_t open[RECON_MAX_DEPTH];
+    int top = -1;   /* the innermost open container */
+    for (;;) {
+        size_t start = pos;
+        int major;
+        uint64_t n;
+        bool key = top >= 0 && open[top].map && open[top].key_next;
+        pos = one(d, len, pos, &major, &n);
+        if (pos == 0 || (key && (major == 4 || major == 5))) {
+            return 0;   /* not CBOR of the subset, or a key that isn't a scalar */
+        }
+        if ((major == 4 || major == 5) && n > 0) {
+            if (top + 1 >= RECON_MAX_DEPTH) {
+                return 0;   /* nested too deep */
+            }
+            top++;
+            open[top].left = (size_t)n * (major == 5 ? 2U : 1U);
+            open[top].last = 0;
+            open[top].last_len = 0;
+            open[top].map = major == 5;
+            open[top].key_next = true;
+            continue;
+        }
+        /* An item done, from start to pos: it counts in the containers
+         * around it, and closes those it was the last of. */
+        while (top >= 0) {
+            open_t *o = &open[top];
+            if (o->map && o->key_next) {
+                /* Keys in the bytewise order of their encodings, none repeated. */
+                size_t klen = pos - start;
+                size_t common = klen < o->last_len ? klen : o->last_len;
+                int c = memcmp(d + start, d + o->last, common);
+                if (o->last_len != 0 && (c < 0 || (c == 0 && klen <= o->last_len))) {
+                    return 0;
+                }
+                o->last = start;
+                o->last_len = klen;
+            }
+            o->key_next = !o->key_next;
+            if (--o->left > 0) {
+                break;
+            }
+            top--;   /* closed; a container is never a key, so start isn't needed */
+        }
+        if (top < 0) {
+            return pos;
+        }
+    }
+}
+
 bool recon_cbor_check(const uint8_t *data, size_t len)
 {
-    return len > 0 && item(data, len, 0, RECON_MAX_DEPTH) == len;
+    return len > 0 && item(data, len, 0) == len;
 }
 
 /* --- Reading a checked item --------------------------------------------------- */
 
 bool recon_cbor_next(recon_span_t *it)
 {
-    size_t end = item(it->p, it->len, 0, RECON_MAX_DEPTH);
+    size_t end = item(it->p, it->len, 0);
     if (end == 0) {
         return false;
     }

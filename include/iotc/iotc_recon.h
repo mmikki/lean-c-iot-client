@@ -1,0 +1,120 @@
+/*
+ * lean-c-iot-client: configuration reconciliation, the second
+ * configuration model (docs/config-reconciliation.md). Optional, beside the
+ * registration module (REG-1), which then registers the device and
+ * carries this module's announcement in its config section instead of the
+ * simple model's domains.
+ *
+ * Each domain's content is deterministic CBOR, kept in the PAL's storage
+ * as records written whole (pal_store_write() must be atomic for them).
+ * The cloud changes a domain only from the state it expects; a technician
+ * may edit one on the device with a licence, and the cloud learns of it.
+ * Messages are at QoS 0, acknowledged by the application, on
+ * c2d/{serial}/cfg/# and d2c/{serial}/cfg/<type>.
+ *
+ * Everything here runs in the client's task: in a callback, or between
+ * iotc_step() calls.
+ */
+#ifndef IOTC_RECON_H
+#define IOTC_RECON_H
+
+#include "iotc.h"
+#include "iotc_json.h"
+#include "iotc_module.h"
+#include "recon/recon_device.h"
+
+/* A domain the firmware has: its schema version now, and the
+ * application's handlers. */
+typedef struct {
+    const char *name;           /* [a-z][a-z0-9_]*, at most RECON_NAME_BYTES */
+    uint32_t schema;            /* the firmware's version of its schema, from 1 */
+    /* Is content, deterministic CBOR already, valid in schema? The empty
+     * map is valid in every schema (2.4). NULL: any content is. */
+    bool (*valid)(void *ctx, uint32_t schema, const uint8_t *content, size_t len);
+    /* The domain's content to use: at start, and after each change from
+     * the cloud or local edit. Can't fail: what valid() took, it takes. */
+    void (*apply)(void *ctx, const uint8_t *content, size_t len);
+    /* At start, a content of an older schema, from before a firmware
+     * update (2.7): its length converted into out, or -1. NULL, or -1: the
+     * domain starts again from the empty map. */
+    long (*convert)(void *ctx, uint32_t from, const uint8_t *in, size_t len, uint8_t *out, size_t cap);
+    /* The content a new device starts with: NULL, the empty map (2.4). */
+    const uint8_t *initial;
+    size_t initial_len;
+    void *ctx;
+} iotc_recon_domain_t;
+
+/* The integrator's licence verifier (2.8): RECON_OK and the licence ID,
+ * or why not. recon/recon_psa.h has an example, on ECDSA P-256. */
+typedef recon_result_t (*iotc_recon_verify_fn)(void *ctx, const uint8_t *licence, size_t len, const char *serial,
+                                               const char *domain, uint64_t now, uint8_t *id, size_t cap,
+                                               size_t *id_len);
+
+typedef struct {
+    const iotc_recon_domain_t *domains;     /* kept, not copied */
+    size_t n_domains;                       /* at most RECON_MAX_DOMAINS */
+    iotc_recon_verify_fn verify;            /* NULL: every local edit is refused */
+    void *verify_ctx;
+    uint32_t resend_ms;                     /* 0: IOTC_RECON_RESEND_MS */
+} iotc_recon_config_t;
+
+/* What isn't acknowledged goes again after this long (2.3). */
+#ifndef IOTC_RECON_RESEND_MS
+#define IOTC_RECON_RESEND_MS 10000U
+#endif
+
+/* The longest of the module's topics: c2d/{serial}/cfg/audit/ack. */
+#define IOTC_RECON_TOPIC_LEN (IOTC_SERIAL_MAX + sizeof("c2d//cfg/audit/ack"))
+
+typedef enum {
+    IOTC_RECON_OFFLINE,
+    IOTC_RECON_SUBSCRIBING,     /* connected: subscribing, or waiting for the gate (registration) */
+    IOTC_RECON_ONLINE           /* reporting */
+} iotc_recon_state_t;
+
+/* The module. Its storage is the application's, as the client's is; its
+ * fields are private, and may change in any release. */
+typedef struct iotc_recon {
+    iotc_module_t m;            /* first: the hooks get it */
+    iotc_t *c;
+    iotc_recon_config_t cfg;
+    iotc_recon_state_t state;
+    recon_hooks_t hooks;
+    recon_device_t dev;
+
+    iotc_sub_t sub;
+    char filter[IOTC_RECON_TOPIC_LEN];  /* c2d/{serial}/cfg/# */
+    char topic[IOTC_RECON_TOPIC_LEN];   /* d2c/{serial}/cfg/<type>, the one being sent */
+    size_t prefix_len;                  /* of d2c/{serial}/cfg/ */
+    bool subscribe;                     /* subscribe at subscribe_ms */
+    uint32_t subscribe_ms;
+    uint32_t resend_ms;                 /* ONLINE: when the resend timer fires */
+    bool owed;                          /* something couldn't be sent: again at retry_ms */
+    uint32_t retry_ms;
+} iotc_recon_t;
+
+/* After iotc_init(), before the first step. Checks the configuration
+ * (IOTC_E_ARG) and that the topics and messages fit the client's buffers
+ * and the profile (IOTC_E_TOO_LARGE); starts the device from the PAL's
+ * storage (IOTC_E_INTERNAL if storage fails), adds the firmware's new
+ * domains, converts those of an older schema, applies each, and attaches
+ * itself as a module. */
+iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_config_t *cfg);
+
+/* The registration's config section (REG-10): the device's limits, as
+ * the cloud checks a change against them (2.11). For iotc_reg_config_t's
+ * config, with the module as ctx. */
+iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx);
+
+/* A technician's edit of a domain, with a licence (2.8); now is the time,
+ * in seconds since the epoch; reason the tool's code, or -1. Applied, kept
+ * and reported, or refused with why. */
+recon_result_t iotc_recon_local_edit(iotc_recon_t *r, const char *domain, const uint8_t *content, size_t len,
+                                     const uint8_t *licence, size_t licence_len, uint64_t now, int32_t reason);
+
+/* A domain's content, read from storage into buf: its length, or -1. */
+long iotc_recon_content(iotc_recon_t *r, const char *domain, uint8_t *buf, size_t cap);
+
+iotc_recon_state_t iotc_recon_state(const iotc_recon_t *r);
+
+#endif /* IOTC_RECON_H */

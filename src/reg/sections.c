@@ -119,7 +119,14 @@ iotc_status_t iotc_reg_write(iotc_reg_t *r, size_t *len, const char **section)
 
     *section = "config";
     iotc_json_obj(&w, "config");
-    write_config(r, &w);
+    if (r->cfg.config != NULL) {   /* another configuration model's */
+        status = r->cfg.config(&w, r->cfg.config_ctx);
+        if (status != IOTC_OK && iotc_json_status(&w) == IOTC_OK) {
+            return status;
+        }
+    } else {
+        write_config(r, &w);
+    }
     iotc_json_end(&w);
     return iotc_json_finish(&w, len);
 }

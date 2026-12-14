@@ -56,8 +56,12 @@ typedef struct {
      * ID's length in *id_len, its first cap bytes in id; or why not. */
     recon_result_t (*verify)(void *ctx, const uint8_t *licence, size_t len, const char *serial,
                              const char *domain, uint64_t now, uint8_t *id, size_t cap, size_t *id_len);
-    /* A message to send, at QoS 0, on d2c/{serial}/cfg/<type>. */
-    void (*send)(void *ctx, recon_type_t type, const uint8_t *payload, size_t len);
+    /* A message to send, at QoS 0, on d2c/{serial}/cfg/<type>: false if it
+     * couldn't go now, and recon_flush() tries again. */
+    bool (*send)(void *ctx, recon_type_t type, const uint8_t *payload, size_t len);
+    /* A domain's new content, stored: from the cloud, or a local edit. Not
+     * at a start, nor after a rebase, which keeps the content. */
+    void (*apply)(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len);
     /* Storage: records by number. read gives up to len bytes of a record
      * from offset, and how many it gave, or -1 if there is no record.
      * write replaces a record with head followed by body, atomically:
@@ -120,6 +124,10 @@ typedef struct {
 typedef struct {
     recon_head_t head;
     uint64_t sent;              /* the report it was last sent in, until acknowledged; 0 once it is */
+    uint32_t rejected;          /* a change it refused, owed in a report */
+    bool has_rejected;
+    bool owed;                  /* a report of it is owed */
+    bool fetched;               /* its content is owed, as fetched */
 } recon_domain_t;
 
 typedef struct {
@@ -131,12 +139,14 @@ typedef struct {
     recon_counts_t counts;
     uint32_t in_block;          /* the reports in this block */
     uint64_t full;              /* a full report waiting for its acknowledgement */
+    bool owe_full;              /* a full report is owed */
 #if RECON_LOCAL_EDITS
     uint64_t trusted_time;
 #endif
 #if RECON_AUDIT_EVENTS
     uint32_t next_seq;
     uint16_t queued;            /* events stored and not yet acknowledged */
+    bool owe_audit;             /* an audit batch is owed */
 #endif
     uint8_t buf[RECON_MAX_PACKET];   /* the message being written, or a content being moved */
 } recon_device_t;
@@ -151,19 +161,25 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
 recon_result_t recon_add_domain(recon_device_t *dev, const char *name, uint32_t schema,
                                 const uint8_t *content, size_t len);
 /* A domain's content, read into buf: its length, or -1. */
-long recon_read_content(recon_device_t *dev, const char *name, uint8_t *buf, size_t cap);
+long recon_read_content(const recon_device_t *dev, const char *name, uint8_t *buf, size_t cap);
 /* A firmware update that moves a domain to a later schema: the firmware
  * converts the content, read with recon_read_content, in its own buffer
  * (2.7), and gives it here. */
 recon_result_t recon_update_schema(recon_device_t *dev, const char *name, uint32_t schema,
                                    const uint8_t *content, size_t len);
 
+/* What the device owes the cloud, it sends with recon_flush(): the calls
+ * below only mark it, so a message from the cloud can be taken where
+ * nothing can be sent, as inside the client's read. */
 void recon_connect(recon_device_t *dev);
 void recon_disconnect(recon_device_t *dev);
-/* The resend timer: true if something went again. */
+/* The resend timer: true if something is owed again. */
 bool recon_resend(recon_device_t *dev);
 /* A message from the cloud, on c2d/{serial}/cfg/<type>. */
 void recon_receive(recon_device_t *dev, recon_type_t type, const uint8_t *payload, size_t len);
+/* Send what is owed, each report with what its domains have now: false
+ * if the send hook couldn't take a message, and the rest stays owed. */
+bool recon_flush(recon_device_t *dev);
 
 /* A technician's edit, with a licence; reason is the tool's, or -1. */
 recon_result_t recon_local_edit(recon_device_t *dev, const char *domain, const uint8_t *content, size_t len,

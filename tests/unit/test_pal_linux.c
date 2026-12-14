@@ -373,6 +373,15 @@ static void test_a_record_is_a_file_written_whole_read_back_and_erased(void)
     TEST_ASSERT_EQUAL_size_t(8, len);
     TEST_ASSERT_EQUAL_MEMORY("headbody", buf, 8);
     TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, pal_store_read(&pal, "mqtt", buf, 4, &len));
+    /* A part of a record, from an offset: what there is of it. */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_read_at(&pal, "mqtt", 4, buf, 3, &len));
+    TEST_ASSERT_EQUAL_size_t(3, len);
+    TEST_ASSERT_EQUAL_MEMORY("bod", buf, 3);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_read_at(&pal, "mqtt", 6, buf, sizeof(buf), &len));
+    TEST_ASSERT_EQUAL_size_t(2, len);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_read_at(&pal, "mqtt", 20, buf, sizeof(buf), &len));
+    TEST_ASSERT_EQUAL_size_t(0, len);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read_at(&pal, "none", 0, buf, sizeof(buf), &len));
     TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_write(&pal, "mqtt", &again, 1));   /* replaced, not appended */
     TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_store_read(&pal, "mqtt", buf, sizeof(buf), &len));
     TEST_ASSERT_EQUAL_MEMORY("new", buf, len);
@@ -382,6 +391,7 @@ static void test_a_record_is_a_file_written_whole_read_back_and_erased(void)
     /* Names other than the contract's would be paths. */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, pal_store_write(&pal, "../mqtt", parts, 2));
     TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read(&pal, "../mqtt", buf, sizeof(buf), &len));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read_at(&pal, "../mqtt", 0, buf, sizeof(buf), &len));
 
     pal_store_erase(&pal, "mqtt");
     TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_store_read(&pal, "mqtt", buf, sizeof(buf), &len));

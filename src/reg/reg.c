@@ -83,9 +83,10 @@ static void emit(iotc_reg_t *r, iotc_reg_event_type_t type, const char *reason)
 static void subscribe(iotc_reg_t *r, uint32_t now)
 {
     iotc_sub_t *subs[2] = { &r->sub_ack, &r->sub_config };
+    size_t n = r->cfg.config != NULL ? 1U : 2U;   /* another model's: no domains */
 
     r->subscribe = false;
-    for (size_t i = 0; i < 2U; i++) {
+    for (size_t i = 0; i < n; i++) {
         if (iotc_subscribe(r->c, subs[i]) == IOTC_E_FULL) {
             r->subscribe = true;
             r->subscribe_ms = now + REG_RETRY_MS;
@@ -353,7 +354,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
         }
     }
     if (r->state == IOTC_REG_SUBSCRIBING && iotc_module_subscribed(r->c, &r->sub_ack) &&
-        iotc_module_subscribed(r->c, &r->sub_config)) {
+        (r->cfg.config != NULL || iotc_module_subscribed(r->c, &r->sub_config))) {
         enter(r, IOTC_REG_REGISTERING);
         r->send_ms = now;
     }
@@ -427,7 +428,8 @@ static const char *config_error(const iotc_reg_config_t *cfg)
     if (cfg->n_sections > IOTC_REG_MEMBERS_MAX - IOTC_REG_OWN_MEMBERS) {
         return "";
     }
-    if (cfg->n_domains > IOTC_REG_DOMAINS_MAX || cfg->ack_timeout_ms > INT32_MAX) {
+    if (cfg->n_domains > IOTC_REG_DOMAINS_MAX || cfg->ack_timeout_ms > INT32_MAX ||
+        (cfg->config != NULL && cfg->n_domains != 0U)) {
         return "";
     }
     for (size_t i = 0; i < cfg->n_sections; i++) {
@@ -533,7 +535,9 @@ iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *c
     }
     iotc_module_gate(c, &r->m, false);   /* until the cloud has stored the registration (REG-8) */
     r->state = IOTC_REG_OFFLINE;
-    iotc_reg_restore(r);   /* the domains kept before the restart (CFG-6) */
+    if (r->cfg.config == NULL) {
+        iotc_reg_restore(r);   /* the domains kept before the restart (CFG-6) */
+    }
     return IOTC_OK;
 }
 

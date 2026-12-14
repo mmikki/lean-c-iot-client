@@ -12,7 +12,7 @@
 #define FAKE_PAL_LOG 64
 #define FAKE_PAL_LOG_FIELDS 8
 #define FAKE_PAL_LOG_STR 48
-#define FAKE_PAL_RECORDS 4
+#define FAKE_PAL_RECORDS 64   /* configuration reconciliation keeps many: counters, domains, events */
 #define FAKE_PAL_RECORD 1100
 
 /* The PAL's storage (CFG-6): records by name. A test copies it across a

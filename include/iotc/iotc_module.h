@@ -37,6 +37,11 @@ iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_
  * has opened it again. */
 void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
 
+/* Whether the gate is open: no module holds it closed, as once the
+ * registration is stored (REG-8). A module that should wait for the
+ * registration, such as configuration reconciliation, waits for it. */
+bool iotc_module_gate_open(const iotc_t *c);
+
 /* --- A module's own work ------------------------------------------------------ */
 
 /* The client's PAL, for what a module asks of it itself: random bytes, the

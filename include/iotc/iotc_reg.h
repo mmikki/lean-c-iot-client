@@ -83,6 +83,13 @@ typedef struct {
     uint32_t ack_timeout_ms;                /* then resend, with backoff (REG-5); 0: IOTC_REG_ACK_TIMEOUT_MS */
     iotc_reg_event_fn on_event;
     void *event_ctx;
+    /* Another configuration model's config section, such as
+     * configuration reconciliation's (iotc_recon_announce(), iotc_recon.h),
+     * with config_ctx. Then the module registers only: no domains, its own
+     * or the application's (n_domains 0), no config/{domain} topics, and
+     * nothing kept. NULL: the simple model's domains (CFG-1 to CFG-9). */
+    iotc_reg_section_fn config;
+    void *config_ctx;
 } iotc_reg_config_t;
 
 /* The longest of the module's topics: c2d/{serial}/register/ack. */

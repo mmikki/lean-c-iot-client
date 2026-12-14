@@ -1,5 +1,8 @@
-/* The integrator's choices, set at build time (the draft, 2.11). Each
- * can be given with -D, or in a header named by RECON_CONFIG_FILE. */
+/* The integrator's choices for configuration reconciliation, set at
+ * build time (docs/config-reconciliation.md, 2.11). Each can be given with
+ * -D, or in a header named by RECON_CONFIG_FILE; the application and the
+ * module must be built with the same, as recon_device_t's size follows
+ * them. The defaults fit the client's own buffers (iotc_config.h). */
 #ifndef RECON_CONFIG_H
 #define RECON_CONFIG_H
 
@@ -7,15 +10,19 @@
 #include RECON_CONFIG_FILE
 #endif
 
+#include "../iotc_config.h"
+
 /* The most domains a device has. */
 #ifndef RECON_MAX_DOMAINS
 #define RECON_MAX_DOMAINS 16
 #endif
 
 /* The largest content of one domain, in bytes: at most what fits one
- * message. */
+ * message, sent and received: a change from the cloud must fit the
+ * client's receive buffer, IOTC_MQTT_BUFFER, with its topic and its other
+ * members. */
 #ifndef RECON_DOMAIN_BYTES
-#define RECON_DOMAIN_BYTES 1024
+#define RECON_DOMAIN_BYTES 512
 #endif
 
 /* Local edits with a technician's licence: 0 for a device that takes
@@ -43,9 +50,10 @@
 #define RECON_REASONS 1
 #endif
 
-/* The client's largest packet: every message the device sends fits it. */
+/* The largest message the device sends, its payload: at most the
+ * client's send buffer, IOTC_TX_QUEUE, with the topic. */
 #ifndef RECON_MAX_PACKET
-#define RECON_MAX_PACKET 4096
+#define RECON_MAX_PACKET (IOTC_TX_QUEUE - 128)
 #endif
 
 /* The longest domain name, in bytes. */

@@ -85,6 +85,36 @@ iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size
     return IOTC_OK;
 }
 
+// cppcheck-suppress constParameterPointer
+iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *name, size_t offset, uint8_t *buf, size_t len,
+                                size_t *got)
+{
+    char path[512];
+    int fd;
+
+    *got = 0;
+    if (!path_of(p, name, ".cfg", path, sizeof(path))) {
+        return IOTC_E_NOT_FOUND;
+    }
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return IOTC_E_NOT_FOUND;
+    }
+    while (*got < len) {
+        ssize_t r = pread(fd, buf + *got, len - *got, (off_t)(offset + *got));
+
+        if (r < 0 && errno == EINTR) {
+            continue;
+        }
+        if (r <= 0) {
+            break;   /* its end */
+        }
+        *got += (size_t)r;
+    }
+    (void)close(fd);
+    return IOTC_OK;
+}
+
 iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n)
 {
     char path[512];

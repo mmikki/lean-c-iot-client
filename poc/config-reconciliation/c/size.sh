@@ -5,11 +5,12 @@
 #   scripts/podman.sh poc/config-reconciliation/c/size.sh
 set -eu
 cd "$(dirname "$0")/../../.."
-src=poc/config-reconciliation/c
+src=src/recon
+inc=include/iotc/recon
 out=build/recon-c/m4
 mkdir -p "$out"
 cc="arm-none-eabi-gcc -std=c99 -Os -mcpu=cortex-m4 -mthumb -ffunction-sections -fdata-sections -fstack-usage"
-cc="$cc -Wall -Wextra -Werror -I$src"
+cc="$cc -Wall -Wextra -Werror -I$inc"
 tf=third_party/mbedtls/tf-psa-crypto
 psa="-I$tf/include -I$tf/drivers/builtin/include -Ithird_party/mbedtls/include"
 psa="$psa -DTF_PSA_CRYPTO_USER_CONFIG_FILE=\\\"$PWD/src/tls/config/trim/tf-psa-crypto-user.h\\\""
@@ -25,9 +26,9 @@ code() {   # the text and data of objects, in bytes
 printf '%-10s %7s %7s %7s %8s %7s %6s\n' device code psa store ram packet stack
 for kind in gateway no-edits no-audit turbine mast; do
     case $kind in
-    gateway)  d="" ;;
-    no-edits) d="-DRECON_LOCAL_EDITS=0" ;;
-    no-audit) d="-DRECON_AUDIT_EVENTS=0" ;;
+    gateway)  d="-DRECON_DOMAIN_BYTES=1024 -DRECON_MAX_PACKET=4096" ;;   # the PoC's defaults
+    no-edits) d="-DRECON_DOMAIN_BYTES=1024 -DRECON_MAX_PACKET=4096 -DRECON_LOCAL_EDITS=0" ;;
+    no-audit) d="-DRECON_DOMAIN_BYTES=1024 -DRECON_MAX_PACKET=4096 -DRECON_AUDIT_EVENTS=0" ;;
     turbine)  d="-DRECON_MAX_DOMAINS=64 -DRECON_DOMAIN_BYTES=4096 -DRECON_AUDIT_EVENTS=500 -DRECON_MAX_PACKET=16384" ;;
     mast)     d="-DRECON_MAX_DOMAINS=4 -DRECON_DOMAIN_BYTES=256 -DRECON_LOCAL_EDITS=0 -DRECON_MAX_PACKET=512" ;;
     esac

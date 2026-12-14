@@ -11,7 +11,8 @@ if(NOT EXISTS ${RECON_TRACES})
 endif()
 
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
-set(SPIKE ${CMAKE_CURRENT_SOURCE_DIR}/../c)
+set(SPIKE ${CMAKE_CURRENT_SOURCE_DIR}/../c)   # the PSA stubs
+set(RECON ${ROOT}/src/recon)                    # the client's module: the device's side
 set(BOARD ${ROOT}/boards/mps2-an386)   # for iotc_firmware()
 add_subdirectory(${ROOT}/firmware firmware)
 
@@ -24,9 +25,9 @@ foreach(trace ${TRACES})
     file(READ ${RECON_TRACES}/${kind}.defines defines)
     string(STRIP "${defines}" defines)
     set(name replay-${kind})
-    iotc_firmware(${name} replay.c ${SPIKE}/recon_device.c ${SPIKE}/recon_cbor.c ${SPIKE}/recon_psa.c
+    iotc_firmware(${name} replay.c ${RECON}/recon_device.c ${RECON}/recon_cbor.c ${RECON}/recon_psa.c
         ${SPIKE}/psa_stubs.c)
-    target_include_directories(${name}.axf PRIVATE ${SPIKE})
+    target_include_directories(${name}.axf PRIVATE ${ROOT}/include/iotc/recon)
     target_compile_definitions(${name}.axf PRIVATE ${defines} RECON_TRACE="${trace}")
     target_compile_options(${name}.axf PRIVATE ${RECON_WARNINGS})
     target_link_libraries(${name}.axf PRIVATE tfpsacrypto iotc_pal_freertos_mbedtls test_entropy)

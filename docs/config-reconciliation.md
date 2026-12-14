@@ -502,15 +502,15 @@ state instead:
 3. **Small devices:** what the model costs on a FreeRTOS target. The C
    spike of the device's side (the PoC's README, "The C spike") answers
    most of it, on a Cortex-M4 at `-Os`:
-   - **code:** 4.0 KB to 5.9 KB, an optional module on its own line;
-     1.7 KB less without local edits;
+   - **code:** 4.5 KB to 6.4 KB, an optional module on its own line;
+     1.8 KB less without local edits;
    - **crypto:** 657 B of glue: SHA-256 and ECDSA P-256 verification are
      Mbed TLS's, which TLS links already;
-   - **stack:** 328 B in its deepest frame;
+   - **stack:** 336 B in its deepest frame;
    - **storage:** the platform's, records each written whole: the
      counters, a domain's header and content, an audit event. RAM keeps
-     only the headers, 96 B a domain: 1.6 KB for the gateway's
-     defaults, 6.2 KB for the turbine, 432 B for the mast, beside the
+     only the headers, 104 B a domain: 1.7 KB for the gateway's
+     defaults, 6.6 KB for the turbine, 472 B for the mast, beside the
      message buffer;
    - **behaviour:** the C device passes every test and randomised run of
      the PoC, in the simulation in place of the Python device, and the
@@ -521,7 +521,12 @@ state instead:
      Its stack is about 1.0 KB, and 1.6 KB with local edits, of which
      the P-256 verification takes about 600 B.
 
-   **Still open:** the module inside the client, on its topics and PAL.
+   - **in the client:** a module of its own, `iotc_recon`, on the
+     module interface and the PAL's storage, after the registration
+     module's gate; tested against the PoC's cloud over Mosquitto
+     (the PoC's README, "The module inside the client").
+
+   **Still open:** storage on FreeRTOS, which its PAL doesn't have yet.
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,
@@ -547,7 +552,7 @@ TLS doesn't have); the reason code is passed through, its codes the
 product's. The investigation goes on. The PoC has tried a device
 without an audit queue, one without local edits, the announced limits
 and the wind farm, and a C spike of the device's side, standalone at
-first (2026-12-14).
+first, then a module of the client (2026-12-14).
 
 Decided by the owner on 2026-12-14, and written into section 2.3: the
 device resends what the unacknowledged domains have now, in a new

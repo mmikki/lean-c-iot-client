@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 import dcbor
-from cdevice import BUILD, SRC, WARNINGS
+from cdevice import BUILD, HEADERS, RECON, SRC, WARNINGS
 from recon import LicensingServer, h, verify_licence
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -25,10 +25,11 @@ def psa_check():
     os.makedirs(BUILD, exist_ok=True)
     exe = os.path.join(BUILD, "psa_check")
     subprocess.run(["gcc", "-std=c99", "-O1", *WARNINGS, f'-DTF_PSA_CRYPTO_USER_CONFIG_FILE="{CONFIG}"',
-                    "-I", SRC, "-I", os.path.join(TF, "include"), "-I", os.path.join(TF, "drivers", "builtin",
+                    "-I", HEADERS, "-I", os.path.join(TF, "include"), "-I", os.path.join(TF, "drivers", "builtin",
                                                                                      "include"),
                     "-I", os.path.join(ROOT, "third_party", "mbedtls", "include"),
-                    "-o", exe, *(os.path.join(SRC, f) for f in ("psa_check.c", "psa_stubs.c", "recon_psa.c", "recon_cbor.c")),
+                    "-o", exe, *(os.path.join(SRC, f) for f in ("psa_check.c", "psa_stubs.c")),
+                    *(os.path.join(RECON, f) for f in ("recon_psa.c", "recon_cbor.c")),
                     CRYPTO], check=True)
 
     def run(*args):

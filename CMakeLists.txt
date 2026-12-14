@@ -204,6 +204,15 @@ target_include_directories(iotc_reg PUBLIC include pal/include)
 target_link_libraries(iotc_reg PUBLIC iotc_json coremqtt)
 target_compile_options(iotc_reg PRIVATE ${IOTC_WARNINGS})
 
+# Configuration reconciliation (docs/config-reconciliation.md): the second
+# configuration model, optional. Its limits are recon_config.h's, the same
+# for the application and the module.
+add_library(iotc_recon STATIC src/recon/recon.c src/recon/recon_device.c src/recon/recon_cbor.c
+    src/recon/recon_psa.c)
+target_include_directories(iotc_recon PUBLIC include include/iotc/recon pal/include)
+target_link_libraries(iotc_recon PUBLIC iotc_json coremqtt tfpsacrypto)
+target_compile_options(iotc_recon PRIVATE ${IOTC_WARNINGS})
+
 # The forwarding module (api-design.md, section 18): portable, but built
 # only for Linux.
 if(IOTC_FWD)
@@ -228,7 +237,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     # The reference application (api-design.md, section 14).
     add_executable(iotc-ref app/iotc_ref.c)
-    target_link_libraries(iotc-ref PRIVATE iotc_reg iotc iotc_pal_linux)
+    target_link_libraries(iotc-ref PRIVATE iotc_reg iotc_recon iotc iotc_pal_linux)
     target_compile_options(iotc-ref PRIVATE ${IOTC_WARNINGS})
     if(IOTC_FWD)
         target_link_libraries(iotc-ref PRIVATE iotc_fwd)   # --forwarder FILE

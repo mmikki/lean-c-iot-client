@@ -61,6 +61,8 @@ iotc_unit_test(test_profile)
 iotc_unit_test(test_reg)
 target_link_libraries(test_reg PRIVATE iotc_reg)
 add_dependencies(test_reg api_vectors)
+iotc_unit_test(test_recon)
+target_link_libraries(test_recon PRIVATE iotc_recon iotc_reg)
 target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt"
                           LOG_DECODED="${PROJECT_SOURCE_DIR}/tests/log/decoded.jsonl")
 target_link_libraries(test_log PRIVATE iotc_log_json)

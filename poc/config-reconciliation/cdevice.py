@@ -12,13 +12,17 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import random
 import subprocess
 
 import dcbor
 from recon import EMPTY, HASH_LEN, SCHEMAS, Limits, convert, h
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, "c")
+SRC = os.path.join(HERE, "c")   # the PoC's own C: the test shim, the PSA checks
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+RECON = os.path.join(ROOT, "src", "recon")   # the client's module, the device's side
+HEADERS = os.path.join(ROOT, "include", "iotc", "recon")
 BUILD = os.path.join(HERE, "..", "..", "build", "recon-c")
 WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wpedantic", "-Wshadow", "-Wstrict-prototypes",
             "-Wmissing-prototypes", "-Wcast-qual", "-Wwrite-strings", "-Wundef"]
@@ -34,7 +38,10 @@ VALID = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_char_p, ctypes
 VERIFY = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
                           ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8),
                           ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
-SEND = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+SEND = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
+                        ctypes.c_size_t)
+APPLY = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8),
+                         ctypes.c_size_t)
 READ = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t,
                         ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
 WRITE = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8),
@@ -48,6 +55,12 @@ E_AT = 16   # a domain header's e: after format, name_len, slot, has_from, len, 
 # events]: the hooks' calls whose answers the replay can't compute, in
 # order. fw/replay.c reads it.
 RECORDING: list | None = None
+
+# RECON_FLUSH=random: what a call owes is sent not at once, as device.py
+# does, but when the simulation collects the device's messages, and then
+# only one time in two, as the client's step would after several messages
+# in one read: reports coalesce.
+DEFERRED = os.environ.get("RECON_FLUSH") == "random"
 OPS = {"new": 0, "recon_init": 1, "recon_add_domain": 2, "recon_update_schema": 3, "recon_connect": 5,
        "recon_disconnect": 6, "recon_resend": 7, "recon_receive": 8, "recon_local_edit": 9, "set_count": 10,
        "key": 11}
@@ -64,7 +77,7 @@ def fnv(data: bytes) -> int:
 
 class Hooks(ctypes.Structure):
     _fields_ = [("ctx", ctypes.c_void_p), ("hash", HASH), ("valid", VALID), ("verify", VERIFY),
-                ("send", SEND), ("read", READ), ("write", WRITE)]
+                ("send", SEND), ("apply", APPLY), ("read", READ), ("write", WRITE)]
 
 
 class Storage:
@@ -125,14 +138,14 @@ def library(limits: Limits) -> ctypes.CDLL:
         return _libs[limits]
     name = "_".join(d.split("=")[1] for d in defines(limits))
     path = os.path.join(BUILD, f"recon-{name}.so")
-    sources = [os.path.join(SRC, f) for f in ("recon_test.c", "recon_cbor.c")]
-    deps = sources + [os.path.join(SRC, f) for f in ("recon_device.c", "recon_device.h", "recon_cbor.h",
+    sources = [os.path.join(SRC, "recon_test.c"), os.path.join(RECON, "recon_cbor.c")]
+    deps = sources + [os.path.join(RECON, "recon_device.c")] + [os.path.join(HEADERS, f) for f in ("recon_device.h", "recon_cbor.h",
                                                     "recon_config.h")]
     if not os.path.exists(path) or os.path.getmtime(path) < max(map(os.path.getmtime, deps)):
         os.makedirs(BUILD, exist_ok=True)
         tmp = f"{path}.{os.getpid()}"
         subprocess.run(["gcc", "-std=c99", "-O2", "-g", "-shared", "-fPIC", *WARNINGS, *defines(limits),
-                        "-I", SRC, "-o", tmp, *sources], check=True)
+                        "-I", HEADERS, "-I", RECON, "-o", tmp, *sources], check=True)
         os.replace(tmp, path)
     lib = ctypes.CDLL(path)
     p = ctypes.c_void_p
@@ -148,6 +161,8 @@ def library(limits: Limits) -> ctypes.CDLL:
     lib.recon_read_content.argtypes = [p, ctypes.c_char_p, p, ctypes.c_size_t]
     lib.recon_connect.argtypes = lib.recon_disconnect.argtypes = lib.recon_resend.argtypes = [p]
     lib.recon_resend.restype = ctypes.c_bool
+    lib.recon_flush.restype = ctypes.c_bool
+    lib.recon_flush.argtypes = [p]
     lib.recon_receive.argtypes = [p, ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
     lib.recon_local_edit.argtypes = [p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p,
                                      ctypes.c_size_t, ctypes.c_uint64, ctypes.c_int32]
@@ -164,7 +179,8 @@ class CDevice:
         self.verifier = verifier
         self.limits = limits
         self.online = False
-        self.out: list[tuple[str, dict]] = []
+        self._out: list[tuple[str, dict]] = []
+        self._rng = random.Random(serial)
         self._lib = library(limits)
         self._mem = ctypes.create_string_buffer(self._lib.recon_test_size())
         self._dump_size = limits.domains * (limits.domain_bytes + 64) + limits.audit_events * 256 + 64
@@ -175,7 +191,7 @@ class CDevice:
         self._view: dict | None = None
         self.storage = Storage(limits.domains)
         self._hooks = Hooks(None, HASH(self._hash), VALID(self._valid), VERIFY(self._verify), SEND(self._send),
-                            READ(self._read), WRITE(self._write))
+                            APPLY(self._apply), READ(self._read), WRITE(self._write))
         self.trace: list | None = None
         self._events: list = []
         if RECORDING is not None and (verifier is None or hasattr(verifier, "point")):
@@ -226,14 +242,19 @@ class CDevice:
         return 0
 
     @_guard
+    def _apply(self, _ctx, domain, schema, content, length):
+        pass   # the application's: the simulation reads the contents from storage
+
+    @_guard
     def _send(self, _ctx, kind, payload, length):
         self._events.append([EV_SEND, kind, ctypes.string_at(payload, length)])
         if self.storage.off:
-            return   # power is gone
+            return True   # power is gone
         wire = ctypes.string_at(payload, length)
         msg = dcbor.decode(wire)              # deterministic, or the checker raises
         assert dcbor.encode(msg) == wire      # and written as every producer would
-        self.out.append((TYPES[kind], msg))
+        self._out.append((TYPES[kind], msg))
+        return True
 
     @_guard
     def _read(self, _ctx, rid, offset, buf, length):
@@ -264,6 +285,10 @@ class CDevice:
         self._events = []
         result = fn(ctypes.byref(self._mem), *args) if fn is not self._lib.recon_init else \
             fn(ctypes.byref(self._mem), ctypes.byref(self._hooks), *args)
+        # What the call owes the cloud, sent at once, as device.py does: in
+        # the client, the module's step sends it.
+        if not DEFERRED:
+            self._lib.recon_flush(ctypes.byref(self._mem))
         if self.trace is not None:
             self._record(fn.__name__, args, int(result or 0))
         if self._error is not None:
@@ -284,6 +309,15 @@ class CDevice:
         self.trace.append([OPS[name], *args, result, self._events])
 
     # --- device.py's interface --------------------------------------------------------------
+
+    @property
+    def out(self) -> list[tuple[str, dict]]:
+        if DEFERRED and self._rng.random() < 0.5:
+            self._error = None
+            self._lib.recon_flush(ctypes.byref(self._mem))
+            if self._error is not None:
+                raise self._error
+        return self._out
 
     @property
     def flash(self) -> dict:
@@ -331,7 +365,7 @@ class CDevice:
 
     def connect(self) -> None:
         self.online = True
-        self.out.append(("register", {"config": self.limits.announce()}))
+        self._out.append(("register", {"config": self.limits.announce()}))
         self._call(self._lib.recon_connect)
 
     def disconnect(self) -> None:
@@ -341,7 +375,7 @@ class CDevice:
     def restart(self) -> None:
         """Power back, or a reset: RAM from storage."""
         self.online = False
-        self.out.clear()
+        self._out.clear()
         self.storage.off = False
         self.storage.cut = None
         self._start()

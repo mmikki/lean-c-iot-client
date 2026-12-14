@@ -1,0 +1,458 @@
+/*
+ * Configuration reconciliation in the client (docs/config-reconciliation.md):
+ * the device's side (recon_device.c) on the module interface, the PAL's
+ * storage and the client's crypto. It runs in the client's loop, on the
+ * public API and the module interface only, as the registration does.
+ *
+ * A message from the cloud arrives inside the client's read, where nothing
+ * can be sent: the device only marks what it owes, and the module's step,
+ * which follows the read in the same iotc_step(), sends it.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "iotc/iotc_recon.h"
+#include "iotc_pal.h"
+#include "recon_psa.h"
+
+/* After a full send buffer, or a full command queue. */
+#define RECON_RETRY_MS 100U
+/* No deadline of its own: the loop's is an hour on, at most. */
+#define RECON_IDLE_MS 3600000U
+/* A message from the cloud besides a content: a change's other members,
+ * a fetch, an acknowledgement. */
+#define RECON_IN_OVERHEAD 128U
+
+static const char *const out_types[] = {
+    [RECON_STATE] = "state", [RECON_AUDIT] = "audit", [RECON_CONTENT] = "content",
+};
+
+static iotc_recon_t *recon_of(iotc_module_t *m)
+{
+    return (iotc_recon_t *)m;   /* m is the first member */
+}
+
+static const iotc_recon_domain_t *domain_of(const iotc_recon_t *r, const char *name)
+{
+    for (size_t i = 0; i < r->cfg.n_domains; i++) {
+        if (strcmp(r->cfg.domains[i].name, name) == 0) {
+            return &r->cfg.domains[i];
+        }
+    }
+    return NULL;
+}
+
+/* --- The device's hooks ------------------------------------------------------------ */
+
+// cppcheck-suppress constParameterCallback ; the device's hook type
+static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len)
+{
+    const iotc_recon_domain_t *d = domain_of(ctx, domain);
+
+    /* A domain the firmware no longer has takes nothing. */
+    return d != NULL && (d->valid == NULL || d->valid(d->ctx, schema, content, len));
+}
+
+// cppcheck-suppress constParameterCallback ; the device's hook type
+static void apply(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len)
+{
+    const iotc_recon_domain_t *d = domain_of(ctx, domain);
+
+    (void)schema;
+    if (d != NULL) {
+        d->apply(d->ctx, content, len);
+    }
+}
+
+static recon_result_t verify(void *ctx, const uint8_t *licence, size_t len, const char *serial, const char *domain,
+                             uint64_t now, uint8_t *id, size_t cap, size_t *id_len)
+{
+    const iotc_recon_t *r = ctx;
+
+    if (r->cfg.verify == NULL) {
+        return RECON_E_NOT_ALLOWED;
+    }
+    return r->cfg.verify(r->cfg.verify_ctx, licence, len, serial, domain, now, id, cap, id_len);
+}
+
+static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t len)
+{
+    iotc_recon_t *r = ctx;
+    iotc_msg_t msg;
+    iotc_status_t status;
+
+    (void)snprintf(&r->topic[r->prefix_len], sizeof(r->topic) - r->prefix_len, "%s", out_types[type]);
+    memset(&msg, 0, sizeof(msg));
+    msg.topic = r->topic;
+    msg.topic_len = (uint16_t)strlen(r->topic);
+    msg.payload = payload;
+    msg.payload_len = len;
+    status = iotc_module_publish(r->c, &r->m, &msg, NULL);
+    /* No room now: owed still. Anything else, such as a connection that
+     * is gone, is a message lost, as QoS 0 allows: the resend covers it. */
+    return status != IOTC_E_FULL;
+}
+
+/* A record's name: recon_c, the counters; recon_d<slot>; recon_e<place>. */
+static void record_name(uint32_t id, char *name, size_t cap)
+{
+    if (id == RECON_ID_COUNTS) {
+        (void)snprintf(name, cap, "recon_c");
+    } else if (id < RECON_ID_DOMAIN(RECON_MAX_DOMAINS)) {
+        (void)snprintf(name, cap, "recon_d%u", (unsigned)(id - RECON_ID_DOMAIN(0)));
+    } else {
+        (void)snprintf(name, cap, "recon_e%u", (unsigned)(id - RECON_ID_DOMAIN(RECON_MAX_DOMAINS)));
+    }
+}
+
+static long read_record(void *ctx, uint32_t id, size_t offset, uint8_t *buf, size_t len)
+{
+    const iotc_recon_t *r = ctx;
+    char name[24];
+    size_t got = 0;
+
+    record_name(id, name, sizeof(name));
+    if (pal_store_read_at(iotc_module_pal(r->c), name, offset, buf, len, &got) != IOTC_OK) {
+        return -1;
+    }
+    return (long)got;
+}
+
+static bool write_record(void *ctx, uint32_t id, const uint8_t *head, size_t head_len, const uint8_t *body,
+                         size_t body_len)
+{
+    const iotc_recon_t *r = ctx;
+    char name[24];
+    const iotc_blob_t parts[2] = { { head, head_len }, { body, body_len } };
+
+    record_name(id, name, sizeof(name));
+    return pal_store_write(iotc_module_pal(r->c), name, parts, body_len > 0U ? 2U : 1U) == IOTC_OK;
+}
+
+/* --- What arrives ------------------------------------------------------------------ */
+
+static bool is(const uint8_t *s, size_t len, const char *expected)
+{
+    return len == strlen(expected) && memcmp(s, expected, len) == 0;
+}
+
+/* c2d/{serial}/cfg/<type>: the type is the topic's rest. */
+static void on_message(void *ctx, const iotc_rx_msg_t *m)
+{
+    iotc_recon_t *r = ctx;
+    size_t at = r->prefix_len;   /* c2d/ is as long as d2c/ */
+    const uint8_t *type = m->topic + at;
+    size_t len = m->topic_len > at ? m->topic_len - at : 0U;
+    recon_type_t t;
+
+    if (r->state != IOTC_RECON_ONLINE || m->topic_len <= at) {
+        return;   /* before the full report: the cloud sends again */
+    }
+    if (is(type, len, "state/ack")) {
+        t = RECON_STATE_ACK;
+    } else if (is(type, len, "audit/ack")) {
+        t = RECON_AUDIT_ACK;
+    } else if (is(type, len, "change")) {
+        t = RECON_CHANGE;
+    } else if (is(type, len, "fetch")) {
+        t = RECON_FETCH;
+    } else {
+        return;   /* a type this firmware doesn't know */
+    }
+    recon_receive(&r->dev, t, m->payload, m->payload_len);
+}
+
+/* --- The module's hooks ------------------------------------------------------------- */
+
+static void subscribe(iotc_recon_t *r, uint32_t now)
+{
+    r->subscribe = iotc_subscribe(r->c, &r->sub) == IOTC_E_FULL;   /* IOTC_E_STATE: held, or on its way */
+    r->subscribe_ms = now + RECON_RETRY_MS;
+}
+
+static void on_connected(iotc_module_t *m, bool session_present)
+{
+    iotc_recon_t *r = recon_of(m);
+
+    (void)session_present;
+    r->state = IOTC_RECON_SUBSCRIBING;
+    subscribe(r, iotc_module_now(r->c));
+}
+
+static void on_disconnected(iotc_module_t *m)
+{
+    iotc_recon_t *r = recon_of(m);
+
+    recon_disconnect(&r->dev);
+    r->state = IOTC_RECON_OFFLINE;
+    r->subscribe = false;
+    r->owed = false;
+}
+
+static void on_event(iotc_module_t *m, const iotc_event_t *e)
+{
+    iotc_recon_t *r = recon_of(m);
+
+    if (e->type == IOTC_EV_SUBSCRIBED && !e->u.subscription.ok && e->u.subscription.sub == &r->sub &&
+        r->state != IOTC_RECON_OFFLINE) {
+        r->subscribe = true;   /* again after a while: refused, it never reports */
+        r->subscribe_ms = iotc_module_now(r->c) + r->cfg.resend_ms;
+    }
+}
+
+static uint32_t earlier(uint32_t deadline, uint32_t t)
+{
+    return (int32_t)(t - deadline) < 0 ? t : deadline;
+}
+
+static uint32_t on_step(iotc_module_t *m, uint32_t now)
+{
+    iotc_recon_t *r = recon_of(m);
+    uint32_t deadline = now + RECON_IDLE_MS;
+
+    if (r->state == IOTC_RECON_OFFLINE) {
+        return deadline;
+    }
+    if (r->subscribe) {
+        if ((int32_t)(now - r->subscribe_ms) >= 0) {
+            subscribe(r, now);
+        }
+        if (r->subscribe) {
+            deadline = earlier(deadline, r->subscribe_ms);
+        }
+    }
+    /* Once the cloud's answers can come, and it has the registration with
+     * the device's limits: the full report. */
+    if (r->state == IOTC_RECON_SUBSCRIBING && iotc_module_subscribed(r->c, &r->sub) &&
+        iotc_module_gate_open(r->c)) {
+        r->state = IOTC_RECON_ONLINE;
+        recon_connect(&r->dev);
+        r->resend_ms = now + r->cfg.resend_ms;
+    }
+    if (r->state != IOTC_RECON_ONLINE) {
+        return deadline;
+    }
+    if ((int32_t)(now - r->resend_ms) >= 0) {
+        (void)recon_resend(&r->dev);
+        r->resend_ms = now + r->cfg.resend_ms;
+    }
+    deadline = earlier(deadline, r->resend_ms);
+    r->owed = !recon_flush(&r->dev);
+    if (r->owed) {
+        r->retry_ms = now + RECON_RETRY_MS;
+        deadline = earlier(deadline, r->retry_ms);
+    }
+    return deadline;
+}
+
+/* --- Starting ------------------------------------------------------------------------ */
+
+static bool name_ok(const char *name)
+{
+    size_t len = name != NULL ? strlen(name) : 0U;
+
+    if (len == 0U || len > RECON_NAME_BYTES || name[0] < 'a' || name[0] > 'z') {
+        return false;
+    }
+    return strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_") == len;
+}
+
+static bool config_ok(const iotc_recon_config_t *cfg)
+{
+    if (cfg->n_domains > RECON_MAX_DOMAINS || (cfg->n_domains != 0U && cfg->domains == NULL) ||
+        cfg->resend_ms > INT32_MAX) {
+        return false;
+    }
+    for (size_t i = 0; i < cfg->n_domains; i++) {
+        const iotc_recon_domain_t *d = &cfg->domains[i];
+
+        if (!name_ok(d->name) || d->apply == NULL || d->schema == 0U ||
+            (d->initial != NULL && d->initial_len > RECON_DOMAIN_BYTES)) {
+            return false;
+        }
+        for (size_t k = 0; k < i; k++) {
+            if (strcmp(cfg->domains[k].name, d->name) == 0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* The topics within the profile's limits; the largest message the device
+ * sends within the send buffer, and the largest change within the
+ * receive buffer. */
+static iotc_status_t sizes_ok(iotc_recon_t *r)
+{
+    const char *serial = iotc_serial(r->c);
+    char longest[IOTC_RECON_TOPIC_LEN];
+    iotc_conn_info_t info;
+    iotc_msg_t msg;
+    int n = snprintf(r->filter, sizeof(r->filter), "c2d/%s/cfg/#", serial);
+    int k = snprintf(r->topic, sizeof(r->topic), "d2c/%s/cfg/", serial);
+
+    if (n < 0 || (size_t)n >= sizeof(r->filter) || k < 0 || (size_t)k + sizeof("content") > sizeof(r->topic)) {
+        return IOTC_E_TOO_LARGE;
+    }
+    r->prefix_len = (size_t)k;
+    (void)snprintf(longest, sizeof(longest), "c2d/%s/cfg/audit/ack", serial);
+    if (!iotc_module_topic_ok(r->c, r->filter, strlen(r->filter), true) ||
+        !iotc_module_topic_ok(r->c, longest, strlen(longest), false)) {
+        return IOTC_E_TOO_LARGE;
+    }
+    (void)snprintf(&r->topic[k], sizeof(r->topic) - (size_t)k, "content");
+    memset(&msg, 0, sizeof(msg));
+    msg.topic = r->topic;
+    msg.topic_len = (uint16_t)strlen(r->topic);
+    msg.payload = r->dev.buf;
+    msg.payload_len = RECON_MAX_PACKET;
+    if (iotc_module_check_publish(r->c, &msg) != IOTC_OK) {
+        return IOTC_E_TOO_LARGE;
+    }
+    iotc_module_conn_info(r->c, &info);
+    if (strlen(longest) + RECON_DOMAIN_BYTES + RECON_IN_OVERHEAD > info.max_packet) {
+        return IOTC_E_TOO_LARGE;
+    }
+    return IOTC_OK;
+}
+
+/* The firmware's domains in storage, at their schemas: new ones added,
+ * older ones converted (2.7). Then each applied. */
+static iotc_status_t start_domains(iotc_recon_t *r)
+{
+    static const uint8_t empty[] = { 0xa0 };   /* the empty map */
+    size_t scratch_len = 0;
+    uint8_t *scratch = iotc_module_scratch(r->c, &scratch_len);
+
+    for (size_t i = 0; i < r->cfg.n_domains; i++) {
+        const iotc_recon_domain_t *d = &r->cfg.domains[i];
+        long len = iotc_recon_content(r, d->name, r->dev.buf, sizeof(r->dev.buf));
+        recon_result_t res = RECON_OK;
+
+        if (len < 0) {
+            res = recon_add_domain(&r->dev, d->name, d->schema, d->initial != NULL ? d->initial : empty,
+                                   d->initial != NULL ? d->initial_len : sizeof(empty));
+        } else {
+            uint32_t from = 0;
+
+            for (int k = 0; k < r->dev.count; k++) {
+                if (strcmp(r->dev.domains[k].head.name, d->name) == 0) {
+                    from = r->dev.domains[k].head.schema;
+                }
+            }
+            if (from != d->schema) {
+                long out = -1;
+
+                if (d->convert != NULL && scratch != NULL) {
+                    out = d->convert(d->ctx, from, r->dev.buf, (size_t)len, scratch,
+                                     scratch_len < RECON_DOMAIN_BYTES ? scratch_len : RECON_DOMAIN_BYTES);
+                }
+                res = out >= 0 ? recon_update_schema(&r->dev, d->name, d->schema, scratch, (size_t)out)
+                               : recon_update_schema(&r->dev, d->name, d->schema, empty, sizeof(empty));
+            }
+        }
+        if (res == RECON_E_STORAGE) {
+            return IOTC_E_INTERNAL;
+        }
+        if (res != RECON_OK) {
+            return IOTC_E_ARG;   /* an initial content not valid in its schema, or too many domains */
+        }
+    }
+    for (size_t i = 0; i < r->cfg.n_domains; i++) {
+        const iotc_recon_domain_t *d = &r->cfg.domains[i];
+        long len = iotc_recon_content(r, d->name, r->dev.buf, sizeof(r->dev.buf));
+
+        if (len < 0) {
+            return IOTC_E_INTERNAL;
+        }
+        d->apply(d->ctx, r->dev.buf, (size_t)len);
+    }
+    return IOTC_OK;
+}
+
+iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_config_t *cfg)
+{
+    iotc_status_t status;
+
+    if (r == NULL || c == NULL || cfg == NULL) {
+        return IOTC_E_ARG;
+    }
+    if (iotc_serial(c)[0] == '\0') {
+        return IOTC_E_STATE;   /* before iotc_init() */
+    }
+    memset(r, 0, sizeof(*r));
+    r->c = c;
+    if (!config_ok(cfg)) {
+        return IOTC_E_ARG;
+    }
+    r->cfg = *cfg;
+    if (r->cfg.resend_ms == 0U) {
+        r->cfg.resend_ms = IOTC_RECON_RESEND_MS;
+    }
+    status = sizes_ok(r);
+    if (status != IOTC_OK) {
+        return status;
+    }
+
+    r->hooks.ctx = r;
+    r->hooks.hash = recon_psa_hash;
+    r->hooks.valid = valid;
+    r->hooks.verify = verify;
+    r->hooks.send = send;
+    r->hooks.apply = apply;
+    r->hooks.read = read_record;
+    r->hooks.write = write_record;
+    if (recon_init(&r->dev, &r->hooks, iotc_serial(c)) != RECON_OK) {
+        return IOTC_E_INTERNAL;   /* storage refused the start's write */
+    }
+    status = start_domains(r);
+    if (status != IOTC_OK) {
+        return status;
+    }
+
+    r->sub.filter = r->filter;
+    r->sub.on_message = on_message;
+    r->sub.ctx = r;
+    r->m.name = "recon";
+    r->m.on_connected = on_connected;
+    r->m.on_disconnected = on_disconnected;
+    r->m.on_event = on_event;
+    r->m.on_step = on_step;
+    r->state = IOTC_RECON_OFFLINE;
+    return iotc_attach(c, &r->m);
+}
+
+/* --- The application's ------------------------------------------------------------------ */
+
+iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx)
+{
+    (void)ctx;   /* the limits are the build's */
+    iotc_json_str(w, "model", "recon");
+    iotc_json_u32(w, "domains", RECON_MAX_DOMAINS);
+    iotc_json_u32(w, "domain_bytes", RECON_DOMAIN_BYTES);
+    iotc_json_bool(w, "local_edits", RECON_LOCAL_EDITS != 0);
+    iotc_json_u32(w, "audit_events", RECON_AUDIT_EVENTS);
+    iotc_json_u32(w, "max_packet", RECON_MAX_PACKET);
+    return IOTC_OK;
+}
+
+recon_result_t iotc_recon_local_edit(iotc_recon_t *r, const char *domain, const uint8_t *content, size_t len,
+                                     const uint8_t *licence, size_t licence_len, uint64_t now, int32_t reason)
+{
+    recon_result_t res = recon_local_edit(&r->dev, domain, content, len, licence, licence_len, now, reason);
+
+    if (res == RECON_OK) {
+        pal_wake(iotc_module_pal(r->c));   /* the report and the event, at the next step */
+    }
+    return res;
+}
+
+long iotc_recon_content(iotc_recon_t *r, const char *domain, uint8_t *buf, size_t cap)
+{
+    return recon_read_content(&r->dev, domain, buf, cap);
+}
+
+iotc_recon_state_t iotc_recon_state(const iotc_recon_t *r)
+{
+    return r->state;
+}

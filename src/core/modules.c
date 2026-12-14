@@ -48,6 +48,16 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open)
     pal_unlock(c->pal);
 }
 
+bool iotc_module_gate_open(const iotc_t *c)
+{
+    bool open;
+
+    pal_lock(c->pal);
+    open = c->gated == 0;
+    pal_unlock(c->pal);
+    return open;
+}
+
 iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_msg_t *msg, uint32_t *id)
 {
     iotc_cmd_t cmd;

@@ -238,7 +238,7 @@ recon_result_t recon_add_domain(recon_device_t *dev, const char *name, uint32_t 
     return RECON_OK;
 }
 
-long recon_read_content(recon_device_t *dev, const char *name, uint8_t *buf, size_t cap)
+long recon_read_content(const recon_device_t *dev, const char *name, uint8_t *buf, size_t cap)
 {
     int i = find(dev, (const uint8_t *)name, strlen(name));
     return i < 0 ? -1 : read_content(dev, i, buf, cap);
@@ -297,11 +297,11 @@ static void entry(recon_writer_t *w, const recon_head_t *h)
     recon_w_bytes(w, RECON_CBOR_BSTR, h->hash, RECON_HASH_BYTES);
 }
 
-static void send(recon_device_t *dev, recon_type_t type, const recon_writer_t *w)
+/* false if the message couldn't go now: what it carries stays owed. One
+ * that doesn't fit the buffer is never sent, and isn't owed again. */
+static bool send(recon_device_t *dev, recon_type_t type, const recon_writer_t *w)
 {
-    if (w->ok) {
-        dev->hooks->send(dev->hooks->ctx, type, w->buf, w->len);
-    }
+    return !w->ok || dev->hooks->send(dev->hooks->ctx, type, w->buf, w->len);
 }
 
 /* A report's number, rising across restarts, so the cloud can tell a late
@@ -320,15 +320,12 @@ static uint64_t next_report(recon_device_t *dev)
 /* A report of the domains marked in want as they are now, or of all with
  * full; with rejected, the number of a change the device refused for
  * itself. */
-static void report(recon_device_t *dev, const bool *want, bool full, uint64_t rejected)
+static bool report(recon_device_t *dev, const bool *want, bool full, uint64_t rejected)
 {
-    if (!dev->online) {
-        return;
-    }
     uint64_t seq = next_report(dev);
     int count = 0;
     for (int i = 0; i < dev->count; i++) {
-        count += full || want[i];
+        count += full || (want != NULL && want[i]);
     }
     recon_writer_t w;
     recon_w_init(&w, dev->buf, sizeof dev->buf);
@@ -344,28 +341,42 @@ static void report(recon_device_t *dev, const bool *want, bool full, uint64_t re
     recon_w_text(&w, "domains");
     recon_w_head(&w, 5, (uint64_t)count);
     for (int i = 0; i < dev->count; i++) {
-        if (full || want[i]) {
+        if (full || (want != NULL && want[i])) {
             const recon_head_t *h = &dev->domains[i].head;
             recon_w_bytes(&w, RECON_CBOR_TSTR, (const uint8_t *)h->name, h->name_len);
             entry(&w, h);
-            dev->domains[i].sent = seq;   /* until acknowledged: a newer report of it replaces this one */
         }
     }
     if (rejected != NONE) {
         recon_w_text(&w, "rejected");
         recon_w_uint(&w, rejected);
     }
+    if (!send(dev, RECON_STATE, &w)) {
+        return false;
+    }
+    for (int i = 0; i < dev->count; i++) {
+        if (full || (want != NULL && want[i])) {
+            dev->domains[i].sent = seq;   /* until acknowledged: a newer report of it replaces this one */
+        }
+    }
     if (full) {
         dev->full = seq;
     }
-    send(dev, RECON_STATE, &w);
+    return true;
 }
 
+/* A report of domain i is owed, with the number of a change it refused,
+ * or NONE. Sent by recon_flush(): until then, what it has then. */
 static void report_one(recon_device_t *dev, int i, uint64_t rejected)
 {
-    bool want[RECON_MAX_DOMAINS] = {false};
-    want[i] = true;
-    report(dev, want, false, rejected);
+    if (!dev->online) {
+        return;   /* the full report at the next connection has it */
+    }
+    dev->domains[i].owed = true;
+    if (rejected != NONE) {
+        dev->domains[i].rejected = (uint32_t)rejected;
+        dev->domains[i].has_rejected = true;
+    }
 }
 
 /* --- The audit -------------------------------------------------------------------------------- */
@@ -413,14 +424,19 @@ static void audit_head(recon_writer_t *w, const recon_device_t *dev, uint32_t co
     recon_w_head(w, 4, count);
 }
 
+/* The audit is owed, if there is something to say. */
+static void send_audit(recon_device_t *dev)
+{
+    if (dev->online && (dev->queued > 0 || dev->counts.lost > 0)) {
+        dev->owe_audit = true;
+    }
+}
+
 /* The oldest events that fit one packet, with the count of those lost;
  * the next ones once these are acknowledged (2.3). Read from storage
  * twice: to count what fits, then to write it. */
-static void send_audit(recon_device_t *dev)
+static bool write_audit(recon_device_t *dev)
 {
-    if (!dev->online || (dev->queued == 0 && dev->counts.lost == 0)) {
-        return;
-    }
     recon_event_t ev;
     size_t events = 0;
     uint32_t count = 0, last = 0;
@@ -448,7 +464,7 @@ static void send_audit(recon_device_t *dev)
             event(&w, dev, &ev);
         }
     }
-    send(dev, RECON_AUDIT, &w);
+    return send(dev, RECON_AUDIT, &w);
 }
 
 static void audit_ack(recon_device_t *dev, uint64_t seq)
@@ -477,7 +493,7 @@ static void audit_ack(recon_device_t *dev, uint64_t seq)
 void recon_connect(recon_device_t *dev)
 {
     dev->online = true;
-    report(dev, NULL, true, NONE);
+    dev->owe_full = true;
 #if RECON_AUDIT_EVENTS
     send_audit(dev);
 #endif
@@ -486,6 +502,13 @@ void recon_connect(recon_device_t *dev)
 void recon_disconnect(recon_device_t *dev)
 {
     dev->online = false;
+    dev->owe_full = false;   /* nothing owed to a connection that is gone */
+#if RECON_AUDIT_EVENTS
+    dev->owe_audit = false;
+#endif
+    for (int i = 0; i < dev->count; i++) {
+        dev->domains[i].owed = dev->domains[i].has_rejected = dev->domains[i].fetched = false;
+    }
 }
 
 bool recon_resend(recon_device_t *dev)
@@ -495,27 +518,106 @@ bool recon_resend(recon_device_t *dev)
     }
     bool sent = false;
     if (dev->full != 0) {
-        report(dev, NULL, true, NONE);
+        dev->owe_full = true;
         sent = true;
     } else {
-        bool want[RECON_MAX_DOMAINS] = {false};
+        /* What the domains have now, numbered anew: the latest state is all
+         * that matters, so no copy of an older report is kept. */
         for (int i = 0; i < dev->count; i++) {
-            want[i] = dev->domains[i].sent != 0;
-            sent = sent || want[i];
-        }
-        if (sent) {
-            /* What the domains have now, numbered anew: the latest state is
-             * all that matters, so no copy of an older report is kept. */
-            report(dev, want, false, NONE);
+            if (dev->domains[i].sent != 0) {
+                dev->domains[i].owed = true;
+                sent = true;
+            }
         }
     }
 #if RECON_AUDIT_EVENTS
     if (dev->queued > 0) {
-        send_audit(dev);
+        dev->owe_audit = true;
         sent = true;
     }
 #endif
     return sent;
+}
+
+/* The content of domain i, as fetched. */
+static bool write_content(recon_device_t *dev, int i)
+{
+    const recon_head_t *h = &dev->domains[i].head;
+    recon_writer_t w;
+    recon_w_init(&w, dev->buf, sizeof dev->buf);
+    recon_w_head(&w, 5, 4);   /* v, domain, schema, content */
+    recon_w_text(&w, "v");
+    recon_w_uint(&w, V);
+    recon_w_text(&w, "domain");
+    recon_w_bytes(&w, RECON_CBOR_TSTR, (const uint8_t *)h->name, h->name_len);
+    recon_w_text(&w, "schema");
+    recon_w_uint(&w, h->schema);
+    recon_w_text(&w, "content");
+    recon_w_head(&w, RECON_CBOR_BSTR, h->len);
+    /* The content, from storage straight into the message. */
+    if (!w.ok || read_content(dev, i, w.buf + w.len, w.cap - w.len) < 0) {
+        return true;   /* can't be written: not owed again */
+    }
+    w.len += h->len;
+    return send(dev, RECON_CONTENT, &w);
+}
+
+bool recon_flush(recon_device_t *dev)
+{
+    if (!dev->online) {
+        return true;
+    }
+    if (dev->owe_full) {
+        if (!report(dev, NULL, true, NONE)) {
+            return false;
+        }
+        dev->owe_full = false;
+        for (int i = 0; i < dev->count; i++) {
+            dev->domains[i].owed = false;   /* the full report has them, but not a refusal */
+        }
+    }
+    /* A refusal goes in a report of its own domain, as it names one change. */
+    for (int i = 0; i < dev->count; i++) {
+        recon_domain_t *d = &dev->domains[i];
+        if (d->has_rejected) {
+            bool want[RECON_MAX_DOMAINS] = {false};
+            want[i] = true;
+            if (!report(dev, want, false, d->rejected)) {
+                return false;
+            }
+            d->has_rejected = d->owed = false;
+        }
+    }
+    bool want[RECON_MAX_DOMAINS] = {false}, any = false;
+    for (int i = 0; i < dev->count; i++) {
+        want[i] = dev->domains[i].owed;
+        any = any || want[i];
+    }
+    if (any) {
+        if (!report(dev, want, false, NONE)) {
+            return false;
+        }
+        for (int i = 0; i < dev->count; i++) {
+            dev->domains[i].owed = false;
+        }
+    }
+    for (int i = 0; i < dev->count; i++) {
+        if (dev->domains[i].fetched) {
+            if (!write_content(dev, i)) {
+                return false;
+            }
+            dev->domains[i].fetched = false;
+        }
+    }
+#if RECON_AUDIT_EVENTS
+    if (dev->owe_audit) {
+        if ((dev->queued > 0 || dev->counts.lost > 0) && !write_audit(dev)) {
+            return false;
+        }
+        dev->owe_audit = false;
+    }
+#endif
+    return true;
 }
 
 /* --- From the cloud ------------------------------------------------------------------------ */
@@ -549,23 +651,9 @@ static void fetch(recon_device_t *dev, recon_span_t msg)
         report_one(dev, i, NONE);
         return;
     }
-    recon_writer_t w;
-    recon_w_init(&w, dev->buf, sizeof dev->buf);
-    recon_w_head(&w, 5, 4);   /* v, domain, schema, content */
-    recon_w_text(&w, "v");
-    recon_w_uint(&w, V);
-    recon_w_text(&w, "domain");
-    recon_w_bytes(&w, RECON_CBOR_TSTR, (const uint8_t *)h->name, h->name_len);
-    recon_w_text(&w, "schema");
-    recon_w_uint(&w, h->schema);
-    recon_w_text(&w, "content");
-    recon_w_head(&w, RECON_CBOR_BSTR, h->len);
-    /* The content, from storage straight into the message. */
-    if (!w.ok || read_content(dev, i, w.buf + w.len, w.cap - w.len) < 0) {
-        return;
+    if (dev->online) {
+        dev->domains[i].fetched = true;   /* owed: until its content changes */
     }
-    w.len += h->len;
-    send(dev, RECON_CONTENT, &w);
 }
 
 /* A change, identified by its domain and n. The report that follows is
@@ -597,12 +685,15 @@ static void change(recon_device_t *dev, recon_span_t msg)
     }
     const uint8_t *bytes;
     size_t len;
-    if (get_bytes(msg, "rebase", RECON_CBOR_BSTR, &rebase)) {
+    bool adopt = get_bytes(msg, "rebase", RECON_CBOR_BSTR, &rebase);
+    if (adopt) {
         /* Adopting the device's own content: only its hash comes (2.6). The
          * record is written whole, so its content is read to go with it. */
-        long got;
-        if (rebase.len != RECON_HASH_BYTES || memcmp(rebase.p, h.hash, RECON_HASH_BYTES) != 0
-            || (got = read_content(dev, i, dev->buf, sizeof dev->buf)) < 0) {
+        long got = -1;
+        if (rebase.len == RECON_HASH_BYTES && memcmp(rebase.p, h.hash, RECON_HASH_BYTES) == 0) {
+            got = read_content(dev, i, dev->buf, sizeof dev->buf);
+        }
+        if (got < 0) {
             report_one(dev, i, n);
             return;
         }
@@ -625,6 +716,10 @@ static void change(recon_device_t *dev, recon_span_t msg)
         return;   /* not applied: the cloud resends it */
     }
     dev->domains[i].head = h;
+    if (!adopt) {   /* a rebase keeps the content the application has */
+        dev->domains[i].fetched = false;
+        dev->hooks->apply(dev->hooks->ctx, h.name, h.schema, bytes, len);
+    }
     report_one(dev, i, NONE);
 }
 
@@ -743,7 +838,9 @@ recon_result_t recon_local_edit(recon_device_t *dev, const char *domain, const u
         return RECON_E_STORAGE;
     }
     dev->domains[i].head = h;
+    dev->domains[i].fetched = false;
     dev->trusted_time = now;
+    dev->hooks->apply(dev->hooks->ctx, h.name, h.schema, content, len);
     report_one(dev, i, NONE);
 #if RECON_AUDIT_EVENTS
     if (++dev->queued == 1) {

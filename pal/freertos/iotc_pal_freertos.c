@@ -420,6 +420,18 @@ iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size
     return IOTC_E_NOT_FOUND;
 }
 
+iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *name, size_t offset, uint8_t *buf, size_t len,
+                                size_t *got)
+{
+    (void)p;
+    (void)name;
+    (void)offset;
+    (void)buf;
+    (void)len;
+    *got = 0;
+    return IOTC_E_NOT_FOUND;
+}
+
 iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n)
 {
     (void)p;

@@ -148,19 +148,25 @@ static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t 
     return expect(EV_VALID, &f) && take_uint(&f) != 0;
 }
 
-static void send(void *ctx, recon_type_t type, const uint8_t *payload, size_t len)
+static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t len)
 {
     recon_span_t f;
     (void)ctx;
     sends++;
     if (!expect(EV_SEND, &f)) {
-        return;
+        return true;
     }
     uint64_t t = take_uint(&f);
     recon_span_t want = take_bytes(&f, RECON_CBOR_BSTR);
     if (t != (uint64_t)type || want.len != len || memcmp(want.p, payload, len) != 0) {
         fail("a message the simulation's device didn't send");
     }
+    return true;
+}
+
+static void apply(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len)
+{
+    (void)ctx, (void)domain, (void)schema, (void)content, (void)len;
 }
 
 static long read_record(void *ctx, uint32_t id, size_t offset, uint8_t *buf, size_t len)
@@ -299,6 +305,7 @@ static void operation(recon_span_t op)
         fail("the trace: an unknown operation");
         return;
     }
+    (void)recon_flush(&dev);   /* as the simulation's device: what the call owes, at once */
     if ((uint64_t)got != result) {
         fail("a result other than the simulation's device's");
     }
@@ -343,7 +350,7 @@ static void replay_task(void *arg)
         say("recon replay: PSA Crypto didn't start\n");
         board_exit(1);
     }
-    hooks = (recon_hooks_t){&lic, recon_psa_hash, valid, recon_psa_verify, send, read_record, write_record};
+    hooks = (recon_hooks_t){&lic, recon_psa_hash, valid, recon_psa_verify, send, apply, read_record, write_record};
     size_t len = (size_t)(recon_trace_end - recon_trace);
     if (!recon_cbor_check(recon_trace, len)) {
         say("recon replay: the trace isn't deterministic CBOR\n");

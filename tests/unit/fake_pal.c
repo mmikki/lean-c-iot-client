@@ -329,6 +329,24 @@ iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size
     return IOTC_OK;
 }
 
+iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *name, size_t offset, uint8_t *buf, size_t len,
+                                size_t *got)
+{
+    int i = record_index(p, name);
+    size_t have;
+
+    *got = 0;
+    if (p->store.none || i < 0) {
+        return IOTC_E_NOT_FOUND;
+    }
+    have = p->store.records[i].len;
+    if (offset < have) {
+        *got = have - offset < len ? have - offset : len;
+        memcpy(buf, &p->store.records[i].data[offset], *got);
+    }
+    return IOTC_OK;
+}
+
 iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n)
 {
     uint8_t data[FAKE_PAL_RECORD] = { 0 };
