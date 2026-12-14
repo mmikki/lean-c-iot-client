@@ -48,11 +48,29 @@ can be replayed exactly:
 |---|---|
 | **Cloud** | Its database: contents by (schema, hash), each device's view, default profiles per product, conflicts and drift. Schemas and their conversions. |
 | **Agent** | The configuration management agent: resolves drift and conflicts by a policy (adopt, revert, replace), as a person or an automatic system would. |
-| **Device** | Its storage: each domain's content and counts (its base hash, until the cleanup below), the audit queue, the last trusted time. It checks deterministic CBOR, verifies licences, and applies changes with `if_match`. It can restart at any step. |
+| **Device** | Its storage: each domain's schema, content and counts `n` and `e`, the audit queue, the last trusted time. It checks deterministic CBOR, verifies licences, and applies a change only if its `expect` is the device's counts. It can restart at any step. |
 | **Factory** | Writes a default profile, or nothing, and tells the cloud, or forgets to. |
 | **Technician's tool** | Encodes an edit in deterministic CBOR, with a licence signed by the licensing server (Ed25519), for one device and a list of domains, short-lived. |
 | **Firmware update** | Moves a domain to a new schema, compatible or not, with a conversion that the device and the cloud both run. |
 | **Transport** | Between the device and the cloud. Since the acknowledgements below, every message is QoS 0 and acknowledged by the application, as in the simple model: a message may be lost, nothing is queued for an offline device, a resend may arrive twice or late, and the cloud's database write may fail; a connection can drop at any point; a device can be offline for long. Faults are injected by the seed. (Phases 1 to 3 ran on QoS 1.) |
+
+**The topics** are the design's provisional ones (its section 3), and
+every message is QoS 0. The serial number is in the topic, the message's
+type is its last part, and the payload has the rest, starting with `v`:
+
+| Topic | Message | Resent |
+|---|---|---|
+| `d2c/{serial}/cfg/state` | The device's state report: a full one at each connection, then the domains that changed | By the device, as it was, until acknowledged |
+| `c2d/{serial}/cfg/state/ack` | The report is stored | No: a resent report is acknowledged again |
+| `d2c/{serial}/cfg/audit` | The audit events, and how many were lost | By the device, while events wait |
+| `c2d/{serial}/cfg/audit/ack` | The events up to a number are stored | No: as for the state |
+| `c2d/{serial}/cfg/change` | A change, or a rebase | By the cloud, while the device is connected and hasn't reported it |
+| `c2d/{serial}/cfg/fetch` | A request for a content the cloud doesn't have | As a change |
+| `d2c/{serial}/cfg/content` | The content asked for | No: the fetch is resent |
+
+The simulation carries the type and the encoded payload, and measures
+the payload's size; [`diagrams.md`](diagrams.md) shows the topic and the
+payload of each message.
 
 The transport is simulated rather than a real broker, so that the runs are
 deterministic and fast enough for thousands of devices. A real broker can
@@ -112,7 +130,8 @@ before the next.
 
 - The client's C code, and its cost on a device: question 4 gives only a
   first sign. The cost is assessed once the model is complete.
-- A real MQTT broker, real topics and the exact message formats.
+- A real MQTT broker. The topics and the messages are the design's
+  first sketch, to be settled with the protocol (its open question 5).
 - A cloud's database technology, its scale, and its user interface.
 - Domains that depend on each other, and licences wider than one device
   (excluded by the draft, at first).
@@ -132,7 +151,7 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html bu
 |---|---|
 | [`dcbor.py`](dcbor.py) | Deterministic CBOR: the encoder, and the checker the device runs |
 | [`recon.py`](recon.py) | Hashes, the domains' schemas with their conversions, licences |
-| [`device.py`](device.py) | The device: storage, reports, local edits, changes with `if_match`, firmware updates |
+| [`device.py`](device.py) | The device: storage, reports, local edits, changes with `expect`, firmware updates |
 | [`cloud.py`](cloud.py) | The cloud: contents, views, desired versions, statuses, the agent's decisions |
 | [`sim.py`](sim.py) | The world: factory, technician's tool, transport, and the invariants |
 | [`test_dcbor.py`](test_dcbor.py), [`test_phase1.py`](test_phase1.py) | The checker's tests, and phase 1's paths |
