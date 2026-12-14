@@ -147,6 +147,7 @@ scripts/podman.sh python3 poc/config-reconciliation/windfarm.py
 scripts/podman.sh env RECON_DEVICE=c python3 -m pytest -q poc/config-reconciliation   # on the C device
 scripts/podman.sh env RECON_DEVICE=c python3 poc/config-reconciliation/chaos.py --runs 2000
 scripts/podman.sh poc/config-reconciliation/c/size.sh
+scripts/podman.sh poc/config-reconciliation/fw/run.sh   # the C device on FreeRTOS in QEMU, about 7 minutes
 scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py > poc/config-reconciliation/diagrams.md'
 scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html build/diagrams'
 ```
@@ -172,6 +173,7 @@ scripts/podman.sh sh -c 'python3 poc/config-reconciliation/diagrams.py --html bu
 | [`c/`](c/) | The C spike: the device's side ([`recon_device.c`](c/recon_device.c)), its CBOR ([`recon_cbor.c`](c/recon_cbor.c)), its build-time limits ([`recon_config.h`](c/recon_config.h)), the PSA hooks ([`recon_psa.c`](c/recon_psa.c)), and [`size.sh`](c/size.sh) |
 | [`cdevice.py`](cdevice.py) | The C device in the simulation, through `ctypes`, with `RECON_DEVICE=c` |
 | [`test_c_cbor.py`](test_c_cbor.py), [`test_c_psa.py`](test_c_psa.py) | The C checker against Python's; the C hash and licence verifier against Python's |
+| [`fw/`](fw/) | The C device on FreeRTOS in QEMU's mps2-an386: [`record.py`](fw/record.py) records what it was given and did in the simulation, [`replay.c`](fw/replay.c) gives a firmware the same and compares, [`run.sh`](fw/run.sh) runs it all |
 | [`test_c_storage.py`](test_c_storage.py) | The C device's storage: power failing at every write of a scenario, a write storage refuses, report blocks across restarts |
 
 Python 3 with pytest, and the `cryptography` package for the licences'
@@ -694,7 +696,8 @@ TLS links already; the PoC's licences are P-256 now too.
    Done since: "The C spike's storage, in records" below.
 
 Not covered yet: a run on FreeRTOS in QEMU, and the module inside the
-client, on its topics and PAL.
+client, on its topics and PAL. The run in QEMU is done since: "The C
+spike on FreeRTOS, in QEMU" below.
 
 ### Resending what the domains have now, numbered by blocks (2026-12-14)
 
@@ -821,6 +824,64 @@ behind two hooks, and RAM keeps only what each message needs.
      full.** A store that packs records takes what the contents use:
      the turbine's 20 KB of contents and 52 KB of audit, not 262 KB.
 
+### The C spike on FreeRTOS, in QEMU (2026-12-14)
+
+The C device in a firmware for QEMU's mps2-an386, a Cortex-M4 with
+FreeRTOS, built at `-Os` as the client's firmware is, with its hash and
+licence verifier on the client's Mbed TLS ([`fw/`](fw/)).
+
+1. **The firmware replays the simulation.** [`record.py`](fw/record.py)
+   records the C device in the simulation: each call and message it was
+   given, each message it sent, each record it wrote, each result. The
+   recording covers the PoC's 470 tests, the power failing at every
+   write of the storage scenario, and 1,000 randomised runs, up to 1 MB
+   of each run's kind. [`replay.c`](fw/replay.c) gives the firmware the
+   same, and checks that it sends the same bytes, writes the same
+   records and returns the same results.
+   - Only what the target can't compute comes from the trace: the
+     schema checks, which are the application's, and the storage's
+     power failures.
+   - The hash and the P-256 verifier are the target's own, on PSA
+     Crypto: each licence is verified again on the Cortex-M4.
+
+2. **All of it passes:** 128,414 operations of 2,210 devices, 44,640
+   messages and 63,708 record writes, the same as on the host. 13,221
+   local edits are taken, each with a licence the target verified.
+   Licences that are refused (expired, another device's, a signature
+   that doesn't match) are refused on the target too. Limits are
+   build-time settings, so this is 16 firmware builds: the randomised
+   runs' four kinds of device, the storage scenario's, and the 11 sets
+   of limits the tests use, the wind farm's turbine and mast among them.
+
+3. **The records are the same bytes on the Cortex-M4 as on x86-64:**
+   every write's bytes are compared, and the structs lay out alike.
+   That is a fact of these two ABIs, not a format: a record is read
+   only by the firmware that wrote it, or a later one (the `format`
+   byte).
+
+4. **The stack, measured:** the operations run in a FreeRTOS task of
+   their own, and its high-water mark gives what they use.
+   - **About 1.0 KB without local edits:** the device, SHA-256 on PSA
+     Crypto, the replay's reading of each operation, and FreeRTOS's
+     context. 612 B for a device that only starts.
+   - **About 1.6 KB with local edits:** ECDSA P-256 verification adds
+     about 600 B.
+   The device's own deepest frame is 328 B ([`size.sh`](c/size.sh)).
+   Mbed TLS's memory came from the replay's own 24 KB pool, as the
+   client gives it (`src/tls/pool.c`).
+
+Two things the recorder had wrong, neither in the device:
+- **A `void` function's result.** `ctypes` gave a register's leftover
+  as the result of `recon_receive`.
+- **The licensing server's key.** One test makes a device in another
+  world and gives it this world's verifier afterwards. The trace now
+  records the new key; a test's own verifier, not the example's, is
+  left out.
+
+Not covered by the replay: real flash, as the records are in RAM behind
+the hooks; time, as QEMU isn't cycle-accurate; and the module inside
+the client, on its topics and PAL.
+
 ## Conclusions
 
 The model works: under duplicated and lost messages, restarts, firmware
@@ -854,6 +915,9 @@ is 4.0 KB to 5.9 KB of code on a Cortex-M4, its crypto is what TLS links
 already, its stack is small, and it behaves as the model in every test
 and randomised run. Its storage is records, written whole, with only
 the headers in RAM (1.6 KB for the gateway, 6.2 KB for the turbine), and
-a power failure at any write leaves the invariants holding. What is
-left is a run on FreeRTOS in QEMU, and the module inside the client.
+a power failure at any write leaves the invariants holding. On
+FreeRTOS in QEMU, a Cortex-M4 firmware replays 128,414 operations of
+the simulation with the same messages, records and results, verifying
+each licence with its own Mbed TLS, in 1.6 KB of stack. What is left is
+the module inside the client, on its topics and PAL.
 

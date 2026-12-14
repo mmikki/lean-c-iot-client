@@ -199,6 +199,8 @@ def licence_verifier(public: ec.EllipticCurvePublicKey):
     def verify(licence: bytes, device: str, domain: str, now: int) -> tuple[str | None, str]:
         body, why = verify_licence(public, licence, device, domain, now)
         return (body["id"] if body else None), why
+    # The key as an uncompressed point, for the replay on a target (fw/).
+    verify.point = public.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
     return verify
 
 

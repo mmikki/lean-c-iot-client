@@ -514,10 +514,14 @@ state instead:
      message buffer;
    - **behaviour:** the C device passes every test and randomised run of
      the PoC, in the simulation in place of the Python device, and the
-     invariants hold with power failing at any write.
+     invariants hold with power failing at any write;
+   - **on the target:** a FreeRTOS firmware in QEMU's mps2-an386
+     replays 128,414 of those operations with the same messages,
+     records and results, verifying each licence with its own Mbed TLS.
+     Its stack is about 1.0 KB, and 1.6 KB with local edits, of which
+     the P-256 verification takes about 600 B.
 
-   **Still open:** a run on FreeRTOS in QEMU, and the module inside the
-   client, on its topics and PAL.
+   **Still open:** the module inside the client, on its topics and PAL.
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,

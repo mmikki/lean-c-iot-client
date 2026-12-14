@@ -42,6 +42,25 @@ WRITE = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_uint32, ctypes
 
 E_AT = 16   # a domain header's e: after format, name_len, slot, has_from, len, reserved, schema, n
 
+# The replay on a target (fw/): with RECORDING a list, each C device made
+# appends (its limits, its trace), and the trace gets what the device was
+# given and what it did. An operation is [code, arguments..., result,
+# events]: the hooks' calls whose answers the replay can't compute, in
+# order. fw/replay.c reads it.
+RECORDING: list | None = None
+OPS = {"new": 0, "recon_init": 1, "recon_add_domain": 2, "recon_update_schema": 3, "recon_connect": 5,
+       "recon_disconnect": 6, "recon_resend": 7, "recon_receive": 8, "recon_local_edit": 9, "set_count": 10,
+       "key": 11}
+EV_SEND, EV_VALID, EV_WRITE = 0, 1, 2
+
+
+def fnv(data: bytes) -> int:
+    """FNV-1a, 32 bits: a write's bytes, as the replay compares them."""
+    x = 0x811C9DC5
+    for b in data:
+        x = ((x ^ b) * 0x01000193) & 0xFFFFFFFF
+    return x
+
 
 class Hooks(ctypes.Structure):
     _fields_ = [("ctx", ctypes.c_void_p), ("hash", HASH), ("valid", VALID), ("verify", VERIFY),
@@ -71,6 +90,7 @@ class Storage:
         return self.records.get(rid)
 
     def write(self, rid: int, data: bytes) -> bool:
+        self.applied_last = False
         if self.off:
             return False
         self.writes += 1
@@ -85,6 +105,7 @@ class Storage:
                 int.from_bytes(data[E_AT:E_AT + 4], "little") == int.from_bytes(old[E_AT:E_AT + 4], "little") + 1:
             self.edits += 1
         self.records[rid] = data
+        self.applied_last = True
         return not self.off
 
 
@@ -155,6 +176,13 @@ class CDevice:
         self.storage = Storage(limits.domains)
         self._hooks = Hooks(None, HASH(self._hash), VALID(self._valid), VERIFY(self._verify), SEND(self._send),
                             READ(self._read), WRITE(self._write))
+        self.trace: list | None = None
+        self._events: list = []
+        if RECORDING is not None and (verifier is None or hasattr(verifier, "point")):
+            # A test's own verifier, not the example's, can't be replayed.
+            self._point = getattr(verifier, "point", b"")
+            self.trace = [[OPS["new"], serial, self._point]]
+            RECORDING.append((limits, self.trace))
         self._start()
 
     # --- The hooks -----------------------------------------------------------------------
@@ -176,10 +204,18 @@ class CDevice:
 
     @_guard
     def _valid(self, _ctx, domain, schema, content, length):
-        return SCHEMAS[(domain.decode(), schema)].valid(dcbor.decode(ctypes.string_at(content, length)))
+        ok = SCHEMAS[(domain.decode(), schema)].valid(dcbor.decode(ctypes.string_at(content, length)))
+        self._events.append([EV_VALID, int(ok)])
+        return ok
 
     @_guard
     def _verify(self, _ctx, licence, length, device, domain, now, out, cap, out_len):
+        if self.trace is not None and not hasattr(self.verifier, "point"):
+            self.trace.clear()   # a test's own verifier, set since: not replayed
+            self.trace = None
+        if self.trace is not None and self.verifier.point != self._point:
+            self._point = self.verifier.point   # another licensing server's, set since
+            self.trace.append([OPS["key"], self._point])
         licence_id, why = self.verifier(ctypes.string_at(licence, length), device.decode(), domain.decode(), now)
         self._why = why
         if licence_id is None:
@@ -191,6 +227,7 @@ class CDevice:
 
     @_guard
     def _send(self, _ctx, kind, payload, length):
+        self._events.append([EV_SEND, kind, ctypes.string_at(payload, length)])
         if self.storage.off:
             return   # power is gone
         wire = ctypes.string_at(payload, length)
@@ -211,6 +248,7 @@ class CDevice:
     def _write(self, _ctx, rid, head, head_len, body, body_len):
         data = ctypes.string_at(head, head_len) + (ctypes.string_at(body, body_len) if body_len else b"")
         done = self.storage.write(rid, data)
+        self._events.append([EV_WRITE, rid, fnv(data), int(self.storage.applied_last), int(done)])
         if self.storage.off:
             self.online = False   # power is gone: the link with it
         return done
@@ -223,11 +261,27 @@ class CDevice:
     def _call(self, fn, *args):
         self._view = None
         self._error = None
+        self._events = []
         result = fn(ctypes.byref(self._mem), *args) if fn is not self._lib.recon_init else \
             fn(ctypes.byref(self._mem), ctypes.byref(self._hooks), *args)
+        if self.trace is not None:
+            self._record(fn.__name__, args, int(result or 0))
         if self._error is not None:
             raise self._error
         return result
+
+    def _record(self, name: str, args: tuple, result: int) -> None:
+        if name in ("recon_connect", "recon_disconnect", "recon_receive"):
+            result = 0   # void: ctypes gives what a register held
+        if name == "recon_init":
+            args = ()
+        elif name in ("recon_add_domain", "recon_update_schema"):
+            args = (args[0].decode(), args[1], bytes(args[2]))
+        elif name == "recon_receive":
+            args = (args[0], bytes(args[1]))
+        elif name == "recon_local_edit":   # reason + 1: -1, none, as 0
+            args = (args[0].decode(), bytes(args[1]), bytes(args[3]), args[5], args[6] + 1)
+        self.trace.append([OPS[name], *args, result, self._events])
 
     # --- device.py's interface --------------------------------------------------------------
 
@@ -256,6 +310,8 @@ class CDevice:
     @count.setter
     def count(self, n: int) -> None:
         self._lib.recon_test_set_count(ctypes.byref(self._mem), n)
+        if self.trace is not None:
+            self.trace.append([OPS["set_count"], n, 0, []])
 
     def entry(self, domain: str) -> dict:
         d = self.flash["domains"][domain]

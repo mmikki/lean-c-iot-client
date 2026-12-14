@@ -28,7 +28,7 @@ def psa_check():
                     "-I", SRC, "-I", os.path.join(TF, "include"), "-I", os.path.join(TF, "drivers", "builtin",
                                                                                      "include"),
                     "-I", os.path.join(ROOT, "third_party", "mbedtls", "include"),
-                    "-o", exe, *(os.path.join(SRC, f) for f in ("psa_check.c", "recon_psa.c", "recon_cbor.c")),
+                    "-o", exe, *(os.path.join(SRC, f) for f in ("psa_check.c", "psa_stubs.c", "recon_psa.c", "recon_cbor.c")),
                     CRYPTO], check=True)
 
     def run(*args):
