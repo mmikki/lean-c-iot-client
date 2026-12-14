@@ -140,7 +140,8 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   the edit, the hashes before and after, the time, the technician's
   licence ID as the device verified it, and the edit's reason code, if the
   technician's tool gave one (2.11). The events are sent reliably and in
-  order, in messages that each fit one packet. The licence ID identifies
+  order: a message holds the oldest events that fit one packet, and the
+  next goes once the cloud has acknowledged them. The licence ID identifies
   the technician only through the licensing server's database.
 - **The audit queue's length is the integrator's** (2.11): hundreds of
   events on a large Linux device, a few on a small one, or none. Without a
@@ -321,6 +322,11 @@ a Linux controller with gigabytes of storage.
   exchange. The cloud checks a change against
   them before it sends it, rather than learn of a limit from a refusal,
   and it knows not to expect events from a device without an audit queue.
+- **A change larger than the device takes** is refused to the operator at
+  once. One desired before the cloud knew the device's limits, such as a
+  profile set before its first connection, isn't sent: the domain is
+  **over limit**, and waits for the configuration management agent to
+  replace it with a content that fits.
 - **A device without local edits** is the smallest: no licence
   verification, no audit queue, no Ed25519. It refuses every local edit,
   so `e` stays 0 and it never drifts; it keeps the rest of the model:
@@ -444,19 +450,31 @@ state instead:
 
 1. **The topics and messages** of the protocol, in full, from the sketch
    in section 3: first for the client's own domains (`telemetry`, `fwd`,
-   `mqtt`, `debug`), then for a large industrial example, to show what
-   contents by hash are for: an imagined wind farm. A turbine's
-   controller could have domains such as the grid code's settings, the
-   same for every turbine in one country; the power curve and operating
-   limits, the same for one model; curtailment schedules for noise,
-   shadow flicker or bats, per site and some per turbine; a calibration
-   for each blade's pitch; and the condition monitoring's vibration
-   sensors, tens of KB over several domains. Three hundred turbines on two
-   grid codes are two contents in the cloud; a technician's recalibration
-   of one blade is drift on one domain. These domains are invented for
-   the example, not taken from a real turbine.
+   `mqtt`, `debug`), then for a large industrial example: the imagined
+   wind farm the PoC now simulates (its README, "What the integrator
+   chooses, and a wind farm"). Its domains are invented, not taken from
+   a real turbine:
+   - **Shared domains:** the grid code's settings, the same for every
+     turbine in one country (979 B); the power curve, the same for one
+     model (480 B); curtailment schedules for flicker, a site's bats and
+     noise near houses (17 B to 26 B); yaw, icing and SCADA settings.
+   - **Each turbine's own:** a calibration for each blade's pitch (33 B),
+     and the condition monitoring's vibration sensors, 1,152 rows over
+     five domains of up to 4 KB.
+   - **What the hashes give:** 300 turbines hold 2 grid codes, 2 power
+     curves and 3 curtailments. A grid code's revision is one content
+     sent to the 200 turbines of one country. The cloud doesn't save
+     much storage, as 91 % of a turbine's bytes are its own calibrations.
+     A technician's repair of a sensor is drift on one domain: its
+     3.5 KB go up once, and the adoption comes back as a 61 B rebase.
 2. **The client's default limits:** the figures a build gets without
-   choosing (2.11), from the wind farm's example and the C spike.
+   choosing (2.11). The wind farm's two ends: a turbine's controller
+   with 14 domains of up to 4 KB, a full report of 665 B and an audit
+   queue of 500 events, 65 KB, three times its contents; and a met
+   mast's sensor node without local edits, with 2 domains of under
+   256 B, 60 B of storage and a full report of 115 B. The PoC's gateway
+   defaults, 16 domains of 1 KB and 32 events, fit neither. The C spike
+   gives the rest: what each setting costs in RAM and storage.
 3. **Small devices:** what the model costs in code, RAM and storage, on
    Linux and on a FreeRTOS target, with and without local edits. The PoC
    shows the device's side is small in logic: the checker (62 lines of
@@ -483,6 +501,6 @@ allowed are the integrator's, set at build time and announced by the
 device; a device without local edits is a mode of its own; the licence's
 format is the integrator's, behind a verifier the client calls, with an
 Ed25519 example; the reason code is passed through, its codes the
-product's. The investigation goes on: the PoC grows a device without
-audit, one without local edits, the announced limits and the wind farm,
-and then a C spike of the device's side.
+product's. The investigation goes on. The PoC has tried a device
+without an audit queue, one without local edits, the announced limits
+and the wind farm (2026-12-14); next is a C spike of the device's side.
