@@ -138,7 +138,8 @@ SHA-256 over those bytes, cut to its first **128 bits**.
 - **The audit trail** is a separate queue of events on the device, one for
   each local edit: the domain, its schema, the counts `n` and `e` after
   the edit, the hashes before and after, the time, the technician's
-  licence ID as the device verified it, and optionally a reason code. The events are sent reliably and in order. The licence ID
+  licence ID as the device verified it, and perhaps a reason code (open
+  question 4). The events are sent reliably and in order. The licence ID
   identifies the technician only through the licensing server's database.
 - **The audit queue is kept across a restart**, in the device's storage:
   the audit is as important as the state.
@@ -396,10 +397,17 @@ state instead:
    of contents for six domains (the PoC, phase 3). Its events could be
    smaller: the licence as an index, times as differences.
 3. **The licence's format.**
-4. **The topics and messages** of the protocol, in full, from the sketch
+4. **The audit event's reason code:** whether an edit records why it was
+   made, such as commissioning, repair, recalibration or troubleshooting.
+   It would let a review of drift tell an expected edit from an
+   unexplained one, at about 2 B an event. Undecided: the codes, who
+   chooses one (presumably the technician, in their tool), whether the
+   device checks it, and whether a product can add its own. Section 3's
+   example shows it, but the PoC doesn't send it.
+5. **The topics and messages** of the protocol, in full, from the sketch
    in section 3: first for the client's own domains (`telemetry`, `fwd`,
    `mqtt`, `debug`), then for an imagined complex domain.
-5. **Small devices:** what the model costs in code, RAM and storage, and
+6. **Small devices:** what the model costs in code, RAM and storage, and
    whether a FreeRTOS device can afford it. The PoC shows the device's
    side is small in logic: the checker (62 lines of Python), SHA-256, two
    counts per domain, the audit queue, an Ed25519 signature check. Its
