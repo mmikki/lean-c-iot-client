@@ -293,24 +293,27 @@ in the payload. The message's type is the topic's last part, and the
 payload doesn't repeat it. Every payload starts with `v`, the protocol's
 version. Provisional topics, beside the simple model's:
 
-| Topic | Message |
-|---|---|
-| `d2c/{serial}/cfg/state` | The device's state report |
-| `c2d/{serial}/cfg/state/ack` | Its acknowledgement, once stored |
-| `d2c/{serial}/cfg/audit` | Audit events |
-| `c2d/{serial}/cfg/audit/ack` | Their acknowledgement |
-| `c2d/{serial}/cfg/change` | A change, or a rebase |
-| `c2d/{serial}/cfg/fetch` | A request for a content |
-| `d2c/{serial}/cfg/content` | The content asked for |
+| Topic | Message | Sent |
+|---|---|---|
+| `d2c/{serial}/cfg/state` | The device's state report | At each connection, after every change, and again until acknowledged |
+| `c2d/{serial}/cfg/state/ack` | Its acknowledgement | Once the report is stored |
+| `d2c/{serial}/cfg/audit` | Audit events | After local edits, and again until acknowledged |
+| `c2d/{serial}/cfg/audit/ack` | Their acknowledgement | Once the events are stored |
+| `c2d/{serial}/cfg/change` | A change, or a rebase | Again while the device is connected and hasn't reported it applied |
+| `c2d/{serial}/cfg/fetch` | A request for a content | When the cloud has a hash but not its bytes, and again while the device is connected |
+| `d2c/{serial}/cfg/content` | The content asked for | In answer to a fetch |
 
 The domain stays in the payload, unlike the simple model's
 `config/{domain}`: a report covers several domains, and one rule for every
-message is simpler.
+message is simpler. Every message is at QoS 0; the acknowledgements, and
+the reports that follow a change, do QoS 1's work in the application
+(2.3).
 
-In CBOR's diagnostic notation; the hashes are 16 bytes. The device's
-report of its state, at the start of each connection and after every
-change. Here, a firmware update has just converted `telemetry`, which
-had local edits, from schema 2 to 3:
+In CBOR's diagnostic notation; the hashes are 16 bytes.
+
+**`d2c/{serial}/cfg/state`**: the device's report of its state. Here, a
+firmware update has just converted `telemetry`, which had local edits,
+from schema 2 to 3:
 
 ```
 {
@@ -323,39 +326,66 @@ had local edits, from schema 2 to 3:
 }
 ```
 
-The cloud's acknowledgement, once the report is stored (9 B):
+A report after a change has only the domain it changed, without `full`.
+One answering a change the device rejected for itself names the change:
+
+```
+{ "v": 1, "seq": 42, "domains": { "telemetry": { … } }, "rejected": 8 }
+```
+
+**`c2d/{serial}/cfg/state/ack`**: once the report is stored (9 B):
 
 ```
 { "v": 1, "seq": 41 }
 ```
 
-A local edit's audit event, in the `events` of an audit message:
+**`d2c/{serial}/cfg/audit`**: the events not yet acknowledged, and how
+many the device's queue has dropped:
 
 ```
 {
-  "seq": 12, "domain": "calibration", "schema": 1, "n": 2, "e": 1,
-  "before": h'…', "after": h'…',
-  "at": 1797160000, "licence": "…", "reason": 3
+  "v": 1, "lost": 0,
+  "events": [
+    { "seq": 12, "domain": "calibration", "schema": 1, "n": 2, "e": 1,
+      "before": h'…', "after": h'…',
+      "at": 1797160000, "licence": "…", "reason": 3 }
+  ]
 }
 ```
 
-A change from the cloud, identified by its domain and `n`:
+**`c2d/{serial}/cfg/audit/ack`**: the events up to `seq` are stored; the
+device drops them from its queue:
+
+```
+{ "v": 1, "seq": 12 }
+```
+
+**`c2d/{serial}/cfg/change`**: a change, identified by its domain and `n`
+(74 B in the PoC):
 
 ```
 { "v": 1, "domain": "telemetry", "schema": 3, "n": 8, "expect": [7, 0], "content": <<…>> }
 ```
 
 A rebase, to adopt the device's own content: as a change, with the
-content's hash in place of its bytes:
+content's hash in place of its bytes (61 B):
 
 ```
 { "v": 1, "domain": "cal0", "schema": 1, "n": 3, "expect": [2, 1], "rebase": h'…' }
 ```
 
-A report answering a change the device rejected for itself:
+**`c2d/{serial}/cfg/fetch`**: the content of a hash the cloud hasn't
+stored. A device whose content is no longer that hash answers with its
+state instead:
 
 ```
-{ "v": 1, "seq": 42, "domains": { "telemetry": { … } }, "rejected": 8 }
+{ "v": 1, "domain": "calibration", "hash": h'…' }
+```
+
+**`d2c/{serial}/cfg/content`**: the content asked for:
+
+```
+{ "v": 1, "domain": "calibration", "schema": 1, "content": <<…>> }
 ```
 
 ## 4. Open questions
