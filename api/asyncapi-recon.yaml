@@ -24,6 +24,12 @@ info:
     state; the cloud compares it with what it wants, and sends a change
     that names the state it expects (RCN-8).
 
+    **The client's own domains.** Every device has `debug`, its log
+    levels, and `mqtt`, its keep-alive and reconnect delays from the next
+    connection, before the application's domains (RCN-20). Their contents
+    are in `schemas/recon/domains/`; an application's domains are its
+    own to describe.
+
     **Topics.** `d2c/{serial}/cfg/<type>` and `c2d/{serial}/cfg/<type>`:
     the message's type is the topic's last part, and the payload doesn't
     repeat it (RCN-2). The device subscribes to `c2d/{serial}/cfg/#` on

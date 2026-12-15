@@ -50,9 +50,15 @@ typedef recon_result_t (*iotc_recon_verify_fn)(void *ctx, const uint8_t *licence
                                                const char *domain, uint64_t now, uint8_t *id, size_t cap,
                                                size_t *id_len);
 
+/* The client's own domains, before the application's: debug, the log
+ * levels at run time, and mqtt, the keep-alive and the backoff from the
+ * next connection (api/schemas/recon/domains/). The application's may not
+ * take their names. */
+#define RECON_OWN_DOMAINS 2U
+
 typedef struct {
     const iotc_recon_domain_t *domains;     /* kept, not copied */
-    size_t n_domains;                       /* at most RECON_MAX_DOMAINS */
+    size_t n_domains;                       /* at most RECON_MAX_DOMAINS - RECON_OWN_DOMAINS */
     iotc_recon_verify_fn verify;            /* NULL: every local edit is refused */
     void *verify_ctx;
     uint32_t resend_ms;                     /* 0: IOTC_RECON_RESEND_MS */
@@ -91,6 +97,7 @@ typedef struct iotc_recon {
     uint32_t resend_ms;                 /* ONLINE: when the resend timer fires */
     bool owed;                          /* something couldn't be sent: again at retry_ms */
     uint32_t retry_ms;
+    iotc_mqtt_settings_t builtin;       /* the client's, before the mqtt domain */
 } iotc_recon_t;
 
 /* After iotc_init(), before the first step. Checks the configuration

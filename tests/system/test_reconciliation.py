@@ -31,7 +31,8 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
 
     report = bridge.take("state")
     assert report["full"] is True
-    assert report["domains"] == {"telemetry": {"schema": 1, "n": 0, "e": 0, "content": h(EMPTY)}}
+    new = {"schema": 1, "n": 0, "e": 0, "content": h(EMPTY)}
+    assert report["domains"] == {"debug": new, "mqtt": new, "telemetry": new}  # the client's own and the app's
     device.wait_for_log("recon.state", recon_state="online")
     device.wait_for_log("recon.sent", msg="state", queued=True)
     assert bridge.record.status["telemetry"] == OK
@@ -45,6 +46,37 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
     assert report["domains"]["telemetry"]["n"] == 1
     assert bridge.record.status["telemetry"] == OK and not bridge.record.pending
     assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
+
+
+def test_the_client_s_own_domains_set_its_log_levels_and_its_next_connection(
+    device, link, mqtt_proxy, handler, cloud, tmp_path
+):
+    """debug and mqtt, the simple model's settings and limits in CBOR: the
+    log levels now, the keep-alive from the next connection, both kept."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+
+    bridge.desire({"keep_alive_s": 300}, domain="mqtt")
+    device.wait_for_log("recon.applied", domain="mqtt", schema=1)
+    assert bridge.take("state")["domains"]["mqtt"]["n"] == 1
+    bridge.desire({"keep_alive_s": 29}, domain="mqtt")  # under the limit
+    assert bridge.take("state")["rejected"] == 2  # the change's number
+    device.wait_for_log("recon.refused", domain="mqtt")
+
+    bridge.desire({"level": {"recon": "warn"}}, domain="debug")
+    device.wait_for_log("recon.applied", domain="debug", schema=1)  # logged before the new levels
+    assert bridge.take("state")["domains"]["debug"]["n"] == 1
+    bridge.desire({"enabled": True, "interval_s": 1})
+    device.expect_no_log("recon.applied", duration=2)  # recon's info, off now
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    assert bridge.record.status["debug"] == OK
+    assert bridge.record.status["mqtt"] == REJECTED  # its last desire; the device keeps 300
+    assert device.stop().code == 0
+
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    mqtt_proxy.wait_for_packet("CONNECT", sender="client", where={"keep_alive": 300})
 
 
 def test_a_content_invalid_for_the_device_is_rejected_and_not_applied(device, link, handler, cloud, tmp_path):

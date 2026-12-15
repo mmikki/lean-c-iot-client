@@ -20,7 +20,7 @@
 #define RESEND_MS 5000U
 
 static iotc_recon_t recon;
-static uint32_t debug_schema = 1;   /* the firmware's, for the debug domain */
+static uint32_t display_schema = 1;   /* the firmware's, for the display domain */
 static iotc_recon_config_t rcfg;
 static iotc_reg_t reg;
 
@@ -65,7 +65,7 @@ static const uint8_t level3[] = { 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0x03 };  
 static const uint8_t level5[] = { 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0x05 };   /* {"level": 5} */
 
 static iotc_recon_domain_t domains[2] = {
-    { "debug", 1, valid, apply, convert, level3, sizeof(level3), &app[0] },
+    { "display", 1, valid, apply, convert, level3, sizeof(level3), &app[0] },
     { "telemetry", 1, valid, apply, NULL, NULL, 0, &app[1] },
 };
 
@@ -87,7 +87,7 @@ static void defaults(void)
     memset(&recon, 0, sizeof(recon));
     memset(&rcfg, 0, sizeof(rcfg));
     memset(app, 0, sizeof(app));
-    domains[0].schema = debug_schema;
+    domains[0].schema = display_schema;
     rcfg.domains = domains;
     rcfg.n_domains = 2;
     rcfg.verify = verify;
@@ -167,7 +167,7 @@ static void ack(const char *topic, uint64_t seq)
     from_cloud(topic, &w);
 }
 
-/* A change to debug, for the counts (n, e) the cloud expects. */
+/* A change to display, for the counts (n, e) the cloud expects. */
 static void change(uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content, size_t len)
 {
     uint8_t buf[128];
@@ -180,7 +180,7 @@ static void change(uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content,
     recon_w_text(&w, "v");
     recon_w_uint(&w, 1);
     recon_w_text(&w, "domain");
-    recon_w_text(&w, "debug");
+    recon_w_text(&w, "display");
     recon_w_text(&w, "expect");
     recon_w_head(&w, 4, 2);
     recon_w_uint(&w, en);
@@ -248,26 +248,35 @@ static void test_a_new_device_starts_each_domain_from_its_initial_content_and_ap
     TEST_ASSERT_EQUAL_UINT(1, app[1].applied);
     TEST_ASSERT_EQUAL_size_t(1, app[1].len);
     TEST_ASSERT_EQUAL_HEX8(0xa0, app[1].content[0]);   /* the empty map (2.4) */
-    /* Records in the PAL's storage: the counters, and each domain's. */
+    /* Records in the PAL's storage: the counters, and each domain's, the
+     * client's own two and the application's. */
     TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_c", &len));
     TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d0", &len));
-    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d1", &len));
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d3", &len));
+    TEST_ASSERT_NULL(fake_pal_record(&pal, "recon_d4", &len));
     TEST_ASSERT_EQUAL_INT(IOTC_RECON_OFFLINE, iotc_recon_state(&recon));
     int started = last_log("recon.started");
-    TEST_ASSERT_EQUAL_UINT32(2, log_u32(started, "domains"));
-    int applied = fake_pal_find_log(&pal, "recon.applied");
-    TEST_ASSERT_TRUE(applied >= 0 && applied < started);   /* each domain, before it says it started */
-    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, applied, "domain"));
-    TEST_ASSERT_EQUAL_UINT32(sizeof(level3), log_u32(applied, "bytes"));
+    TEST_ASSERT_EQUAL_UINT32(4, log_u32(started, "domains"));
+    /* Each domain applied before it says it started: the client's own
+     * first, at the empty map, then the application's. */
+    static const char *const order[] = { "debug", "mqtt", "display", "telemetry" };
+    int applied = -1;
+    for (size_t i = 0; i < 4U; i++) {
+        applied = fake_pal_find_log_from(&pal, "recon.applied", applied + 1);
+        TEST_ASSERT_TRUE(applied >= 0 && applied < started);
+        TEST_ASSERT_EQUAL_STRING(order[i], fake_pal_log_str(&pal, applied, "domain"));
+        TEST_ASSERT_EQUAL_UINT32(i == 2U ? sizeof(level3) : 1U, log_u32(applied, "bytes"));
+    }
 }
 
 static void test_a_configuration_that_cant_work_is_refused(void)
 {
     static const iotc_recon_domain_t bad_name[1] = { { "Debug", 1, NULL, apply, NULL, NULL, 0, &app[0] } };
-    static const iotc_recon_domain_t no_apply[1] = { { "debug", 1, NULL, NULL, NULL, NULL, 0, &app[0] } };
+    static const iotc_recon_domain_t no_apply[1] = { { "display", 1, NULL, NULL, NULL, NULL, 0, &app[0] } };
+    static const iotc_recon_domain_t own_name[1] = { { "mqtt", 1, NULL, apply, NULL, NULL, 0, &app[0] } };
     static const iotc_recon_domain_t twice[2] = {
-        { "debug", 1, NULL, apply, NULL, NULL, 0, &app[0] },
-        { "debug", 1, NULL, apply, NULL, NULL, 0, &app[1] },
+        { "display", 1, NULL, apply, NULL, NULL, 0, &app[0] },
+        { "display", 1, NULL, apply, NULL, NULL, 0, &app[1] },
     };
 
     defaults();
@@ -280,6 +289,10 @@ static void test_a_configuration_that_cant_work_is_refused(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     rcfg.domains = no_apply;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.domains = own_name;   /* the client's own */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.n_domains = RECON_MAX_DOMAINS - RECON_OWN_DOMAINS + 1U;   /* more than the room left */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     rcfg.domains = twice;
     rcfg.n_domains = 2;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
@@ -288,7 +301,7 @@ static void test_a_configuration_that_cant_work_is_refused(void)
     app[0].refuse = true;   /* the initial content isn't valid in its schema */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     TEST_ASSERT_EQUAL_STRING("initial", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
-    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, last_log("recon.refused"), "domain"));
+    TEST_ASSERT_EQUAL_STRING("display", fake_pal_log_str(&pal, last_log("recon.refused"), "domain"));
     TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "recon.started"));
 }
 
@@ -312,8 +325,8 @@ static void test_connected_and_subscribed_it_sends_its_full_report(void)
     suback();
     recon_span_t report = sent_cbor(OUT("state"));
     TEST_ASSERT_EQUAL_UINT64(1, get_uint(report, "v"));
-    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "debug"), "schema"));
-    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "debug"), "n"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "display"), "schema"));
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "display"), "n"));
     TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "telemetry"), "e"));
     TEST_ASSERT_TRUE(nothing_more_sent());
     int subscribing = fake_pal_find_log(&pal, "recon.state");
@@ -349,11 +362,11 @@ static void test_a_change_is_applied_and_answered_in_the_step_that_read_it(void)
     TEST_ASSERT_EQUAL_UINT(2, app[0].applied);
     TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
     recon_span_t report = sent_cbor(OUT("state"));
-    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "debug"), "n"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "display"), "n"));
     TEST_ASSERT_FALSE(recon_cbor_get(get(report, "domains"), "telemetry", &report));   /* only the one changed */
     TEST_ASSERT_EQUAL_STRING("change", fake_pal_log_str(&pal, last_log("recon.received"), "msg"));
     int applied = last_log("recon.applied");
-    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, applied, "domain"));
+    TEST_ASSERT_EQUAL_STRING("display", fake_pal_log_str(&pal, applied, "domain"));
     TEST_ASSERT_EQUAL_UINT32(1, log_u32(applied, "schema"));
     TEST_ASSERT_EQUAL_UINT32(sizeof(level5), log_u32(applied, "bytes"));
 }
@@ -364,7 +377,7 @@ static void test_a_change_for_another_state_is_answered_with_the_state_and_not_a
     change(1, 4, 0, level5, sizeof(level5));   /* made for n = 4 */
     TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
     recon_span_t report = sent_cbor(OUT("state"));
-    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "debug"), "n"));
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "display"), "n"));
 }
 
 static void test_a_content_the_application_refuses_is_rejected(void)
@@ -374,7 +387,7 @@ static void test_a_content_the_application_refuses_is_rejected(void)
     change(1, 0, 0, level5, sizeof(level5));
     TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
     TEST_ASSERT_EQUAL_UINT64(1, get_uint(sent_cbor(OUT("state")), "rejected"));
-    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, last_log("recon.refused"), "domain"));
+    TEST_ASSERT_EQUAL_STRING("display", fake_pal_log_str(&pal, last_log("recon.refused"), "domain"));
 }
 
 static void test_a_fetch_is_answered_with_the_content(void)
@@ -394,7 +407,7 @@ static void test_a_fetch_is_answered_with_the_content(void)
     recon_w_text(&w, "hash");
     recon_w_bytes(&w, RECON_CBOR_BSTR, hash, RECON_HASH_BYTES);
     recon_w_text(&w, "domain");
-    recon_w_text(&w, "debug");
+    recon_w_text(&w, "display");
     from_cloud(IN("fetch"), &w);
     recon_span_t content = sent_cbor(OUT("content"));
     recon_span_t bytes;
@@ -424,14 +437,124 @@ static void test_messages_of_unknown_types_and_before_the_full_report_are_ignore
     TEST_ASSERT_EQUAL_STRING("invalid", fake_pal_log_str(&pal, i, "recon_why"));
 }
 
+/* --- The client's own domains: debug and mqtt (recon_own.c) ------------------------------------ */
+
+/* Their contents, deterministic CBOR, as the JSON beside each. */
+static const uint8_t debug_set[] = {   /* {"level": {"reg": "debug", "default": "warn"}} */
+    0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0xa2, 0x63, 'r', 'e', 'g', 0x65, 'd', 'e', 'b', 'u', 'g',
+    0x67, 'd', 'e', 'f', 'a', 'u', 'l', 't', 0x64, 'w', 'a', 'r', 'n',
+};
+static const uint8_t mqtt_set[] = {   /* {"backoff": {"base_ms": 2000}, "keep_alive_s": 300} */
+    0xa2, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x67, 'b', 'a', 's', 'e', '_', 'm', 's', 0x19, 0x07, 0xd0,
+    0x6c, 'k', 'e', 'e', 'p', '_', 'a', 'l', 'i', 'v', 'e', '_', 's', 0x19, 0x01, 0x2c,
+};
+static const uint8_t empty_map[] = { 0xa0 };
+
+typedef struct {
+    const char *what;
+    uint8_t content[40];
+    size_t len;
+} bad_t;
+#define BAD(what, ...) { what, { __VA_ARGS__ }, sizeof((const uint8_t[]){ __VA_ARGS__ }) }
+
+static recon_result_t licensed_edit(const char *domain, const uint8_t *content, size_t len)
+{
+    return iotc_recon_local_edit(&recon, domain, content, len, (const uint8_t *)"ok", 2, 1800000000U, -1);
+}
+
+static void test_the_client_s_debug_domain_sets_log_levels_now(void)
+{
+    (void)online();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("debug", debug_set, sizeof(debug_set)));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_DEBUG, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_REG));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_RECON));
+
+    /* The whole of the levels: the empty map is the build's. */
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("debug", empty_map, sizeof(empty_map)));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_REG));
+}
+
+static void test_a_debug_content_with_any_part_wrong_is_refused_whole(void)
+{
+    static const bad_t bad[] = {
+        BAD("unknown log module", 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0xa1, 0x63, 't', 'l', 's', 0x65, 'd', 'e',
+            'b', 'u', 'g'),
+        BAD("not a log level", 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0xa1, 0x64, 'c', 'o', 'r', 'e', 0x64, 'l', 'o',
+            'u', 'd'),
+        BAD("a number", 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0xa1, 0x64, 'c', 'o', 'r', 'e', 0x03),
+        BAD("unknown setting", 0xa1, 0x65, 't', 'r', 'a', 'c', 'e', 0xf5),
+        BAD("not a map", 0x80),
+    };
+
+    (void)online();
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(RECON_E_INVALID, licensed_edit("debug", bad[k].content, bad[k].len), bad[k].what);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_LOG_LEVEL, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_CORE),
+                                      bad[k].what);
+    }
+}
+
+static void test_the_client_s_mqtt_domain_sets_the_next_connection_s_settings(void)
+{
+    iotc_mqtt_settings_t builtin;
+    iotc_mqtt_settings_t s;
+
+    (void)online();
+    iotc_module_mqtt_settings(&client, &builtin);
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("mqtt", mqtt_set, sizeof(mqtt_set)));
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(300, s.keep_alive_s);
+    TEST_ASSERT_EQUAL_UINT32(2000, s.backoff.base_ms);
+    TEST_ASSERT_EQUAL_UINT32(builtin.backoff.max_ms, s.backoff.max_ms);   /* left out: the built-in */
+    TEST_ASSERT_EQUAL_UINT32(builtin.backoff.refused_ms, s.backoff.refused_ms);
+
+    /* The whole of the settings: the empty map is the built-in ones. */
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("mqtt", empty_map, sizeof(empty_map)));
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(builtin.keep_alive_s, s.keep_alive_s);
+    TEST_ASSERT_EQUAL_UINT32(builtin.backoff.base_ms, s.backoff.base_ms);
+}
+
+static void test_an_mqtt_content_with_any_part_wrong_is_refused_whole(void)
+{
+    static const bad_t bad[] = {
+        BAD("keep-alive under 30", 0xa1, 0x6c, 'k', 'e', 'e', 'p', '_', 'a', 'l', 'i', 'v', 'e', '_', 's', 0x18,
+            0x1d),
+        BAD("keep-alive over 1200", 0xa1, 0x6c, 'k', 'e', 'e', 'p', '_', 'a', 'l', 'i', 'v', 'e', '_', 's', 0x19,
+            0x04, 0xb1),
+        BAD("keep-alive as text", 0xa1, 0x6c, 'k', 'e', 'e', 'p', '_', 'a', 'l', 'i', 'v', 'e', '_', 's', 0x63, '3',
+            '0', '0'),
+        BAD("base over max", 0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa2, 0x66, 'm', 'a', 'x', '_', 'm', 's',
+            0x19, 0x03, 0xe8, 0x67, 'b', 'a', 's', 'e', '_', 'm', 's', 0x19, 0xea, 0x60),
+        BAD("refused under a minute", 0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x6a, 'r', 'e', 'f', 'u',
+            's', 'e', 'd', '_', 'm', 's', 0x19, 0xea, 0x5f),
+        BAD("unknown setting", 0xa1, 0x64, 'w', 'i', 'l', 'l', 0xf5),
+        BAD("unknown backoff setting", 0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x66, 'j', 'i', 't', 't',
+            'e', 'r', 0x01),
+    };
+    iotc_mqtt_settings_t builtin;
+    iotc_mqtt_settings_t s;
+
+    (void)online();
+    iotc_module_mqtt_settings(&client, &builtin);
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(RECON_E_INVALID, licensed_edit("mqtt", bad[k].content, bad[k].len), bad[k].what);
+        iotc_module_mqtt_settings(&client, &s);
+        TEST_ASSERT_EQUAL_UINT16_MESSAGE(builtin.keep_alive_s, s.keep_alive_s, bad[k].what);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&builtin.backoff, &s.backoff, sizeof(s.backoff), bad[k].what);
+    }
+}
+
 /* --- Local edits (2.8) ------------------------------------------------------------------------- */
 
 static void test_a_local_edit_with_a_licence_is_applied_reported_and_audited(void)
 {
     (void)online();
-    TEST_ASSERT_EQUAL_INT(RECON_E_SIGNATURE, iotc_recon_local_edit(&recon, "debug", level5, sizeof(level5),
+    TEST_ASSERT_EQUAL_INT(RECON_E_SIGNATURE, iotc_recon_local_edit(&recon, "display", level5, sizeof(level5),
                                                                    (const uint8_t *)"no", 2, 1800000000U, -1));
-    TEST_ASSERT_EQUAL_INT(RECON_OK, iotc_recon_local_edit(&recon, "debug", level5, sizeof(level5),
+    TEST_ASSERT_EQUAL_INT(RECON_OK, iotc_recon_local_edit(&recon, "display", level5, sizeof(level5),
                                                           (const uint8_t *)"ok", 2, 1800000000U, 3));
     TEST_ASSERT_EQUAL_UINT(2, app[0].applied);
     int edit = fake_pal_find_log(&pal, "recon.edit");
@@ -439,7 +562,7 @@ static void test_a_local_edit_with_a_licence_is_applied_reported_and_audited(voi
     TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, pal.log[edit].e.level);
     TEST_ASSERT_EQUAL_STRING("ok", fake_pal_log_str(&pal, last_log("recon.edit"), "recon_result"));
     (void)settle();
-    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(sent_cbor(OUT("state")), "debug"), "e"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(sent_cbor(OUT("state")), "display"), "e"));
     recon_span_t audit = sent_cbor(OUT("audit"));
     recon_span_t event;
     uint64_t count = 0;
@@ -460,7 +583,7 @@ static void test_without_a_verifier_every_local_edit_is_refused(void)
     rcfg.verify = NULL;
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
     attach();
-    TEST_ASSERT_EQUAL_INT(RECON_E_NOT_ALLOWED, iotc_recon_local_edit(&recon, "debug", level5, sizeof(level5),
+    TEST_ASSERT_EQUAL_INT(RECON_E_NOT_ALLOWED, iotc_recon_local_edit(&recon, "display", level5, sizeof(level5),
                                                                      (const uint8_t *)"ok", 2, 1800000000U, -1));
 }
 
@@ -489,16 +612,30 @@ static void test_after_a_restart_it_applies_what_storage_kept_and_numbers_report
     TEST_ASSERT_TRUE(later > seq + 1U);   /* a new block */
 }
 
+static void test_after_a_restart_the_client_s_domains_apply_what_storage_kept(void)
+{
+    iotc_mqtt_settings_t s;
+
+    (void)online();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("debug", debug_set, sizeof(debug_set)));
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("mqtt", mqtt_set, sizeof(mqtt_set)));
+    restart();
+    (void)online();
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_DEBUG, iotc_module_get_log_level(&client, IOTC_LOG_MODULE_REG));
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(300, s.keep_alive_s);
+}
+
 static void test_a_firmware_with_a_later_schema_converts_the_content(void)
 {
     (void)online();
     restart();
-    debug_schema = 2;   /* the new firmware's */
-    recon_span_t debug = entry(online_report(), "debug");
-    debug_schema = 1;
+    display_schema = 2;   /* the new firmware's */
+    recon_span_t display = entry(online_report(), "display");
+    display_schema = 1;
     TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));   /* converted as it was */
-    TEST_ASSERT_EQUAL_UINT64(2, get_uint(debug, "schema"));
-    TEST_ASSERT_EQUAL_UINT64(1, get_uint(get(debug, "from"), "schema"));
+    TEST_ASSERT_EQUAL_UINT64(2, get_uint(display, "schema"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(get(display, "from"), "schema"));
 }
 
 /* --- With the registration (2.11) --------------------------------------------------------- */
@@ -576,6 +713,11 @@ int main(void)
     RUN_TEST(test_a_content_the_application_refuses_is_rejected);
     RUN_TEST(test_a_fetch_is_answered_with_the_content);
     RUN_TEST(test_messages_of_unknown_types_and_before_the_full_report_are_ignored);
+    RUN_TEST(test_the_client_s_debug_domain_sets_log_levels_now);
+    RUN_TEST(test_a_debug_content_with_any_part_wrong_is_refused_whole);
+    RUN_TEST(test_the_client_s_mqtt_domain_sets_the_next_connection_s_settings);
+    RUN_TEST(test_an_mqtt_content_with_any_part_wrong_is_refused_whole);
+    RUN_TEST(test_after_a_restart_the_client_s_domains_apply_what_storage_kept);
     RUN_TEST(test_a_local_edit_with_a_licence_is_applied_reported_and_audited);
     RUN_TEST(test_without_a_verifier_every_local_edit_is_refused);
     RUN_TEST(test_after_a_restart_it_applies_what_storage_kept_and_numbers_reports_higher);

@@ -20,11 +20,13 @@ bool recon_cbor_check(const uint8_t *data, size_t len);
 
 /* Reading a checked item. A map's value by its text key, an unsigned
  * integer, a byte or text string's bytes, an array's count and first
- * item, and the item after one. Each is false if the item isn't so. */
+ * item, a map's count of pairs and first key (its value is the item
+ * after), and the item after one. Each is false if the item isn't so. */
 bool recon_cbor_get(recon_span_t map, const char *key, recon_span_t *value);
 bool recon_cbor_uint(recon_span_t item, uint64_t *out);
 bool recon_cbor_bytes(recon_span_t item, int major, recon_span_t *out);
 bool recon_cbor_array(recon_span_t item, uint64_t *count, recon_span_t *first);
+bool recon_cbor_map(recon_span_t item, uint64_t *pairs, recon_span_t *first);
 bool recon_cbor_next(recon_span_t *item);
 
 #define RECON_CBOR_BSTR 2

@@ -85,7 +85,7 @@ out (REG-1) and tested on its own with a fake client (section 9).
 | JSON | `include/iotc/iotc_json.h` | `src/json/` | with registration | REG-11, REG-12 |
 | Registration and configuration | `include/iotc/iotc_reg.h` | `src/reg/` | yes | REG-1 to REG-12, CFG-1 to CFG-9 |
 | Forwarding (section 18) | `include/iotc/iotc_fwd.h` | `src/fwd/` | yes, Linux only | FWD-1 to FWD-35 |
-| Configuration reconciliation (section 23) | `include/iotc/iotc_recon.h`, `include/iotc/recon/` | `src/recon/` | yes | RCN-1 to RCN-19 |
+| Configuration reconciliation (section 23) | `include/iotc/iotc_recon.h`, `include/iotc/recon/` | `src/recon/` | yes | RCN-1 to RCN-20 |
 | PAL | `pal/include/iotc_pal.h` | `pal/linux/`, `pal/freertos/` | one per platform | PAL-1 to PAL-6 |
 
 ## 3. Who calls what, and from where
@@ -3429,3 +3429,150 @@ the flash all the time.
   `lfs_dir_read` miss it.
 - What the store does: `lfs_fs_mkconsistent()` after each mount, before
   anything reads. It writes only when a move or an orphan is pending.
+
+## 25. Step 15: the reconciled model as the default
+
+Planned on 2026-12-15, and approved by the owner with the decisions in
+25.4.
+
+**Decided by the owner on 2026-12-15:**
+- **Two models, named for what they are:** the *simple* model (the
+  registration module's JSON domains, CFG-1 to CFG-10) and the
+  *reconciled* model (docs/config-reconciliation.md, RCN-1 to RCN-20).
+- **The reconciled model is the default:** in the client's build, in
+  the reference application and firmware, in the tour, and on the
+  reference devices.
+- **The simple model is kept, for teaching:** students of IoT
+  architecture can build it, run it and compare it with the reconciled
+  one. It isn't deployed. It stays built and tested by
+  `scripts/check.sh`, so it doesn't rot unseen.
+- **The reference application is two builds:** `iotc-ref` with the
+  reconciled model, and `iotc-ref-simple` with the simple one. There is
+  no run-time switch.
+- **The forwarder works in the reconciled model:** its rules become a
+  reconciled domain.
+
+### 25.1 Where the models part
+
+Registration is shared: it is the gate before anything is sent
+(REG-1), and the reconciled model already announces its limits through
+it (section 23). What is the simple model's alone today:
+- `src/reg/config.c`, `domains.c` and `store.c`: the JSON domains, the
+  client's own `debug` and `mqtt`, and their records;
+- `iotc_cfg_domain_t` and the domain fields of `iotc_reg_config_t`;
+- the `config/{domain}` topics, `config-domain`, `config-ack` and
+  `domains/*` schemas;
+- the domains that exist only as simple ones: the client's `debug` and
+  `mqtt`, the application's `telemetry`, and the forwarder's `fwd`
+  (`iotc_fwd_domain()`).
+
+So the reconciled model can't be the default until those four exist as
+reconciled domains (25b, 25c). Then the code splits along the line
+above (25d).
+
+### 25.2 The layout after the step
+
+| Part | Shared | Simple | Reconciled (default) |
+|---|---|---|---|
+| Code | `src/reg/`: registration and its sections | `src/cfg_simple/`: the JSON domains and their records | `src/recon/`, and its domains for `debug` and `mqtt` |
+| Header | `iotc_reg.h`: registration, and the hook a model fills in the `config` section | `iotc_cfg_simple.h` | `iotc_recon.h` |
+| Build | | `IOTC_CONFIG_MODEL=simple` | `IOTC_CONFIG_MODEL=recon`, the default; one model a build |
+| Contract | `api/asyncapi.yaml`: registration, telemetry, commands | `api/asyncapi-simple.yaml`, `api/schemas/simple/` | `api/asyncapi-recon.yaml`, `api/schemas/recon/`, with the domains' contents in `api/schemas/recon/domains/` |
+| Application | `app/iotc_ref.c`: what both share | `app/ref_simple.c`, giving `iotc-ref-simple` | `app/ref_recon.c`, giving `iotc-ref`; the firmware's only model |
+| System tests | `test_connection.py` and the others | `tests/system/simple/`, against `iotc-ref-simple` | `test_reconciliation.py` and the tour |
+| Requirements | REG | CFG, retitled "Simple configuration (teaching model)", with a line saying it isn't deployed | RCN, retitled "Configuration" |
+| Documents | | `docs/config-simple.md`: the simple model, from client-plan and the cloud guide | `docs/config-reconciliation.md`; the cloud guide's configuration rewritten for it |
+
+A new `docs/configuration-models.md` is for students. It sets the two
+side by side:
+- the same task in each: a new interval for telemetry, and a local
+  edit;
+- what each costs on a device: code, RAM, storage, messages;
+- where the simple one stops: no local edits, a domain sent whole each
+  time, no shared contents across a fleet.
+
+The simple model keeps its CFG numbers and its tests: nothing it does
+changes, only where it lives and what it is called.
+
+### 25.3 Sub-steps
+
+- **25a.** A tag on main before anything moves, so the simple model as
+  it was stays findable (the owner's go-ahead for the tag).
+- **25b.** The client's own reconciled domains, `debug` and `mqtt`, with
+  their CBOR schemas: the same settings and rules as the simple ones
+  (CFG-8, CFG-10), `mqtt` from the next connection. Unit tests, and
+  system tests against the PoC's cloud.
+- **25c.** The forwarder's `fwd` as a reconciled domain. The rules
+  parser gets a reader for CBOR beside the one for JSON, sharing the
+  checks; the local file (FWD-33) stays JSON. `test_forwarder.py` runs
+  against the PoC's cloud.
+- **25d.** The split: `src/cfg_simple/`, `iotc_cfg_simple.h`, the
+  `IOTC_CONFIG_MODEL` setting, `iotc_reg.h` with only the shared parts;
+  the two applications and their builds; the firmware reconciled only.
+- **25e.** The tests: the simple model's in `tests/system/simple/`, run
+  by `scripts/check.sh` against `iotc-ref-simple`; everything else
+  against `iotc-ref`. The tour reconciled, with a second tour for the
+  simple model (`scripts/tour.sh --simple`).
+- **25f.** The contract and documents: the AsyncAPI documents and
+  schemas as in 25.2, the requirements, the cloud guide, the quick
+  start, `config-simple.md`, `configuration-models.md`, and the README.
+- **25g.** A release, 0.2.0: the default model and the public headers
+  change (maintaining.md). Tagged only with the owner's go-ahead.
+
+Each sub-step ends with `scripts/check.sh` passing; 25b and 25c add to
+the client without moving anything, so the default switches only in
+25d.
+
+### 25.4 Decisions
+
+Decided by the owner on 2026-12-15:
+
+1. **The forwarder's rules are larger than a domain.** Up to 64 rules of
+   up to about 500 B each, against the reconciled model's 512 B a
+   domain by default.
+   - Decided: the forwarder's build raises `RECON_DOMAIN_BYTES` for its
+     `fwd` domain, as the `fwd` preset already raises the client's
+     buffers to 17 KB messages. One domain, one content, one hash. The
+     forwarder is for a Linux device with room for it in any case.
+   - Not chosen: the rules split over several domains (`fwd_0`, `fwd_1`,
+     ...), which the model allows for large components. A rule would
+     then live in one domain or another, and a change moving rules
+     between them would no longer be atomic.
+2. **The names in code.** Decided: `cfg_simple` and `iotc_cfg_simple_*`
+   for the simple model; the reconciled model keeps `recon` and
+   `iotc_recon_*`, which its code and log events already use. Not
+   chosen: renaming `recon` to `reconciled` everywhere, which would
+   change the log contract's module name.
+3. **The simple model's requirements.** Decided: CFG keeps its numbers
+   and stays in requirements.md, retitled. CFG-10, capabilities off
+   until the cloud enables them, applies to both models, so it moves to
+   a shared place or gets an RCN twin. Not chosen: a separate
+   requirements document, which would split the traceability.
+
+### 25.5 25b: the client's own reconciled domains
+
+`src/recon/recon_own.c` has `debug` and `mqtt`, with the simple
+model's settings and limits read from CBOR (RCN-20,
+`api/schemas/recon/domains/`). How they differ from the simple ones,
+and why:
+- **Every device has them, first.** The module adds them before the
+  application's domains, and they count in `RECON_MAX_DOMAINS`: an
+  application has 14 of the default 16. Its domains may not take their
+  names (`iotc_recon_init()` says `IOTC_E_ARG`). Their handlers take
+  the module as their context, which keeps the client's settings from
+  before the first `mqtt` content.
+- **`debug` is kept.** The simple model doesn't keep it (CFG-6), so a
+  restart ends a debugging session. The reconciled model keeps every
+  domain, and a hash the cloud didn't expect after a restart would be
+  a disagreement to reconcile. So the levels last until the cloud
+  changes them back, which the cloud's desired state makes visible.
+- **What a content leaves out is the client's built-in value**, as
+  `iotc_init()` took it: the empty map is the build's levels and the
+  application's MQTT settings. A built-in value outside the domain's
+  limits, such as a keep-alive of an hour, stays in use until a
+  content sets one; the limits are on what the cloud sends.
+- **The same refusal for anything wrong:** an unknown key, a module or
+  level that isn't one, a value out of range, `base_ms` over the
+  `max_ms` it would have, or settings the broker's limits refuse
+  (`iotc_module_check_mqtt()`). The device answers with its state, and
+  the cloud marks the change rejected (RCN-8).

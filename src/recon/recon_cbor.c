@@ -247,6 +247,18 @@ bool recon_cbor_array(recon_span_t it, uint64_t *count, recon_span_t *first)
     return true;
 }
 
+bool recon_cbor_map(recon_span_t it, uint64_t *pairs, recon_span_t *first)
+{
+    int major;
+    size_t pos = head(it.p, it.len, 0, &major, pairs);
+    if (pos == 0 || major != 5) {
+        return false;
+    }
+    first->p = it.p + pos;
+    first->len = it.len - pos;
+    return true;
+}
+
 /* --- Writing ---------------------------------------------------------------------- */
 
 void recon_w_init(recon_writer_t *w, uint8_t *buf, size_t cap)

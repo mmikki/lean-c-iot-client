@@ -60,7 +60,8 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
 
     report = bridge.take("state", timeout=20)
     assert report["full"] is True
-    assert report["domains"] == {"telemetry": {"schema": 1, "n": 0, "e": 0, "content": h(EMPTY)}}
+    new = {"schema": 1, "n": 0, "e": 0, "content": h(EMPTY)}
+    assert report["domains"] == {"debug": new, "mqtt": new, "telemetry": new}  # the client's own and the app's
     device.wait_for_log("recon.state", recon_state="online")
 
     bridge.desire({"enabled": True, "interval_s": 1})

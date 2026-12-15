@@ -62,8 +62,8 @@ class Bridge:
         self.send()
         return msg
 
-    def desire(self, value: dict) -> None:
-        self.cloud.desire(self.serial, "telemetry", 1, value)
+    def desire(self, value: dict, domain: str = "telemetry") -> None:
+        self.cloud.desire(self.serial, domain, 1, value)
         self.send()
 
     def registered(self, handler, timeout: float = 10) -> dict:

@@ -14,6 +14,7 @@
 #include "iotc/iotc_recon.h"
 #include "iotc_pal.h"
 #include "recon_cbor.h"
+#include "recon_own.h"
 #include "recon_psa.h"
 
 /* After a full send buffer, or a full command queue. */
@@ -98,14 +99,33 @@ static void log_message(iotc_recon_t *r, iotc_log_id_t id, recon_type_t type, si
     iotc_log(r->c, IOTC_LOG_INFO, id, f, id == IOTC_LOG_RECON_SENT ? 3U : 2U);
 }
 
-static const iotc_recon_domain_t *domain_of(const iotc_recon_t *r, const char *name)
+/* The device's domains: the client's own (recon_own.h), then the
+ * application's. */
+static size_t domains(const iotc_recon_t *r)
 {
-    for (size_t i = 0; i < r->cfg.n_domains; i++) {
-        if (strcmp(r->cfg.domains[i].name, name) == 0) {
-            return &r->cfg.domains[i];
-        }
+    return RECON_OWN_DOMAINS + r->cfg.n_domains;
+}
+
+static const iotc_recon_domain_t *domain_at(const iotc_recon_t *r, size_t i)
+{
+    return i < RECON_OWN_DOMAINS ? &recon_own_domains[i] : &r->cfg.domains[i - RECON_OWN_DOMAINS];
+}
+
+/* The context its handlers take: the client's own take the module. */
+static void *ctx_at(iotc_recon_t *r, size_t i)
+{
+    return i < RECON_OWN_DOMAINS ? (void *)r : domain_at(r, i)->ctx;
+}
+
+/* The index of the domain, or domains(r). */
+static size_t domain_of(const iotc_recon_t *r, const char *name)
+{
+    size_t i = 0;
+
+    while (i < domains(r) && strcmp(domain_at(r, i)->name, name) != 0) {
+        i++;
     }
-    return NULL;
+    return i;
 }
 
 /* --- The device's hooks ------------------------------------------------------------ */
@@ -114,9 +134,10 @@ static const iotc_recon_domain_t *domain_of(const iotc_recon_t *r, const char *n
 static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len)
 {
     iotc_recon_t *r = ctx;
-    const iotc_recon_domain_t *d = domain_of(r, domain);
+    size_t i = domain_of(r, domain);
+    const iotc_recon_domain_t *d = i < domains(r) ? domain_at(r, i) : NULL;
     /* A domain the firmware no longer has takes nothing. */
-    bool ok = d != NULL && (d->valid == NULL || d->valid(d->ctx, schema, content, len));
+    bool ok = d != NULL && (d->valid == NULL || d->valid(ctx_at(r, i), schema, content, len));
 
     if (!ok && IOTC_LOG_ON(IOTC_LOG_WARN)) {
         log_content(r, IOTC_LOG_WARN, IOTC_LOG_RECON_REFUSED, domain, schema, len);
@@ -128,13 +149,13 @@ static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t 
 static void apply(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len)
 {
     iotc_recon_t *r = ctx;
-    const iotc_recon_domain_t *d = domain_of(r, domain);
+    size_t i = domain_of(r, domain);
 
-    if (d != NULL) {
+    if (i < domains(r)) {
         if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
             log_content(r, IOTC_LOG_INFO, IOTC_LOG_RECON_APPLIED, domain, schema, len);
         }
-        d->apply(d->ctx, content, len);
+        domain_at(r, i)->apply(ctx_at(r, i), content, len);
     }
 }
 
@@ -345,7 +366,7 @@ static bool name_ok(const char *name)
 
 static bool config_ok(const iotc_recon_config_t *cfg)
 {
-    if (cfg->n_domains > RECON_MAX_DOMAINS || (cfg->n_domains != 0U && cfg->domains == NULL) ||
+    if (cfg->n_domains > RECON_MAX_DOMAINS - RECON_OWN_DOMAINS || (cfg->n_domains != 0U && cfg->domains == NULL) ||
         cfg->resend_ms > INT32_MAX) {
         return false;
     }
@@ -359,6 +380,11 @@ static bool config_ok(const iotc_recon_config_t *cfg)
         for (size_t k = 0; k < i; k++) {
             if (strcmp(cfg->domains[k].name, d->name) == 0) {
                 return false;
+            }
+        }
+        for (size_t k = 0; k < RECON_OWN_DOMAINS; k++) {
+            if (strcmp(recon_own_domains[k].name, d->name) == 0) {
+                return false;   /* the client's own */
             }
         }
     }
@@ -410,8 +436,8 @@ static iotc_status_t start_domains(iotc_recon_t *r)
     size_t scratch_len = 0;
     uint8_t *scratch = iotc_module_scratch(r->c, &scratch_len);
 
-    for (size_t i = 0; i < r->cfg.n_domains; i++) {
-        const iotc_recon_domain_t *d = &r->cfg.domains[i];
+    for (size_t i = 0; i < domains(r); i++) {
+        const iotc_recon_domain_t *d = domain_at(r, i);
         long len = iotc_recon_content(r, d->name, r->dev.buf, sizeof(r->dev.buf));
         recon_result_t res = RECON_OK;
 
@@ -430,7 +456,7 @@ static iotc_status_t start_domains(iotc_recon_t *r)
                 long out = -1;
 
                 if (d->convert != NULL && scratch != NULL) {
-                    out = d->convert(d->ctx, from, r->dev.buf, (size_t)len, scratch,
+                    out = d->convert(ctx_at(r, i), from, r->dev.buf, (size_t)len, scratch,
                                      scratch_len < RECON_DOMAIN_BYTES ? scratch_len : RECON_DOMAIN_BYTES);
                 }
                 res = out >= 0 ? recon_update_schema(&r->dev, d->name, d->schema, scratch, (size_t)out)
@@ -444,8 +470,8 @@ static iotc_status_t start_domains(iotc_recon_t *r)
             return IOTC_E_ARG;   /* an initial content not valid in its schema, or too many domains */
         }
     }
-    for (size_t i = 0; i < r->cfg.n_domains; i++) {
-        const iotc_recon_domain_t *d = &r->cfg.domains[i];
+    for (size_t i = 0; i < domains(r); i++) {
+        const iotc_recon_domain_t *d = domain_at(r, i);
         long len = iotc_recon_content(r, d->name, r->dev.buf, sizeof(r->dev.buf));
 
         if (len < 0) {
@@ -468,6 +494,7 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     }
     memset(r, 0, sizeof(*r));
     r->c = c;
+    iotc_module_mqtt_settings(c, &r->builtin);   /* what the mqtt domain leaves out */
     if (!config_ok(cfg)) {
         return failed(r, IOTC_RECON_WHY_CONFIG, IOTC_E_ARG);
     }
