@@ -165,7 +165,7 @@ static bool within(recon_span_t map, const char *key, uint32_t min, uint32_t max
 }
 
 /* {} or {"keep_alive_s": 300, "backoff": {"base_ms", "max_ms", "refused_ms"}}:
- * the simple model's limits (api/schemas/domains/mqtt.schema.json). */
+ * the simple model's limits (api/schemas/simple/domains/mqtt.schema.json). */
 static bool mqtt_read(const iotc_recon_t *r, const uint8_t *content, size_t len, iotc_mqtt_settings_t *s)
 {
     static const char *const top[] = { "keep_alive_s", "backoff", NULL };

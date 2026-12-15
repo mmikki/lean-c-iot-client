@@ -10,13 +10,13 @@ info:
     written from the **device's** point of view: `send` is device to
     cloud, `receive` is cloud to device.
 
-    A second configuration model, apart from the registration module's
-    configuration domains (asyncapi.yaml, `c2d/{serial}/config/{domain}`):
-    a device uses one or the other. It shares the registration, whose
-    `config` section is then this module's announcement of its limits
-    (RCN-4, RCN-17; schemas/register.schema.json), and the topics' rules:
-    the serial number at the second level, and only a device's own topics
-    allowed it (REG-2, CLOUD-6).
+    The default configuration model. The simple one, kept for teaching,
+    is asyncapi-simple.yaml: a device uses one or the other. It shares
+    the registration (asyncapi.yaml), whose `config` section is then this
+    module's announcement of its limits (RCN-4, RCN-17;
+    schemas/register.schema.json), and the topics' rules: the serial
+    number at the second level, and only a device's own topics allowed it
+    (REG-2, CLOUD-6).
 
     **The model.** Each domain's state is its schema version, its
     content's hash, and two counts: `n`, the changes from the cloud it has

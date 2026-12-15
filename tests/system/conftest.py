@@ -309,9 +309,9 @@ class CloudHandler:
             return
         payload = {"v": 1, "version": version, "settings": settings}
         if valid:
-            self.check("config-domain.schema.json", payload)
+            self.check("simple/config-domain.schema.json", payload)
             if domain in ("debug", "mqtt"):
-                self.check(f"domains/{domain}.schema.json", settings)
+                self.check(f"simple/domains/{domain}.schema.json", settings)
         self.cloud.publish(f"c2d/{SERIAL}/config/{domain}", payload, qos=0)
 
     def enable_telemetry(self, interval_s: int = 1, version: str = "1") -> None:
@@ -322,7 +322,7 @@ class CloudHandler:
     def config_ack(self, domain: str, timeout: float = 10) -> dict:
         """The device's next acknowledgement of a domain."""
         message = self.cloud.wait_for_publish(f"d2c/{SERIAL}/config/{domain}/ack", timeout)
-        return self.check("config-ack.schema.json", message.json())
+        return self.check("simple/config-ack.schema.json", message.json())
 
 
 @pytest.fixture

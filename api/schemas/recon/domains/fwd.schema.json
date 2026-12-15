@@ -8,7 +8,7 @@
     "rules": {
       "type": "array",
       "maxItems": 64,
-      "items": { "$ref": "https://lean-c-iot-client.example/api/schemas/domains/fwd.schema.json#/definitions/rule" }
+      "items": { "$ref": "https://lean-c-iot-client.example/api/schemas/fwd-rules.schema.json#/definitions/rule" }
     }
   },
   "additionalProperties": false,

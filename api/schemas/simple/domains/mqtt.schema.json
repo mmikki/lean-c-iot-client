@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://lean-c-iot-client.example/api/schemas/domains/mqtt.schema.json",
+  "$id": "https://lean-c-iot-client.example/api/schemas/simple/domains/mqtt.schema.json",
   "title": "Configuration domain: mqtt",
   "description": "The `settings` of the `mqtt` domain, owned by the client (CFG-8). They apply from the next connection (CFG-3). A setting left out keeps its built-in default. The limits keep a mistake in the cloud from making the device unreachable or flooding it.",
   "type": "object",

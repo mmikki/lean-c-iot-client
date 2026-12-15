@@ -1057,7 +1057,7 @@ so one reader and one schema handle both (FWD-33).
 Everything has a default except `local.broker`; the defaults are the
 values above, except `publish_per_s`, which defaults to the profile's
 limit. Its schema is `api/schemas/fwd-local.schema.json`, and the remote
-domain's is `api/schemas/domains/fwd.schema.json`. The cloud connection itself (host, token, CA) is the
+domain's is `api/schemas/fwd-rules.schema.json`. The cloud connection itself (host, token, CA) is the
 client's configuration, as for any application.
 
 **The remote domain**, received on `c2d/{serial}/config/fwd` with its

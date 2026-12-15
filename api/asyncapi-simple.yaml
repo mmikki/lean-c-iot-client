@@ -1,0 +1,232 @@
+asyncapi: 3.0.0
+
+info:
+  title: lean-c-iot-client simple configuration model
+  version: 1.0.0
+  description: |
+    The simple configuration model (api-design.md, section 25), kept for
+    teaching: students of IoT architecture can build it, run it
+    (`iotc-ref-simple`) and compare it with the reconciled model, the
+    default (asyncapi-recon.yaml). It isn't deployed. It is written from
+    the **device's** point of view: `send` is device to cloud, `receive`
+    is cloud to device.
+
+    It shares the registration and the topics' rules with every device
+    (asyncapi.yaml): the serial number at the second level, and only a
+    device's own topics allowed it (REG-2, CLOUD-6). The registration's
+    `config` section is then the version of each domain the device has
+    (CFG-4; schemas/register.schema.json).
+
+    **The model.** The cloud configures the device in domains, each a
+    name, a version and a JSON object, sent whole (CFG-1). The device
+    checks a domain before applying any of it, and acknowledges it:
+    applied, applied from the next connection, or refused with a reason
+    (CFG-2, CFG-3). The client owns `debug` and `mqtt` (CFG-8); the
+    application owns the others. The forwarder's rules are the reconciled
+    model's only.
+
+    **Topics.** On every connection, before the registration, the device
+    subscribes to `c2d/{serial}/config/+`; the registration waits for
+    that SUBACK and for its own (REG-4).
+
+    **Delivery.** Every message here is QoS 0 and not retained. The cloud
+    sends a domain again until it has the acknowledgement, and the device
+    handles a resend idempotently (client-plan.md, section 4.1).
+
+    **Payloads** are UTF-8 JSON, described by the JSON Schemas in
+    `schemas/simple/`, and must fit the device's receive buffer, which it
+    reports as `client.max_packet` in its registration (CFG-9).
+
+defaultContentType: application/json
+
+servers:
+  aws-iot-core:
+    host: '{endpoint}-ats.iot.{region}.amazonaws.com:8883'
+    protocol: secure-mqtt
+    protocolVersion: '5'
+    description: |
+      AWS IoT Core, with mutual TLS. MQTT 3.1.1 works too, with the
+      client's 3.1.1 build (MQTT-2). Port 443 with the ALPN name
+      `x-amzn-mqtt-ca` is an alternative (CONN-7).
+    variables:
+      endpoint:
+        description: The account's endpoint prefix.
+      region:
+        description: The AWS region, such as eu-north-1.
+    security:
+      - $ref: '#/components/securitySchemes/idevid'
+  test-broker:
+    host: 'localhost:8883'
+    protocol: secure-mqtt
+    protocolVersion: '5'
+    description: |
+      Mosquitto in the system tests, with `use_identity_as_username`, so the
+      IDevID's common name, which the test IDevIDs set to the serial number,
+      is the user name, and an ACL file with `pattern write d2c/%u/#` and
+      `pattern read c2d/%u/#`.
+    security:
+      - $ref: '#/components/securitySchemes/idevid'
+
+channels:
+  configDomain:
+    address: 'c2d/{serial}/config/{domain}'
+    title: Configuration domain
+    description: |
+      One configuration domain (CFG-1). The client owns `debug` and `mqtt`
+      (CFG-8). The application
+      owns the others, and documents their settings in its own interface
+      document. The cloud is authoritative (CFG-10): a domain that controls
+      capabilities, such as an application's telemetry, starts
+      with them off, and the cloud enables them by sending the domain
+      complete; a setting left out is off. `debug` and `mqtt` are
+      parameters, which start at built-in values.
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+      domain:
+        $ref: '#/components/parameters/domain'
+    messages:
+      configDebug:
+        $ref: '#/components/messages/configDebug'
+      configMqtt:
+        $ref: '#/components/messages/configMqtt'
+      configDomain:
+        $ref: '#/components/messages/configDomain'
+
+  configAck:
+    address: 'd2c/{serial}/config/{domain}/ack'
+    title: Configuration acknowledgement
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+      domain:
+        $ref: '#/components/parameters/domain'
+    messages:
+      configAck:
+        $ref: '#/components/messages/configAck'
+
+operations:
+  receiveConfigDomain:
+    action: receive
+    channel:
+      $ref: '#/channels/configDomain'
+    title: Configure
+    summary: Apply one configuration domain, and acknowledge it.
+    description: |
+      The cloud sends every domain whose version differs from the one in the
+      registration's `config` section, after storing the registration, and
+      any domain assigned later while the device is connected (client-plan.md,
+      section 6.2). It sends again until it has the acknowledgement.
+
+      The device checks the whole domain before applying any of it, and
+      refuses it whole if any part is wrong, or if no handler owns it
+      (CFG-2). A setting that can't change on a live connection applies
+      from the next one (CFG-3). A resend of a version already applied is
+      checked and applied again, which leaves the device as it was, and
+      acknowledged again. A domain that arrives before the registration is
+      acknowledged, or that the device can't read, is ignored without an
+      answer (docs/cloud-guide.md, section 4).
+    bindings:
+      $ref: '#/components/operationBindings/qos0'
+    messages:
+      - $ref: '#/channels/configDomain/messages/configDebug'
+      - $ref: '#/channels/configDomain/messages/configMqtt'
+      - $ref: '#/channels/configDomain/messages/configDomain'
+    reply:
+      channel:
+        $ref: '#/channels/configAck'
+      messages:
+        - $ref: '#/channels/configAck/messages/configAck'
+
+components:
+  parameters:
+    serial:
+      description: |
+        The IDevID's subject serialNumber, read from the certificate (REG-2,
+        ID-10). It may not contain '/', '+', '#' or spaces
+        (schemas/common.schema.json#/definitions/serial).
+      examples:
+        - SX100-000300
+    domain:
+      description: |
+        A configuration domain's name (schemas/common.schema.json#/definitions/domainName).
+        `debug` and `mqtt` belong to the client.
+      examples:
+        - debug
+        - mqtt
+        - telemetry
+
+  messages:
+    configDebug:
+      name: configDebug
+      title: 'Configuration domain: debug'
+      summary: Log levels at run time (CFG-8).
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          allOf:
+            - $ref: './schemas/simple/config-domain.schema.json'
+            - properties:
+                settings:
+                  $ref: './schemas/simple/domains/debug.schema.json'
+      examples:
+        - name: reg-debug
+          payload: { v: 1, version: '7', settings: { level: { default: info, reg: debug } } }
+
+    configMqtt:
+      name: configMqtt
+      title: 'Configuration domain: mqtt'
+      summary: Keep-alive and reconnect backoff, from the next connection (CFG-3, CFG-8).
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          allOf:
+            - $ref: './schemas/simple/config-domain.schema.json'
+            - properties:
+                settings:
+                  $ref: './schemas/simple/domains/mqtt.schema.json'
+      examples:
+        - name: slower-keep-alive
+          payload: { v: 1, version: '3', settings: { keep_alive_s: 300 } }
+
+    configDomain:
+      name: configDomain
+      title: 'Configuration domain: an application domain'
+      summary: The envelope of a domain the application owns.
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/simple/config-domain.schema.json'
+      examples:
+        - name: telemetry
+          payload: { v: 1, version: '12', settings: { enabled: true, interval_s: 60 } }
+
+    configAck:
+      name: configAck
+      title: Configuration acknowledgement
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/simple/config-ack.schema.json'
+      examples:
+        - name: applied
+          payload: { v: 1, version: '7', result: applied }
+        - name: next-connection
+          payload: { v: 1, version: '3', result: applied_next_connection }
+        - name: unknown
+          payload: { v: 1, version: '2', result: refused, reason: unknown domain }
+
+  operationBindings:
+    qos0:
+      mqtt:
+        qos: 0
+        retain: false
+        bindingVersion: 0.2.0
+
+  securitySchemes:
+    idevid:
+      type: X509
+      description: |
+        Mutual TLS with the device's IEEE 802.1AR IDevID (ID-1, ID-2). The
+        private key stays in the device's PKCS#11 token (ID-3). The device
+        sends the IDevID and the CA certificates stored with it (ID-6).

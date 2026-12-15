@@ -164,12 +164,13 @@ target_compile_options(test_tls_config PRIVATE ${IOTC_WARNINGS})
 add_test(NAME test_tls_config COMMAND test_tls_config)
 
 # The contract's examples as C test vectors (D-17): regenerated whenever
-# asyncapi.yaml changes.
+# asyncapi.yaml or asyncapi-simple.yaml changes.
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/api/gen_test_vectors.py ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h
-    DEPENDS ${PROJECT_SOURCE_DIR}/api/asyncapi.yaml ${PROJECT_SOURCE_DIR}/api/gen_test_vectors.py
-    COMMENT "Test vectors from api/asyncapi.yaml")
+    DEPENDS ${PROJECT_SOURCE_DIR}/api/asyncapi.yaml ${PROJECT_SOURCE_DIR}/api/asyncapi-simple.yaml
+            ${PROJECT_SOURCE_DIR}/api/gen_test_vectors.py
+    COMMENT "Test vectors from api/asyncapi.yaml and api/asyncapi-simple.yaml")
 add_custom_target(api_vectors DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/api_vectors.h)
 iotc_unit_test(test_json_vectors)
 add_dependencies(test_json_vectors api_vectors)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the device interface's contract: the JSON Schemas in schemas/,
-asyncapi.yaml, and asyncapi-recon.yaml for configuration reconciliation.
+asyncapi.yaml, what every device shares, asyncapi-recon.yaml, the
+reconciled configuration model, and asyncapi-simple.yaml, the simple one.
 
     python3 api/check_api.py [--asyncapi-schema PATH]
 
@@ -37,7 +38,7 @@ from referencing import Registry, Resource
 
 API = Path(__file__).resolve().parent
 SCHEMAS = API / "schemas"
-DOCUMENTS = (API / "asyncapi.yaml", API / "asyncapi-recon.yaml")
+DOCUMENTS = (API / "asyncapi.yaml", API / "asyncapi-recon.yaml", API / "asyncapi-simple.yaml")
 
 
 def load_schemas() -> dict[Path, dict[str, Any]]:
@@ -54,7 +55,8 @@ def schema_id(path: Path, schemas: dict[Path, dict[str, Any]]) -> str:
 
 
 def payload_validator(name: str) -> Draft7Validator:
-    """A validator for one schema file, such as "register.schema.json"."""
+    """A validator for one schema file, by its path in schemas/, such as
+    "register.schema.json" or "simple/config-ack.schema.json"."""
     schemas = load_schemas()
     return Draft7Validator(
         schemas[SCHEMAS / name], registry=registry(schemas), format_checker=FormatChecker()

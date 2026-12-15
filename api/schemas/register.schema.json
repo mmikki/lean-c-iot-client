@@ -28,21 +28,10 @@
       "$ref": "sections/platform.schema.json"
     },
     "config": {
-      "description": "The device's configuration: the versions of its domains, or the reconciliation module's announcement.",
+      "description": "The device's configuration model: the reconciliation module's announcement, the default, or, in the simple model kept for teaching, the versions of its domains.",
       "oneOf": [
         {
-          "description": "Without configuration reconciliation: the version of each configuration domain the device has (CFG-4), so the cloud sends only what differs. A domain the device knows but has no configuration for has \"0\": for a domain that controls capabilities, such as telemetry or the forwarder's rules, that means they are off until the cloud enables them; for the client's own `mqtt` and `debug`, that the built-in values apply (CFG-10).",
-          "type": "object",
-          "propertyNames": {
-            "$ref": "common.schema.json#/definitions/domainName"
-          },
-          "additionalProperties": {
-            "$ref": "common.schema.json#/definitions/domainVersion"
-          },
-          "maxProperties": 16
-        },
-        {
-          "description": "With configuration reconciliation (docs/config-reconciliation.md, 2.11): the model, and the limits of this device's build, which the cloud checks a change against before it sends it. The domains themselves come in the module's full report, on d2c/{serial}/cfg/state.",
+          "description": "The reconciled model, the default (docs/config-reconciliation.md, 2.11): the model, and the limits of this device's build, which the cloud checks a change against before it sends it. The domains themselves come in the module's full report, on d2c/{serial}/cfg/state.",
           "type": "object",
           "required": [
             "model",
@@ -86,6 +75,17 @@
               "maximum": 268435455
             }
           }
+        },
+        {
+          "description": "The simple model (api-design.md, section 25), kept for teaching: the version of each configuration domain the device has (CFG-4), so the cloud sends only what differs. A domain the device knows but has no configuration for has \"0\": for a domain that controls capabilities, such as telemetry or the forwarder's rules, that means they are off until the cloud enables them; for the client's own `mqtt` and `debug`, that the built-in values apply (CFG-10).",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "common.schema.json#/definitions/domainName"
+          },
+          "additionalProperties": {
+            "$ref": "common.schema.json#/definitions/domainVersion"
+          },
+          "maxProperties": 16
         }
       ]
     }
@@ -121,9 +121,12 @@
         "version": "0.4.1"
       },
       "config": {
-        "debug": "0",
-        "mqtt": "0",
-        "telemetry": "0"
+        "model": "recon",
+        "domains": 16,
+        "domain_bytes": 512,
+        "local_edits": true,
+        "audit_events": 32,
+        "max_packet": 1920
       }
     },
     {
@@ -148,12 +151,9 @@
         "version": "0.4.1"
       },
       "config": {
-        "model": "recon",
-        "domains": 16,
-        "domain_bytes": 512,
-        "local_edits": true,
-        "audit_events": 32,
-        "max_packet": 1920
+        "debug": "0",
+        "mqtt": "0",
+        "telemetry": "0"
       }
     }
   ]

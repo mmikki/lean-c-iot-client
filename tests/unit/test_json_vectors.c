@@ -47,9 +47,9 @@ static void read_vector(const iotc_vector_t *v)
 
 /* --- Sent by the device --------------------------------------------------- */
 
-static void test_the_registration_is_written_as_in_the_contract(void)
+/* The registration's sections before config, as in both examples. */
+static void registration_before_config(void)
 {
-    TEST_ASSERT_EQUAL_UINT(1, VECTORS_REGISTRATION_N);
     iotc_json_begin(&w, buf, sizeof(buf));
     iotc_json_u32(&w, "v", 1);
     iotc_json_str(&w, "req", "9c1f2a07");
@@ -72,11 +72,27 @@ static void test_the_registration_is_written_as_in_the_contract(void)
     iotc_json_str(&w, "version", "0.4.1");
     iotc_json_end(&w);
     iotc_json_obj(&w, "config");
+}
+
+static void test_the_registration_is_written_as_in_the_contract(void)
+{
+    TEST_ASSERT_EQUAL_UINT(2, VECTORS_REGISTRATION_N);
+    registration_before_config();   /* the reconciled model's announcement */
+    iotc_json_str(&w, "model", "recon");
+    iotc_json_u32(&w, "domains", 16);
+    iotc_json_u32(&w, "domain_bytes", 512);
+    iotc_json_bool(&w, "local_edits", true);
+    iotc_json_u32(&w, "audit_events", 32);
+    iotc_json_u32(&w, "max_packet", 1920);
+    iotc_json_end(&w);
+    assert_written(&vectors_registration[0]);
+
+    registration_before_config();   /* the simple model's versions */
     iotc_json_str(&w, "debug", "0");
     iotc_json_str(&w, "mqtt", "0");
     iotc_json_str(&w, "telemetry", "0");
     iotc_json_end(&w);
-    assert_written(&vectors_registration[0]);
+    assert_written(&vectors_registration[1]);
 }
 
 static void test_configuration_acks_are_written_as_in_the_contract(void)

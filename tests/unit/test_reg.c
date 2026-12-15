@@ -8,8 +8,8 @@
 #include "api_vectors.h"
 #include "reg_fixture.h"
 
-/* The stub model: the contract example's config section, and ready as
- * model_state says. */
+/* The stub model: the contract example's config section, the reconciled
+ * model's announcement, and ready as model_state says. */
 static iotc_reg_model_state_t model_state;
 static iotc_status_t model_status;
 static bool no_model;   /* the next reg_defaults() leaves the model out */
@@ -17,9 +17,12 @@ static bool no_model;   /* the next reg_defaults() leaves the model out */
 static iotc_status_t stub_config(iotc_json_writer_t *w, void *ctx)
 {
     (void)ctx;
-    iotc_json_str(w, "debug", "0");
-    iotc_json_str(w, "mqtt", "0");
-    iotc_json_str(w, "telemetry", "0");
+    iotc_json_str(w, "model", "recon");
+    iotc_json_u32(w, "domains", 16);
+    iotc_json_u32(w, "domain_bytes", 512);
+    iotc_json_bool(w, "local_edits", true);
+    iotc_json_u32(w, "audit_events", 32);
+    iotc_json_u32(w, "max_packet", 1920);
     return model_status;
 }
 
@@ -192,7 +195,7 @@ static void test_the_registration_is_the_contracts_example_byte_for_byte(void)
     static const uint8_t id[4] = { 0x9c, 0x1f, 0x2a, 0x07 };
     fake_publish_t p;
 
-    TEST_ASSERT_EQUAL_UINT(1, VECTORS_REGISTRATION_N);
+    TEST_ASSERT_EQUAL_UINT(2, VECTORS_REGISTRATION_N);   /* the reconciled model, then the simple */
     connected_with_reg();
     pal.device_info = example_platform;
     memcpy(pal.random, id, sizeof(id));

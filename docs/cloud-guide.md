@@ -154,9 +154,9 @@ The cloud configures the device in **domains**: a name, a version and a
 JSON object each. The client owns `debug` and `mqtt`, the forwarder
 `fwd`, and the application the rest. Each is sent on
 `c2d/{serial}/config/{domain}`
-([config-domain.schema.json](../api/schemas/config-domain.schema.json)),
+([config-domain.schema.json](../api/schemas/simple/config-domain.schema.json)),
 and the device answers on `d2c/{serial}/config/{domain}/ack`
-([config-ack.schema.json](../api/schemas/config-ack.schema.json)):
+([config-ack.schema.json](../api/schemas/simple/config-ack.schema.json)):
 
 ```json
 { "v": 1, "version": "3", "settings": { "keep_alive_s": 300 } }
@@ -228,14 +228,14 @@ fit into more domains.
 
 **The client's domains:**
 - `debug`: log levels by module
-  ([debug.schema.json](../api/schemas/domains/debug.schema.json)).
+  ([debug.schema.json](../api/schemas/simple/domains/debug.schema.json)).
   A level more detailed than the device's build kept logs what the build
   kept.
 - `mqtt`: the keep-alive and the reconnect backoff
-  ([mqtt.schema.json](../api/schemas/domains/mqtt.schema.json)), from the
+  ([mqtt.schema.json](../api/schemas/simple/domains/mqtt.schema.json)), from the
   next connection.
 - `fwd`: the forwarder's rules
-  ([fwd.schema.json](../api/schemas/domains/fwd.schema.json)); section 6.
+  ([fwd-rules.schema.json](../api/schemas/fwd-rules.schema.json)); section 6.
 
 ## 5. Monitoring, and shutting devices out
 

@@ -2,7 +2,7 @@
  * The client's own configuration domains (CFG-8): debug, the log levels at
  * run time, and mqtt, the keep-alive and the backoff from the next
  * connection. Each is the whole of its settings: what it leaves out goes
- * back to the default. api/schemas/domains/ has their schemas.
+ * back to the default. api/schemas/simple/domains/ has their schemas.
  */
 #include <string.h>
 
@@ -168,7 +168,7 @@ static iotc_status_t mqtt_read(const iotc_cfg_simple_t *r, const iotc_json_t *se
         *reason = "unknown setting";
         return IOTC_E_FORMAT;
     }
-    /* The schema's limits (domains/mqtt.schema.json). */
+    /* The schema's limits (simple/domains/mqtt.schema.json). */
     if (!within(settings, "keep_alive_s", 30U, 1200U, &keep_alive) ||
         !within(settings, "backoff.base_ms", 100U, 60000U, &s->backoff.base_ms) ||
         !within(settings, "backoff.max_ms", 1000U, 3600000U, &s->backoff.max_ms) ||

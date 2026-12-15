@@ -3685,3 +3685,25 @@ What settled:
 - **`scripts/tour.sh --simple`** runs the simple model's tour, for
   comparison. `docs/quick-start.md` follows the reconciled tour, and
   points to the simple one.
+
+### 25.9 25f: the contract
+
+The contract split as 25.2 has it, in two commits with the documents
+after it:
+- **`api/asyncapi.yaml`** is what every device shares: the registration,
+  its acknowledgement, and the forwarder's traffic. Its registration's
+  first example announces the reconciled model; the second is the simple
+  model's, and the unit tests write both byte for byte.
+- **`api/asyncapi-simple.yaml`** has the simple model: the
+  `config/{domain}` channels, and the `debug`, `mqtt` and application
+  domains. Its schemas are in `api/schemas/simple/`. The `fwd` domain is
+  gone from it, as from the client (25.7).
+- **`api/asyncapi-recon.yaml`** is unchanged but for its introduction.
+- **The forwarder's rule schema** is shared by the local file and the
+  reconciled `fwd` domain, so it is `api/schemas/fwd-rules.schema.json`,
+  in neither model's directory.
+- **`register.schema.json`** lists the reconciled model's `config`
+  first.
+- `check_api.py` checks the three documents, the asyncapi step validates
+  them, and the C test vectors come from the shared and the simple
+  documents, the JSON ones.

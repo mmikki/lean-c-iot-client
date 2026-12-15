@@ -288,7 +288,7 @@ The client already links most of them.
 
 With the registration module, the cloud sends rule sets as the
 configuration domain `fwd`
-([`fwd.schema.json`](../api/schemas/domains/fwd.schema.json)), each with
+([`fwd-rules.schema.json`](../api/schemas/fwd-rules.schema.json)), each with
 a version.
 
 - **A set is checked whole.** If any part is wrong, the device refuses
