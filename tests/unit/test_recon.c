@@ -645,8 +645,7 @@ static void attach_both(void)
     static iotc_reg_config_t gcfg;
 
     memset(&gcfg, 0, sizeof(gcfg));
-    gcfg.config = iotc_recon_announce;
-    gcfg.config_ctx = &recon;
+    gcfg.model = iotc_recon_model(&recon);
     memset(&reg, 0, sizeof(reg));
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_reg_init(&reg, &client, &gcfg));
     attach();
@@ -686,20 +685,6 @@ static void test_it_reports_once_registered_and_the_registration_announces_its_l
     (void)sent_cbor(OUT("state"));   /* registered: the full report */
 }
 
-static void test_the_registration_refuses_domains_beside_another_model(void)
-{
-    static iotc_cfg_domain_t simple[1];
-    iotc_reg_config_t gcfg;
-
-    defaults();
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
-    memset(&gcfg, 0, sizeof(gcfg));
-    gcfg.config = iotc_recon_announce;
-    gcfg.domains = simple;
-    gcfg.n_domains = 1;
-    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_reg_init(&reg, &client, &gcfg));
-}
-
 int main(void)
 {
     UNITY_BEGIN();
@@ -723,6 +708,5 @@ int main(void)
     RUN_TEST(test_after_a_restart_it_applies_what_storage_kept_and_numbers_reports_higher);
     RUN_TEST(test_a_firmware_with_a_later_schema_converts_the_content);
     RUN_TEST(test_it_reports_once_registered_and_the_registration_announces_its_limits);
-    RUN_TEST(test_the_registration_refuses_domains_beside_another_model);
     return UNITY_END();
 }

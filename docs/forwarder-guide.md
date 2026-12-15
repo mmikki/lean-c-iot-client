@@ -97,10 +97,12 @@ iotc_fwd_start(&fwd, &transport);
 Check each status. [`app/iotc_ref.c`](../app/iotc_ref.c),
 `start_forwarder()`, has the same code with the checks.
 
-**With the registration module,** add `*iotc_fwd_domain(&fwd)` to its
-domains, and don't call `iotc_fwd_set_rules()`: the rules are the cloud's
-to give (CFG-10). The forwarder then forwards nothing until the cloud's
-`fwd` domain arrives, or the set it kept is restored (CFG-6). The
+**With the registration module,** add `*iotc_fwd_recon_domain(&fwd)` to
+the reconciliation module's domains (`iotc_recon_config_t`), before
+`iotc_recon_init()`, and don't call `iotc_fwd_set_rules()`: the rules are
+the cloud's to give (CFG-10). The forwarder then forwards nothing until
+the cloud's `fwd` domain arrives, or the set it kept is restored
+(RCN-14). The
 `iotc-ref` reference program refuses rules in the local file when it
 registers, so a forgotten set can't forward behind the cloud's back.
 Without the module, a product with no cloud configuration, the local

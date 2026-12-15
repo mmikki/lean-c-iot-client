@@ -24,7 +24,9 @@ through tiny-test-harness 0.8.0.
 - `other_device` is a second device, SN-0002, with its own IDevID, for
   what one device may try against another.
 
-IOTC_REF names the binary (build/gcc/iotc-ref by default),
+IOTC_REF names the binary (build/gcc/iotc-ref by default), the reconciled
+model's; a test marked `simple` runs iotc-ref-simple beside it, the simple
+configuration model's (api-design.md, section 25).
 IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build, and IOTC_TOKEN=tpm puts
 the IDevID in a tpm2-pkcs11 token on a software TPM instead of SoftHSM2.
 
@@ -70,6 +72,7 @@ ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT / "api"))
 from check_api import payload_validator  # noqa: E402  the contract's own schemas
 IOTC_REF = Path(os.environ.get("IOTC_REF", ROOT / "build/gcc/iotc-ref"))
+IOTC_REF_SIMPLE = IOTC_REF.with_name("iotc-ref-simple")
 V311 = os.environ.get("IOTC_MQTT_V311") == "1"
 TOKEN = os.environ.get("IOTC_TOKEN", "softhsm")
 SERIAL = "SN-0001"
@@ -328,14 +331,15 @@ def handler(cloud) -> CloudHandler:
 
 
 class Device(DutProcess):
-    """iotc-ref. start() takes extra command-line options."""
+    """iotc-ref, or iotc-ref-simple. start() takes extra command-line options."""
 
-    def __init__(self, journal, options: list[str], env: dict[str, str]):
+    def __init__(self, journal, binary: Path, options: list[str], env: dict[str, str]):
+        self.binary = binary
         self.options = options
-        super().__init__(journal, [IOTC_REF, *options], name="device", env=env)
+        super().__init__(journal, [binary, *options], name="device", env=env)
 
     def start(self, *extra: str | int) -> Record:
-        self.command = [str(part) for part in (IOTC_REF, *self.options, *extra)]
+        self.command = [str(part) for part in (self.binary, *self.options, *extra)]
         return super().start()
 
     def wait_connected(self, timeout: float = 10) -> None:
@@ -343,7 +347,7 @@ class Device(DutProcess):
 
 
 @pytest.fixture
-def device(journal, tmp_path, token, link, server_ca) -> Device:
+def device(request, journal, tmp_path, token, link, server_ca) -> Device:
     anchor = tmp_path / "server-root.der"
     anchor.write_bytes(x509.load_pem_x509_certificate(server_ca.cert_pem.bytes()).public_bytes(Encoding.DER))
     options = [
@@ -354,11 +358,16 @@ def device(journal, tmp_path, token, link, server_ca) -> Device:
     ]  # fmt: skip
     if not V311:
         options += ["--session-expiry", "3600"]  # a session that outlives the connection, as 3.1.1's
-    if not IOTC_REF.exists():
-        pytest.fail(f"{IOTC_REF} not built: cmake --build --preset gcc")
+    binary = IOTC_REF_SIMPLE if request.node.get_closest_marker("simple") else IOTC_REF
+    if not binary.exists():
+        pytest.fail(f"{binary} not built: cmake --build --preset gcc")
     journal.set_dut(SERIAL)  # records name the device by its IDevID's serial number (harness DEV-7)
     try:
-        with Device(journal, options, token.env) as process:
+        with Device(journal, binary, options, token.env) as process:
             yield process
     finally:
         journal.set_dut(None)
+
+
+def pytest_configure(config) -> None:
+    config.addinivalue_line("markers", "simple: runs iotc-ref-simple, the simple configuration model (section 25)")

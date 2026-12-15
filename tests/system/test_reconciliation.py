@@ -1,5 +1,5 @@
 """Configuration reconciliation (docs/config-reconciliation.md): iotc-ref
---register --recon, whose telemetry domain is the reconciliation module's,
+--register, whose telemetry domain is the reconciliation module's,
 against the PoC's cloud (poc/config-reconciliation/cloud.py), through
 Mosquitto with the test-broker's access rules. The registration announces
 the module and its limits; the domains travel in deterministic CBOR on
@@ -17,7 +17,7 @@ import dcbor  # noqa: E402  the PoC's deterministic CBOR
 from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
-RECONCILING = ("--register", "--reg-ack-timeout", 1000, "--recon")
+RECONCILING = ("--register", "--reg-ack-timeout", 1000)
 
 
 def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, link, handler, cloud, tmp_path):

@@ -1,9 +1,11 @@
-"""Step 14 (api-design.md, section 24): configuration reconciliation in the
-reference firmware (TAG_RECON), against the PoC's cloud, as
-tests/system/test_reconciliation.py checks iotc-ref --recon: here with the
-FreeRTOS PAL's store, LittleFS on QEMU's flash file. And what Linux can't
-show: a power cut at any program or erase of the store, after which the
-device and the cloud reconcile to what the cloud wants (RCN-14)."""
+"""Step 14 (api-design.md, sections 24 and 25): registration and
+configuration reconciliation in the reference firmware (TAG_REGISTER),
+against the PoC's cloud, as tests/system/test_reconciliation.py checks
+iotc-ref: here with the FreeRTOS PAL's store, LittleFS on QEMU's flash,
+which a host file stands for (boards/mps2-an386/flash_file.c), at the
+STM32C5's geometry. And what Linux can't show: a power cut at any program
+or erase of the store, after which the device and the cloud reconcile to
+what the cloud wants (CFG-6, RCN-14)."""
 
 from __future__ import annotations
 
@@ -26,8 +28,9 @@ from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
 CUT_EXIT = 75  # flash_file.h, FLASH_FILE_CUT_EXIT
-# One registration a run (test_store.py): the ack is never late.
-RECONCILING = {"register": 1, "reg_ack_timeout": 30000, "recon": 1}
+# One registration a run: a resend, the ack being late, would be left for
+# the next run's handler.register(), which would answer the stale one.
+RECONCILING = {"register": 1, "reg_ack_timeout": 30000}
 
 
 def start(device, flash, **settings):
@@ -55,7 +58,11 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
     bridge = Bridge(cloud, SERIAL)
     start(device, tmp_path / "flash.bin")
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)  # a new device: the empty map
-    config = bridge.registered(handler, timeout=20)
+    registration = bridge.registration(handler, timeout=20)
+    assert registration["serial"] == SERIAL
+    assert registration["app"] == {"version": "1.0.0"}
+    config = registration["config"]
+    device.wait_for_log("app.registered")
     assert config["model"] == "recon" and config["domains"] == 16 and config["domain_bytes"] == 512
 
     report = bridge.take("state", timeout=20)
@@ -92,11 +99,13 @@ def test_a_restart_applies_what_the_store_kept_and_a_new_cloud_fetches_it(device
     flash = tmp_path / "flash.bin"
     bridge = Bridge(cloud, SERIAL)
     start(device, flash)
+    device.wait_for_log("store.formatted", bytes=256 * 1024)  # a new flash
     bridge.registered(handler, timeout=20)
     first = bridge.take("state", timeout=20)["seq"]
     bridge.desire({"enabled": True, "interval_s": 2})
     bridge.take("state")
     stop(device)
+    assert flash.stat().st_size == 256 * 1024
 
     # Another cloud, which has neither the content nor its record.
     bridge = Bridge(cloud, SERIAL)
@@ -112,6 +121,7 @@ def test_a_restart_applies_what_the_store_kept_and_a_new_cloud_fetches_it(device
     assert dcbor.decode(content["content"]) == {"enabled": True, "interval_s": 2}
     assert bridge.record.status["telemetry"] == UNKNOWN_BASE  # the content, but not the change that gave it
     device.expect_no_log("store.formatted", duration=0)
+    device.expect_no_log("store.failed", duration=0)
 
 
 @pytest.fixture

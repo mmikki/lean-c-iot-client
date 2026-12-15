@@ -49,6 +49,7 @@ def test_refuses_a_server_certificate_not_for_a_tls_server(device, link, broker)
     device.expect_no_log("mqtt.connect_sent", duration=0.5)
 
 
+@pytest.mark.simple  # its config/+ subscription
 def test_a_refused_subscription_of_the_registration_refuses_it(device, link, mqtt_proxy, cloud):
     """A broker whose rules leave out c2d/{serial}/config/+. Mosquitto's
     access rules grant such a SUBSCRIBE and then deliver nothing, so the
@@ -68,6 +69,7 @@ def test_a_refused_subscription_of_the_registration_refuses_it(device, link, mqt
     cloud.expect_no_publish(REGISTER, duration=1)
 
 
+@pytest.mark.simple  # its config/{domain} topics
 def test_another_device_can_neither_answer_for_the_cloud_nor_read_this_ones(device, link, handler, cloud,
                                                                              other_device):  # fmt: skip
     """SN-0002, with a valid IDevID of its own, tries to register SN-0001

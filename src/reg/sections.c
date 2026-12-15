@@ -57,15 +57,6 @@ static void write_client(const iotc_reg_t *r, iotc_json_writer_t *w)
     iotc_json_u32(w, "max_packet", info.max_packet);
 }
 
-/* Each domain's version (CFG-4): the client's, then the application's. */
-static void write_config(iotc_reg_t *r, iotc_json_writer_t *w)
-{
-    for (size_t i = 0; i < IOTC_REG_OWN_DOMAINS + r->cfg.n_domains; i++) {
-        void *ctx;
-        iotc_json_str(w, iotc_reg_domain(r, i, &ctx)->name, r->version[i]);
-    }
-}
-
 iotc_status_t iotc_reg_write(iotc_reg_t *r, size_t *len, const char **section)
 {
     iotc_json_writer_t w;
@@ -119,13 +110,11 @@ iotc_status_t iotc_reg_write(iotc_reg_t *r, size_t *len, const char **section)
 
     *section = "config";
     iotc_json_obj(&w, "config");
-    if (r->cfg.config != NULL) {   /* another configuration model's */
-        status = r->cfg.config(&w, r->cfg.config_ctx);
+    if (r->cfg.model.config != NULL) {   /* the configuration model's (CFG-4, RCN-4) */
+        status = r->cfg.model.config(&w, r->cfg.model.ctx);
         if (status != IOTC_OK && iotc_json_status(&w) == IOTC_OK) {
             return status;
         }
-    } else {
-        write_config(r, &w);
     }
     iotc_json_end(&w);
     return iotc_json_finish(&w, len);

@@ -110,7 +110,6 @@ struct iotc_fwd_mem {
     iotc_fwd_rules_t rules[2];
     iotc_fwd_counts_t *counts[2];
     uint8_t cur;
-    bool spare_checked;
 
     /* Up. */
     up_t *slots;                /* the window */
@@ -371,12 +370,9 @@ static bool target_ok(void *ctx, iotc_fwd_dir_t dir, const char *topic, size_t l
     return iotc_module_topic_ok(f->c, buf, m->ns_up_len + len, false);
 }
 
-static const char *const why_text[] = {
-    "fwd: not as the schema has it", "fwd: a filter isn't well formed", "fwd: a template isn't well formed",
-    "fwd: a placeholder's level isn't in every topic", "fwd: two rules can match one topic",
-    "fwd: a target is too long", "fwd: more rules than max_rules", "fwd: two rules have one name",
-    "fwd: namespace", "fwd: window", "fwd: memory", "fwd: message size", "fwd: build",
-};
+/* fwd.rules' cfg_result, of the log's vocabulary (iotc_log_ids.h). */
+#define RULES_APPLIED 0U
+#define RULES_REFUSED 2U
 
 static void log_rules(iotc_fwd_t *f, const char *version, uint16_t n, bool applied, iotc_fwd_why_t why,
                       const char *rule)
@@ -387,7 +383,7 @@ static void log_rules(iotc_fwd_t *f, const char *version, uint16_t n, bool appli
         const iotc_log_field_t fl[5] = {
             IOTC_F_STR(IOTC_KEY_RULE_SET, version),
             IOTC_F_U32(IOTC_KEY_RULES, n),
-            IOTC_F_NAME(IOTC_KEY_CFG_RESULT, (uint32_t)(applied ? IOTC_CFG_APPLIED : IOTC_CFG_REFUSED)),
+            IOTC_F_NAME(IOTC_KEY_CFG_RESULT, applied ? RULES_APPLIED : RULES_REFUSED),
             IOTC_F_NAME(IOTC_KEY_FWD_WHY, (uint32_t)why),
             IOTC_F_STR(IOTC_KEY_RULE, rule != NULL ? rule : ""),
         };
@@ -399,10 +395,8 @@ static void log_rules(iotc_fwd_t *f, const char *version, uint16_t n, bool appli
 static iotc_status_t check_into_spare(iotc_fwd_t *f, const iotc_json_t *fwd, iotc_fwd_why_t *why, const char **rule)
 {
     struct iotc_fwd_mem *m = f->mem;
-    iotc_status_t s = iotc_fwd_rules_parse(&m->rules[1U - m->cur], fwd, target_ok, f, why, rule);
 
-    m->spare_checked = s == IOTC_OK;
-    return s;
+    return iotc_fwd_rules_parse(&m->rules[1U - m->cur], fwd, target_ok, f, why, rule);
 }
 
 /* The checked set takes over, between two messages (FWD-29); counters
@@ -426,7 +420,6 @@ static void swap_rules(iotc_fwd_t *f, const char *version)
     }
     m->cur = next;
     pal_unlock(pal);
-    m->spare_checked = false;
     (void)strncpy(m->st.version, version, sizeof(m->st.version) - 1U);
     m->st.version[sizeof(m->st.version) - 1U] = '\0';
     log_rules(f, version, nr->n, true, IOTC_FWD_WHY_INVALID, NULL);
@@ -455,37 +448,6 @@ iotc_status_t iotc_fwd_set_rules(iotc_fwd_t *f, const iotc_json_t *fwd, iotc_fwd
     return IOTC_OK;
 }
 
-static iotc_status_t domain_check(void *ctx, const iotc_json_t *settings, iotc_cfg_when_t *when, const char **reason)
-{
-    iotc_fwd_t *f = ctx;
-    iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
-    const char *rule = NULL;
-
-    *when = IOTC_CFG_NOW;
-    if (check_into_spare(f, settings, &why, &rule) != IOTC_OK) {
-        log_rules(f, "", 0, false, why, rule);
-        *reason = why_text[why];
-        return IOTC_E_FORMAT;
-    }
-    return IOTC_OK;
-}
-
-static void domain_apply(void *ctx, const iotc_json_t *settings, const char *version)
-{
-    iotc_fwd_t *f = ctx;
-    iotc_fwd_why_t why;
-    const char *rule;
-
-    if (f->mem->spare_checked || check_into_spare(f, settings, &why, &rule) == IOTC_OK) {
-        swap_rules(f, version);
-    }
-}
-
-const iotc_cfg_domain_t *iotc_fwd_domain(const iotc_fwd_t *f)
-{
-    return f != NULL ? &f->domain : NULL;
-}
-
 /* --- The reconciled domain (RCN-12) ------------------------------------------ */
 
 static bool recon_check(iotc_fwd_t *f, const uint8_t *content, size_t len)
@@ -495,7 +457,6 @@ static bool recon_check(iotc_fwd_t *f, const uint8_t *content, size_t len)
     struct iotc_fwd_mem *m = f->mem;
     iotc_status_t s = iotc_fwd_rules_parse_cbor(&m->rules[1U - m->cur], content, len, target_ok, f, &why, &rule);
 
-    m->spare_checked = false;   /* apply() reads its own content again */
     if (s != IOTC_OK) {
         log_rules(f, "", 0, false, why, rule);
     }
@@ -1586,10 +1547,6 @@ iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *c
         return IOTC_E_ARG;
     }
 
-    f->domain.name = "fwd";
-    f->domain.check = domain_check;
-    f->domain.apply = domain_apply;
-    f->domain.ctx = f;
     f->recon_domain.name = "fwd";
     f->recon_domain.schema = 1;
     f->recon_domain.valid = recon_valid;

@@ -12,6 +12,10 @@ pal/linux/iotc_pal_linux.c      80  60
 pal/linux/proxy.c                8   1   # the HTTP CONNECT proxy: the system tests (test_connection.py)
 pal/linux/resolver.c            56  33   # c-ares: the system tests (test_connection.py)
 pal/linux/store.c               85  64
+src/cfg_simple/cfg_simple.c     92  68
+src/cfg_simple/config.c         94  79
+src/cfg_simple/domains.c        97  87
+src/cfg_simple/store.c          98  88
 src/core/client.c               97  84
 src/core/conn.c                 96  85
 src/core/events.c              100 66
@@ -36,10 +40,7 @@ src/recon/recon_cbor.c          80  61   # the PoC's test_c_cbor.py checks it ag
 src/recon/recon_device.c        82  58   # the PoC's 470 tests, chaos and the QEMU replay (RECON_DEVICE=c); 58: the module checks CBOR first (recon.ignored)
 src/recon/recon_own.c           96  84   # test_recon.c; test_reconciliation.py against the PoC's cloud
 src/recon/recon_psa.c           10   1   # licences: the PoC's test_c_psa.py
-src/reg/config.c                94  79
-src/reg/domains.c               97  87
-src/reg/reg.c                   90  77
-src/reg/sections.c              91  71
-src/reg/store.c                 98  88
+src/reg/reg.c                   92  81
+src/reg/sections.c              92  74
 src/tls/pool.c                  100 100
 src/tls/transport_tls.c         87  63

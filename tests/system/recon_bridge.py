@@ -72,8 +72,13 @@ class Bridge:
         self.cloud.resolve(self.serial, domain, "replace", value, by="operator")
         self.send()
 
+    def registration(self, handler, timeout: float = 10) -> dict:
+        """The registration, stored, the whole of it; the cloud takes its
+        limits."""
+        registration = handler.register(timeout)
+        self.cloud.registered(self.serial, registration["config"])
+        return registration
+
     def registered(self, handler, timeout: float = 10) -> dict:
         """The registration, stored; the cloud takes its limits."""
-        config = handler.register(timeout)["config"]
-        self.cloud.registered(self.serial, config)
-        return config
+        return self.registration(handler, timeout)["config"]

@@ -20,7 +20,7 @@ target_link_libraries(iotc-size.elf PRIVATE iotc iotc_log_compact)
 if(IOTC_SIZE_REG)
     target_sources(iotc-size.elf PRIVATE size_reg.c)
     target_compile_definitions(iotc-size.elf PRIVATE IOTC_SIZE_REG)
-    target_link_libraries(iotc-size.elf PRIVATE iotc_reg)
+    target_link_libraries(iotc-size.elf PRIVATE iotc_cfg_simple)
 endif()
 target_link_options(iotc-size.elf PRIVATE --specs=nano.specs --specs=nosys.specs
     -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/iotc-size.map)

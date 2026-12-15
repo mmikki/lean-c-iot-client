@@ -20,7 +20,12 @@ Each step is checked, so the tour also runs with the other system tests.
 
 from __future__ import annotations
 
+import pytest
+
 from conftest import COMMAND, REPLY, SERIAL, TELEMETRY
+
+
+pytestmark = pytest.mark.simple  # until the tour is reconciled (25e)
 
 
 def test_tour(device, link, handler, cloud):

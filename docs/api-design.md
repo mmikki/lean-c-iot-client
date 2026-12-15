@@ -3611,3 +3611,55 @@ settled:
 - **The PoC's cloud holds a rejected domain** until someone decides
   (`resolve`): after a rejected rule set, the test replaces it as an
   operator would.
+
+### 25.7 25d: the split
+
+Decided by the owner on 2026-12-15, before the code moved:
+- **The simple model is a module of its own**, beside registration as
+  the reconciled one is. Registration knows no model: it writes its
+  sections and asks the model, through `iotc_reg_config_t`'s `model`
+  (`iotc_reg_model_t`), for the `config` section and whether it is
+  ready to register. Not chosen: the simple model's code moved, but
+  still called by registration, which would keep the domains in
+  `iotc_reg.h`.
+- **The forwarder is reconciled only.** `iotc_fwd_domain()` is gone,
+  and with it the simple model's forwarder tests; the local file's
+  rules (FWD-33) stay, for a product without registration.
+
+What settled:
+- **`iotc_cfg_simple_t`** (`iotc_cfg_simple.h`, `src/cfg_simple/`) has
+  the JSON domains, their acknowledgements and their records, and its
+  own subscription to `c2d/{serial}/config/+`. Its readiness is that
+  subscription granted: registration waits for it, so nothing the
+  cloud sends once it has stored the registration is lost (REG-8), and
+  a subscription the server refuses is the registration's refusal, as
+  before. It logs with the events it logged as part of registration,
+  so the log contract doesn't change. Its application event,
+  `iotc_cfg_event_t`, takes over from `IOTC_REG_EV_CONFIG`.
+- **`iotc_recon_model()`** is the reconciled model's hook: its
+  announcement, and ready at once, as the reconciled module waits for
+  the registration itself.
+- **No `IOTC_CONFIG_MODEL` setting**, a change from 25.2: both models
+  are always built, each its own library, and an application chooses
+  one by the library it links. `iotc-ref` (`app/ref_recon.c`) and
+  `iotc-ref-simple` (`app/ref_simple.c`) are both built in every Linux
+  build, from `app/iotc_ref.c` and one file each, so the check step
+  builds and tests both without a second configuration. `--recon` is
+  gone: `iotc-ref` with `--register` reconciles, and needs
+  `--state-dir`.
+- **The firmware is reconciled only**: `TAG_REGISTER` registers and
+  reconciles, and needs the store (`TAG_FLASH_FILE`); `TAG_RECON` is
+  gone. `tests/firmware/test_store.py` was the simple model's store in
+  QEMU; `test_recon.py` already had its restart and its power cut at
+  every flash operation, and took its checks of a new flash. The
+  memory test's run with the simple model is gone; the registration
+  line of the memory report takes the reconciled run's `iotc_reg_t`.
+- **The code-size line (REG-1)** still measures registration with the
+  simple model, so it compares with the figures before the step. A
+  line for registration with the reconciled model is 25f's, with the
+  documents.
+- **The tests:** `test_reg.c` tests registration with a stub model;
+  `test_cfg_simple.c` has the simple model's tests, through
+  registration, with the helpers in `reg_fixture.c`. The system tests
+  that need the simple model carry the `simple` marker, which runs
+  them against `iotc-ref-simple`, until 25e moves them.

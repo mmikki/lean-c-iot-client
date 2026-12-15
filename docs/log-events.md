@@ -120,10 +120,10 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x0302 | `reg.sent` | info | `req`: the request ID; `attempt`: 1 for the first, then each resend; `bytes`: the registration's | A registration was handed to the transport (REG-4, REG-5). |
 | 0x0303 | `reg.ack` | info, or warn if refused | `result`; `attempt`: the registrations sent with the request ID; `ms`: since the first | The acknowledgement of this connection's request (REG-6). The cloud's reason isn't logged: the application has it, in `IOTC_REG_EV_REFUSED`. |
 | 0x0304 | `reg.ignored` | warn | `why`: `other_request`, `repeated`, `invalid`, `not_registered`, `acks_full` or `too_large` | An acknowledgement that changes nothing (REG-7); a configuration domain before the registration was stored, or without a name or a version to answer with (`invalid`); or a domain's acknowledgement that couldn't wait (`acks_full`) or go (`too_large`): the cloud sends the domain again. |
-| 0x0305 | `reg.failed` | error | `why`; `section`, when one is to blame: a section's name, or `topic` | `iotc_reg_init()` refused its configuration (`config`), or a topic or the registration doesn't fit (`too_large`, REG-3); or, on a connection, the registration couldn't be written (`too_large`, `section`: REG-11), there were no random bytes for its request ID (`random`), or the server refused a subscription of the module's (`subscribe_refused`), which the module treats as a refusal. |
+| 0x0305 | `reg.failed` | error | `why`; `section`, when one is to blame: a section's name, or `topic` | `iotc_reg_init()` or `iotc_cfg_simple_init()` refused its configuration (`config`), or a topic or the registration doesn't fit (`too_large`, REG-3); or, on a connection, the registration couldn't be written (`too_large`, `section`: REG-11), there were no random bytes for its request ID (`random`), or the server refused a subscription of the module's (`subscribe_refused`), which the module treats as a refusal. |
 
 | 0x0306 | `cfg.handled` | info, or warn if refused | `domain`; `cfg_result` | A configuration domain was handled (CFG-1, CFG-2): applied, applied from the next connection, or refused. Its acknowledgement follows. The settings and the reason aren't logged: the application has them, in `IOTC_REG_EV_CONFIG`. |
-| 0x0307 | `cfg.restored` | info, or warn if refused | `domain`; `cfg_result`; `why`, when the record was damaged: `crc`, `invalid` or `too_large` | `iotc_reg_init()` read a domain the PAL kept (CFG-6) and applied it, or erased it: a damaged record (`why`), or one its handler refused (no `why`; the reason is in `IOTC_REG_EV_CONFIG`, with `restored`). A refused domain stays on its defaults, at version 0, until the cloud sends it. |
+| 0x0307 | `cfg.restored` | info, or warn if refused | `domain`; `cfg_result`; `why`, when the record was damaged: `crc`, `invalid` or `too_large` | `iotc_cfg_simple_init()` read a domain the PAL kept (CFG-6) and applied it, or erased it: a damaged record (`why`), or one its handler refused (no `why`; the reason is in `IOTC_REG_EV_CONFIG`, with `restored`). A refused domain stays on its defaults, at version 0, until the cloud sends it. |
 | 0x0308 | `cfg.store_failed` | warn | `domain`; `error`: the PAL's `iotc_status_t` | A domain applied couldn't be kept (CFG-6). It is applied all the same; after a restart it is at version 0, and the cloud sends it again. |
 
 ## Events of the forwarding module (module `fwd`)
@@ -286,7 +286,7 @@ has it; 3 `too_large`; 4 `section`: a section's function failed;
 5 `random`: the PAL gave no random bytes; 6 `subscribe_refused`;
 7 `not_registered`: a configuration domain before the registration was
 stored; 8 `config`: `iotc_reg_init()`'s configuration; 9 `acks_full`: a
-domain's acknowledgement found its queue (`IOTC_REG_ACK_QUEUE`) full;
+domain's acknowledgement found its queue (`IOTC_CFG_SIMPLE_ACK_QUEUE`) full;
 10 `crc`: a kept domain's record fails its CRC, as after a write cut
 short (CFG-6).
 

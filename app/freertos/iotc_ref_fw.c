@@ -17,9 +17,12 @@
  *   TAG_PUBLISH_EVERY ms; with it, as the cloud's telemetry domain says;
  * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
  *   its payload on d2c/{serial}/reply, at QoS 1;
- * - with TAG_REGISTER, registers, with the "app" section and the
- *   "telemetry" domain, as iotc-ref --register: telemetry is off until the
- *   cloud enables it, and TAG_PUBLISH_EVERY is refused (CFG-10);
+ * - with TAG_REGISTER, registers, with the "app" section, and gives the
+ *   telemetry domain to the configuration reconciliation module
+ *   (docs/config-reconciliation.md), as iotc-ref --register: telemetry is
+ *   off until the cloud enables it, and TAG_PUBLISH_EVERY is refused
+ *   (CFG-10). It needs the store (TAG_FLASH_FILE). Each content applied
+ *   logs app.recon_applied;
  * - on a byte on UART0 (qemu_run.py sends one on SIGTERM), disconnects
  *   (DISCONNECT, then close_notify), waits for the socket to send them,
  *   and exits 0, waiting at most 3 s.
@@ -28,13 +31,7 @@
  * application's own events, "app.*", are JSON lines there, as iotc-ref's
  * on stderr. Exits 2 when the settings are wrong, and 1 when the PAL or
  * iotc_init() refuses them.
- *
- * - with TAG_RECON as well, gives the telemetry domain to the configuration
- *   reconciliation module instead (docs/config-reconciliation.md), as
- *   iotc-ref --recon: the same settings, in deterministic CBOR; it needs
- *   the store (TAG_FLASH_FILE). Each content applied logs
- *   app.recon_applied.
- *
+ * *
  * TEST ONLY: TAG_SEED seeds test_entropy.c, as QEMU's board has no TRNG
  * (SEC-2); and TAG_UNIX_TIME stands in for SNTP. TAG_FLASH_FILE is the
  * host's file that stands for the store's flash, which QEMU's board
@@ -91,8 +88,7 @@ enum {
     TAG_REG_ACK_TIMEOUT,        /* u32, ms */
     TAG_UNIX_TIME,              /* u32: TEST ONLY, the wall clock at the start */
     TAG_FLASH_FILE,             /* TEST ONLY: the store's flash, a host file */
-    TAG_FLASH_CUT,              /* u32: TEST ONLY, cut the power at that flash operation */
-    TAG_RECON                   /* u32: 1 to reconcile the telemetry domain; with TAG_REGISTER */
+    TAG_FLASH_CUT               /* u32: TEST ONLY, cut the power at that flash operation */
 };
 
 #define MAX_ANCHORS 4
@@ -126,7 +122,6 @@ static uint8_t qos = 1;
 static volatile uint32_t every;     /* ms between telemetry publishes; 0: none */
 static uint32_t reg_ack_timeout_ms;
 static bool registering;
-static bool reconciling;               /* TAG_RECON */
 static iotc_recon_t recon;
 
 /* A message's buffers, the application's until its IOTC_EV_PUBLISHED. The
@@ -358,67 +353,6 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
     return IOTC_OK;
 }
 
-static iotc_status_t only_known(void *ctx, const char *key, size_t key_len, const iotc_json_t *value,
-                                iotc_json_type_t type)
-{
-    (void)ctx;
-    (void)value;
-    (void)type;
-    if ((key_len == 7U && memcmp(key, "enabled", 7U) == 0) || (key_len == 10U && memcmp(key, "interval_s", 10U) == 0)) {
-        return IOTC_OK;
-    }
-    return IOTC_E_FORMAT;
-}
-
-/* The telemetry domain, as iotc-ref's: the whole of its settings (CFG-10).
- * Off until the cloud enables it, with the interval: nothing falls back to
- * a default. */
-static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char **reason)
-{
-    bool enabled = false;
-    uint32_t interval_s = 0;
-    iotc_status_t e = iotc_json_get_bool(settings, "enabled", &enabled);
-    iotc_status_t i = iotc_json_get_u32(settings, "interval_s", &interval_s);
-
-    if (iotc_json_each(settings, only_known, NULL) != IOTC_OK) {
-        *reason = "unknown setting";
-        return false;
-    }
-    if ((e != IOTC_OK && e != IOTC_E_NOT_FOUND) || (i != IOTC_OK && i != IOTC_E_NOT_FOUND) ||
-        (i == IOTC_OK && (interval_s < 1U || interval_s > 86400U))) {
-        *reason = "interval_s is 1 to 86400, enabled true or false";
-        return false;
-    }
-    if (enabled && i != IOTC_OK) {
-        *reason = "interval_s is needed when enabled";
-        return false;
-    }
-    *ms = enabled ? interval_s * 1000U : 0U;
-    return true;
-}
-
-static iotc_status_t telemetry_check(void *ctx, const iotc_json_t *settings, iotc_cfg_when_t *when,
-                                     const char **reason)
-{
-    uint32_t ms;
-
-    (void)ctx;
-    *when = IOTC_CFG_NOW;
-    return telemetry_read(settings, &ms, reason) ? IOTC_OK : IOTC_E_FORMAT;
-}
-
-static void telemetry_apply(void *ctx, const iotc_json_t *settings, const char *version)
-{
-    const char *reason;
-    uint32_t ms = every;
-
-    (void)ctx;
-    (void)version;
-    (void)telemetry_read(settings, &ms, &reason);
-    every = ms;
-    (void)xTaskNotifyGive(telemetry_task_handle);   /* the new interval from now */
-}
-
 static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 {
     (void)ctx;
@@ -430,20 +364,14 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
         app_log("warn", "registration_refused", "\"reason\":\"%s\"",
                 escaped((const uint8_t *)e->reason, strlen(e->reason)));
         break;
-    case IOTC_REG_EV_CONFIG:
-        app_log(e->result == IOTC_CFG_REFUSED ? "warn" : "info", "config",
-                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u,\"restored\":%s", e->domain,
-                e->version, (int)e->result, (unsigned int)every, e->restored ? "true" : "false");
-        break;
     case IOTC_REG_EV_UNREGISTERED:
         app_log("info", "unregistered", "");
         break;
     }
 }
 
-/* --- The telemetry domain, reconciled (TAG_RECON) ------------------------------------------ */
-
-/* As iotc-ref's: the same settings as the JSON domain's, in a CBOR map:
+/* The telemetry domain, as iotc-ref's: the whole of its settings (CFG-10),
+ * off until the cloud enables it, with the interval. A CBOR map:
  * nothing else in it, "enabled" a bool, "interval_s" 1 to 86400 and needed
  * when enabled. The map is checked CBOR already, with keys under 24
  * entries. */
@@ -514,20 +442,12 @@ static iotc_status_t start_reconciliation(void)
 static iotc_status_t start_registration(void)
 {
     static const iotc_reg_section_t sections[] = { { "app", write_app_section, NULL } };
-    static const iotc_cfg_domain_t domains[] = { { "telemetry", telemetry_check, telemetry_apply, NULL, false } };
     iotc_reg_config_t rc;
 
     memset(&rc, 0, sizeof(rc));
     rc.sections = sections;
     rc.n_sections = 1;
-    rc.domains = domains;
-    rc.n_domains = 1;
-    if (reconciling) {
-        rc.domains = NULL;   /* the reconciliation module's */
-        rc.n_domains = 0;
-        rc.config = iotc_recon_announce;
-        rc.config_ctx = &recon;
-    }
+    rc.model = iotc_recon_model(&recon);
     rc.on_event = on_reg_event;
     rc.ack_timeout_ms = reg_ack_timeout_ms;
     return iotc_reg_init(&reg, &client, &rc);
@@ -611,7 +531,7 @@ static void client_task(void *arg)
     }
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
-    if (status == IOTC_OK && reconciling) {
+    if (status == IOTC_OK && registering) {
         status = start_reconciliation();   /* applies what the store has, before the first step */
     }
     if (status == IOTC_OK && registering) {
@@ -726,12 +646,11 @@ int main(void)
     qos = (uint8_t)area_u32(&settings, TAG_QOS, 1);
     every = area_u32(&settings, TAG_PUBLISH_EVERY, 0);
     registering = area_u32(&settings, TAG_REGISTER, 0) != 0U;
-    reconciling = area_u32(&settings, TAG_RECON, 0) != 0U;
-    if (reconciling && (!registering || !area_get(&settings, TAG_FLASH_FILE, &seed, &seed_len))) {
-        config_error("recon: needs register and flash_file");
-    }
     if (registering && every != 0U) {
         config_error("publish_every: not with register (CFG-10)");
+    }
+    if (registering && flash_path[0] == '\0') {
+        config_error("register: needs flash_file, the store");
     }
     reg_ack_timeout_ms = area_u32(&settings, TAG_REG_ACK_TIMEOUT, 0);
     if (host[0] == '\0' || area_u32(&settings, TAG_PORT, 0) == 0U || area_u32(&settings, TAG_PORT, 0) > 65535U ||

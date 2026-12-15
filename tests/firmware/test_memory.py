@@ -152,26 +152,11 @@ def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
 
 
 @pytest.mark.needs("exit")
-def test_with_registration(device, link, handler, cloud):
-    """The registration module's own: its iotc_reg_t, and the stack its
-    JSON takes, with a domain applied."""
-    device.start(register=1)
-    handler.register(timeout=20)
-    handler.configure("telemetry", "1", {"enabled": True, "interval_s": 1})
-    assert handler.config_ack("telemetry")["result"] == "applied"
-    handler.configure("debug", "1", {"level": {"default": "info"}})
-    assert handler.config_ack("debug")["result"] == "applied"
-
-    assert device.stop(timeout=10).code == 0
-    save("tls1.3-register", figures_of(device.wait_for_log("app.memory", when="stopped")))
-
-
-@pytest.mark.needs("exit")
 def test_with_reconciliation_and_the_store(device, link, handler, cloud, tmp_path):
     """The PAL with its store, and the client task's stack, with LittleFS
     formatting a new flash at the start and writing a change."""
     bridge = Bridge(cloud, SERIAL)
-    device.start(register=1, reg_ack_timeout=30000, recon=1, flash_file=str(tmp_path / "flash.bin"))
+    device.start(register=1, reg_ack_timeout=30000, flash_file=str(tmp_path / "flash.bin"))
     device.wait_for_log("store.formatted")
     bridge.registered(handler, timeout=20)
     bridge.take("state", timeout=20)

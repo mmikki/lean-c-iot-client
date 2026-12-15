@@ -15,9 +15,9 @@ CORE = "core (src/core, profiles)"
 TLS = "TLS transport, identity, pool"
 TOKEN = "token bridge (p11.c, PSA driver)"
 LOG = "compact log writer (the PAL's)"
-REG = "registration module (src/reg)"
+REG = "registration, simple model (src/reg, src/cfg_simple)"
 JSON = "JSON writer and reader (src/json)"
-REG_STATE = "its iotc_reg_t, a section, a domain (size_reg.c)"
+REG_STATE = "their state, a section, a domain (size_reg.c)"
 GROUPS = [
     # (archive, object or None for any, group)
     ("libiotc.a", ("transport_tls.c.obj", "identity.c.obj", "pool.c.obj"), TLS),
@@ -29,6 +29,7 @@ GROUPS = [
     ("libmbedx509.a", None, "Mbed TLS: X.509"),
     ("libtfpsacrypto.a", None, "Mbed TLS: TF-PSA-Crypto"),
     ("libiotc_reg.a", None, REG),
+    ("libiotc_cfg_simple.a", None, REG),
     ("libiotc_json.a", None, JSON),
     ("libcorejson.a", None, "coreJSON"),
 ]

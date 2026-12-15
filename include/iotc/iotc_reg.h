@@ -1,7 +1,8 @@
 /*
- * lean-c-iot-client: the registration and configuration module (REG-1 to
- * REG-12, CFG-1 to CFG-9). Optional. docs/api-design.md, section 5; the
- * messages are in api/asyncapi.yaml.
+ * lean-c-iot-client: the registration module (REG-1 to REG-12). Optional.
+ * The gate before anything else is sent, shared by both configuration
+ * models, which fill its config section through iotc_reg_model_t.
+ * docs/api-design.md, section 5; the messages are in api/asyncapi.yaml.
  */
 #ifndef IOTC_REG_H
 #define IOTC_REG_H
@@ -20,27 +21,24 @@ typedef struct {
     void *ctx;
 } iotc_reg_section_t;
 
-/* When a configuration domain takes effect (CFG-3). */
+/* A configuration model's place in registration: the simple model's
+ * (iotc_cfg_simple_model(), iotc_cfg_simple.h) or the reconciled one's
+ * (iotc_recon_model(), iotc_recon.h). Registration knows no model. */
 typedef enum {
-    IOTC_CFG_NOW,
-    IOTC_CFG_NEXT_CONNECTION
-} iotc_cfg_when_t;
+    IOTC_REG_MODEL_WAIT,        /* not yet: register later */
+    IOTC_REG_MODEL_READY,       /* register now */
+    IOTC_REG_MODEL_REFUSED      /* the server won't let the model read: a refusal (REG-6) */
+} iotc_reg_model_state_t;
 
-/* A configuration domain's handler (CFG-2). check() looks at every setting
- * and changes nothing; on refusal it sets *reason, a static string for the
- * acknowledgement. apply() applies what check() accepted, and can't fail;
- * version is the one the cloud sent, valid during the call, for a domain
- * that reports which it uses (FWD-30). A domain applied is kept across a
- * restart, if the PAL has storage, and applied again by iotc_reg_init()
- * after the same check (CFG-6), unless not_kept is set. */
 typedef struct {
-    const char *name;           /* common.schema.json, domainName */
-    iotc_status_t (*check)(void *ctx, const iotc_json_t *settings,
-                           iotc_cfg_when_t *when, const char **reason);
-    void (*apply)(void *ctx, const iotc_json_t *settings, const char *version);
+    /* The registration's config section (CFG-4, RCN-4). NULL: an empty one. */
+    iotc_reg_section_fn config;
+    /* Whether registration can start on this connection, once its own
+     * subscription is granted: a model that must receive what the cloud
+     * sends once registered waits for its subscription. NULL: ready. */
+    iotc_reg_model_state_t (*ready)(void *ctx);
     void *ctx;
-    bool not_kept;              /* not kept across a restart (CFG-6) */
-} iotc_cfg_domain_t;
+} iotc_reg_model_t;
 
 typedef enum {
     IOTC_REG_OFFLINE,
@@ -53,24 +51,13 @@ typedef enum {
 typedef enum {
     IOTC_REG_EV_REGISTERED,     /* the gate is open */
     IOTC_REG_EV_REFUSED,        /* reason: the cloud's */
-    IOTC_REG_EV_CONFIG,         /* domain, version, result */
     IOTC_REG_EV_UNREGISTERED    /* after REGISTERED: the connection ended, and the gate is closed */
 } iotc_reg_event_type_t;
 
-typedef enum {
-    IOTC_CFG_APPLIED,
-    IOTC_CFG_APPLIED_NEXT_CONNECTION,
-    IOTC_CFG_REFUSED
-} iotc_cfg_result_t;
-
 typedef struct {
-    const char *reason;         /* REFUSED, and CONFIG when refused; valid during the call.
+    const char *reason;         /* REFUSED; valid during the call.
                                  * The cloud's as it sent it, JSON escapes and all. */
-    const char *domain;         /* CONFIG */
-    const char *version;        /* CONFIG */
     iotc_reg_event_type_t type;
-    iotc_cfg_result_t result;   /* CONFIG */
-    bool restored;              /* CONFIG: a kept domain, at start (CFG-6) */
 } iotc_reg_event_t;
 
 typedef void (*iotc_reg_event_fn)(void *ctx, const iotc_reg_event_t *e);
@@ -78,37 +65,18 @@ typedef void (*iotc_reg_event_fn)(void *ctx, const iotc_reg_event_t *e);
 typedef struct {
     const iotc_reg_section_t *sections;     /* the application's */
     size_t n_sections;
-    const iotc_cfg_domain_t *domains;       /* the application's, at most IOTC_REG_DOMAINS_MAX */
-    size_t n_domains;
+    iotc_reg_model_t model;                 /* the configuration model's */
     uint32_t ack_timeout_ms;                /* then resend, with backoff (REG-5); 0: IOTC_REG_ACK_TIMEOUT_MS */
     iotc_reg_event_fn on_event;
     void *event_ctx;
-    /* Another configuration model's config section, such as
-     * configuration reconciliation's (iotc_recon_announce(), iotc_recon.h),
-     * with config_ctx. Then the module registers only: no domains, its own
-     * or the application's (n_domains 0), no config/{domain} topics, and
-     * nothing kept. NULL: the simple model's domains (CFG-1 to CFG-9). */
-    iotc_reg_section_fn config;
-    void *config_ctx;
 } iotc_reg_config_t;
 
 /* The longest of the module's topics: c2d/{serial}/register/ack. */
 #define IOTC_REG_TOPIC_LEN (IOTC_SERIAL_MAX + sizeof("c2d//register/ack"))
 /* The cloud's reason for a refusal (common.schema.json, reason). */
 #define IOTC_REG_REASON_MAX 128
-/* The client's own domains, debug and mqtt (CFG-8), and the application's. */
-#define IOTC_REG_DOMAINS_ALL (2 + IOTC_REG_DOMAINS_MAX)
-/* A section's or a domain's name, at most (common.schema.json). */
+/* A section's name, at most (common.schema.json). */
 #define IOTC_REG_NAME_MAX 32
-
-/* A configuration domain's acknowledgement, waiting to be sent: the
- * domain arrives inside the client's read, where nothing can be sent. */
-typedef struct {
-    char domain[IOTC_REG_NAME_MAX + 1];
-    char version[IOTC_REG_VERSION_MAX + 1];     /* the version received */
-    iotc_cfg_result_t result;
-    const char *reason;                         /* refused: static */
-} iotc_reg_ack_t;
 
 /* Resending (REG-5): the first wait for an acknowledgement, when the
  * configuration gives none, and the longest wait it doubles to. */
@@ -129,9 +97,7 @@ typedef struct iotc_reg {
 
     /* What the module subscribes to (REG-4), and publishes to. */
     iotc_sub_t sub_ack;
-    iotc_sub_t sub_config;
     char topic_ack[IOTC_REG_TOPIC_LEN];
-    char topic_config[IOTC_REG_TOPIC_LEN];
     char topic_register[IOTC_REG_TOPIC_LEN];
     bool subscribe;                 /* subscribe what isn't held, at subscribe_ms */
     uint32_t subscribe_ms;
@@ -151,31 +117,17 @@ typedef struct iotc_reg {
     uint32_t refused_until;
     char reason[IOTC_REG_REASON_MAX + 1];
 
-    /* Each domain's version, for the config section (CFG-4): "0" at
-     * start (CFG-5). The client's two first. */
-    char version[IOTC_REG_DOMAINS_ALL][IOTC_REG_VERSION_MAX + 1];
-    /* The version is the one kept in the PAL's store (CFG-6). */
-    bool kept[IOTC_REG_DOMAINS_ALL];
-    /* The mqtt domain's defaults, for settings it leaves out: iotc_init()'s. */
-    iotc_mqtt_settings_t builtin;
-    /* Acknowledgements to send, oldest first (CFG-1). */
-    iotc_reg_ack_t acks[IOTC_REG_ACK_QUEUE];
-    uint8_t n_acks;
-    uint32_t ack_ms;                /* when to try sending them */
-
-    /* The registration, and then, once it is stored, each configuration
-     * acknowledgement in turn. */
+    /* The registration. */
     char payload[IOTC_REG_PAYLOAD_MAX];
 } iotc_reg_t;
 
-/* After iotc_init(), before the first step. Attaches itself as a module,
- * closes the gate, adds the client's own domains (debug, mqtt: CFG-8) and
- * sections (client, and platform through the PAL), and checks that topics
- * and payloads fit (REG-3): IOTC_E_ARG for a configuration that can't
- * work, IOTC_E_TOO_LARGE for a topic or a registration that doesn't fit,
- * each with a reg.failed log event that names what. The application's
- * sections and domains are kept, not copied. Then applies each domain the
- * PAL kept (CFG-6): the application's handlers must be ready. */
+/* After iotc_init() and the configuration model's init, before the first
+ * step. Attaches itself as a module, closes the gate, adds the client's
+ * own sections (client, and platform through the PAL), and checks that
+ * topics and payloads fit (REG-3): IOTC_E_ARG for a configuration that
+ * can't work, IOTC_E_TOO_LARGE for a topic or a registration that doesn't
+ * fit, each with a reg.failed log event that names what. The application's
+ * sections are kept, not copied. */
 iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *cfg);
 
 /* Any task. */

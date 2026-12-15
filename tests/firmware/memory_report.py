@@ -52,7 +52,7 @@ def main(results_path: str, map_path: str) -> None:
           f"{48 * KIB - rest} B")
     print(f"  client task's stack: {max(v['stack'] for k, v in results.items() if k != 'reconnects')} B "
           f"used of {worst['stack_size']} B")
-    reg = results.get("tls1.3-register")
+    reg = results.get("tls1.3-recon-store")
     if reg:
         print(f"  registration module, beside it: iotc_reg_t {reg['reg_size']} B, static "
               f"{sizes.get(mapram.REG, {}).get('ram', 0)} B")

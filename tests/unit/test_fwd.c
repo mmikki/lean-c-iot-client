@@ -1469,47 +1469,6 @@ static void test_a_failed_send_or_connect_ends_the_local_connection(void)
 
 /* --- The rules from the cloud ---------------------------------------------------------- */
 
-static void test_the_domain_checks_then_applies_and_keeps_counts_by_name(void)
-{
-    static const char next[] =
-        "{\"rules\":[{\"name\":\"tele\",\"dir\":\"up\",\"from\":\"sensors/#\",\"to\":\"t/{#}\"}]}";
-    static const char overlapping[] =
-        "{\"rules\":[{\"name\":\"a\",\"dir\":\"up\",\"from\":\"x/#\",\"to\":\"a\"},"
-        "{\"name\":\"b\",\"dir\":\"up\",\"from\":\"x/+\",\"to\":\"b\"}]}";
-    const iotc_cfg_domain_t *d;
-    iotc_fwd_rule_stats_t rs[2];
-    iotc_cfg_when_t when;
-    const char *reason = NULL;
-    iotc_json_t j;
-    fake_publish_t p;
-
-    both_up();
-    broker_publish(0, 0, "cloud/out/sensors/t1", "1", false);
-    pump();
-    (void)sent_publish();
-    d = iotc_fwd_domain(&fwd);
-    TEST_ASSERT_EQUAL_STRING("fwd", d->name);
-
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_parse(&j, overlapping, strlen(overlapping)));
-    TEST_ASSERT_EQUAL_INT(IOTC_E_FORMAT, d->check(d->ctx, &j, &when, &reason));
-    TEST_ASSERT_NOT_NULL(reason);
-    TEST_ASSERT_EQUAL_STRING("overlap",
-                             fake_pal_log_str(&pal, fake_pal_find_log_from(&pal, "fwd.rules", fake_pal_find_log(&pal, "fwd.rules") + 1), "fwd_why"));
-
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_parse(&j, next, strlen(next)));
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, d->check(d->ctx, &j, &when, &reason));
-    TEST_ASSERT_EQUAL_INT(IOTC_CFG_NOW, when);
-    d->apply(d->ctx, &j, "12");
-    TEST_ASSERT_EQUAL_STRING("12", stats().version);
-    TEST_ASSERT_EQUAL_size_t(1, iotc_fwd_rule_stats(&fwd, rs, 2));
-    TEST_ASSERT_EQUAL_UINT32(1, rs[0].counts.forwarded);   /* "tele" kept its count */
-
-    broker_publish(0, 0, "cloud/out/sensors/a/b", "1", false);
-    pump();
-    p = sent_publish();
-    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "t/a/b", p.topic);
-}
-
 /* {"rules": [{"to": "t/{#}", "dir": "up", "from": "sensors/#", "name": "tele"}]}, deterministic CBOR. */
 static size_t tele_cbor(uint8_t *buf, size_t cap, const char *from)
 {
@@ -1544,6 +1503,9 @@ static void test_the_reconciled_domain_checks_applies_and_names_the_set_by_its_h
 
     TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_crypto_init());
     both_up();
+    broker_publish(0, 0, "cloud/out/sensors/t1", "1", false);
+    pump();
+    (void)sent_publish();
     d = iotc_fwd_recon_domain(&fwd);
     TEST_ASSERT_EQUAL_STRING("fwd", d->name);
     TEST_ASSERT_EQUAL_UINT32(1, d->schema);
@@ -1567,6 +1529,7 @@ static void test_the_reconciled_domain_checks_applies_and_names_the_set_by_its_h
     }
     TEST_ASSERT_EQUAL_STRING(hex, stats().version);   /* the hash the cloud has (FWD-30) */
     TEST_ASSERT_EQUAL_size_t(1, iotc_fwd_rule_stats(&fwd, rs, 2));
+    TEST_ASSERT_EQUAL_UINT32(1, rs[0].counts.forwarded);   /* "tele" kept its count (FWD-30) */
     broker_publish(0, 0, "cloud/out/sensors/a/b", "1", false);
     pump();
     TEST_ASSERT_EQUAL_STRING(CLOUD_UP "t/a/b", sent_publish().topic);
@@ -1645,7 +1608,6 @@ int main(void)
     RUN(test_the_api_refuses_what_cant_work);
     RUN(test_up_larger_than_the_clouds_packet_limit_is_dropped);
     RUN(test_a_failed_send_or_connect_ends_the_local_connection);
-    RUN(test_the_domain_checks_then_applies_and_keeps_counts_by_name);
     RUN(test_the_reconciled_domain_checks_applies_and_names_the_set_by_its_hash);
     RUN(test_a_cloud_receive_maximum_below_the_window_is_logged);
 #undef RUN

@@ -21,6 +21,7 @@
 #include "iotc.h"
 #include "iotc_json.h"
 #include "iotc_module.h"
+#include "iotc_reg.h"
 #include "recon/recon_device.h"
 
 /* A domain the firmware has: its schema version now, and the
@@ -109,9 +110,12 @@ typedef struct iotc_recon {
 iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_config_t *cfg);
 
 /* The registration's config section (REG-10): the device's limits, as
- * the cloud checks a change against them (2.11). For iotc_reg_config_t's
- * config, with the module as ctx. */
+ * the cloud checks a change against them (2.11), with the module as ctx. */
 iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx);
+
+/* For iotc_reg_config_t's model: the announcement. Registration need not
+ * wait for the module, which reports only once the gate is open. */
+iotc_reg_model_t iotc_recon_model(iotc_recon_t *r);
 
 /* A technician's edit of a domain, with a licence (2.8); now is the time,
  * in seconds since the epoch; reason the tool's code, or -1. Applied, kept

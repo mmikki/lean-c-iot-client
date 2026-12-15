@@ -8,7 +8,7 @@ from __future__ import annotations
 import ssl
 
 import pytest
-from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REGISTER, REPLY, SERIAL, TELEMETRY
+from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REPLY, SERIAL, TELEMETRY
 
 # How long the device may take to notice that this host closed its
 # connection. About 1 close in 100, QEMU's user network loses it, and the
@@ -125,24 +125,6 @@ def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker)
         assert delay <= min(BACKOFF_BASE_MS << n, BACKOFF_MAX_MS), (earlier, delays)
     broker.start()
     device.wait_connected()
-
-
-def test_registers_and_takes_the_telemetry_and_debug_domains(device, link, handler, cloud):
-    device.start(register=1, reg_ack_timeout=2000)
-    registration = handler.register(timeout=20)
-    assert registration["serial"] == SERIAL
-    assert registration["app"] == {"version": "1.0.0"}
-    assert registration["config"] == {"debug": "0", "mqtt": "0", "telemetry": "0"}
-    device.wait_for_log("app.registered")
-    cloud.expect_no_publish(TELEMETRY, duration=1.5)  # off until the cloud enables it (CFG-10)
-
-    handler.configure("telemetry", "12", {"enabled": True, "interval_s": 1})
-    assert handler.config_ack("telemetry") == {"v": 1, "version": "12", "result": "applied"}
-    device.wait_for_log("app.config", domain="telemetry", version="12", every_ms=1000)
-    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
-    handler.configure("debug", "7", {"level": {"default": "info", "reg": "debug"}})
-    assert handler.config_ack("debug") == {"v": 1, "version": "7", "result": "applied"}
-    cloud.expect_no_publish(REGISTER, duration=0.5)  # registered once
 
 
 @pytest.mark.needs("exit")

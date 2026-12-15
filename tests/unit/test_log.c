@@ -8,6 +8,7 @@
 #include "fixture.h"
 #include "iotc/iotc_fwd.h"
 #include "iotc/iotc_recon.h"
+#include "iotc/iotc_cfg_simple.h"
 #include "iotc/iotc_reg.h"
 #include "iotc_log_compact.h"
 #include "iotc_log_json.h"

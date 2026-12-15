@@ -168,14 +168,7 @@
 #ifndef IOTC_REG_PAYLOAD_MAX
 #define IOTC_REG_PAYLOAD_MAX 512
 #endif
-#ifndef IOTC_REG_ACK_QUEUE
-#define IOTC_REG_ACK_QUEUE 4        /* configuration acknowledgements waiting to be sent */
-#endif
-#ifndef IOTC_REG_DOMAINS_MAX
-#define IOTC_REG_DOMAINS_MAX 4      /* the application's, beside debug and mqtt */
-#endif
-#ifndef IOTC_REG_VERSION_MAX
-#define IOTC_REG_VERSION_MAX 64     /* api/schemas/common.schema.json, domainVersion */
-#endif
+/* The simple configuration model's are in iotc_cfg_simple.h, the
+ * reconciled model's in recon/recon_config.h. */
 
 #endif /* IOTC_CONFIG_H */

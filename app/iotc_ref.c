@@ -1,7 +1,9 @@
 /*
- * The reference application (docs/api-design.md, section 14): the client
- * on the Linux PAL, as a product uses it, and what the system tests start
- * (tests/system).
+ * The reference application (docs/api-design.md, sections 14 and 25): the
+ * client on the Linux PAL, as a product uses it, and what the system tests
+ * start (tests/system). Two binaries, one for each configuration model
+ * (app/ref.h): iotc-ref, reconciled, the default, and iotc-ref-simple, for
+ * teaching; this file is what they share.
  *
  *   iotc-ref --host NAME --port N --ca FILE.der [--ca FILE.der ...]
  *            --module LIB.so --token LABEL --key LABEL [--pin-file FILE]
@@ -9,7 +11,7 @@
  *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
- *            [--model NAME] [--register] [--reg-ack-timeout MS] [--recon]
+ *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
  *            [--forwarder FILE] [--will TOPIC]
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
@@ -23,26 +25,18 @@
  * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
  *   exits 0, waiting at most 3 s.
  *
- * With --register, the registration module too (REG-1; api-design.md,
- * section 15, 6d): an application section, "app": {"version": ...}, and a
- * configuration domain of its own, "telemetry", with "enabled" and
- * "interval_s". Telemetry is a capability, so it is off until the cloud
- * enables it, {"enabled": true, "interval_s": N}, and --publish-every is
- * refused (CFG-10; api-design.md, section 22). Each connection registers
- * first, and until the cloud has stored the registration, every publish,
- * such as a command's reply, fails at once with IOTC_E_GATED (REG-8), which
- * the application logs. Without --register, a product without the module. --reg-ack-timeout sets the first wait for
- * the cloud's acknowledgement (10 s by default).
- *
- * --recon, with --register and --state-dir, gives the telemetry domain to
- * the configuration reconciliation module instead
- * (docs/config-reconciliation.md): the same settings, as deterministic CBOR,
- * {"enabled": true, "interval_s": N}, kept in --state-dir's records; the
- * registration announces the module and its limits in its config section.
- * A new device starts from the empty map: telemetry off. Each content
- * applied logs app.recon_applied. With --forwarder, the forwarder's rules
- * are a reconciled domain too, fwd, which a new device starts with empty:
- * no rules (FWD-31).
+ * With --register, the registration module and the binary's configuration
+ * model (REG-1; api-design.md, sections 15 and 25): an application
+ * section, "app": {"version": ...}, and a configuration domain of its own,
+ * "telemetry", with "enabled" and "interval_s" (app/ref_recon.c,
+ * app/ref_simple.c). Telemetry is a capability, so it is off until the
+ * cloud enables it, {"enabled": true, "interval_s": N}, and
+ * --publish-every is refused (CFG-10; api-design.md, section 22). Each
+ * connection registers first, and until the cloud has stored the
+ * registration, every publish, such as a command's reply, fails at once
+ * with IOTC_E_GATED (REG-8), which the application logs. Without
+ * --register, a product without the module. --reg-ack-timeout sets the
+ * first wait for the cloud's acknowledgement (10 s by default).
  *
  * --will TOPIC sets a will (MQTT-9): "offline", at QoS 1, not retained,
  * which the server publishes to TOPIC if the connection ends without a
@@ -52,21 +46,22 @@
  * --proxy-auth-file gives its Basic credentials, "user:password" on the
  * file's first line, kept off the command line as the PIN is.
  *
- * --state-dir DIR keeps the configuration domains the device applies in
- * DIR, one file each, and applies them again at the next start (CFG-6):
- * every domain but debug. Without it, each start is on the defaults.
+ * --state-dir DIR is the PAL's storage, which keeps the configuration
+ * domains the device applies, and applies them again at the next start:
+ * the reconciled model needs it with --register.
  *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
  * tests of a server that refuses it.
  *
  * --forwarder FILE adds the forwarding module (FWD-1; api-design.md,
- * section 18), in a build with IOTC_FWD (the fwd preset, whose client sizes
- * hold its defaults): its local file (FWD-33,
+ * section 18), to iotc-ref in a build with IOTC_FWD (the fwd preset, whose
+ * client sizes hold its defaults): its local file (FWD-33,
  * api/schemas/fwd-local.schema.json) gives the local broker and the memory,
- * and the rules without --register. With --register, the cloud's "fwd"
- * domain gives the rules, and nothing is forwarded until it has; rules in
- * the file are refused (FWD-31, CFG-10). On exit it logs app.fwd_stats.
+ * and the rules without --register. With --register, the cloud's
+ * reconciled "fwd" domain gives the rules, and nothing is forwarded until
+ * it has; rules in the file are refused (FWD-31, CFG-10). On exit it logs
+ * app.fwd_stats.
  *
  * Trust anchors are DER files. The PIN comes from a file, never the command
  * line (LOG-4). Everything on stderr is a JSON line: the client's log events
@@ -83,9 +78,8 @@
 
 #include "iotc/iotc.h"
 #include "iotc/iotc_reg.h"
-#include "iotc/iotc_recon.h"
-#include "recon_cbor.h"
 #include "iotc_pal_linux.h"
+#include "ref.h"
 #ifdef IOTC_REF_FWD
 #include "iotc/iotc_fwd_linux.h"
 #include "iotc_log_names.h"
@@ -98,7 +92,7 @@
 #define APP_VERSION "1.0.0"     /* the application's own, for its section */
 
 static iotc_pal_t pal;
-static iotc_t client;
+iotc_t client;
 static volatile sig_atomic_t stop_asked;
 
 /* A message's buffers, the application's until its IOTC_EV_PUBLISHED. */
@@ -115,11 +109,9 @@ static char cmd_topic[96];
 static iotc_sub_t cmd_sub;
 static uint8_t qos = 1;
 static uint32_t seq;
-static uint32_t every;          /* ms between telemetry publishes; 0: none */
+uint32_t every;                 /* ms between telemetry publishes; 0: none */
 static iotc_reg_t reg;
 static uint32_t reg_ack_timeout_ms;    /* 0: the module's default */
-static bool reconciling;               /* --recon */
-static iotc_recon_t recon;
 #ifdef IOTC_REF_FWD
 static iotc_fwd_t fwd;
 static iotc_fwd_linux_t fwd_sock;
@@ -139,7 +131,7 @@ static const char *forwarder;           /* --forwarder FILE */
  * fit below. A line cut short would break the log contract. */
 #define APP_LOG_BODY 1024U
 
-static void app_log(const char *level, const char *event, const char *fields, ...)
+void app_log(const char *level, const char *event, const char *fields, ...)
 {
     char body[APP_LOG_BODY];
     va_list ap;
@@ -202,7 +194,7 @@ static void log_memory(void)
 /* s as the inside of a JSON string, without the quotes, cut to fit. */
 #define ESCAPED_MAX 160U   /* escaped()'s longest result, with its terminator */
 
-static const char *escaped(const uint8_t *s, size_t len)
+const char *escaped(const uint8_t *s, size_t len)
 {
     static char out[ESCAPED_MAX];
     size_t n = 0;
@@ -315,65 +307,6 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
     return IOTC_OK;
 }
 
-static iotc_status_t only_known(void *ctx, const char *key, size_t key_len, const iotc_json_t *value,
-                                iotc_json_type_t type)
-{
-    (void)ctx;
-    (void)value;
-    (void)type;
-    if ((key_len == 7U && memcmp(key, "enabled", 7U) == 0) || (key_len == 10U && memcmp(key, "interval_s", 10U) == 0)) {
-        return IOTC_OK;
-    }
-    return IOTC_E_FORMAT;
-}
-
-/* The telemetry domain: the whole of its settings (CFG-10). Telemetry is a
- * capability, so it is off until the cloud enables it: a domain without
- * "enabled" turns it off, and one that enables it gives the interval too,
- * as nothing falls back to a default. */
-static bool telemetry_read(const iotc_json_t *settings, uint32_t *ms, const char **reason)
-{
-    bool enabled = false;
-    uint32_t interval_s = 0;
-    iotc_status_t e = iotc_json_get_bool(settings, "enabled", &enabled);
-    iotc_status_t i = iotc_json_get_u32(settings, "interval_s", &interval_s);
-
-    if (iotc_json_each(settings, only_known, NULL) != IOTC_OK) {
-        *reason = "unknown setting";
-        return false;
-    }
-    if ((e != IOTC_OK && e != IOTC_E_NOT_FOUND) || (i != IOTC_OK && i != IOTC_E_NOT_FOUND) ||
-        (i == IOTC_OK && (interval_s < 1U || interval_s > 86400U))) {
-        *reason = "interval_s is 1 to 86400, enabled true or false";
-        return false;
-    }
-    if (enabled && i != IOTC_OK) {
-        *reason = "interval_s is needed when enabled";
-        return false;
-    }
-    *ms = enabled ? interval_s * 1000U : 0U;
-    return true;
-}
-
-static iotc_status_t telemetry_check(void *ctx, const iotc_json_t *settings, iotc_cfg_when_t *when,
-                                     const char **reason)
-{
-    uint32_t ms;
-
-    (void)ctx;
-    *when = IOTC_CFG_NOW;
-    return telemetry_read(settings, &ms, reason) ? IOTC_OK : IOTC_E_FORMAT;
-}
-
-static void telemetry_apply(void *ctx, const iotc_json_t *settings, const char *version)
-{
-    const char *reason;
-
-    (void)ctx;
-    (void)version;
-    (void)telemetry_read(settings, &every, &reason);
-}
-
 static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 {
     (void)ctx;
@@ -385,112 +318,22 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
         app_log("warn", "registration_refused", "\"reason\":\"%s\"",
                 escaped((const uint8_t *)e->reason, strlen(e->reason)));
         break;
-    case IOTC_REG_EV_CONFIG:
-        app_log(e->result == IOTC_CFG_REFUSED ? "warn" : "info", "config",
-                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u,\"restored\":%s", e->domain,
-                e->version, (int)e->result, every, e->restored ? "true" : "false");
-        break;
     case IOTC_REG_EV_UNREGISTERED:
         app_log("info", "unregistered", "");
         break;
     }
 }
 
-/* --- The telemetry domain, reconciled (--recon) ----------------------------------------- */
-
-/* The same settings as the JSON domain's, in a CBOR map: nothing else in
- * it, "enabled" a bool, "interval_s" 1 to 86400 and needed when enabled.
- * The map is checked CBOR already, with keys under 24 entries. */
-static bool recon_telemetry_read(const uint8_t *content, size_t len, uint32_t *ms)
-{
-    recon_span_t map = { content, len };
-    recon_span_t v;
-    uint64_t interval_s = 0;
-    bool enabled = false, has_interval = false;
-    size_t known = 0;
-
-    if (len == 0U || (content[0] & 0xe0U) != 0xa0U || (content[0] & 0x1fU) > 2U) {
-        return false;   /* a map of at most the two settings */
-    }
-    if (recon_cbor_get(map, "enabled", &v)) {
-        if (v.p[0] != 0xf4U && v.p[0] != 0xf5U) {   /* the span runs to the map's end: its first byte */
-            return false;
-        }
-        enabled = v.p[0] == 0xf5U;
-        known++;
-    }
-    if (recon_cbor_get(map, "interval_s", &v)) {
-        if (!recon_cbor_uint(v, &interval_s) || interval_s < 1U || interval_s > 86400U) {
-            return false;
-        }
-        has_interval = true;
-        known++;
-    }
-    if (known != (size_t)(content[0] & 0x1fU) || (enabled && !has_interval)) {
-        return false;   /* an unknown setting, or enabled without its interval */
-    }
-    *ms = enabled ? (uint32_t)interval_s * 1000U : 0U;
-    return true;
-}
-
-static bool recon_telemetry_valid(void *ctx, uint32_t schema, const uint8_t *content, size_t len)
-{
-    uint32_t ms;
-
-    (void)ctx;
-    return schema == 1U && recon_telemetry_read(content, len, &ms);
-}
-
-static void recon_telemetry_apply(void *ctx, const uint8_t *content, size_t len)
-{
-    (void)ctx;
-    if (!recon_telemetry_read(content, len, &every)) {
-        every = 0;   /* can't be: valid() took it */
-    }
-    app_log("info", "recon_applied", "\"domain\":\"telemetry\",\"every_ms\":%u", every);
-}
-
-/* After the forwarder, whose domain it applies. */
-static iotc_status_t start_reconciliation(void)
-{
-    static iotc_recon_domain_t domains[2] = {
-        { "telemetry", 1, recon_telemetry_valid, recon_telemetry_apply, NULL, NULL, 0, NULL },
-    };
-    iotc_recon_config_t rc;
-
-    memset(&rc, 0, sizeof(rc));
-    rc.domains = domains;
-    rc.n_domains = 1;
-#ifdef IOTC_REF_FWD
-    if (forwarder != NULL) {
-        domains[rc.n_domains++] = *iotc_fwd_recon_domain(&fwd);   /* FWD-25, reconciled */
-    }
-#endif
-    return iotc_recon_init(&recon, &client, &rc);   /* no verifier: no local edits */
-}
-
+/* After the configuration model, whose config section it writes. */
 static iotc_status_t start_registration(void)
 {
     static const iotc_reg_section_t sections[] = { { "app", write_app_section, NULL } };
-    static iotc_cfg_domain_t domains[2] = { { "telemetry", telemetry_check, telemetry_apply, NULL, false } };
     iotc_reg_config_t rc;
 
     memset(&rc, 0, sizeof(rc));
     rc.sections = sections;
     rc.n_sections = 1;
-    rc.domains = domains;
-    rc.n_domains = 1;
-    if (reconciling) {
-        rc.domains = NULL;   /* the reconciliation module's */
-        rc.n_domains = 0;
-        rc.config = iotc_recon_announce;
-        rc.config_ctx = &recon;
-    }
-#ifdef IOTC_REF_FWD
-    if (forwarder != NULL && !reconciling) {
-        domains[rc.n_domains++] = *iotc_fwd_domain(&fwd);   /* FWD-25 */
-    }
-#endif
+    rc.model = ref_model_hook();
     rc.on_event = on_reg_event;
     rc.ack_timeout_ms = reg_ack_timeout_ms;
     return iotc_reg_init(&reg, &client, &rc);
@@ -533,9 +376,10 @@ static int load_forwarder(bool registering)
     return 0;
 }
 
-/* After iotc_init(), before registration, which takes its domain. With it,
- * the forwarder starts with no rules, and forwards nothing until the cloud's
- * fwd domain arrives or a kept one is restored (CFG-6). */
+/* After iotc_init(), before the configuration model, which takes its
+ * domain. With registration, the forwarder starts with no rules, and
+ * forwards nothing until the cloud's fwd domain arrives or a kept one is
+ * applied (FWD-31). */
 static iotc_status_t start_forwarder(bool registering)
 {
     iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
@@ -687,7 +531,6 @@ int main(int argc, char **argv)
         { "command-serial", required_argument, NULL, 'C' }, { "forwarder", required_argument, NULL, 'F' },
         { "will", required_argument, NULL, 'W' }, { "proxy", required_argument, NULL, 'X' },
         { "proxy-auth-file", required_argument, NULL, 'U' }, { "state-dir", required_argument, NULL, 'D' },
-        { "recon", no_argument, NULL, 'Y' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
@@ -759,7 +602,6 @@ int main(int argc, char **argv)
         case 'X': pc.proxy = optarg; break;
         case 'U': proxy_auth_file = optarg; break;
         case 'D': pc.state_dir = optarg; break;
-        case 'Y': reconciling = true; break;
         case 'W':
             will.topic = optarg;
             cfg.will = &will;
@@ -775,8 +617,8 @@ int main(int argc, char **argv)
         /* Telemetry is a capability: the cloud's telemetry domain enables it (CFG-10) */
         return config_error("--publish-every: not with --register, where the cloud's telemetry domain sets it");
     }
-    if (reconciling && (!registering || pc.state_dir == NULL)) {
-        return config_error("--recon needs --register and --state-dir");
+    if (registering && ref_model_options(pc.state_dir != NULL, forwarder != NULL) != NULL) {
+        return config_error(ref_model_options(pc.state_dir != NULL, forwarder != NULL));
     }
 #ifndef IOTC_REF_FWD
     if (forwarder != NULL) {
@@ -826,8 +668,13 @@ int main(int argc, char **argv)
         status = start_forwarder(registering);
     }
 #endif
-    if (status == IOTC_OK && reconciling) {
-        status = start_reconciliation();   /* applies what storage has, before the first step */
+    if (status == IOTC_OK && registering) {
+        const void *fwd_domain = NULL;
+
+#ifdef IOTC_REF_FWD
+        fwd_domain = forwarder != NULL ? iotc_fwd_recon_domain(&fwd) : NULL;
+#endif
+        status = ref_model_start(fwd_domain);   /* applies what storage has, before the first step */
     }
     if (status == IOTC_OK && registering) {
         status = start_registration();   /* after iotc_init(), before the first step */
@@ -844,7 +691,8 @@ int main(int argc, char **argv)
     cmd_sub.filter = cmd_topic;
     cmd_sub.qos = 1;
     cmd_sub.on_message = on_command;
-    app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%zu", iotc_serial(&client), sizeof(client));
+    app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%zu,\"model\":\"%s\"", iotc_serial(&client),
+            sizeof(client), ref_model_name);
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
     next_publish = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
 

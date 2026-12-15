@@ -197,20 +197,29 @@ target_include_directories(iotc_json PUBLIC include)
 target_link_libraries(iotc_json PRIVATE corejson)
 target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 
-# The registration and configuration module (REG-1): optional, on the
-# public API and the module interface only (api-design.md, section 5).
-add_library(iotc_reg STATIC src/reg/reg.c src/reg/sections.c src/reg/config.c src/reg/domains.c src/reg/store.c)
+# The registration module (REG-1): optional, on the public API and the
+# module interface only (api-design.md, section 5). A configuration model
+# fills its config section; an application links one of the two.
+add_library(iotc_reg STATIC src/reg/reg.c src/reg/sections.c)
 target_include_directories(iotc_reg PUBLIC include pal/include)
 target_link_libraries(iotc_reg PUBLIC iotc_json coremqtt)
 target_compile_options(iotc_reg PRIVATE ${IOTC_WARNINGS})
 
-# Configuration reconciliation (docs/config-reconciliation.md): the second
-# configuration model, optional. Its limits are recon_config.h's, the same
+# The simple configuration model, for teaching (CFG-1 to CFG-10;
+# api-design.md, section 25): JSON domains sent whole.
+add_library(iotc_cfg_simple STATIC src/cfg_simple/cfg_simple.c src/cfg_simple/config.c src/cfg_simple/domains.c
+    src/cfg_simple/store.c)
+target_include_directories(iotc_cfg_simple PUBLIC include pal/include)
+target_link_libraries(iotc_cfg_simple PUBLIC iotc_reg)
+target_compile_options(iotc_cfg_simple PRIVATE ${IOTC_WARNINGS})
+
+# Configuration reconciliation (docs/config-reconciliation.md): the
+# default configuration model. Its limits are recon_config.h's, the same
 # for the application and the module.
 add_library(iotc_recon STATIC src/recon/recon.c src/recon/recon_device.c src/recon/recon_cbor.c src/recon/recon_own.c
     src/recon/recon_psa.c)
 target_include_directories(iotc_recon PUBLIC include include/iotc/recon pal/include)
-target_link_libraries(iotc_recon PUBLIC iotc_json coremqtt tfpsacrypto)
+target_link_libraries(iotc_recon PUBLIC iotc_reg tfpsacrypto)
 target_compile_options(iotc_recon PRIVATE ${IOTC_WARNINGS})
 
 # LittleFS, as it is, for the FreeRTOS PAL's store (CFG-6, RCN-14;
@@ -235,7 +244,7 @@ target_compile_options(iotc_store_lfs PRIVATE ${IOTC_WARNINGS})
 if(IOTC_FWD)
     add_library(iotc_fwd STATIC src/fwd/fwd.c src/fwd/local_leg.c src/fwd/rules.c src/fwd/fwd_linux.c)
     target_include_directories(iotc_fwd PRIVATE src/fwd)
-    target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_reg iotc_recon iotc_pal_linux)
+    target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_recon iotc_pal_linux)
     target_compile_options(iotc_fwd PRIVATE ${IOTC_WARNINGS})
 endif()
 
@@ -252,16 +261,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(iotc_pal_linux PUBLIC _GNU_SOURCE)
     target_compile_options(iotc_pal_linux PRIVATE ${IOTC_WARNINGS})
 
-    # The reference application (api-design.md, section 14).
-    add_executable(iotc-ref app/iotc_ref.c)
-    target_link_libraries(iotc-ref PRIVATE iotc_reg iotc_recon iotc iotc_pal_linux)
-    target_compile_options(iotc-ref PRIVATE ${IOTC_WARNINGS})
+    # The reference application (api-design.md, sections 14 and 25), one
+    # for each configuration model: iotc-ref, reconciled, the default, and
+    # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
+    add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c)
+    target_link_libraries(iotc-ref PRIVATE iotc_recon iotc iotc_pal_linux)
+    add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c)
+    target_link_libraries(iotc-ref-simple PRIVATE iotc_cfg_simple iotc iotc_pal_linux)
+    foreach(app iotc-ref iotc-ref-simple)
+        target_compile_options(${app} PRIVATE ${IOTC_WARNINGS})
+        if(IOTC_MEASURE)
+            target_compile_definitions(${app} PRIVATE IOTC_REF_MEASURE)
+        endif()
+    endforeach()
     if(IOTC_FWD)
-        target_link_libraries(iotc-ref PRIVATE iotc_fwd)   # --forwarder FILE
+        target_link_libraries(iotc-ref PRIVATE iotc_fwd)   # --forwarder FILE, reconciled only
         target_compile_definitions(iotc-ref PRIVATE IOTC_REF_FWD)
-    endif()
-    if(IOTC_MEASURE)
-        target_compile_definitions(iotc-ref PRIVATE IOTC_REF_MEASURE)
     endif()
 endif()
 

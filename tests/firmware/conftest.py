@@ -108,7 +108,7 @@ def boot(dut) -> Firmware:
 TAGS = {name: area.FIRST_OWN + n for n, name in enumerate((
     "host", "port", "ca", "token", "key", "pin", "client_id", "keep_alive", "clean", "session_expiry",
     "publish_every", "qos", "backoff_base", "backoff_max", "backoff_refused", "dns_timeout", "dns_tries",
-    "model", "register", "reg_ack_timeout", "unix_time", "flash_file", "flash_cut", "recon",
+    "model", "register", "reg_ack_timeout", "unix_time", "flash_file", "flash_cut",
 ))}  # fmt: skip
 PIN = "4321"
 

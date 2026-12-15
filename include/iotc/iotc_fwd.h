@@ -6,7 +6,8 @@
  * It forwards between a local MQTT broker and the cloud, on the client's
  * one connection: up from the local namespace to d2c/{serial}/fwd/, down
  * from c2d/{serial}/fwd/ to the local namespace, by rules that the local
- * file and the cloud's `fwd` domain give (api/schemas/domains/fwd.schema.json).
+ * file gives, or the cloud's `fwd` domain, reconciled
+ * (api/schemas/recon/domains/fwd.schema.json).
  *
  * Everything here is portable. The local socket is the platform's: on
  * Linux, iotc_fwd_linux.h.
@@ -18,7 +19,6 @@
 #include "iotc_json.h"
 #include "iotc_module.h"
 #include "iotc_recon.h"
-#include "iotc_reg.h"
 
 /* --- Vocabularies: the log contract's names (docs/log-events.md) ------------ */
 
@@ -148,7 +148,8 @@ typedef struct {
      * side couldn't take: a content type longer than IOTC_CONTENT_TYPE_MAX
      * or not UTF-8, or a payload format other than 0 or 1 (FWD-13). */
     uint32_t up_props_dropped, down_props_dropped;
-    char version[IOTC_REG_VERSION_MAX + 1];  /* the rule set's: "0" for the local file's (FWD-31) */
+    /* The rule set's: its content's hash in hex, "0" for the local file's. */
+    char version[2 * RECON_HASH_BYTES + 1];
 } iotc_fwd_stats_t;
 
 /* --- The module ---------------------------------------------------------------- */
@@ -166,8 +167,7 @@ typedef struct iotc_fwd {
     struct iotc_fwd_mem *mem;
     iotc_sub_t sub_down;            /* c2d/{serial}/fwd/# (FWD-29) */
     char topic_down[IOTC_TOPIC_MAX];
-    iotc_cfg_domain_t domain;       /* fwd (FWD-25), simple */
-    iotc_recon_domain_t recon_domain;   /* fwd, reconciled */
+    iotc_recon_domain_t recon_domain;   /* fwd (FWD-25) */
     iotc_fwd_stats_t stats;
 } iotc_fwd_t;
 
@@ -189,14 +189,12 @@ iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *c
 iotc_status_t iotc_fwd_set_rules(iotc_fwd_t *f, const iotc_json_t *fwd,
                                  iotc_fwd_why_t *why, const char **rule);
 
-/* The remote domain `fwd`, for iotc_reg_config_t's domains (FWD-25). */
-const iotc_cfg_domain_t *iotc_fwd_domain(const iotc_fwd_t *f);
-
-/* The same domain reconciled, for iotc_recon_config_t's domains: its
- * content is the rules in CBOR (api/schemas/recon/domains/fwd.schema.json),
- * with the same checks, and the empty map a new device starts with is no
- * rules (FWD-31). Before iotc_recon_init(), which applies it. The rule
- * set's version (iotc_fwd_stats_t) is then the content's hash in hex. */
+/* The remote domain `fwd` (FWD-25), reconciled, for iotc_recon_config_t's
+ * domains: its content is the rules in CBOR
+ * (api/schemas/recon/domains/fwd.schema.json), with the same checks, and
+ * the empty map a new device starts with is no rules (FWD-31). Before
+ * iotc_recon_init(), which applies it. The rule set's version
+ * (iotc_fwd_stats_t) is then the content's hash in hex. */
 const iotc_recon_domain_t *iotc_fwd_recon_domain(const iotc_fwd_t *f);
 
 /* The local leg's transport, which the platform gives (iotc_fwd_linux.h):

@@ -545,6 +545,13 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
 
 /* --- The application's ------------------------------------------------------------------ */
 
+iotc_reg_model_t iotc_recon_model(iotc_recon_t *r)
+{
+    iotc_reg_model_t model = { iotc_recon_announce, NULL, r };
+
+    return model;
+}
+
 iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx)
 {
     (void)ctx;   /* the limits are the build's */

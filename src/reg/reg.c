@@ -82,16 +82,8 @@ static void emit(iotc_reg_t *r, iotc_reg_event_type_t type, const char *reason)
  * after a lost session too (MQTT-6). */
 static void subscribe(iotc_reg_t *r, uint32_t now)
 {
-    iotc_sub_t *subs[2] = { &r->sub_ack, &r->sub_config };
-    size_t n = r->cfg.config != NULL ? 1U : 2U;   /* another model's: no domains */
-
-    r->subscribe = false;
-    for (size_t i = 0; i < n; i++) {
-        if (iotc_subscribe(r->c, subs[i]) == IOTC_E_FULL) {
-            r->subscribe = true;
-            r->subscribe_ms = now + REG_RETRY_MS;
-        }
-    }
+    r->subscribe = iotc_subscribe(r->c, &r->sub_ack) == IOTC_E_FULL;
+    r->subscribe_ms = now + REG_RETRY_MS;
 }
 
 /* --- Registering (REG-5) --------------------------------------------------------- */
@@ -267,12 +259,6 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
     }
 }
 
-/* c2d/{serial}/config/{domain} (config.c). */
-static void on_config(void *ctx, const iotc_rx_msg_t *m)
-{
-    iotc_reg_on_config(ctx, m);
-}
-
 /* --- The hooks ------------------------------------------------------------------------ */
 
 static void on_connected(iotc_module_t *m, bool session_present)
@@ -296,7 +282,6 @@ static void on_disconnected(iotc_module_t *m)
     iotc_module_gate(r->c, m, false);   /* every connection starts unregistered (REG-8) */
     r->subscribe = false;
     r->req_known = false;
-    r->n_acks = 0;   /* for a connection that is gone */
     enter(r, IOTC_REG_OFFLINE);
     if (was_registered) {
         emit(r, IOTC_REG_EV_UNREGISTERED, NULL);
@@ -312,7 +297,7 @@ static void on_event(iotc_module_t *m, const iotc_event_t *e)
         return;
     }
     s = e->u.subscription.sub;
-    if ((s != &r->sub_ack && s != &r->sub_config) || r->state == IOTC_REG_OFFLINE) {
+    if (s != &r->sub_ack || r->state == IOTC_REG_OFFLINE) {
         return;
     }
     if (e->u.subscription.server.code >= 0x80U) {
@@ -353,10 +338,22 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
             deadline = r->subscribe_ms;
         }
     }
-    if (r->state == IOTC_REG_SUBSCRIBING && iotc_module_subscribed(r->c, &r->sub_ack) &&
-        (r->cfg.config != NULL || iotc_module_subscribed(r->c, &r->sub_config))) {
-        enter(r, IOTC_REG_REGISTERING);
-        r->send_ms = now;
+    if (r->state == IOTC_REG_SUBSCRIBING && iotc_module_subscribed(r->c, &r->sub_ack)) {
+        iotc_reg_model_state_t model =
+            r->cfg.model.ready != NULL ? r->cfg.model.ready(r->cfg.model.ctx) : IOTC_REG_MODEL_READY;
+
+        if (model == IOTC_REG_MODEL_READY) {
+            enter(r, IOTC_REG_REGISTERING);
+            r->send_ms = now;
+        } else if (model == IOTC_REG_MODEL_REFUSED) {
+            /* The server won't let the model read what the cloud sends. */
+            static const char why[] = "subscription refused";
+
+            failed(r, IOTC_REG_WHY_SUBSCRIBE_REFUSED, NULL);
+            refuse(r, why, sizeof(why) - 1U);
+        } else if ((int32_t)(now + REG_RETRY_MS - deadline) < 0) {
+            deadline = now + REG_RETRY_MS;   /* the model's subscription: look again */
+        }
     }
     if (r->state == IOTC_REG_REGISTERING) {
         if ((int32_t)(now - r->send_ms) >= 0) {
@@ -364,14 +361,6 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
         }
         if ((int32_t)(r->send_ms - deadline) < 0) {
             deadline = r->send_ms;
-        }
-    }
-    if (r->state == IOTC_REG_REGISTERED && r->n_acks != 0U) {
-        if ((int32_t)(now - r->ack_ms) >= 0) {
-            iotc_reg_send_acks(r, now);
-        }
-        if (r->n_acks != 0U && (int32_t)(r->ack_ms - deadline) < 0) {
-            deadline = r->ack_ms;
         }
     }
     return deadline;
@@ -400,36 +389,22 @@ static bool topic(char *buf, size_t cap, const char *dir, const char *serial, co
 
 static bool topics_ok(iotc_reg_t *r)
 {
-    /* A configuration acknowledgement's topic, with the longest domain
-     * name, IOTC_REG_NAME_MAX (32) characters. */
-    static const char longest[] = "/config/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ack";
-    char ack[IOTC_SERIAL_MAX + sizeof(longest) + 4U];
     const char *serial = iotc_serial(r->c);
 
     if (!topic(r->topic_register, sizeof(r->topic_register), "d2c/", serial, "/register") ||
-        !topic(r->topic_ack, sizeof(r->topic_ack), "c2d/", serial, "/register/ack") ||
-        !topic(r->topic_config, sizeof(r->topic_config), "c2d/", serial, "/config/+") ||
-        !topic(ack, sizeof(ack), "d2c/", serial, longest)) {
+        !topic(r->topic_ack, sizeof(r->topic_ack), "c2d/", serial, "/register/ack")) {
         return false;
     }
     return iotc_module_topic_ok(r->c, r->topic_register, strlen(r->topic_register), false) &&
-           iotc_module_topic_ok(r->c, r->topic_ack, strlen(r->topic_ack), true) &&
-           iotc_module_topic_ok(r->c, r->topic_config, strlen(r->topic_config), true) &&
-           iotc_module_topic_ok(r->c, ack, strlen(ack), false);
+           iotc_module_topic_ok(r->c, r->topic_ack, strlen(r->topic_ack), true);
 }
 
-/* The application's sections and domains: names as the contract has
- * them, none twice, none the client's, and their functions. */
+/* The application's sections: names as the contract has them, none
+ * twice, none the client's, and their functions. */
 static const char *config_error(const iotc_reg_config_t *cfg)
 {
-    if ((cfg->n_sections != 0U && cfg->sections == NULL) || (cfg->n_domains != 0U && cfg->domains == NULL)) {
-        return "";
-    }
-    if (cfg->n_sections > IOTC_REG_MEMBERS_MAX - IOTC_REG_OWN_MEMBERS) {
-        return "";
-    }
-    if (cfg->n_domains > IOTC_REG_DOMAINS_MAX || cfg->ack_timeout_ms > INT32_MAX ||
-        (cfg->config != NULL && cfg->n_domains != 0U)) {
+    if ((cfg->n_sections != 0U && cfg->sections == NULL) ||
+        cfg->n_sections > IOTC_REG_MEMBERS_MAX - IOTC_REG_OWN_MEMBERS || cfg->ack_timeout_ms > INT32_MAX) {
         return "";
     }
     for (size_t i = 0; i < cfg->n_sections; i++) {
@@ -440,19 +415,6 @@ static const char *config_error(const iotc_reg_config_t *cfg)
         for (size_t k = 0; k < i; k++) {
             if (strcmp(cfg->sections[k].name, s->name) == 0) {
                 return s->name;
-            }
-        }
-    }
-    for (size_t i = 0; i < cfg->n_domains; i++) {
-        const iotc_cfg_domain_t *d = &cfg->domains[i];
-        if (!iotc_reg_name_ok(d->name) || d->check == NULL || d->apply == NULL) {
-            return d->name != NULL ? d->name : "";
-        }
-        for (size_t k = 0; k < IOTC_REG_OWN_DOMAINS + i; k++) {
-            const char *other = k < IOTC_REG_OWN_DOMAINS ? iotc_reg_own_domains[k].name
-                                                         : cfg->domains[k - IOTC_REG_OWN_DOMAINS].name;
-            if (strcmp(other, d->name) == 0) {
-                return d->name;
             }
         }
     }
@@ -485,10 +447,6 @@ iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *c
     if (r->cfg.ack_timeout_ms == 0U) {
         r->cfg.ack_timeout_ms = IOTC_REG_ACK_TIMEOUT_MS;
     }
-    for (size_t i = 0; i < IOTC_REG_DOMAINS_ALL; i++) {
-        r->version[i][0] = '0';   /* none yet: the built-in defaults (CFG-5) */
-    }
-    iotc_module_mqtt_settings(c, &r->builtin);   /* the mqtt domain's defaults */
 
     /* The topics, within the profile's limits (MQTT-10), and an
      * acknowledgement within the receive buffer. */
@@ -520,9 +478,6 @@ iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *c
     r->sub_ack.filter = r->topic_ack;
     r->sub_ack.on_message = on_ack;
     r->sub_ack.ctx = r;
-    r->sub_config.filter = r->topic_config;
-    r->sub_config.on_message = on_config;
-    r->sub_config.ctx = r;
 
     r->m.name = "reg";
     r->m.on_connected = on_connected;
@@ -535,9 +490,6 @@ iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *c
     }
     iotc_module_gate(c, &r->m, false);   /* until the cloud has stored the registration (REG-8) */
     r->state = IOTC_REG_OFFLINE;
-    if (r->cfg.config == NULL) {
-        iotc_reg_restore(r);   /* the domains kept before the restart (CFG-6) */
-    }
     return IOTC_OK;
 }
 

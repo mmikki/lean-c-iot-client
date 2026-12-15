@@ -11,8 +11,8 @@ system step does; other builds skip them.
 The scenarios are PoC-3's (poc/forwarding/leg/test_leg.py): the templates
 both ways, the QoS policy in a held cloud, a killed forwarder, a restarted
 local broker, a flood, and refused rule sets, from the local file and from
-the cloud, in either configuration model; and the logs, which hold no
-secrets (LOG-4).
+the cloud, through the PoC's cloud in the reconciled model (the forwarder
+has no other); and the logs, which hold no secrets (LOG-4).
 """
 
 from __future__ import annotations
@@ -461,77 +461,12 @@ def test_overlapping_local_namespaces_are_refused(device, tmp_path, local_broker
     device.wait_for_exit(code=1)
 
 
-def test_the_cloud_changes_the_rules_and_a_bad_set_is_refused(device, tmp_path, local_broker, sensor, cloud,
-                                                              handler):  # fmt: skip
-    """FWD-25 to FWD-31: nothing forwarded until the cloud's fwd domain
-    (CFG-10); then the domain checked whole, applied between two messages,
-    refused with the old set kept."""
-    device.start("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))
-    assert handler.register()["config"]["fwd"] == "0"
-    wait_ready(device)
-    sensor.publish("cloud/out/sensors/t1/data", {"seq": 0}, qos=1)
-    cloud.expect_no_publish(UP + "#", duration=1.5)   # no rules yet: dropped, not forwarded
+# --- The rules from the cloud (FWD-25 to FWD-31) ------------------------------------------------
 
-    handler.configure("fwd", "4", {"rules": RULES})
-    assert handler.config_ack("fwd")["result"] == "applied"
-    device.wait_for_log("fwd.rules", rule_set="4", cfg_result="applied")
-    handler.configure("fwd", "5", {"rules": OVERLAPPING})
-    ack = handler.config_ack("fwd")
-    assert ack["result"] == "refused" and ack["version"] == "5"
-    sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
-    assert receive(cloud, UP + "telemetry/t1", 1) == [1]   # the old set still forwards
-
-    longest = "6." + "a" * 62   # the schema's longest version: app.fwd_stats still whole
-    handler.configure("fwd", longest, {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#",
-                                                  "to": "all/{#}"}]})  # fmt: skip
-    assert handler.config_ack("fwd")["result"] == "applied"
-    device.wait_for_log("fwd.rules", rule_set=longest, cfg_result="applied")
-    sensor.publish("cloud/out/sensors/t1/data", {"seq": 2}, qos=1)
-    assert receive(cloud, UP + "all/t1/data", 1) == [2]
-    counts = stats(device)
-    assert counts["rule_set"] == longest
-    assert counts["up_forwarded"] == 2
-    assert counts["up_no_rule"] == 1   # the one before the cloud's rules
+RECONCILING = ("--register", "--reg-ack-timeout", 1000)
 
 
-def test_rules_in_the_local_file_are_refused_with_registration(device, tmp_path, local_broker):
-    """FWD-31, CFG-10: with the registration module the rules are the
-    cloud's, so a forgotten local set can't forward behind its back."""
-    device.start("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
-    device.wait_for_log("app.config_error")
-    device.wait_for_exit(code=2)
-
-
-def test_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_broker, sensor, cloud, handler):
-    """FWD-31 with CFG-6: after a restart the cloud's set forwards at once,
-    before the cloud sends anything."""
-    state = tmp_path / "state"
-    state.mkdir()
-    options = ("--register", "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True),
-               "--state-dir", state)  # fmt: skip
-    device.start(*options)
-    handler.register()
-    wait_ready(device)
-    handler.configure("fwd", "6", {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#",
-                                              "to": "all/{#}"}]})  # fmt: skip
-    assert handler.config_ack("fwd")["result"] == "applied"
-    device.stop()
-
-    device.start(*options)
-    device.wait_for_log("cfg.restored", domain="fwd", cfg_result="applied")
-    assert handler.register()["config"]["fwd"] == "6"
-    wait_ready(device)
-    sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
-    assert receive(cloud, UP + "all/t1/data", 1) == [1]
-    assert stats(device)["rule_set"] == "6"
-
-
-# --- The rules reconciled (FWD-25 in the reconciled model) -----------------------------------
-
-RECONCILING = ("--register", "--reg-ack-timeout", 1000, "--recon")
-
-
-def test_reconciled_the_cloud_changes_the_rules_and_a_bad_set_is_rejected(device, tmp_path, local_broker, sensor,
+def test_the_cloud_changes_the_rules_and_a_bad_set_is_rejected(device, tmp_path, local_broker, sensor,
                                                                            cloud, handler):  # fmt: skip
     """The fwd domain in CBOR, through the PoC's cloud: a new device has
     the empty map, no rules (FWD-31); a set is checked whole (FWD-28) and
@@ -567,7 +502,7 @@ def test_reconciled_the_cloud_changes_the_rules_and_a_bad_set_is_rejected(device
     assert counts["up_no_rule"] == 1   # the one before the cloud's rules
 
 
-def test_reconciled_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_broker, sensor, cloud,
+def test_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_broker, sensor, cloud,
                                                                handler):  # fmt: skip
     """Applied from storage at start: the set forwards before the cloud
     sends anything (RCN-12, RCN-14)."""
@@ -590,8 +525,9 @@ def test_reconciled_the_clouds_rules_are_kept_across_a_restart(device, tmp_path,
     assert receive(cloud, UP + "all/t1/data", 1) == [1]
 
 
-def test_reconciled_rules_in_the_local_file_are_refused(device, tmp_path, local_broker):
-    """FWD-31 in the reconciled model too: the rules are the cloud's."""
+def test_rules_in_the_local_file_are_refused_with_registration(device, tmp_path, local_broker):
+    """FWD-31, CFG-10: with registration the rules are the cloud's, so a
+    forgotten local set can't forward behind its back."""
     device.start(*RECONCILING, "--state-dir", tmp_path, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
     device.wait_for_log("app.config_error")
     device.wait_for_exit(code=2)

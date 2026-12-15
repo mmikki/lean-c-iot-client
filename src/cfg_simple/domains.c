@@ -6,7 +6,7 @@
  */
 #include <string.h>
 
-#include "reg_private.h"
+#include "cfg_simple_private.h"
 
 /* --- debug ------------------------------------------------------------------------ */
 
@@ -101,7 +101,7 @@ static iotc_status_t debug_check(void *ctx, const iotc_json_t *settings, iotc_cf
 
 static void debug_apply(void *ctx, const iotc_json_t *settings, const char *version)
 {
-    iotc_reg_t *r = ctx;
+    iotc_cfg_simple_t *r = ctx;
     levels_t l;
 
     (void)version;
@@ -148,7 +148,7 @@ static bool within(const iotc_json_t *j, const char *path, uint32_t min, uint32_
     return true;
 }
 
-static iotc_status_t mqtt_read(const iotc_reg_t *r, const iotc_json_t *settings, iotc_mqtt_settings_t *s,
+static iotc_status_t mqtt_read(const iotc_cfg_simple_t *r, const iotc_json_t *settings, iotc_mqtt_settings_t *s,
                                const char **reason)
 {
     static const char *top[] = { "keep_alive_s", "backoff", NULL };
@@ -199,7 +199,7 @@ static iotc_status_t mqtt_check(void *ctx, const iotc_json_t *settings, iotc_cfg
 
 static void mqtt_apply(void *ctx, const iotc_json_t *settings, const char *version)
 {
-    iotc_reg_t *r = ctx;
+    iotc_cfg_simple_t *r = ctx;
     iotc_mqtt_settings_t s;
     const char *reason;
 
@@ -211,17 +211,17 @@ static void mqtt_apply(void *ctx, const iotc_json_t *settings, const char *versi
 
 /* --- The table ------------------------------------------------------------------------ */
 
-const iotc_cfg_domain_t iotc_reg_own_domains[IOTC_REG_OWN_DOMAINS] = {
+const iotc_cfg_domain_t cfg_simple_own_domains[CFG_SIMPLE_OWN_DOMAINS] = {
     { "debug", debug_check, debug_apply, NULL, true },   /* a restart ends a flood of logs (CFG-6) */
     { "mqtt", mqtt_check, mqtt_apply, NULL, false },
 };
 
-const iotc_cfg_domain_t *iotc_reg_domain(iotc_reg_t *r, size_t i, void **ctx)
+const iotc_cfg_domain_t *cfg_simple_domain(iotc_cfg_simple_t *r, size_t i, void **ctx)
 {
-    if (i < IOTC_REG_OWN_DOMAINS) {
+    if (i < CFG_SIMPLE_OWN_DOMAINS) {
         *ctx = r;   /* the client's own take the module */
-        return &iotc_reg_own_domains[i];
+        return &cfg_simple_own_domains[i];
     }
-    *ctx = r->cfg.domains[i - IOTC_REG_OWN_DOMAINS].ctx;
-    return &r->cfg.domains[i - IOTC_REG_OWN_DOMAINS];
+    *ctx = r->cfg.domains[i - CFG_SIMPLE_OWN_DOMAINS].ctx;
+    return &r->cfg.domains[i - CFG_SIMPLE_OWN_DOMAINS];
 }
