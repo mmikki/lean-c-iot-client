@@ -9,79 +9,22 @@ from __future__ import annotations
 
 import sys
 
-from check_api import cbor_as_json, payload_validator
 from conftest import ROOT, SERIAL, TELEMETRY
+from recon_bridge import Bridge
 
 sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
 import dcbor  # noqa: E402  the PoC's deterministic CBOR
-from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE, Cloud  # noqa: E402
+from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
 RECONCILING = ("--register", "--reg-ack-timeout", 1000, "--recon")
-VALIDATORS = {}
-
-
-def check(kind: str, msg: dict) -> None:
-    """A message, either way, against its schema in api/schemas/recon/
-    (api/asyncapi-recon.yaml): the test can't pass on one the contract
-    doesn't allow."""
-    name = f"recon/{kind.replace('/', '-')}.schema.json"
-    if name not in VALIDATORS:
-        VALIDATORS[name] = payload_validator(name)
-    errors = [e.message for e in VALIDATORS[name].iter_errors(cbor_as_json(msg))]
-    assert not errors, f"{name}: {errors} in {msg}"
-
-
-class Bridge:
-    """The PoC's cloud on the broker. What the device sends goes to
-    Cloud.receive, one message at a time as the test takes it; what the
-    cloud sends, its out queue, goes to the device, in deterministic CBOR.
-    The cloud knows the device as the factory left it: every domain empty."""
-
-    def __init__(self, mqtt):
-        self.mqtt = mqtt
-        self.cloud = Cloud()
-        self.cloud.manufactured(SERIAL, "ref", None, {})
-
-    @property
-    def record(self):
-        return self.cloud.devices[SERIAL]
-
-    def send(self) -> None:
-        while self.cloud.out:
-            serial, kind, msg = self.cloud.out.pop(0)
-            check(kind, msg)
-            self.mqtt.publish(f"c2d/{serial}/cfg/{kind}", dcbor.encode(msg), qos=0)
-
-    def take(self, kind: str, timeout: float = 10) -> dict:
-        """The device's next message of this type, received by the cloud,
-        and what the cloud answers sent."""
-        message = self.mqtt.wait_for_publish(f"d2c/{SERIAL}/cfg/{kind}", timeout)
-        assert message.qos == 0
-        msg = dcbor.decode(message.payload)
-        assert dcbor.encode(msg) == message.payload, "not deterministic CBOR"
-        check(kind, msg)
-        self.cloud.receive(SERIAL, kind, msg)
-        self.send()
-        return msg
-
-    def desire(self, value: dict) -> None:
-        self.cloud.desire(SERIAL, "telemetry", 1, value)
-        self.send()
-
-
-def registered(handler, bridge: Bridge) -> dict:
-    """The registration, stored; the cloud takes its limits."""
-    config = handler.register()["config"]
-    bridge.cloud.registered(SERIAL, config)
-    return config
 
 
 def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, link, handler, cloud, tmp_path):
-    bridge = Bridge(cloud)
+    bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)  # a new device: the empty map
-    assert registered(handler, bridge) == {
+    assert bridge.registered(handler) == {
         "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": True, "audit_events": 32,
         "max_packet": 1920,
     }  # fmt: skip
@@ -105,10 +48,10 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
 
 
 def test_a_content_invalid_for_the_device_is_rejected_and_not_applied(device, link, handler, cloud, tmp_path):
-    bridge = Bridge(cloud)
+    bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)
-    registered(handler, bridge)
+    bridge.registered(handler)
     bridge.take("state")
 
     bridge.desire({"enabled": True})  # without its interval
@@ -121,9 +64,9 @@ def test_a_content_invalid_for_the_device_is_rejected_and_not_applied(device, li
 
 
 def test_a_restart_applies_what_storage_kept_and_numbers_its_reports_higher(device, link, handler, cloud, tmp_path):
-    bridge = Bridge(cloud)
+    bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
-    registered(handler, bridge)
+    bridge.registered(handler)
     first = bridge.take("state")["seq"]
     bridge.desire({"enabled": True, "interval_s": 2})
     bridge.take("state")
@@ -131,7 +74,7 @@ def test_a_restart_applies_what_storage_kept_and_numbers_its_reports_higher(devi
 
     device.start(*RECONCILING, "--state-dir", tmp_path)
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=2000)  # before it connects
-    registered(handler, bridge)
+    bridge.registered(handler)
     report = bridge.take("state")
     assert report["full"] is True
     assert report["seq"] > first + 1  # a new block of numbers at each start
@@ -140,18 +83,18 @@ def test_a_restart_applies_what_storage_kept_and_numbers_its_reports_higher(devi
 
 
 def test_a_cloud_without_the_content_fetches_it(device, link, handler, cloud, tmp_path):
-    bridge = Bridge(cloud)
+    bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
-    registered(handler, bridge)
+    bridge.registered(handler)
     bridge.take("state")
     bridge.desire({"enabled": True, "interval_s": 3})
     bridge.take("state")
     assert device.stop().code == 0
 
     # Another cloud, which has neither the content nor its record.
-    bridge = Bridge(cloud)
+    bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
-    registered(handler, bridge)
+    bridge.registered(handler)
     bridge.take("state")
     assert bridge.record.status["telemetry"] == FETCHING
     content = bridge.take("content")

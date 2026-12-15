@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FLOORS = ROOT / "scripts/coverage_floors.txt"
-OURS = ("src/", "pal/linux/")
+OURS = ("src/", "pal/linux/", "pal/common/")
 
 
 def measure(build: Path) -> dict[str, tuple[float, float]]:

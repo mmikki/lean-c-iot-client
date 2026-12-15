@@ -143,7 +143,10 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);
  * The registration module checks each record it reads, so for it a PAL
  * needn't make writes atomic; configuration reconciliation needs them
  * atomic: after a power loss, a record is the old one or the new one,
- * never a mix. A PAL without storage gives IOTC_E_NOT_FOUND from each. */
+ * never a mix. A PAL without storage gives IOTC_E_NOT_FOUND from each.
+ * The Linux PAL keeps them as files (pal/linux/store.c); a PAL on a flash
+ * without a file system can use the store on LittleFS
+ * (iotc_store_lfs.h), as the FreeRTOS PAL does. */
 
 /* Read the record named name into buf: IOTC_E_NOT_FOUND if there is none,
  * IOTC_E_TOO_LARGE if it doesn't fit cap. */
@@ -156,7 +159,8 @@ iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *name, size_t offset, 
                                 size_t *got);
 
 /* Replace the record named name with the parts, one after the other. May
- * block for as long as the medium takes. */
+ * block for as long as the medium takes. A write that fails leaves the old
+ * record; the store on LittleFS says IOTC_E_FULL when it has no room. */
 iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n);
 
 /* Remove the record named name, if there is one. */

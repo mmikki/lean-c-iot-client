@@ -532,7 +532,9 @@ state instead:
      module's gate; tested against the PoC's cloud over Mosquitto
      (the PoC's README, "The module inside the client").
 
-   **Still open:** storage on FreeRTOS, which its PAL doesn't have yet.
+   **Since:** storage on FreeRTOS, LittleFS on the board's flash, proven
+   in QEMU with a power cut at every flash operation (api-design.md,
+   section 24).
 
 Decided by the owner on 2026-12-13, and written into section 2: integers
 only at first; limits on the number of domains and on each one's size,

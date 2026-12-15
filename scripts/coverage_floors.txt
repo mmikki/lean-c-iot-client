@@ -4,6 +4,10 @@
 #
 # Set on 2026-12-12 at that day's figures, rounded down.
 
+pal/common/iotc_log_compact.c   94  73   # pal/common measured since 2026-12-15
+pal/common/iotc_log_json.c      95  91
+pal/common/iotc_log_names.c     90  87
+pal/common/iotc_store_lfs.c     92  71   # flash failures besides power cuts: the board's tests
 pal/linux/iotc_pal_linux.c      80  60
 pal/linux/proxy.c                8   1   # the HTTP CONNECT proxy: the system tests (test_connection.py)
 pal/linux/resolver.c            56  33   # c-ares: the system tests (test_connection.py)

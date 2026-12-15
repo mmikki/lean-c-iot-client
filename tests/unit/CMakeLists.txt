@@ -63,6 +63,22 @@ target_link_libraries(test_reg PRIVATE iotc_reg)
 add_dependencies(test_reg api_vectors)
 iotc_unit_test(test_recon)
 target_link_libraries(test_recon PRIVATE iotc_recon iotc_reg)
+iotc_unit_test(test_store_lfs)
+target_sources(test_store_lfs PRIVATE sim_flash.c)
+target_link_libraries(test_store_lfs PRIVATE iotc_store_lfs)
+# The store again, with LittleFS, under the address and undefined
+# behaviour sanitizers: a pointer kept past its object (LittleFS keeps
+# several) fails here, where the plain build may pass by luck.
+add_executable(test_store_lfs_san test_store_lfs.c sim_flash.c ${PROJECT_SOURCE_DIR}/pal/common/iotc_store_lfs.c
+    ${PROJECT_SOURCE_DIR}/third_party/littlefs/lfs.c ${PROJECT_SOURCE_DIR}/third_party/littlefs/lfs_util.c)
+target_include_directories(test_store_lfs_san PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/pal/include
+    ${PROJECT_SOURCE_DIR}/third_party/littlefs)
+target_compile_definitions(test_store_lfs_san PRIVATE LFS_NO_MALLOC LFS_NO_DEBUG LFS_NO_WARN LFS_NO_ERROR ROUNDS=3)
+target_compile_options(test_store_lfs_san PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all
+    -fno-omit-frame-pointer)
+target_link_options(test_store_lfs_san PRIVATE -fsanitize=address,undefined)
+target_link_libraries(test_store_lfs_san PRIVATE unity)
+add_test(NAME test_store_lfs_san COMMAND test_store_lfs_san)
 target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt"
                           LOG_DECODED="${PROJECT_SOURCE_DIR}/tests/log/decoded.jsonl")
 target_link_libraries(test_log PRIVATE iotc_log_json)
@@ -166,7 +182,7 @@ foreach(header ${IOTC_PUBLIC_HEADERS})
 endforeach()
 add_library(header_checks OBJECT ${header_checks})
 target_include_directories(header_checks PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/pal/include)
-target_link_libraries(header_checks PRIVATE coremqtt)
+target_link_libraries(header_checks PRIVATE coremqtt littlefs)
 target_compile_options(header_checks PRIVATE ${IOTC_WARNINGS})
 
 # The forwarder's local leg, on bytes alone (api-design.md, section 18.4).

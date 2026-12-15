@@ -57,6 +57,12 @@ add_library(board STATIC ${BOARD}/board.c ${BOARD}/startup.c)
 target_include_directories(board PUBLIC ${BOARD})
 target_compile_options(board PRIVATE -Wall -Wextra -Werror)
 
+# TEST ONLY: the store's flash, a host file through semihosting.
+add_library(flash_file STATIC ${BOARD}/flash_file.c)
+target_include_directories(flash_file PUBLIC ${BOARD} ${ROOT}/pal/include)
+target_link_libraries(flash_file PUBLIC board littlefs)
+target_compile_options(flash_file PRIVATE ${IOTC_WARNINGS})
+
 add_library(board_net STATIC ${BOARD}/board_net.c)
 target_link_libraries(board_net PUBLIC board freertos_tcp)
 target_compile_options(board_net PRIVATE -Wall -Wextra -Werror)
@@ -70,7 +76,7 @@ target_include_directories(area PUBLIC ${PAL})
 target_compile_options(area PRIVATE ${IOTC_WARNINGS})
 add_library(iotc_pal_freertos STATIC ${PAL}/iotc_pal_freertos.c ${PAL}/resolver.c)
 target_include_directories(iotc_pal_freertos PUBLIC ${PAL})
-target_link_libraries(iotc_pal_freertos PUBLIC freertos_tcp iotc_json iotc_log_compact)
+target_link_libraries(iotc_pal_freertos PUBLIC freertos_tcp iotc_json iotc_log_compact iotc_store_lfs)
 target_compile_options(iotc_pal_freertos PRIVATE ${IOTC_WARNINGS})
 
 # What Mbed TLS asks of the platform: for a firmware with TLS.
@@ -115,8 +121,8 @@ iotc_firmware(test_pal test_pal.c)
 target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
 
 iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c)
-target_link_libraries(iotc_ref.axf PRIVATE iotc_reg iotc iotc_pal_freertos iotc_pal_freertos_mbedtls iotc_token
-    test_entropy board_net area)
+target_link_libraries(iotc_ref.axf PRIVATE iotc_recon iotc_reg iotc iotc_pal_freertos iotc_pal_freertos_mbedtls iotc_token
+    test_entropy board_net area flash_file)
 if(IOTC_FW_MEASURE)
     target_compile_definitions(iotc_ref.axf PRIVATE IOTC_REF_MEASURE)
 endif()

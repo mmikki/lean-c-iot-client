@@ -177,6 +177,8 @@ doesn't see the core's level, and its events are rare.
 | 0x0501 | `proxy.reply` | info if 200, else warn | `http_status`: the proxy's, 0 if the reply wasn't HTTP or didn't fit `IOTC_PAL_PROXY_BUF` | The HTTP CONNECT proxy answered (CONN-8). Anything but 200 fails the attempt in `tcp_connecting`. The credentials are never logged. |
 | 0x0502 | `sock.send_error` | warn | `error`: the network stack's, as it gave it | The FreeRTOS PAL's send failed with an error other than "try again" or "closed", which fails the connection; the core logs only `reason=tcp` or `tls`. |
 | 0x0503 | `sock.recv_error` | warn | `error`, as for `sock.send_error` | The same for a receive: in a TLS handshake, the core's `conn.failed` then has `error=-76`, Mbed TLS's `MBEDTLS_ERR_NET_RECV_FAILED`. |
+| 0x0504 | `store.formatted` | info | `bytes`: the store's size | The FreeRTOS PAL found no file system on its store's flash at start-up, and made one, empty (CFG-6, RCN-14): a new device's, or one a fault lost. Only then: a device that logs it at every start loses what it stores. |
+| 0x0505 | `store.failed` | error | `error`: LittleFS's | The FreeRTOS PAL couldn't mount its store, or the flash failed: it runs without records until the next start, and leaves the flash as it is. |
 
 ## Field keys
 

@@ -59,6 +59,8 @@
     X(IOTC_LOG_PROXY_REPLY, 0x0501, "proxy.reply") \
     X(IOTC_LOG_SOCK_SEND_ERROR, 0x0502, "sock.send_error") \
     X(IOTC_LOG_SOCK_RECV_ERROR, 0x0503, "sock.recv_error") \
+    X(IOTC_LOG_STORE_FORMATTED, 0x0504, "store.formatted") \
+    X(IOTC_LOG_STORE_FAILED, 0x0505, "store.failed") \
     X(IOTC_LOG_RECON_STARTED, 0x0601, "recon.started") \
     X(IOTC_LOG_RECON_FAILED, 0x0602, "recon.failed") \
     X(IOTC_LOG_RECON_STATE, 0x0603, "recon.state") \

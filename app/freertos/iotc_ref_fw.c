@@ -29,8 +29,17 @@
  * on stderr. Exits 2 when the settings are wrong, and 1 when the PAL or
  * iotc_init() refuses them.
  *
+ * - with TAG_RECON as well, gives the telemetry domain to the configuration
+ *   reconciliation module instead (docs/config-reconciliation.md), as
+ *   iotc-ref --recon: the same settings, in deterministic CBOR; it needs
+ *   the store (TAG_FLASH_FILE). Each content applied logs
+ *   app.recon_applied.
+ *
  * TEST ONLY: TAG_SEED seeds test_entropy.c, as QEMU's board has no TRNG
- * (SEC-2); and TAG_UNIX_TIME stands in for SNTP.
+ * (SEC-2); and TAG_UNIX_TIME stands in for SNTP. TAG_FLASH_FILE is the
+ * host's file that stands for the store's flash, which QEMU's board
+ * hasn't (flash_file.h): without it, the PAL has no store. TAG_FLASH_CUT
+ * cuts the power at that program or erase of it.
  *
  * The measurement build (IOTC_REF_MEASURE; IOTC_FW_MEASURE in
  * firmware/CMakeLists.txt) logs "app.memory" at each connection and at the
@@ -49,10 +58,13 @@
 #include "area.h"
 #include "board.h"
 #include "board_net.h"
+#include "flash_file.h"
 #include "iotc/iotc.h"
+#include "iotc/iotc_recon.h"
 #include "iotc/iotc_reg.h"
 #include "iotc_pal_freertos.h"
 #include "iotc_token.h"
+#include "recon_cbor.h"
 #include "test_entropy.h"
 
 /* The settings area's tags (tests/firmware/area.py writes them). */
@@ -77,7 +89,10 @@ enum {
     TAG_MODEL,                  /* pal_device_info()'s */
     TAG_REGISTER,               /* u32: 1 to register */
     TAG_REG_ACK_TIMEOUT,        /* u32, ms */
-    TAG_UNIX_TIME               /* u32: TEST ONLY, the wall clock at the start */
+    TAG_UNIX_TIME,              /* u32: TEST ONLY, the wall clock at the start */
+    TAG_FLASH_FILE,             /* TEST ONLY: the store's flash, a host file */
+    TAG_FLASH_CUT,              /* u32: TEST ONLY, cut the power at that flash operation */
+    TAG_RECON                   /* u32: 1 to reconcile the telemetry domain; with TAG_REGISTER */
 };
 
 #define MAX_ANCHORS 4
@@ -93,6 +108,8 @@ enum {
 #define CONSOLE_POLL_MS 20U
 
 static iotc_pal_t pal;
+static flash_file_t flash;
+static char flash_path[128];
 static iotc_t client;
 static iotc_reg_t reg;
 static SemaphoreHandle_t uart_lock;
@@ -109,6 +126,8 @@ static uint8_t qos = 1;
 static volatile uint32_t every;     /* ms between telemetry publishes; 0: none */
 static uint32_t reg_ack_timeout_ms;
 static bool registering;
+static bool reconciling;               /* TAG_RECON */
+static iotc_recon_t recon;
 
 /* A message's buffers, the application's until its IOTC_EV_PUBLISHED. The
  * telemetry task takes a slot and the client's task gives it back. */
@@ -413,13 +432,83 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
         break;
     case IOTC_REG_EV_CONFIG:
         app_log(e->result == IOTC_CFG_REFUSED ? "warn" : "info", "config",
-                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u", e->domain, e->version,
-                (int)e->result, (unsigned int)every);
+                "\"domain\":\"%s\",\"version\":\"%s\",\"result\":%d,\"every_ms\":%u,\"restored\":%s", e->domain,
+                e->version, (int)e->result, (unsigned int)every, e->restored ? "true" : "false");
         break;
     case IOTC_REG_EV_UNREGISTERED:
         app_log("info", "unregistered", "");
         break;
     }
+}
+
+/* --- The telemetry domain, reconciled (TAG_RECON) ------------------------------------------ */
+
+/* As iotc-ref's: the same settings as the JSON domain's, in a CBOR map:
+ * nothing else in it, "enabled" a bool, "interval_s" 1 to 86400 and needed
+ * when enabled. The map is checked CBOR already, with keys under 24
+ * entries. */
+static bool recon_telemetry_read(const uint8_t *content, size_t len, uint32_t *ms)
+{
+    recon_span_t map = { content, len };
+    recon_span_t v;
+    uint64_t interval_s = 0;
+    bool enabled = false, has_interval = false;
+    size_t known = 0;
+
+    if (len == 0U || (content[0] & 0xe0U) != 0xa0U || (content[0] & 0x1fU) > 2U) {
+        return false;   /* a map of at most the two settings */
+    }
+    if (recon_cbor_get(map, "enabled", &v)) {
+        if (v.p[0] != 0xf4U && v.p[0] != 0xf5U) {   /* the span runs to the map's end: its first byte */
+            return false;
+        }
+        enabled = v.p[0] == 0xf5U;
+        known++;
+    }
+    if (recon_cbor_get(map, "interval_s", &v)) {
+        if (!recon_cbor_uint(v, &interval_s) || interval_s < 1U || interval_s > 86400U) {
+            return false;
+        }
+        has_interval = true;
+        known++;
+    }
+    if (known != (size_t)(content[0] & 0x1fU) || (enabled && !has_interval)) {
+        return false;   /* an unknown setting, or enabled without its interval */
+    }
+    *ms = enabled ? (uint32_t)interval_s * 1000U : 0U;
+    return true;
+}
+
+static bool recon_telemetry_valid(void *ctx, uint32_t schema, const uint8_t *content, size_t len)
+{
+    uint32_t ms;
+
+    (void)ctx;
+    return schema == 1U && recon_telemetry_read(content, len, &ms);
+}
+
+static void recon_telemetry_apply(void *ctx, const uint8_t *content, size_t len)
+{
+    uint32_t ms = 0;
+
+    (void)ctx;
+    (void)recon_telemetry_read(content, len, &ms);   /* valid() took it */
+    every = ms;
+    (void)xTaskNotifyGive(telemetry_task_handle);   /* the new interval from now */
+    app_log("info", "recon_applied", "\"domain\":\"telemetry\",\"every_ms\":%u", (unsigned int)ms);
+}
+
+static iotc_status_t start_reconciliation(void)
+{
+    static const iotc_recon_domain_t domains[] = {
+        { "telemetry", 1, recon_telemetry_valid, recon_telemetry_apply, NULL, NULL, 0, NULL },
+    };
+    iotc_recon_config_t rc;
+
+    memset(&rc, 0, sizeof(rc));
+    rc.domains = domains;
+    rc.n_domains = 1;
+    return iotc_recon_init(&recon, &client, &rc);   /* no verifier: no local edits */
 }
 
 static iotc_status_t start_registration(void)
@@ -433,6 +522,12 @@ static iotc_status_t start_registration(void)
     rc.n_sections = 1;
     rc.domains = domains;
     rc.n_domains = 1;
+    if (reconciling) {
+        rc.domains = NULL;   /* the reconciliation module's */
+        rc.n_domains = 0;
+        rc.config = iotc_recon_announce;
+        rc.config_ctx = &recon;
+    }
     rc.on_event = on_reg_event;
     rc.ack_timeout_ms = reg_ack_timeout_ms;
     return iotc_reg_init(&reg, &client, &rc);
@@ -456,8 +551,9 @@ static _Noreturn void stop(void)
 
     iotc_stats(&client, &st);
     app_log("info", "stopped", "\"state\":%d,\"connects\":%u,\"published\":%u,\"received\":%u,"
-            "\"longest_step_us\":%u", (int)iotc_state(&client), (unsigned int)st.connects,
-            (unsigned int)st.published, (unsigned int)st.received, (unsigned int)st.longest_step_us);
+            "\"longest_step_us\":%u,\"flash_ops\":%u", (int)iotc_state(&client), (unsigned int)st.connects,
+            (unsigned int)st.published, (unsigned int)st.received, (unsigned int)st.longest_step_us,
+            (unsigned int)flash.ops);   /* TEST ONLY: the programs and erases of TAG_FLASH_FILE's */
 #ifdef IOTC_REF_MEASURE
     log_memory("stopped");
 #endif
@@ -484,6 +580,7 @@ static void client_task(void *arg)
     pc.firmware = FIRMWARE_VERSION;
     pc.dns_timeout_ms = area_u32(settings, TAG_DNS_TIMEOUT, 0);
     pc.dns_tries = area_u32(settings, TAG_DNS_TRIES, 0);
+    pc.flash = flash_path[0] != '\0' ? &flash.flash : NULL;
     cfg.host = host;
     cfg.port = (uint16_t)area_u32(settings, TAG_PORT, 0);
     cfg.client_id = client_id[0] != '\0' ? client_id : NULL;
@@ -514,6 +611,9 @@ static void client_task(void *arg)
     }
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
+    if (status == IOTC_OK && reconciling) {
+        status = start_reconciliation();   /* applies what the store has, before the first step */
+    }
     if (status == IOTC_OK && registering) {
         status = start_registration();
     }
@@ -527,8 +627,8 @@ static void client_task(void *arg)
     cmd_sub.filter = cmd_topic;
     cmd_sub.qos = 1;
     cmd_sub.on_message = on_command;
-    app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%u", iotc_serial(&client),
-            (unsigned int)sizeof(client));
+    app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%u,\"flash_ops\":%u", iotc_serial(&client),
+            (unsigned int)sizeof(client), (unsigned int)flash.ops);
     running = true;
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
 
@@ -619,9 +719,17 @@ int main(void)
     setting(&settings, TAG_PIN, pin, sizeof(pin), "pin");
     setting(&settings, TAG_CLIENT_ID, client_id, sizeof(client_id), "client id");
     setting(&settings, TAG_MODEL, model, sizeof(model), "model");
+    setting(&settings, TAG_FLASH_FILE, flash_path, sizeof(flash_path), "flash file");
+    if (flash_path[0] != '\0' && !flash_file_open(&flash, flash_path, area_u32(&settings, TAG_FLASH_CUT, 0))) {
+        config_error("flash file: the host refused it");
+    }
     qos = (uint8_t)area_u32(&settings, TAG_QOS, 1);
     every = area_u32(&settings, TAG_PUBLISH_EVERY, 0);
     registering = area_u32(&settings, TAG_REGISTER, 0) != 0U;
+    reconciling = area_u32(&settings, TAG_RECON, 0) != 0U;
+    if (reconciling && (!registering || !area_get(&settings, TAG_FLASH_FILE, &seed, &seed_len))) {
+        config_error("recon: needs register and flash_file");
+    }
     if (registering && every != 0U) {
         config_error("publish_every: not with register (CFG-10)");
     }

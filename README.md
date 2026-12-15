@@ -6,7 +6,7 @@ event loop with no dynamic allocation.
 
 **Status:** 0.1.0, the first release ([CHANGELOG.md](CHANGELOG.md)): the
 client, its registration and forwarding modules, on Linux and on FreeRTOS
-in QEMU. Tested on emulated hardware only; the hardware reference devices
+in QEMU; since then, configuration reconciliation and storage on FreeRTOS. Tested on emulated hardware only; the hardware reference devices
 come next. Before 1.0 a minor release may change the API
 ([docs/maintaining.md](docs/maintaining.md)).
 
@@ -55,7 +55,7 @@ runs:
 | `api` | `api/check_api.py`: the schemas, their examples, references, and the AsyncAPI document against AsyncAPI's JSON Schema |
 | `asyncapi` | AsyncAPI's own CLI validates `api/asyncapi.yaml` |
 | `gcc`, `clang` | Builds with both compilers, warnings as errors; and the release build, with the default Mbed TLS configuration (preset `release`) |
-| `unit` | The unit tests, with Unity and a fake platform layer |
+| `unit` | The unit tests, with Unity and a fake platform layer; the store on LittleFS again under the address and undefined behaviour sanitizers |
 | `coverage` | The unit tests again with gcc's coverage; each file's lines and branches against its floor in `scripts/coverage_floors.txt` |
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
@@ -90,9 +90,9 @@ scripts/log_decode.py capture.txt
 ```
 include/iotc/     the public API
 pal/include/      the platform layer's interface, and the log contract's numbers
-pal/common/       code for platform layers: log names, compact log records
+pal/common/       code for platform layers: log names, compact log records, the store on LittleFS
 pal/linux/        the Linux platform layer: sockets, proxy, resolver, storage
-pal/freertos/     the FreeRTOS platform layer, on FreeRTOS-Plus-TCP, and its token
+pal/freertos/     the FreeRTOS platform layer, on FreeRTOS-Plus-TCP, its token and its store
 src/core/         the core
 src/identity/     the IDevID: PKCS#11, and the PSA driver that signs with it
 src/tls/          the TLS transport and Mbed TLS's pool; config/: trim, the default, and test

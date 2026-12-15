@@ -289,3 +289,35 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
 - **Our workaround:** none needed: the lookup fails after the last try's
   timeout, as the client's own resolve timeout would have it
   (`test_an_unknown_name_fails`).
+
+## LittleFS v2.11.3
+
+Tag `v2.11.3` (https://github.com/littlefs-project/littlefs). Found by
+step 14's host tests (`tests/unit/test_store_lfs.c`; api-design.md,
+section 24.6, which has the traces). 2.11.3 is the version
+`scripts/fetch.sh` pins.
+
+### UP-13: a failed commit leaves the program cache dirty
+
+- **Status:** to check.
+- **What happens:** when `lfs_file_close` fails with `LFS_ERR_NOSPC`,
+  `lfs->pcache` still holds the failed commit's row. The next program
+  fails `LFS_ASSERT(pcache->block == LFS_BLOCK_NULL)` in `lfs_bd_prog`
+  (`lfs.c:263`); with asserts off, as in firmware, it goes on with the
+  stale cache, and a row can be lost or mixed into another without an
+  error.
+- **Workaround:** `iotc_store_lfs.c` unmounts and mounts again after any
+  error in a write, a rename or a remove.
+
+### UP-14: a pending move hides the entry after the moved one
+
+- **Status:** to check.
+- **What happens:** a rename across metadata pairs records a pending move
+  in its first commit. If the power goes before the second, the move is
+  left pending, naming the right entry; but until a write completes it,
+  a lookup in the old pair misses the entry after the moved one, which
+  is on the flash all the time. As the trace reads, `lfs_dir_fetchmatch`
+  shifts the match's id down past the moved one, and `lfs_dir_getslice`
+  then takes the shifted id for the moved one.
+- **Workaround:** `iotc_store_lfs.c` calls `lfs_fs_mkconsistent()` after
+  each mount, before anything reads.

@@ -10,6 +10,8 @@ each connection and at the stop; the figures go to MEASURE_OUT as JSON.
   which the pool, its peak and FreeRTOS's heap in use are as after the
   second connection, and the heap's peak at most one socket higher (R-19).
   The first also imports the token's key, which then stays.
+- The store and reconciliation (api-design.md, section 24): the PAL with
+  LittleFS in it, and the stack a format and the store's writes take.
 """
 
 from __future__ import annotations
@@ -21,7 +23,8 @@ from pathlib import Path
 
 import pytest
 from tiny_test_harness.mqtt_codec import Packet
-from system_conftest import COMMAND, REPLY, SERVER_NAMES, TELEMETRY
+from recon_bridge import Bridge
+from system_conftest import COMMAND, REPLY, SERIAL, SERVER_NAMES, TELEMETRY
 from tiny_test_harness.mqtt_proxy import MqttProxy
 
 # A PUBLISH that fills one TLS record of 16,384 bytes, its largest: the
@@ -161,3 +164,20 @@ def test_with_registration(device, link, handler, cloud):
 
     assert device.stop(timeout=10).code == 0
     save("tls1.3-register", figures_of(device.wait_for_log("app.memory", when="stopped")))
+
+
+@pytest.mark.needs("exit")
+def test_with_reconciliation_and_the_store(device, link, handler, cloud, tmp_path):
+    """The PAL with its store, and the client task's stack, with LittleFS
+    formatting a new flash at the start and writing a change."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(register=1, reg_ack_timeout=30000, recon=1, flash_file=str(tmp_path / "flash.bin"))
+    device.wait_for_log("store.formatted")
+    bridge.registered(handler, timeout=20)
+    bridge.take("state", timeout=20)
+    bridge.desire({"enabled": True, "interval_s": 1})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    bridge.take("state")
+
+    assert device.stop(timeout=10).code == 0
+    save("tls1.3-recon-store", figures_of(device.wait_for_log("app.memory", when="stopped")))

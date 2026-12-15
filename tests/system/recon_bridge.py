@@ -1,0 +1,73 @@
+"""The PoC's cloud (poc/config-reconciliation/cloud.py) on the broker, for
+the reconciliation tests of iotc-ref (tests/system/test_reconciliation.py)
+and of the reference firmware (tests/firmware/test_recon.py). Every message
+both ways is checked against its schema in api/schemas/recon/
+(api/asyncapi-recon.yaml): a test can't pass on one the contract doesn't
+allow."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from check_api import cbor_as_json, payload_validator
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "poc/config-reconciliation"))
+import dcbor  # noqa: E402  the PoC's deterministic CBOR
+from cloud import Cloud  # noqa: E402
+
+VALIDATORS = {}
+
+
+def check(kind: str, msg: dict) -> None:
+    """A message, either way, against its schema."""
+    name = f"recon/{kind.replace('/', '-')}.schema.json"
+    if name not in VALIDATORS:
+        VALIDATORS[name] = payload_validator(name)
+    errors = [e.message for e in VALIDATORS[name].iter_errors(cbor_as_json(msg))]
+    assert not errors, f"{name}: {errors} in {msg}"
+
+
+class Bridge:
+    """The PoC's cloud on the broker. What the device sends goes to
+    Cloud.receive, one message at a time as the test takes it; what the
+    cloud sends, its out queue, goes to the device, in deterministic CBOR.
+    The cloud knows the device as the factory left it: every domain empty."""
+
+    def __init__(self, mqtt, serial: str):
+        self.mqtt = mqtt
+        self.serial = serial
+        self.cloud = Cloud()
+        self.cloud.manufactured(serial, "ref", None, {})
+
+    @property
+    def record(self):
+        return self.cloud.devices[self.serial]
+
+    def send(self) -> None:
+        while self.cloud.out:
+            serial, kind, msg = self.cloud.out.pop(0)
+            check(kind, msg)
+            self.mqtt.publish(f"c2d/{serial}/cfg/{kind}", dcbor.encode(msg), qos=0)
+
+    def take(self, kind: str, timeout: float = 10) -> dict:
+        """The device's next message of this type, received by the cloud,
+        and what the cloud answers sent."""
+        message = self.mqtt.wait_for_publish(f"d2c/{self.serial}/cfg/{kind}", timeout)
+        assert message.qos == 0
+        msg = dcbor.decode(message.payload)
+        assert dcbor.encode(msg) == message.payload, "not deterministic CBOR"
+        check(kind, msg)
+        self.cloud.receive(self.serial, kind, msg)
+        self.send()
+        return msg
+
+    def desire(self, value: dict) -> None:
+        self.cloud.desire(self.serial, "telemetry", 1, value)
+        self.send()
+
+    def registered(self, handler, timeout: float = 10) -> dict:
+        """The registration, stored; the cloud takes its limits."""
+        config = handler.register(timeout)["config"]
+        self.cloud.registered(self.serial, config)
+        return config

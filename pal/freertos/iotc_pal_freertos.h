@@ -20,6 +20,11 @@
  * (SEC-2). The PAL draws on it for pal_random(), Mbed TLS
  * (MBEDTLS_PSA_DRIVER_GET_ENTROPY) and Plus-TCP's random numbers.
  * test_entropy.c is one for QEMU, which has no TRNG: TEST ONLY.
+ *
+ * The store: LittleFS on the board's flash (iotc_flash.h,
+ * iotc_store_lfs.h; api-design.md, section 24), mounted by init. A new
+ * flash is formatted, and init logs store.formatted; one that can't be
+ * mounted leaves the PAL without records, and init logs store.failed.
  */
 #ifndef IOTC_PAL_FREERTOS_H
 #define IOTC_PAL_FREERTOS_H
@@ -34,6 +39,7 @@
 #include "FreeRTOS_Sockets.h"
 
 #include "iotc_pal.h"
+#include "iotc_store_lfs.h"
 
 typedef struct {
     /* Where the log goes: one whole line, with its line end, per call. */
@@ -45,6 +51,9 @@ typedef struct {
     const char *firmware;       /* the firmware's version, or NULL */
     uint32_t dns_timeout_ms;    /* per try; 0: 2 s */
     uint32_t dns_tries;         /* 0: 3 */
+    /* The flash for the store (CFG-6, RCN-14): the board's, or NULL for a
+     * PAL without one. */
+    const iotc_flash_t *flash;
 } iotc_pal_freertos_config_t;
 
 /* The PAL's state. Its fields are the PAL's own. */
@@ -68,10 +77,13 @@ struct iotc_pal {
     bool time_known;
     int64_t time_base_s;
     uint32_t time_base_ms;
+    /* The store, on cfg.flash: LittleFS, about 4 KB with its buffers. */
+    iotc_store_lfs_t store;
 };
 
 /* From a task, once the network is up: IOTC_OK, or IOTC_E_INTERNAL when
- * FreeRTOS's heap can't hold the sockets or the mutexes. */
+ * FreeRTOS's heap can't hold the sockets or the mutexes. A store that
+ * can't be mounted doesn't fail it. */
 iotc_status_t iotc_pal_freertos_init(iotc_pal_t *p, const iotc_pal_freertos_config_t *cfg);
 /* Close the sockets, at once, and free what init took. */
 void iotc_pal_freertos_free(iotc_pal_t *p);

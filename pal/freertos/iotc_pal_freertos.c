@@ -25,6 +25,34 @@
 
 #define CLOSE_LINGER_MS 2000U
 
+/* The store, on the board's flash: logged when it is new, or fails. */
+static void mount_store(iotc_pal_t *p)
+{
+    bool formatted = false;
+    iotc_log_field_t f;
+    iotc_log_event_t e;
+
+    memset(&f, 0, sizeof(f));
+    if (iotc_store_lfs_mount(&p->store, p->cfg.flash, &formatted) != IOTC_OK) {
+        f.key = (uint8_t)IOTC_KEY_ERROR;
+        f.type = IOTC_FIELD_I32;
+        f.v.i32 = (int32_t)p->store.error;
+        e.level = IOTC_LOG_ERROR;
+        e.id = (uint16_t)IOTC_LOG_STORE_FAILED;
+    } else if (formatted) {
+        f.key = (uint8_t)IOTC_KEY_BYTES;
+        f.type = IOTC_FIELD_U32;
+        f.v.u32 = p->cfg.flash->page_size * p->cfg.flash->pages;
+        e.level = IOTC_LOG_INFO;
+        e.id = (uint16_t)IOTC_LOG_STORE_FORMATTED;
+    } else {
+        return;
+    }
+    e.fields = &f;
+    e.n_fields = 1;
+    pal_log(p, &e);
+}
+
 iotc_status_t iotc_pal_freertos_init(iotc_pal_t *p, const iotc_pal_freertos_config_t *cfg)
 {
     memset(p, 0, sizeof(*p));
@@ -43,6 +71,9 @@ iotc_status_t iotc_pal_freertos_init(iotc_pal_t *p, const iotc_pal_freertos_conf
     /* Never bound, so it never has data: it is in the set only for
      * FreeRTOS_SignalSocket() to reach the set through it. */
     FreeRTOS_FD_SET(p->wake, p->set, eSELECT_READ);
+    if (cfg->flash != NULL) {
+        mount_store(p);
+    }
     return IOTC_OK;
 }
 
@@ -56,6 +87,7 @@ static void release(Socket_t *s)
 
 void iotc_pal_freertos_free(iotc_pal_t *p)
 {
+    iotc_store_lfs_unmount(&p->store);
     iotc_pal_freertos_dns_cancel(p);
     pal_sock_close(p);
     release(&p->closing);
@@ -408,41 +440,25 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
     return IOTC_OK;
 }
 
-/* --- Storage (CFG-6): none yet, until the board port ---------------------------------------------- */
+/* --- Storage (CFG-6, RCN-14): LittleFS on the board's flash, if it has one ----------------------- */
 
 iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size_t cap, size_t *len)
 {
-    (void)p;
-    (void)name;
-    (void)buf;
-    (void)cap;
-    *len = 0;
-    return IOTC_E_NOT_FOUND;
+    return iotc_store_lfs_read(&p->store, name, buf, cap, len);
 }
 
 iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *name, size_t offset, uint8_t *buf, size_t len,
                                 size_t *got)
 {
-    (void)p;
-    (void)name;
-    (void)offset;
-    (void)buf;
-    (void)len;
-    *got = 0;
-    return IOTC_E_NOT_FOUND;
+    return iotc_store_lfs_read_at(&p->store, name, offset, buf, len, got);
 }
 
 iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t *parts, size_t n)
 {
-    (void)p;
-    (void)name;
-    (void)parts;
-    (void)n;
-    return IOTC_E_NOT_FOUND;
+    return iotc_store_lfs_write(&p->store, name, parts, n);
 }
 
 void pal_store_erase(iotc_pal_t *p, const char *name)
 {
-    (void)p;
-    (void)name;
+    iotc_store_lfs_erase(&p->store, name);
 }

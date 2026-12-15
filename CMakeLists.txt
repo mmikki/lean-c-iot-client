@@ -213,6 +213,23 @@ target_include_directories(iotc_recon PUBLIC include include/iotc/recon pal/incl
 target_link_libraries(iotc_recon PUBLIC iotc_json coremqtt tfpsacrypto)
 target_compile_options(iotc_recon PRIVATE ${IOTC_WARNINGS})
 
+# LittleFS, as it is, for the FreeRTOS PAL's store (CFG-6, RCN-14;
+# api-design.md, section 24): no heap, no prints. Its asserts stay on in
+# the host's tests.
+if(NOT EXISTS ${THIRD}/littlefs/lfs.c)
+    message(FATAL_ERROR "LittleFS is missing: run scripts/fetch.sh")
+endif()
+add_library(littlefs STATIC ${THIRD}/littlefs/lfs.c ${THIRD}/littlefs/lfs_util.c)
+target_include_directories(littlefs PUBLIC ${THIRD}/littlefs)
+target_compile_definitions(littlefs PUBLIC LFS_NO_MALLOC LFS_NO_DEBUG LFS_NO_WARN LFS_NO_ERROR)
+
+# The store on LittleFS over a flash (iotc_store_lfs.h): a PAL's, for a
+# device without a file system.
+add_library(iotc_store_lfs STATIC pal/common/iotc_store_lfs.c)
+target_include_directories(iotc_store_lfs PUBLIC include pal/include)
+target_link_libraries(iotc_store_lfs PUBLIC littlefs)
+target_compile_options(iotc_store_lfs PRIVATE ${IOTC_WARNINGS})
+
 # The forwarding module (api-design.md, section 18): portable, but built
 # only for Linux.
 if(IOTC_FWD)

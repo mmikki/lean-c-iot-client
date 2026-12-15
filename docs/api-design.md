@@ -2556,12 +2556,17 @@ about 50 lines, which as an optional feature fall outside PAL-6's count.
      part then stays small on any medium.
    - Not chosen: a PAL contract that requires atomic writes, which each
      flash driver would have to provide.
+   - Since section 23: reconciliation needs each record replaced whole,
+     so the contract asks it of a PAL. The FreeRTOS PAL's store gets it
+     from LittleFS, not from the flash driver (section 24).
 4. **FreeRTOS.**
    - Decided: no-storage stubs until the Nucleo's board port, where
      the store's place in flash is decided along with the settings area
      (architecture, section 10.3, flash wear).
    - Not chosen: a store in QEMU now. Its memory doesn't survive a
      restart of QEMU, so it would test little that the unit tests don't.
+   - Replaced by section 24 on 2026-12-15: LittleFS on the board's flash,
+     and in QEMU a flash kept in a host file, which survives a restart.
 
 ## 20. Step 10: MQTT 5 properties, and the forwarder passing them on (FWD-13)
 
@@ -3029,7 +3034,8 @@ PoC's README, "The module inside the client", has what was measured.
   PoC's cloud (RCN-19).
 
 Not in this step:
-- storage on FreeRTOS, whose PAL has none yet (section 19, decision 4);
+- storage on FreeRTOS, whose PAL had none yet (section 19, decision 4):
+  section 24 gave it one;
 - local edits in the reference application, which has no verifier;
 - the client's own `mqtt` and `debug` as reconciled domains.
 
@@ -3207,3 +3213,219 @@ Decided by the owner on 2026-12-14:
    first, then the reference application against the PoC's cloud over a
    broker, before the formal documents.
 
+
+## 24. Step 14: storage on FreeRTOS
+
+Planned on 2026-12-15 and done the same day. It gives the FreeRTOS PAL
+the store that section 19 left as stubs (decision 4 there), for the
+registration module's domains (CFG-6) and the reconciliation module's
+records (RCN-14), which need each record replaced whole (section 23.4).
+
+**Chosen by the owner on 2026-12-15:**
+- **LittleFS** under the PAL's store, pinned by `scripts/fetch.sh` as the
+  other third-party code is (CODE-3). It is copy-on-write and made for
+  power loss. Our tests check our use of it, not a design of our own.
+- **No hardware yet:** the store is built and proven on the host and in
+  QEMU. The STM32C5's flash driver waits for the Nucleo's board port.
+
+**Done:**
+- a flash interface under LittleFS, and a store on it that any PAL
+  without a file system can use;
+- a simulated flash for the unit tests, which enforces the STM32C5's
+  rules and cuts power at every program and erase;
+- the FreeRTOS PAL's `pal_store_*` on that store;
+- in QEMU, a flash kept in a file on the host through semihosting, so it
+  outlives a restart of QEMU, which section 19's decision 4 found
+  missing;
+- the reference firmware with `recon`, and firmware tests against the
+  PoC's cloud across restarts and power cuts.
+
+Not done: the STM32C5's flash driver, which waits for the board.
+
+### 24.1 The flash the store must live with
+
+The STM32C5's main flash, from ST's material (to be checked against the
+reference manual when the port is done):
+
+| | |
+|---|---|
+| Erase | 8 KB pages, about 10,000 cycles each |
+| Program | 128 bits (16 B) at a time, each row once per erase |
+| ECC | 9 bits per 16 B row: a row whose program was cut may read back as an ECC error |
+| Data flash (EDATA) | 16-bit programs; its page size is given as 2 KB in one place and 6 KB in another |
+
+So the store never rewrites bytes in place: it commits by writing new
+rows. LittleFS does exactly that, with `prog_size` 16 and `block_size`
+8 KB. A row cut mid-program is the case to watch. On the chip, reading
+it can raise an ECC fault, which the driver catches and reads as zeros
+(decision 2).
+
+### 24.2 Layers
+
+| File | What |
+|---|---|
+| `third_party/littlefs/` | LittleFS v2.11.3, pinned by tag; no heap, no prints |
+| `pal/include/iotc_flash.h` | The flash interface: its geometry, `read`, `prog` of whole 16 B rows, `erase` of a page; errors as LittleFS's; a row an ECC fault makes unreadable reads as zeros |
+| `pal/include/iotc_store_lfs.h`, `pal/common/iotc_store_lfs.c` | The store on LittleFS: one file a record, named as the record; written to `<name>.t` and renamed over the record; mounted with any half-done rename finished and temporary files removed; formatted only when there is no file system; remounted after an error (section 24.6) |
+| `pal/freertos/iotc_pal_freertos.c` | `pal_store_*` on the store, on the board's flash (`iotc_pal_freertos_config_t.flash`); logs `store.formatted` and `store.failed` |
+| `boards/mps2-an386/flash_file.c` | QEMU's flash: a file on the host through semihosting, 32 pages of 8 KB; a test setting cuts power at the Nth program or erase, leaving a cut program's rows as zeros. TEST ONLY |
+| `tests/unit/sim_flash.c` | The simulated flash: the STM32C5's rules, cuts at any operation |
+| `app/freertos/iotc_ref_fw.c` | The reference firmware's `flash_file`, `flash_cut` and `recon` settings |
+
+**The write, whole or not at all.** `iotc_store_lfs_write` writes the
+parts to `/<name>.t`, closes it, and renames it over `/<name>`. LittleFS
+commits the rename in one step: until then, the old record is what a
+restart finds. A name has no `.`, so a temporary file is never a record.
+
+**Who calls it.** Only the client's loop task, so the store needs no
+lock of its own. A write holds up the loop for as long as the flash
+takes: an 8 KB page erase is milliseconds, and happens only when
+LittleFS compacts.
+
+### 24.3 Tests
+
+**On the host** (`tests/unit/test_store_lfs.c`), with the store and
+LittleFS over the simulated flash. The simulated flash refuses what the
+chip can't do: a program that isn't a whole, aligned 16 B row, or that
+writes a row twice without an erase. It cuts power:
+- before an operation, or after it;
+- during a program: its rows left as they were, as written, or
+  unreadable (an ECC error, read as zeros);
+- during an erase: the page left as it was, erased, or unreadable.
+
+A scenario writes records as the modules do: reconciliation's counters,
+16 domains, 32 audit events and a registration domain, rewritten over 6
+rounds, so LittleFS compacts and moves its metadata. Power is cut at
+each of its operations in turn, in each of the 5 ways. After each cut
+the store mounts again, and the test checks:
+- every record reads back as its old or its new content, never a mix,
+  and none is lost;
+- the store takes further writes;
+- no program or erase was one the chip would refuse.
+
+Full, the store refuses a write with `IOTC_E_FULL` and keeps the old
+record. The same test runs again under the address and undefined
+behaviour sanitizers, with 3 rounds; it found a pointer LittleFS keeps
+past our stack frame. The reconciliation's own recovery is already
+proven given whole records (the PoC's `test_c_storage.py`), so these
+tests check the property it relies on.
+
+**In QEMU** (`tests/firmware/test_store.py`, `test_recon.py`), with the
+flash file:
+- a new flash formatted once; the registration module's domains kept
+  across a restart of QEMU, as `test_registration.py` does on Linux
+  (CFG-6);
+- the reference firmware with `recon` against the PoC's cloud, as
+  `test_reconciliation.py` does, with a restart that keeps the state and
+  a new cloud that fetches the content;
+- power cut at each operation of a registration domain's write, and of
+  reconciliation's start and change. After each cut the device has the
+  old or the new content, takes the next, and with reconciliation it
+  and the cloud agree again, with no format.
+
+### 24.4 Sub-steps
+
+All done on 2026-12-15:
+- **24a.** LittleFS fetched, pinned by tag; built for the firmware and
+  for the host tests.
+- **24b.** The flash interface, and the simulated flash with its rules
+  and cuts.
+- **24c.** The store on LittleFS, and its host tests with a cut at every
+  operation.
+- **24d.** QEMU's flash file, the FreeRTOS PAL's store, and the firmware
+  tests of the registration's domains across a restart.
+- **24e.** The reference firmware's `recon`, its firmware tests against
+  the PoC's cloud, and the power cuts in QEMU.
+- **24f.** Sizes, and the documents.
+
+**Measured** on 2026-12-15, on QEMU's Cortex-M4 (MinSizeRel):
+
+| | |
+|---|---|
+| LittleFS's code | 14.7 KB |
+| The store's code | 1.2 KB |
+| The store's RAM, in the PAL | 3,408 B, of which LittleFS's three 1 KB buffers 3,072 B; the PAL is 3,512 B in all, 104 B without it |
+| The client task's stack | 2,620 B of 6 KiB, as without the store: the TLS handshake still sets the peak |
+| The defaults' records at their largest, each written three times | 12 of the store's 32 pages |
+| A registration domain's write | 3 programs |
+
+Records this small live inside LittleFS's metadata pairs, two 8 KB
+pages each that hold a few KB of live records, so about 16 KB of
+records take 96 KB of flash. A record over the cache's 1 KB would take
+a page of its own.
+
+### 24.5 Decisions
+
+Approved by the owner as proposed, but for decision 1's size, which the
+measurement changed:
+
+1. **Where the store lives on the Nucleo.**
+   - Decided: the last 32 pages (256 KB) of the main flash's 1 MB. The
+     defaults' records at their largest take 12 of them, leaving room
+     for copy-on-write and for wear.
+   - Not chosen: 16 pages (128 KB), first proposed, which the defaults
+     would fill to 12 of 16; nor smaller defaults to fit them.
+   - Not chosen: the data flash (EDATA), whose finer programs LittleFS
+     doesn't need, and whose page size isn't settled.
+2. **A row cut mid-program.**
+   - Decided: the driver reads with the ECC fault caught, and gives the
+     row as zeros. LittleFS's checksums refuse it, and it falls back to
+     the commit before. The host tests make such rows unreadable. On the
+     board, a test cuts power by reset during writes.
+   - Not chosen, though first approved: `LFS_ERR_CORRUPT`. The host tests
+     showed that LittleFS fails its mount on an error from a read in a
+     metadata log. A row cut in the root's log then cost the whole store,
+     since the store formatted a flash it couldn't mount. The store now
+     formats only on `LFS_ERR_CORRUPT` from the mount, which a blank
+     flash gives; it leaves a flash that fails as it is.
+   - The question for the board: whether a cut row reads as the model
+     says. The host tests answer it for the model; the board for the
+     chip.
+3. **How full is full.** A write the store can't take fails with
+   `IOTC_E_FULL`, the old record kept. The modules already treat a
+   refused write as a write that didn't happen: the registration keeps
+   the domain applied but unsaved (CFG-6), and reconciliation changes
+   nothing (RCN-14). "Full" depends on where a name lands: one metadata
+   pair can be full while another has room.
+
+### 24.6 Found in LittleFS, to report upstream
+
+Two bugs in v2.11.3, found by the host tests: UP-13 and UP-14 in
+`docs/upstream-issues.md`. To report to littlefs-project/littlefs, with
+the owner's go-ahead; drop the workarounds when a release fixes them.
+
+**1. A failed commit leaves the program cache dirty.** When
+`lfs_file_close` returns `LFS_ERR_NOSPC` (the store full), `lfs->pcache`
+still holds the commit's unwritten row (`pcache.block` is a block, not
+`LFS_BLOCK_NULL`). The next operation that programs fails the assert at
+lfs.c:263 (`pcache->block == LFS_BLOCK_NULL`, in `lfs_bd_prog`). With
+asserts off, as in firmware, it goes on with the stale cache: a row can
+be lost, or mixed into another, with no error.
+
+- How to see it: fill the store with 1000 B files on 16 blocks of 8 KB
+  (`prog_size` 16, `cache_size` 1024) until close fails. Then
+  `lfs_remove` the file that failed. `test_store_lfs.c`'s full-store
+  test did it.
+- What the store does: after any LittleFS error in a write, a rename or
+  a remove, it unmounts and mounts again. A mount builds the caches from
+  the flash, which copy-on-write keeps whole. The tests check that the
+  old record is kept and the store goes on.
+
+**2. A pending move hides the entry after the moved one.** A rename
+whose old and new names are in different metadata pairs takes two
+commits. The first, in the new name's pair, records a pending move in
+the global state: the old pair and the old id. A power loss before the
+second leaves the move pending on the flash, and it is right: it names
+the old entry. But until a write completes it, lookups in the old pair
+miss the entry after the moved one. As the trace reads, `lfs_dir_fetchmatch` gives a match
+past the moved id the id one lower, and `lfs_dir_getslice` then takes
+that id for the moved one and answers `LFS_ERR_NOENT`. The entry is on
+the flash all the time.
+
+- How to see it: `test_store_lfs.c`'s power-cut tests, 50 records on
+  16 blocks of 8 KB. Writing `recon_d1` renames `/recon_d1.t` (pair 0/1,
+  id 3) over `/recon_d1` (pair 6/7). A cut after the first commit hides
+  `recon_d10` (pair 0/1, id 4) after the mount: `lfs_file_open` and
+  `lfs_dir_read` miss it.
+- What the store does: `lfs_fs_mkconsistent()` after each mount, before
+  anything reads. It writes only when a move or an orphan is pending.
