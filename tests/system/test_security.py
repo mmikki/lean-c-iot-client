@@ -1,17 +1,17 @@
 """Authentication and authorization end to end: what the device offers in
 its handshake (TLS-2, TLS-6), a server certificate that isn't for a server
 (TLS-4), and Mosquitto's access rules refusing what the device may not do
-(REG-4, REG-6) or what another device tries (REG-2, CLOUD-6). The
-unit tests cover the chain, names and dates (tests/unit/test_tls.c), the
-token (ID-3, ID-4) and each refusal code (tests/unit/test_resume.c)."""
+or what another device tries (REG-2, CLOUD-6); the simple model's in
+simple/test_simple_security.py. The unit tests cover the chain, names and
+dates (tests/unit/test_tls.c), the token (ID-3, ID-4) and each refusal
+code (tests/unit/test_resume.c)."""
 
 from __future__ import annotations
 
 import pytest
 
-from tiny_test_harness.mqtt_codec import Packet
-
-from conftest import ACL, REGISTER, SERIAL, TELEMETRY, V311
+from conftest import ACL, SERIAL, TELEMETRY
+from recon_bridge import Bridge
 
 # TLS-6: ECDHE with AES-GCM, or ChaCha20-Poly1305; TLS 1.3's suites; the
 # renegotiation SCSV, which is no suite.
@@ -49,48 +49,30 @@ def test_refuses_a_server_certificate_not_for_a_tls_server(device, link, broker)
     device.expect_no_log("mqtt.connect_sent", duration=0.5)
 
 
-@pytest.mark.simple  # its config/+ subscription
-def test_a_refused_subscription_of_the_registration_refuses_it(device, link, mqtt_proxy, cloud):
-    """A broker whose rules leave out c2d/{serial}/config/+. Mosquitto's
-    access rules grant such a SUBSCRIBE and then deliver nothing, so the
-    proxy answers it with the refusal a broker such as AWS IoT Core sends
-    (REG-4, REG-6)."""
-    refused = 0x80 if V311 else 0x87  # failure; not authorised
-    config = f"c2d/{SERIAL}/config/+"
-    rule = mqtt_proxy.intercept(
-        "SUBSCRIBE", sender="client",
-        where=lambda p: any(s["topic_filter"] == config for s in p.fields["subscriptions"]))  # fmt: skip
-    device.start("--register", "--reg-ack-timeout", 1000)
-
-    held = rule.wait()
-    codes = [refused if s["topic_filter"] == config else s["qos"] for s in held.fields["subscriptions"]]
-    held.answer(Packet("SUBACK", {"packet_id": held.fields["packet_id"], "reason_codes": codes}))
-    device.wait_for_log("app.registration_refused", reason="subscription refused")
-    cloud.expect_no_publish(REGISTER, duration=1)
-
-
-@pytest.mark.simple  # its config/{domain} topics
-def test_another_device_can_neither_answer_for_the_cloud_nor_read_this_ones(device, link, handler, cloud,
-                                                                             other_device):  # fmt: skip
+def test_another_device_can_neither_answer_for_the_cloud_nor_reconcile_this_one(device, link, handler, cloud,
+                                                                                  other_device, tmp_path):  # fmt: skip
     """SN-0002, with a valid IDevID of its own, tries to register SN-0001
-    and configure it, even knowing the request ID."""
+    and change its configuration, even knowing the request ID. The simple
+    model's twin is in simple/test_simple_security.py."""
     assert ACL[1] == "pattern read c2d/%u/#"  # devices write no c2d topic at all
-    device.start("--register", "--reg-ack-timeout", 5000)
-    req = handler.registration()["req"]
+    bridge = Bridge(cloud, SERIAL)
+    device.start("--register", "--reg-ack-timeout", 5000, "--state-dir", tmp_path)
+    registration = handler.registration()
 
     other_device.publish(f"c2d/{SERIAL}/register/ack",
-                         {"v": 1, "req": req, "result": "stored", "time": "2026-12-08T10:00:00Z"}, qos=0)  # fmt: skip
-    other_device.publish(f"c2d/{SERIAL}/config/telemetry",
-                         {"v": 1, "version": "66", "settings": {"interval_s": 1}}, qos=0)  # fmt: skip
+                         {"v": 1, "req": registration["req"], "result": "stored", "time": "2026-12-08T10:00:00Z"},
+                         qos=0)  # fmt: skip
     device.expect_no_log("app.registered", duration=1)
     device.expect_no_log("reg.ignored", duration=0.1)  # it never arrived
 
-    handler.ack(req)
+    handler.ack(registration["req"])
+    bridge.cloud.registered(SERIAL, registration["config"])
     device.wait_for_log("app.registered")
-    handler.enable_telemetry()
-    device.wait_for_log("app.config", domain="telemetry", version="1")  # the cloud's own
-    other_device.publish(f"c2d/{SERIAL}/config/telemetry",
-                         {"v": 1, "version": "67", "settings": {"enabled": False}}, qos=0)  # fmt: skip
+    bridge.take("state")
+    device.wait_for_log("recon.received", msg="state_ack")  # the cloud's, before the other device's try
+    other_device.publish(f"c2d/{SERIAL}/cfg/change", b"\xa0", qos=0)
+    device.expect_no_log("recon.received", duration=1)  # it never arrived
+    bridge.desire({"enabled": True, "interval_s": 1})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)  # the cloud's own
     cloud.wait_for_publish(TELEMETRY)
-    device.expect_no_log("app.config", duration=1)
     other_device.expect_no_publish(f"+/{SERIAL}/#", duration=0.1)  # read nothing of SN-0001's

@@ -1,16 +1,13 @@
-"""Registration and configuration (REG-4 to REG-8, CFG-1 to CFG-6, CFG-8,
-MQTT-8; client-plan.md, section 8): iotc-ref --register against the cloud
-handler, through Mosquitto with the test-broker's access rules, and the
+"""Registration and the simple configuration model (REG-4 to REG-8, CFG-1
+to CFG-6, CFG-8, MQTT-8; client-plan.md, section 8; api-design.md, section
+25): iotc-ref-simple --register against the cloud handler, through Mosquitto with the test-broker's access rules, and the
 domains kept across a restart with --state-dir."""
 
 from __future__ import annotations
 
-import pytest
-
 from conftest import COMMAND, REFUSED_MS, REGISTER, REPLY, SERIAL, TELEMETRY, V311
 
 ACK_TIMEOUT_MS = 1000
-pytestmark = pytest.mark.simple  # the simple configuration model (section 25)
 
 REGISTERING = ("--register", "--reg-ack-timeout", ACK_TIMEOUT_MS)
 SLACK = 0.3  # seconds: the harness stamps what it receives, a little later than sent

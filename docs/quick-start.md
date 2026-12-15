@@ -56,8 +56,11 @@ Open build/tour/tour.html in a browser for the sequence diagram.
   `d2c/SN-0001/#` and read only `c2d/SN-0001/#`.
 - **The cloud** is the test itself,
   [tests/system/test_tour.py](../tests/system/test_tour.py). It plays the
-  cloud's side of registration and configuration, and checks each
-  message against the interface's JSON Schemas in [api/](../api/).
+  cloud's side of registration, and runs the configuration
+  reconciliation's cloud from the proof of concept
+  ([poc/config-reconciliation/](../poc/config-reconciliation/)). It
+  checks each message both ways against the interface's schemas in
+  [api/](../api/).
 - **tiny-test-harness** starts them all and records everything into one
   timeline: the device's log, the broker's log, the TLS handshake, and
   every MQTT message the cloud sees.
@@ -94,11 +97,13 @@ connects: TCP, the TLS handshake (TLS 1.3 here), then MQTT 5.
   #37   +  0.514s <- device     log.event   ... event=conn.state state=connected reason=none
 ```
 
-**Registering.** The registration module subscribes to the cloud's
-answers, then sends the registration: the serial number, the client's
-and the application's versions, and the version of each configuration
-domain it holds: `"config": {"debug": "0", "mqtt": "0", "telemetry": "0"}`.
-`"0"` means it has nothing of that domain from the cloud yet.
+**Registering.** The device starts with its configuration as the
+factory left it: each domain empty (`recon.applied ... bytes=1`, the
+empty CBOR map). Once connected, the registration module subscribes to
+the cloud's answers, then sends the registration: the serial number, the
+client's and the application's versions, and in `"config"` the
+configuration model the device uses, with its limits:
+`"model": "recon", "domains": 16, "domain_bytes": 512, ...`.
 
 Until the cloud has stored the registration, the **gate** refuses
 everything the device would send, at once (`IOTC_E_GATED`). The test
@@ -106,47 +111,67 @@ shows it with a command sent too early: the device receives it, but its
 reply is refused, and nothing reaches the cloud.
 
 ```
-  #42   +  0.515s <- cloud      mqtt.publish topic=d2c/SN-0001/register ... {"v":1,"req":"f573c40f","serial":"SN-0001",...
-  #50   +  0.517s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "early"}'
-  #52   +  0.555s <- device     log.event   ... event=app.not_published topic=d2c/SN-0001/reply why=IOTC_E_GATED
-  #54   +  1.556s    cloud      expect.passed expected=no message on d2c/SN-0001/reply
-  #55   +  1.557s -> cloud      mqtt.publish topic=c2d/SN-0001/register/ack ... {"v": 1, "req": "f573c40f", "result": "stored", ...}
-  #58   +  1.557s <- device     log.event   ... event=app.registered
+  #45   +  0.479s <- cloud      mqtt.publish topic=d2c/SN-0001/register ... {"v":1,"req":"f82821cb","serial":"SN-0001",...
+  #56   +  0.482s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "early"}'
+  #58   +  0.519s <- device     log.event   ... event=app.not_published topic=d2c/SN-0001/reply why=IOTC_E_GATED
+  #60   +  1.520s    cloud      expect.passed expected=no message on d2c/SN-0001/reply
+  #61   +  1.521s -> cloud      mqtt.publish topic=c2d/SN-0001/register/ack ... {"v": 1, "req": "f82821cb", "result": "stored", ...}
+  #64   +  1.522s <- device     log.event   ... event=app.registered
 ```
 
-**The cloud decides what runs.** With the registration stored, the gate
-is open, but the device still sends no telemetry: the test checks 1.5 s
-of silence. Telemetry is a *capability*, something that sends data or
-acts, and the device starts with its capabilities off. The cloud is
-authoritative: it enables what it wants by sending the domain, complete.
-So `"telemetry": "0"` means off, and the cloud never needs to know a
-firmware's defaults. The client's own `mqtt` and `debug` domains are
-settings, not capabilities, and start at built-in values
-([cloud-guide.md](cloud-guide.md), section 4).
+**The device reports what it has.** With the registration stored, the
+device sends its full state: for each domain, the number of the last
+change it applied and its content's hash, here none and the empty map.
+The client's own `debug` and `mqtt` are there beside the application's
+`telemetry`. These messages are deterministic CBOR, so the timeline
+shows their bytes.
 
 ```
-  #60   +  3.058s    cloud      expect.passed expected=no message on d2c/SN-0001/telemetry
-  #61   +  3.061s -> cloud      mqtt.publish topic=c2d/SN-0001/config/telemetry ... {"enabled": true, "interval_s": 1}}
-  #62   +  3.062s <- device     log.event   ... event=cfg.handled domain=telemetry cfg_result=applied
-  #66   +  3.062s <- cloud      mqtt.publish topic=d2c/SN-0001/config/telemetry/ack ... {"v":1,"version":"1","result":"applied"}
-  #68   +  3.064s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":0}'
+  #69   +  1.522s <- cloud      mqtt.publish topic=d2c/SN-0001/cfg/state qos=0 ... body=b'\xa4av\x01cseq...dfull\xf5gdomains\xa3...
+  #71   +  1.526s -> cloud      mqtt.publish topic=c2d/SN-0001/cfg/state/ack qos=0 ...
 ```
 
-The device keeps what it was given across reconnects, and, where it has
-storage, across a restart: its next registration reports the version it
-has (`"telemetry": "2"` by the end of the tour), and the cloud sends that
-domain again only if it wants something else.
+**The cloud decides what runs.** The gate is open, but the device still
+sends no telemetry: the test checks 1.5 s of silence. Telemetry is a
+*capability*, something that sends data or acts, and the device starts
+with its capabilities off. The cloud is authoritative: it enables what
+it wants by sending the domain's whole content. So the empty map means
+off, and the cloud never needs to know a firmware's defaults. The
+client's own `mqtt` and `debug` domains are settings, not capabilities:
+what they leave out is the client's built-in value.
+
+The cloud sends a change: the domain, the state it expects the device
+to have, and the new content, `{"enabled": true, "interval_s": 1}`. The
+device checks the content, applies it, keeps it, and reports its new
+state, which the cloud compares with what it wanted.
+
+```
+  #73   +  3.026s    cloud      expect.passed expected=no message on d2c/SN-0001/telemetry
+  #74   +  3.031s -> cloud      mqtt.publish topic=c2d/SN-0001/cfg/change qos=0 ... body=b'...itelemetry...genabled\xf5jinterval_s\x01'
+  #76   +  3.032s <- device     log.event   ... event=recon.applied domain=telemetry schema=1 bytes=22
+  #77   +  3.032s <- device     log.event   ... event=app.recon_applied domain=telemetry every_ms=1000
+  #78   +  3.032s <- cloud      mqtt.publish topic=d2c/SN-0001/cfg/state qos=0 ...
+  #84   +  3.034s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":0}'
+```
+
+The device keeps what it was given across reconnects and restarts, in
+its state directory (`--state-dir`). After a restart it applies what it
+kept before it connects, and its report tells the cloud what it has: the
+cloud sends a change only if it wants something else.
+[config-reconciliation.md](config-reconciliation.md) has the whole
+model, local edits and conflicts included.
 
 **Telemetry and a new interval.** The telemetry is a stand-in, a counter
 (see [where the telemetry comes from](#where-the-telemetry-comes-from)).
-The cloud then sends version `"2"` of the domain, every 2 s. The message
-already scheduled still goes 1 s after the last; the new interval counts
-from there.
+The cloud then wants it every 2 s: a second change. The message already
+scheduled still goes 1 s after the last; the new interval counts from
+there.
 
 ```
-  #70   +  3.067s -> cloud      mqtt.publish topic=c2d/SN-0001/config/telemetry ... {"enabled": true, "interval_s": 2}}
-  #73   +  3.107s <- cloud      mqtt.publish topic=d2c/SN-0001/config/telemetry/ack ... {"v":1,"version":"2","result":"applied"}
-  #77   +  4.062s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":1}'
+  #87   +  3.036s -> cloud      mqtt.publish topic=c2d/SN-0001/cfg/change qos=0 ... body=b'...genabled\xf5jinterval_s\x02'
+  #91   +  3.076s <- device     log.event   ... event=app.recon_applied domain=telemetry every_ms=2000
+  #93   +  3.077s <- cloud      mqtt.publish topic=d2c/SN-0001/cfg/state qos=0 ...
+  #99   +  4.034s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":1}'
 ```
 
 **A command.** The cloud sends `{"do": "ping"}`, and the application
@@ -182,8 +207,8 @@ for (;;) {
 }
 ```
 
-- **The interval** comes from the cloud's `telemetry` domain; until it
-  arrives, `every` is 0 and nothing is sent. Without the registration
+- **The interval** comes from the cloud's `telemetry` domain; until the
+  cloud enables it, `every` is 0 and nothing is sent. Without the registration
   module, a product with no cloud configuration, `--publish-every` sets
   it instead.
 - **`seq` counts attempts,** not deliveries. `iotc_publish()` refuses a
@@ -193,7 +218,7 @@ for (;;) {
 - **QoS 1:** the broker acknowledges each message, and the client then
   tells the application: `app.published` with `result=1`
   (`IOTC_PUB_ACKNOWLEDGED`). The registration and the configuration's
-  acknowledgements go at QoS 0, so their lines have `result=0`
+  messages go at QoS 0, so their lines have `result=0`
   (`IOTC_PUB_SENT`: handed to TLS).
 - **Commands come in** through a callback the application
   registered when subscribing to `c2d/SN-0001/cmd`. `iotc-ref` answers
@@ -222,16 +247,21 @@ The tour is an ordinary pytest test, so you can change it and run
 - **Refuse the registration.** Replace everything after it with
   `handler.ack(registration["req"], "refused", "unknown device")` and
   `device.wait_for_log("app.registration_refused")`.
-- **Enable without an interval.** In step 3 of the test, send
-  `{"enabled": true}` with `handler.configure(...)`, and check that
-  `handler.config_ack("telemetry")["result"] == "refused"`: nothing
-  falls back to a default, so the device refuses it, and telemetry stays
-  off.
-- **A configuration the device can't take.** In step 3 of the test, send
-  `{"interval_s": "fast"}`, with `valid=False` so the test's own schema
-  check lets it through, and check
-  `handler.config_ack("telemetry")["result"] == "refused"`. The
-  acknowledgement in the timeline gives the reason.
+- **Enable without an interval.** In step 3 of the test, desire
+  `{"enabled": True}` with `bridge.desire(...)`, and check that
+  `bridge.take("state")["rejected"] == 1`: nothing falls back to a
+  default, so the device rejects the change, keeps what it had, and
+  telemetry stays off. `device.wait_for_log("recon.refused",
+  domain="telemetry")` finds it in the device's log.
+- **Restart the device.** After step 3, `device.stop()`, then start it
+  again with the same options and a new `Bridge`, a cloud that knows
+  nothing. The device applies the 2 s interval before it connects
+  (`app.recon_applied`), and its report lets the new cloud fetch the
+  content it has.
+- **Compare with the simple model.** `scripts/tour.sh --simple` runs the
+  same day with the client's simple configuration model, kept for
+  teaching: JSON domains, each sent whole with a version, and
+  acknowledged ([tests/system/simple/test_simple_tour.py](../tests/system/simple/test_simple_tour.py)).
 
 A changed test may fail its checks. The timeline and the diagram are
 still written, and a failing run is often the most useful one to read.
@@ -241,7 +271,7 @@ still written, and a failing run is often the most useful one to read.
 | To | Read |
 |---|---|
 | Use the client in a product | [api-design.md](api-design.md), section 4: the public API; `include/iotc/` |
-| Build the cloud's side | [cloud-guide.md](cloud-guide.md), and [api/asyncapi.yaml](../api/asyncapi.yaml) |
+| Build the cloud's side | [cloud-guide.md](cloud-guide.md), [config-reconciliation.md](config-reconciliation.md), [api/asyncapi.yaml](../api/asyncapi.yaml) and [api/asyncapi-recon.yaml](../api/asyncapi-recon.yaml) |
 | Know what each log event means | [log-events.md](log-events.md) |
 | See every check, as CI runs them | The README's "Building and checking"; `scripts/check.sh` |
 | Understand the design | [requirements.md](requirements.md), then [architecture.md](architecture.md) |

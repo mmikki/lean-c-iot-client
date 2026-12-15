@@ -3663,3 +3663,25 @@ What settled:
   registration, with the helpers in `reg_fixture.c`. The system tests
   that need the simple model carry the `simple` marker, which runs
   them against `iotc-ref-simple`, until 25e moves them.
+
+### 25.8 25e: the tests and the tour
+
+- **`tests/system/simple/`** has the simple model's system tests:
+  `test_registration.py`, the tour as it was (`test_simple_tour.py`),
+  and the two access-rule tests that need its topics
+  (`test_simple_security.py`). The device fixture runs
+  `iotc-ref-simple` for a test in that directory, so the `simple`
+  marker is gone, and `scripts/check.sh` runs them with the others. The
+  files' names are their own: pytest imports test files by their bare
+  names, and two `test_tour.py` would clash.
+- **`test_security.py` keeps a reconciled twin** of the test where
+  another device tries to answer for the cloud: it also tries a change
+  on `c2d/{serial}/cfg/change`, which the broker's access rules drop.
+- **The tour is reconciled** (`tests/system/test_tour.py`): the same day
+  as before, with the PoC's cloud. The registration announces the model,
+  the device reports each domain as the factory left it, and the cloud's
+  two changes turn telemetry on, then change its interval. The device
+  keeps its configuration in a state directory.
+- **`scripts/tour.sh --simple`** runs the simple model's tour, for
+  comparison. `docs/quick-start.md` follows the reconciled tour, and
+  points to the simple one.

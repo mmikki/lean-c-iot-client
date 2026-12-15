@@ -25,7 +25,7 @@ through tiny-test-harness 0.8.0.
   what one device may try against another.
 
 IOTC_REF names the binary (build/gcc/iotc-ref by default), the reconciled
-model's; a test marked `simple` runs iotc-ref-simple beside it, the simple
+model's; the tests in simple/ run iotc-ref-simple beside it, the simple
 configuration model's (api-design.md, section 25).
 IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build, and IOTC_TOKEN=tpm puts
 the IDevID in a tpm2-pkcs11 token on a software TPM instead of SoftHSM2.
@@ -358,7 +358,7 @@ def device(request, journal, tmp_path, token, link, server_ca) -> Device:
     ]  # fmt: skip
     if not V311:
         options += ["--session-expiry", "3600"]  # a session that outlives the connection, as 3.1.1's
-    binary = IOTC_REF_SIMPLE if request.node.get_closest_marker("simple") else IOTC_REF
+    binary = IOTC_REF_SIMPLE if request.node.path.parent.name == "simple" else IOTC_REF
     if not binary.exists():
         pytest.fail(f"{binary} not built: cmake --build --preset gcc")
     journal.set_dut(SERIAL)  # records name the device by its IDevID's serial number (harness DEV-7)
@@ -368,6 +368,3 @@ def device(request, journal, tmp_path, token, link, server_ca) -> Device:
     finally:
         journal.set_dut(None)
 
-
-def pytest_configure(config) -> None:
-    config.addinivalue_line("markers", "simple: runs iotc-ref-simple, the simple configuration model (section 25)")
