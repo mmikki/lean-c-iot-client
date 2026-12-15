@@ -5,6 +5,7 @@
  */
 #include <string.h>
 
+#include "recon_cbor.h"
 #include "rules.h"
 
 /* --- Levels ------------------------------------------------------------------ */
@@ -207,19 +208,28 @@ typedef struct {
     const char *at;                 /* the rule at fault, or NULL */
 } reading_t;
 
-/* A string copied as written, which coreJSON gives without its quotes: no
- * escape, no control character. */
-static bool copy(char *dst, size_t cap, const iotc_json_t *v, iotc_json_type_t type, uint16_t *out_len)
+/* A member's value, as either reader gives it: the checks below are the
+ * same for JSON and CBOR. */
+typedef enum { VAL_TEXT, VAL_TRUE, VAL_FALSE, VAL_OTHER } val_kind_t;
+typedef struct {
+    val_kind_t kind;
+    const char *p;                  /* VAL_TEXT: its bytes, not terminated */
+    size_t len;
+} value_t;
+
+/* A string copied as written: no escape, no control character. JSON's
+ * reader doesn't decode escapes, so a backslash is refused in either. */
+static bool copy(char *dst, size_t cap, const value_t *v, uint16_t *out_len)
 {
-    if (type != IOTC_JSON_STRING || v->len >= cap) {
+    if (v->kind != VAL_TEXT || v->len >= cap) {
         return false;
     }
     for (size_t i = 0; i < v->len; i++) {
-        if (v->buf[i] == '\\' || (unsigned char)v->buf[i] < 0x20U) {
+        if (v->p[i] == '\\' || (unsigned char)v->p[i] < 0x20U) {
             return false;
         }
     }
-    memcpy(dst, v->buf, v->len);
+    memcpy(dst, v->p, v->len);
     dst[v->len] = '\0';
     if (out_len != NULL) {
         *out_len = (uint16_t)v->len;
@@ -242,17 +252,15 @@ static bool name_ok(const char *s)
 }
 
 /* A member seen twice is refused, as is one the schema doesn't know. */
-static iotc_status_t rule_member(void *ctx, const char *key, size_t key_len, const iotc_json_t *v,
-                                 iotc_json_type_t type)
+static bool member(reading_t *rd, const char *key, size_t key_len, const value_t *v)
 {
-    reading_t *rd = ctx;
     iotc_fwd_rule_t *rule = rd->rule;
     unsigned int bit;
     bool ok;
 
     if (same(key, key_len, "name", 4)) {
         bit = HAS_NAME;
-        ok = copy(rule->name, sizeof(rule->name), v, type, NULL) && name_ok(rule->name);
+        ok = copy(rule->name, sizeof(rule->name), v, NULL) && name_ok(rule->name);
         if (!ok) {
             rule->name[0] = '\0';
         }
@@ -260,26 +268,26 @@ static iotc_status_t rule_member(void *ctx, const char *key, size_t key_len, con
         char dir[5];
 
         bit = HAS_DIR;
-        ok = copy(dir, sizeof(dir), v, type, NULL) && (strcmp(dir, "up") == 0 || strcmp(dir, "down") == 0);
+        ok = copy(dir, sizeof(dir), v, NULL) && (strcmp(dir, "up") == 0 || strcmp(dir, "down") == 0);
         rule->dir = ok && dir[0] == 'd' ? IOTC_FWD_DOWN : IOTC_FWD_UP;
     } else if (same(key, key_len, "from", 4)) {
         bit = HAS_FROM;
-        ok = copy(rule->from, sizeof(rule->from), v, type, &rule->from_len);
+        ok = copy(rule->from, sizeof(rule->from), v, &rule->from_len);
     } else if (same(key, key_len, "to", 2)) {
         bit = HAS_TO;
-        ok = copy(rule->to, sizeof(rule->to), v, type, &rule->to_len);
+        ok = copy(rule->to, sizeof(rule->to), v, &rule->to_len);
     } else if (same(key, key_len, "retain", 6)) {
         bit = HAS_RETAIN;
-        ok = type == IOTC_JSON_TRUE || type == IOTC_JSON_FALSE;
-        rule->retain = type == IOTC_JSON_TRUE;
+        ok = v->kind == VAL_TRUE || v->kind == VAL_FALSE;
+        rule->retain = v->kind == VAL_TRUE;
     } else {
-        return IOTC_E_FORMAT;
+        return false;
     }
     if (!ok || (rd->has & bit) != 0U) {
-        return IOTC_E_FORMAT;
+        return false;
     }
     rd->has |= bit;
-    return IOTC_OK;
+    return true;
 }
 
 static iotc_status_t refuse(reading_t *rd, iotc_fwd_why_t why, const char *at)
@@ -289,26 +297,28 @@ static iotc_status_t refuse(reading_t *rd, iotc_fwd_why_t why, const char *at)
     return IOTC_E_FORMAT;
 }
 
-static iotc_status_t rule_item(void *ctx, size_t index, const iotc_json_t *v, iotc_json_type_t type)
+/* The next rule's place, before its members are read. */
+static iotc_status_t rule_begin(reading_t *rd)
 {
-    reading_t *rd = ctx;
-    iotc_fwd_rule_t *rule;
+    if (rd->r->n >= rd->r->max) {
+        return refuse(rd, IOTC_FWD_WHY_TOO_MANY, NULL);
+    }
+    rd->rule = &rd->r->rules[rd->r->n];
+    memset(rd->rule, 0, sizeof(*rd->rule));
+    rd->has = 0;
+    return IOTC_OK;
+}
+
+/* The rule, its members read (members_ok), checked alone and against the
+ * ones before it: taken, or the whole set refused. */
+static iotc_status_t rule_end(reading_t *rd, bool members_ok)
+{
+    iotc_fwd_rule_t *rule = rd->rule;
     char fixed[IOTC_FWD_PATTERN_MAX + 1U];
     size_t fixed_len = 0;
     iotc_fwd_why_t why;
 
-    (void)index;
-    if (rd->r->n >= rd->r->max) {
-        return refuse(rd, IOTC_FWD_WHY_TOO_MANY, NULL);
-    }
-    if (type != IOTC_JSON_OBJECT) {
-        return refuse(rd, IOTC_FWD_WHY_INVALID, NULL);
-    }
-    rule = &rd->r->rules[rd->r->n];
-    memset(rule, 0, sizeof(*rule));
-    rd->rule = rule;
-    rd->has = 0;
-    if (iotc_json_each(v, rule_member, rd) != IOTC_OK || (rd->has & HAS_REQUIRED) != HAS_REQUIRED) {
+    if (!members_ok || (rd->has & HAS_REQUIRED) != HAS_REQUIRED) {
         return refuse(rd, IOTC_FWD_WHY_INVALID, rule->name[0] != '\0' ? rule->name : NULL);
     }
     if (!filter_ok(rule)) {
@@ -333,8 +343,59 @@ static iotc_status_t rule_item(void *ctx, size_t index, const iotc_json_t *v, io
     return IOTC_OK;
 }
 
-static iotc_status_t domain_member(void *ctx, const char *key, size_t key_len, const iotc_json_t *v,
-                                   iotc_json_type_t type)
+static void reading_init(reading_t *rd, iotc_fwd_rules_t *r, iotc_fwd_topic_ok_fn ok, void *ctx)
+{
+    memset(rd, 0, sizeof(*rd));
+    rd->r = r;
+    rd->ok = ok;
+    rd->ctx = ctx;
+    rd->why = IOTC_FWD_WHY_INVALID;
+    r->n = 0;
+}
+
+static iotc_status_t reading_end(reading_t *rd, iotc_status_t s, iotc_fwd_why_t *why, const char **rule)
+{
+    if (s != IOTC_OK) {
+        rd->r->n = 0;
+        *why = rd->why;
+        *rule = rd->at;
+        return IOTC_E_FORMAT;
+    }
+    return IOTC_OK;
+}
+
+/* --- From JSON ------------------------------------------------------------- */
+
+static iotc_status_t json_member(void *ctx, const char *key, size_t key_len, const iotc_json_t *v,
+                                 iotc_json_type_t type)
+{
+    value_t val = { VAL_OTHER, v->buf, v->len };
+
+    if (type == IOTC_JSON_STRING) {
+        val.kind = VAL_TEXT;
+    } else if (type == IOTC_JSON_TRUE || type == IOTC_JSON_FALSE) {
+        val.kind = type == IOTC_JSON_TRUE ? VAL_TRUE : VAL_FALSE;
+    }
+    return member(ctx, key, key_len, &val) ? IOTC_OK : IOTC_E_FORMAT;
+}
+
+static iotc_status_t json_rule(void *ctx, size_t index, const iotc_json_t *v, iotc_json_type_t type)
+{
+    reading_t *rd = ctx;
+    iotc_status_t s = rule_begin(rd);
+
+    (void)index;
+    if (s != IOTC_OK) {
+        return s;
+    }
+    if (type != IOTC_JSON_OBJECT) {
+        return refuse(rd, IOTC_FWD_WHY_INVALID, NULL);
+    }
+    return rule_end(rd, iotc_json_each(v, json_member, rd) == IOTC_OK);
+}
+
+static iotc_status_t json_domain_member(void *ctx, const char *key, size_t key_len, const iotc_json_t *v,
+                                        iotc_json_type_t type)
 {
     reading_t *rd = ctx;
 
@@ -342,7 +403,7 @@ static iotc_status_t domain_member(void *ctx, const char *key, size_t key_len, c
         return refuse(rd, IOTC_FWD_WHY_INVALID, NULL);   /* unknown, mistyped, or twice */
     }
     rd->rules_seen = true;
-    return iotc_json_items(v, rule_item, rd);
+    return iotc_json_items(v, json_rule, rd);
 }
 
 iotc_status_t iotc_fwd_rules_parse(iotc_fwd_rules_t *r, const iotc_json_t *fwd, iotc_fwd_topic_ok_fn ok,
@@ -351,28 +412,108 @@ iotc_status_t iotc_fwd_rules_parse(iotc_fwd_rules_t *r, const iotc_json_t *fwd, 
     reading_t rd;
     iotc_status_t s;
 
-    memset(&rd, 0, sizeof(rd));
-    rd.r = r;
-    rd.ok = ok;
-    rd.ctx = ctx;
-    rd.why = IOTC_FWD_WHY_INVALID;
-    r->n = 0;
+    reading_init(&rd, r, ok, ctx);
     *rule = NULL;
     if (r->rules == NULL || r->max > IOTC_FWD_RULES_MAX || fwd == NULL || fwd->len == 0U || fwd->buf[0] != '{') {
         *why = IOTC_FWD_WHY_INVALID;
         return IOTC_E_FORMAT;
     }
-    s = iotc_json_each(fwd, domain_member, &rd);
+    s = iotc_json_each(fwd, json_domain_member, &rd);
     if (s == IOTC_OK && !rd.rules_seen) {
         s = refuse(&rd, IOTC_FWD_WHY_INVALID, NULL);   /* no rules member */
     }
+    return reading_end(&rd, s, why, rule);
+}
+
+/* --- From CBOR --------------------------------------------------------------- */
+
+static value_t cbor_value(recon_span_t item)
+{
+    value_t val = { VAL_OTHER, NULL, 0 };
+    recon_span_t text;
+
+    if (recon_cbor_bytes(item, RECON_CBOR_TSTR, &text)) {
+        val.kind = VAL_TEXT;
+        val.p = (const char *)text.p;
+        val.len = text.len;
+    } else if (item.len != 0U && (item.p[0] == 0xf5U || item.p[0] == 0xf4U)) {
+        val.kind = item.p[0] == 0xf5U ? VAL_TRUE : VAL_FALSE;
+    }
+    return val;
+}
+
+/* One rule: a map of its members. The name first, whatever the keys'
+ * order, so that a refusal names the rule. */
+static iotc_status_t cbor_rule(reading_t *rd, recon_span_t item)
+{
+    recon_span_t it, key, name;
+    uint64_t pairs;
+    bool ok;
+    iotc_status_t s = rule_begin(rd);
+
     if (s != IOTC_OK) {
-        r->n = 0;
-        *why = rd.why;
-        *rule = rd.at;
+        return s;
+    }
+    if (!recon_cbor_map(item, &pairs, &it)) {
+        return refuse(rd, IOTC_FWD_WHY_INVALID, NULL);
+    }
+    ok = true;
+    if (recon_cbor_get(item, "name", &name)) {
+        value_t v = cbor_value(name);
+
+        ok = member(rd, "name", 4, &v);
+    }
+    for (uint64_t i = 0; ok && i < pairs; i++) {
+        ok = recon_cbor_bytes(it, RECON_CBOR_TSTR, &key) && recon_cbor_next(&it);
+        if (ok && !same((const char *)key.p, key.len, "name", 4)) {
+            value_t v = cbor_value(it);
+
+            ok = member(rd, (const char *)key.p, key.len, &v);
+        }
+        ok = ok && (i + 1U == pairs || recon_cbor_next(&it));
+    }
+    return rule_end(rd, ok);
+}
+
+/* {} or {"rules": [...]}: the empty map is the domain a new device has,
+ * which the cloud hasn't configured: no rules (FWD-31). */
+static iotc_status_t cbor_domain(reading_t *rd, recon_span_t content)
+{
+    recon_span_t it, rules, item;
+    uint64_t pairs, count;
+    iotc_status_t s = IOTC_OK;
+
+    if (!recon_cbor_map(content, &pairs, &it) || pairs > 1U) {
+        return refuse(rd, IOTC_FWD_WHY_INVALID, NULL);
+    }
+    if (pairs == 0U) {
+        return IOTC_OK;
+    }
+    if (!recon_cbor_get(content, "rules", &rules) || !recon_cbor_array(rules, &count, &item)) {
+        return refuse(rd, IOTC_FWD_WHY_INVALID, NULL);   /* unknown or mistyped */
+    }
+    for (uint64_t i = 0; s == IOTC_OK && i < count; i++) {
+        s = cbor_rule(rd, item);
+        if (s == IOTC_OK && i + 1U < count && !recon_cbor_next(&item)) {
+            s = refuse(rd, IOTC_FWD_WHY_INVALID, NULL);
+        }
+    }
+    return s;
+}
+
+iotc_status_t iotc_fwd_rules_parse_cbor(iotc_fwd_rules_t *r, const uint8_t *content, size_t len,
+                                        iotc_fwd_topic_ok_fn ok, void *ctx, iotc_fwd_why_t *why, const char **rule)
+{
+    reading_t rd;
+    recon_span_t span = { content, len };
+
+    reading_init(&rd, r, ok, ctx);
+    *rule = NULL;
+    if (r->rules == NULL || r->max > IOTC_FWD_RULES_MAX || content == NULL || len == 0U) {
+        *why = IOTC_FWD_WHY_INVALID;
         return IOTC_E_FORMAT;
     }
-    return IOTC_OK;
+    return reading_end(&rd, cbor_domain(&rd, span), why, rule);
 }
 
 /* --- Use -------------------------------------------------------------------- */

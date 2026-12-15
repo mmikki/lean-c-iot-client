@@ -11,7 +11,8 @@ system step does; other builds skip them.
 The scenarios are PoC-3's (poc/forwarding/leg/test_leg.py): the templates
 both ways, the QoS policy in a held cloud, a killed forwarder, a restarted
 local broker, a flood, and refused rule sets, from the local file and from
-the cloud; and the logs, which hold no secrets (LOG-4).
+the cloud, in either configuration model; and the logs, which hold no
+secrets (LOG-4).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import getpass
 import json
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -30,7 +32,12 @@ import pytest
 from tiny_test_harness import ExpectationFailed
 from tiny_test_harness.mqtt import Mosquitto, MqttClient
 
-from conftest import SERIAL, V311
+from conftest import ROOT, SERIAL, V311
+from recon_bridge import Bridge
+
+sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
+import dcbor  # noqa: E402  the PoC's deterministic CBOR
+from recon import EMPTY, h  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("IOTC_FWD") != "1" or V311, reason="the forwarder's build: IOTC_FWD=1, IOTC_REF=build/fwd/iotc-ref"
@@ -474,14 +481,15 @@ def test_the_cloud_changes_the_rules_and_a_bad_set_is_refused(device, tmp_path, 
     sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
     assert receive(cloud, UP + "telemetry/t1", 1) == [1]   # the old set still forwards
 
-    handler.configure("fwd", "6", {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#",
-                                              "to": "all/{#}"}]})  # fmt: skip
+    longest = "6." + "a" * 62   # the schema's longest version: app.fwd_stats still whole
+    handler.configure("fwd", longest, {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#",
+                                                  "to": "all/{#}"}]})  # fmt: skip
     assert handler.config_ack("fwd")["result"] == "applied"
-    device.wait_for_log("fwd.rules", rule_set="6", cfg_result="applied")
+    device.wait_for_log("fwd.rules", rule_set=longest, cfg_result="applied")
     sensor.publish("cloud/out/sensors/t1/data", {"seq": 2}, qos=1)
     assert receive(cloud, UP + "all/t1/data", 1) == [2]
     counts = stats(device)
-    assert counts["rule_set"] == "6"
+    assert counts["rule_set"] == longest
     assert counts["up_forwarded"] == 2
     assert counts["up_no_rule"] == 1   # the one before the cloud's rules
 
@@ -516,6 +524,77 @@ def test_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_brok
     sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
     assert receive(cloud, UP + "all/t1/data", 1) == [1]
     assert stats(device)["rule_set"] == "6"
+
+
+# --- The rules reconciled (FWD-25 in the reconciled model) -----------------------------------
+
+RECONCILING = ("--register", "--reg-ack-timeout", 1000, "--recon")
+
+
+def test_reconciled_the_cloud_changes_the_rules_and_a_bad_set_is_rejected(device, tmp_path, local_broker, sensor,
+                                                                           cloud, handler):  # fmt: skip
+    """The fwd domain in CBOR, through the PoC's cloud: a new device has
+    the empty map, no rules (FWD-31); a set is checked whole (FWD-28) and
+    a rejected one keeps the old; the rule set in use is the content's
+    hash, as the cloud has it (FWD-30)."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path,
+                 "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
+    assert bridge.registered(handler)["domain_bytes"] == 16384   # the forwarder's build
+    report = bridge.take("state")
+    assert report["domains"]["fwd"]["content"] == h(EMPTY)
+    wait_ready(device)
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 0}, qos=1)
+    cloud.expect_no_publish(UP + "#", duration=1.5)   # no rules yet: dropped, not forwarded
+
+    bridge.desire({"rules": RULES}, domain="fwd")
+    device.wait_for_log("fwd.rules", rule_set=h(dcbor.encode({"rules": RULES})).hex(), cfg_result="applied")
+    assert bridge.take("state")["domains"]["fwd"]["n"] == 1
+    bridge.desire({"rules": OVERLAPPING}, domain="fwd")
+    assert bridge.take("state")["rejected"] == 2
+    device.wait_for_log("fwd.rules", cfg_result="refused", fwd_why="overlap")
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
+    assert receive(cloud, UP + "telemetry/t1", 1) == [1]   # the old set still forwards
+
+    every = {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#", "to": "all/{#}"}]}
+    bridge.replace(every, domain="fwd")   # the cloud holds a rejected domain until someone decides
+    assert bridge.take("state")["domains"]["fwd"]["n"] == 3
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 2}, qos=1)
+    assert receive(cloud, UP + "all/t1/data", 1) == [2]
+    counts = stats(device)
+    assert counts["rule_set"] == h(dcbor.encode(every)).hex()
+    assert counts["up_forwarded"] == 2
+    assert counts["up_no_rule"] == 1   # the one before the cloud's rules
+
+
+def test_reconciled_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_broker, sensor, cloud,
+                                                               handler):  # fmt: skip
+    """Applied from storage at start: the set forwards before the cloud
+    sends anything (RCN-12, RCN-14)."""
+    bridge = Bridge(cloud, SERIAL)
+    options = (*RECONCILING, "--state-dir", tmp_path,
+               "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
+    device.start(*options)
+    bridge.registered(handler)
+    bridge.take("state")
+    every = {"rules": [{"name": "telemetry", "dir": "up", "from": "sensors/#", "to": "all/{#}"}]}
+    bridge.desire(every, domain="fwd")
+    bridge.take("state")
+    assert device.stop().code == 0
+
+    device.start(*options)
+    device.wait_for_log("fwd.rules", rule_set=h(dcbor.encode(every)).hex(), cfg_result="applied")
+    bridge.registered(handler)   # the gate (REG-8)
+    wait_ready(device)
+    sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
+    assert receive(cloud, UP + "all/t1/data", 1) == [1]
+
+
+def test_reconciled_rules_in_the_local_file_are_refused(device, tmp_path, local_broker):
+    """FWD-31 in the reconciled model too: the rules are the cloud's."""
+    device.start(*RECONCILING, "--state-dir", tmp_path, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
+    device.wait_for_log("app.config_error")
+    device.wait_for_exit(code=2)
 
 
 # --- Logs ---------------------------------------------------------------------------------

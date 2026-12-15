@@ -40,7 +40,9 @@
  * {"enabled": true, "interval_s": N}, kept in --state-dir's records; the
  * registration announces the module and its limits in its config section.
  * A new device starts from the empty map: telemetry off. Each content
- * applied logs app.recon_applied.
+ * applied logs app.recon_applied. With --forwarder, the forwarder's rules
+ * are a reconciled domain too, fwd, which a new device starts with empty:
+ * no rules (FWD-31).
  *
  * --will TOPIC sets a will (MQTT-9): "offline", at QoS 1, not retained,
  * which the server publishes to TOPIC if the connection ends without a
@@ -133,9 +135,13 @@ static const char *forwarder;           /* --forwarder FILE */
 
 /* One JSON line on stderr: {"level":...,"module":"app","event":"app.<name>", then fields,
  * already JSON. */
+/* The fields of one app event: the longest, app.fwd_stats, is checked to
+ * fit below. A line cut short would break the log contract. */
+#define APP_LOG_BODY 1024U
+
 static void app_log(const char *level, const char *event, const char *fields, ...)
 {
-    char body[384];
+    char body[APP_LOG_BODY];
     va_list ap;
 
     va_start(ap, fields);
@@ -194,9 +200,11 @@ static void log_memory(void)
 #endif
 
 /* s as the inside of a JSON string, without the quotes, cut to fit. */
+#define ESCAPED_MAX 160U   /* escaped()'s longest result, with its terminator */
+
 static const char *escaped(const uint8_t *s, size_t len)
 {
-    static char out[160];
+    static char out[ESCAPED_MAX];
     size_t n = 0;
 
     for (size_t i = 0; i < len && n + 7U < sizeof(out); i++) {
@@ -442,9 +450,10 @@ static void recon_telemetry_apply(void *ctx, const uint8_t *content, size_t len)
     app_log("info", "recon_applied", "\"domain\":\"telemetry\",\"every_ms\":%u", every);
 }
 
+/* After the forwarder, whose domain it applies. */
 static iotc_status_t start_reconciliation(void)
 {
-    static const iotc_recon_domain_t domains[] = {
+    static iotc_recon_domain_t domains[2] = {
         { "telemetry", 1, recon_telemetry_valid, recon_telemetry_apply, NULL, NULL, 0, NULL },
     };
     iotc_recon_config_t rc;
@@ -452,6 +461,11 @@ static iotc_status_t start_reconciliation(void)
     memset(&rc, 0, sizeof(rc));
     rc.domains = domains;
     rc.n_domains = 1;
+#ifdef IOTC_REF_FWD
+    if (forwarder != NULL) {
+        domains[rc.n_domains++] = *iotc_fwd_recon_domain(&fwd);   /* FWD-25, reconciled */
+    }
+#endif
     return iotc_recon_init(&recon, &client, &rc);   /* no verifier: no local edits */
 }
 
@@ -473,7 +487,7 @@ static iotc_status_t start_registration(void)
         rc.config_ctx = &recon;
     }
 #ifdef IOTC_REF_FWD
-    if (forwarder != NULL) {
+    if (forwarder != NULL && !reconciling) {
         domains[rc.n_domains++] = *iotc_fwd_domain(&fwd);   /* FWD-25 */
     }
 #endif
@@ -560,6 +574,21 @@ static uint32_t total(const iotc_fwd_counts_t *c)
     return n;
 }
 
+#define FWD_STATS \
+    "\"up_forwarded\":%u,\"up_dropped\":%u,\"up_no_rule\":%u,\"up_qos0_stall\":%u," \
+    "\"up_expired\":%u,\"up_props_dropped\":%u," \
+    "\"down_forwarded\":%u,\"down_dropped\":%u,\"down_buffer_full\":%u," \
+    "\"down_expired\":%u,\"down_props_dropped\":%u," \
+    "\"local_state\":\"%s\",\"local_connects\":%u,\"local_sessions_lost\":%u,\"stalls\":%u," \
+    "\"window_full_ms\":%u,\"window_peak\":%u,\"down_buffer_peak\":%u,\"latency_max_ms\":%u," \
+    "\"rule_set\":\"%s\""
+
+/* app.fwd_stats at its longest fits app_log()'s body: the format, 18
+ * counters of 10 digits, the local state's name (under 32) and the rule
+ * set, escaped. C99 has no static assertion: a negative array size stops
+ * the build. */
+typedef char fwd_stats_fits[sizeof(FWD_STATS) + 18U * 10U + 32U + ESCAPED_MAX <= APP_LOG_BODY ? 1 : -1];
+
 static void log_forwarder(void)
 {
     iotc_fwd_stats_t st;
@@ -569,14 +598,7 @@ static void log_forwarder(void)
     for (size_t i = 0; i < IOTC_FWD_STALLS; i++) {
         stalls += st.stalls[i];
     }
-    app_log("info", "fwd_stats",
-            "\"up_forwarded\":%u,\"up_dropped\":%u,\"up_no_rule\":%u,\"up_qos0_stall\":%u,"
-            "\"up_expired\":%u,\"up_props_dropped\":%u,"
-            "\"down_forwarded\":%u,\"down_dropped\":%u,\"down_buffer_full\":%u,"
-            "\"down_expired\":%u,\"down_props_dropped\":%u,"
-            "\"local_state\":\"%s\",\"local_connects\":%u,\"local_sessions_lost\":%u,\"stalls\":%u,"
-            "\"window_full_ms\":%u,\"window_peak\":%u,\"down_buffer_peak\":%u,\"latency_max_ms\":%u,"
-            "\"rule_set\":\"%s\"",
+    app_log("info", "fwd_stats", FWD_STATS,
             st.up.forwarded, total(&st.up), st.up.dropped[IOTC_FWD_DROP_NO_RULE],
             st.up.dropped[IOTC_FWD_DROP_QOS0_STALL], st.up.dropped[IOTC_FWD_DROP_EXPIRED], st.up_props_dropped,
             st.down.forwarded, total(&st.down), st.down.dropped[IOTC_FWD_DROP_BUFFER_FULL],
@@ -753,8 +775,8 @@ int main(int argc, char **argv)
         /* Telemetry is a capability: the cloud's telemetry domain enables it (CFG-10) */
         return config_error("--publish-every: not with --register, where the cloud's telemetry domain sets it");
     }
-    if (reconciling && (!registering || pc.state_dir == NULL || forwarder != NULL)) {
-        return config_error("--recon needs --register and --state-dir, and not --forwarder");
+    if (reconciling && (!registering || pc.state_dir == NULL)) {
+        return config_error("--recon needs --register and --state-dir");
     }
 #ifndef IOTC_REF_FWD
     if (forwarder != NULL) {

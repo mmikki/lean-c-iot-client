@@ -3576,3 +3576,38 @@ and why:
   `max_ms` it would have, or settings the broker's limits refuse
   (`iotc_module_check_mqtt()`). The device answers with its state, and
   the cloud marks the change rejected (RCN-8).
+
+### 25.6 25c: the forwarder's rules reconciled
+
+`iotc_fwd_recon_domain()` gives the forwarder's `fwd` as a reconciled
+domain, beside `iotc_fwd_domain()`, the simple one (FWD-25). What
+settled:
+- **One set of checks, two readers.** `rules.c` reads each rule's
+  members into one form and checks them once; `iotc_fwd_rules_parse()`
+  reads JSON, for the local file and the simple model, and
+  `iotc_fwd_rules_parse_cbor()` CBOR. `test_rules.c` runs every rule set
+  through both and requires the same result, reason, rule at fault and
+  rules; the fuzzer gives its input to the CBOR reader too.
+- **The empty map is no rules.** It is the content of a domain the
+  cloud hasn't configured, which FWD-31 already says forwards nothing.
+  In JSON the rules stay required.
+- **The rule set's version is the content's hash**, in hex, the one the
+  cloud has: the diagnostics name the set in use (FWD-30), as the
+  simple model's version did.
+- **The CBOR reader takes the name first**, whatever the keys' order,
+  so a refusal names its rule. Deterministic CBOR sorts `name` after
+  `dir` and `from`.
+- **Larger in the forwarder's build:** `RECON_DOMAIN_BYTES` is 16 KiB in
+  `config/iotc_fwd_config.h`, within its 17 KB receive buffer
+  (decision 1 of 25.4).
+- **`iotc-ref --recon --forwarder`** gives the forwarder's domain to
+  reconciliation, and refuses rules in the local file as with the simple
+  model (FWD-31).
+- **A bug the tests found:** `iotc-ref` formatted an event's fields in
+  384 bytes, and `app.fwd_stats` with a long rule-set version, or large
+  counters, was cut short and broke the log contract. The body is now
+  1 KiB, and the build checks that `app.fwd_stats` at its longest fits;
+  the simple model's test uses the longest version the schema allows.
+- **The PoC's cloud holds a rejected domain** until someone decides
+  (`resolve`): after a rejected rule set, the test replaces it as an
+  operator would.

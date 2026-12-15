@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "recon_cbor.h"
 #include "rules.h"
 #include "unity.h"
 
@@ -40,12 +41,161 @@ void tearDown(void)
 {
 }
 
+/* --- The same rule set in CBOR, for the reconciled domain's reader -------------- */
+
+static void to_cbor(recon_writer_t *w, const iotc_json_t *v, iotc_json_type_t type);
+
+static iotc_status_t count_item(void *ctx, size_t index, const iotc_json_t *v, iotc_json_type_t type)
+{
+    (void)index, (void)v, (void)type;
+    (*(uint64_t *)ctx)++;
+    return IOTC_OK;
+}
+
+/* An object's members, to write in deterministic CBOR's key order. */
+typedef struct {
+    size_t n;
+    struct {
+        const char *key;
+        size_t key_len;
+        iotc_json_t v;
+        iotc_json_type_t type;
+    } m[8];
+} members_t;
+
+static iotc_status_t collect(void *ctx, const char *key, size_t key_len, const iotc_json_t *v, iotc_json_type_t type)
+{
+    members_t *ms = ctx;
+
+    TEST_ASSERT_LESS_THAN_size_t(8, ms->n);
+    ms->m[ms->n].key = key;
+    ms->m[ms->n].key_len = key_len;
+    ms->m[ms->n].v = *v;
+    ms->m[ms->n].type = type;
+    ms->n++;
+    return IOTC_OK;
+}
+
+/* Short text keys sort by length, then bytewise (RFC 8949, 4.2.1). */
+static bool before(const members_t *ms, size_t a, size_t b)
+{
+    size_t la = ms->m[a].key_len;
+    size_t lb = ms->m[b].key_len;
+
+    return la != lb ? la < lb : memcmp(ms->m[a].key, ms->m[b].key, la) < 0;
+}
+
+static void object_to_cbor(recon_writer_t *w, const iotc_json_t *v)   /* NOLINT(misc-no-recursion) */
+{
+    members_t ms;
+    size_t order[8] = { 0 };
+
+    ms.n = 0;
+    (void)iotc_json_each(v, collect, &ms);
+    for (size_t i = 0; i < ms.n; i++) {
+        size_t k = i;
+
+        order[i] = i;
+        while (k > 0U && before(&ms, order[k], order[k - 1U])) {
+            size_t t = order[k];
+            order[k] = order[k - 1U];
+            order[k - 1U] = t;
+            k--;
+        }
+    }
+    recon_w_head(w, 5, ms.n);
+    for (size_t i = 0; i < ms.n; i++) {
+        recon_w_bytes(w, RECON_CBOR_TSTR, (const uint8_t *)ms.m[order[i]].key, ms.m[order[i]].key_len);
+        to_cbor(w, &ms.m[order[i]].v, ms.m[order[i]].type);
+    }
+}
+
+static iotc_status_t item_to_cbor(void *ctx, size_t index, const iotc_json_t *v, iotc_json_type_t type)
+{
+    (void)index;
+    to_cbor(ctx, v, type);
+    return IOTC_OK;
+}
+
+/* JSON's data as deterministic CBOR, strings as written: what the JSON
+ * reader takes, the CBOR one must take alike. A number that
+ * isn't a small unsigned integer becomes null: the rules have none. */
+static void to_cbor(recon_writer_t *w, const iotc_json_t *v, iotc_json_type_t type)   /* NOLINT(misc-no-recursion) */
+{
+    uint64_t n = 0;
+
+    switch (type) {
+    case IOTC_JSON_STRING:
+        recon_w_bytes(w, RECON_CBOR_TSTR, (const uint8_t *)v->buf, v->len);
+        break;
+    case IOTC_JSON_NUMBER:
+        if (v->len < 10U && strspn(v->buf, "0123456789") >= v->len) {
+            for (size_t i = 0; i < v->len; i++) {
+                n = n * 10U + (uint64_t)(v->buf[i] - '0');
+            }
+            recon_w_uint(w, n);
+        } else {
+            recon_w_head(w, 7, 22);
+        }
+        break;
+    case IOTC_JSON_TRUE:
+    case IOTC_JSON_FALSE:
+        recon_w_bool(w, type == IOTC_JSON_TRUE);
+        break;
+    case IOTC_JSON_OBJECT:
+        object_to_cbor(w, v);
+        break;
+    case IOTC_JSON_ARRAY:
+        (void)iotc_json_items(v, count_item, &n);
+        recon_w_head(w, 4, n);
+        (void)iotc_json_items(v, item_to_cbor, w);
+        break;
+    default:
+        recon_w_head(w, 7, 22);   /* null */
+        break;
+    }
+}
+
+static iotc_status_t parse_cbor(const iotc_json_t *j)
+{
+    static uint8_t cbor[16384];
+    recon_writer_t w;
+
+    recon_w_init(&w, cbor, sizeof(cbor));
+    to_cbor(&w, j, IOTC_JSON_OBJECT);
+    TEST_ASSERT_TRUE(w.ok);
+    return iotc_fwd_rules_parse_cbor(&rules, cbor, w.len, topic_ok, NULL, &why, &at);
+}
+
+/* The rule set read from JSON, and from the same in CBOR, which must
+ * agree: the result, the reason, the rule at fault, and the rules taken. */
 static iotc_status_t parse(const char *text)
 {
+    static iotc_fwd_rule_t from_cbor[IOTC_FWD_RULES_MAX];
     iotc_json_t j;
+    iotc_status_t s;
+    iotc_fwd_why_t cbor_why;
+    char cbor_at[IOTC_FWD_NAME_MAX + 2U];
+    uint16_t cbor_n;
 
     TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_OK, iotc_json_parse(&j, text, strlen(text)), text);
-    return iotc_fwd_rules_parse(&rules, &j, topic_ok, NULL, &why, &at);
+    s = parse_cbor(&j);
+    cbor_why = why;
+    cbor_n = rules.n;
+    (void)snprintf(cbor_at, sizeof(cbor_at), "%s", at != NULL ? at : "-");   /* "-": no rule, not a name */
+    memcpy(from_cbor, table, sizeof(table));
+    memset(table, 0, sizeof(table));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(s, iotc_fwd_rules_parse(&rules, &j, topic_ok, NULL, &why, &at), text);
+    if (s != IOTC_OK) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cbor_why, why, text);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(cbor_at, at != NULL ? at : "-", text);
+    }
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(cbor_n, rules.n, text);
+    if (rules.n != 0U) {
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(from_cbor, table, sizeof(table[0]) * rules.n, text);
+    }
+    return s;
 }
 
 /* A rule set of one rule. */
@@ -114,6 +264,14 @@ static void test_an_empty_list_turns_forwarding_off(void)
     TEST_ASSERT_NULL(iotc_fwd_rules_match(&rules, IOTC_FWD_UP, "a", 1));
 }
 
+static void test_retain_false_is_as_retain_left_out(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, parse("{\"rules\":[{\"name\":\"r\",\"dir\":\"up\",\"from\":\"a\",\"to\":\"b\","
+                                         "\"retain\":false}]}"));
+    TEST_ASSERT_EQUAL_UINT16(1, rules.n);
+    TEST_ASSERT_FALSE(table[0].retain);
+}
+
 static void test_the_fixed_part_is_checked_with_placeholders_as_one_character(void)
 {
     TEST_ASSERT_EQUAL_INT(IOTC_OK, one("down", "a/+/#", "x/{2}-{1}/{#}"));
@@ -127,12 +285,70 @@ static void test_the_fixed_part_is_checked_with_placeholders_as_one_character(vo
 
 static void test_a_domain_not_as_the_schema_has_it_is_refused(void)
 {
-    refused(parse("{}"), IOTC_FWD_WHY_INVALID, NULL);
+    iotc_json_t j;
+
+    /* In JSON, the rules are required; in CBOR, the empty map is a domain
+     * the cloud hasn't configured: no rules (FWD-31). */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_parse(&j, "{}", 2));
+    refused(iotc_fwd_rules_parse(&rules, &j, topic_ok, NULL, &why, &at), IOTC_FWD_WHY_INVALID, NULL);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, parse_cbor(&j));
+    TEST_ASSERT_EQUAL_UINT16(0, rules.n);
     refused(parse("{\"rules\":{}}"), IOTC_FWD_WHY_INVALID, NULL);
     refused(parse("{\"rules\":[],\"more\":1}"), IOTC_FWD_WHY_INVALID, NULL);
     refused(parse("{\"rules\":[],\"rules\":[]}"), IOTC_FWD_WHY_INVALID, NULL);
     refused(parse("{\"rules\":[1]}"), IOTC_FWD_WHY_INVALID, NULL);
     refused(parse("{\"rules\":[[]]}"), IOTC_FWD_WHY_INVALID, NULL);
+}
+
+static void test_a_cbor_content_not_a_rule_set_is_refused(void)
+{
+    static const uint8_t not_a_map[] = { 0x80 };   /* [] */
+    static const uint8_t cut_short[] = { 0xa1, 0x65, 'r', 'u', 'l', 'e', 's', 0x81 };   /* {"rules": [ */
+    static const uint8_t other[] = { 0xa1, 0x64, 'm', 'o', 'r', 'e', 0x01 };   /* {"more": 1} */
+    static const uint8_t rule_not_a_map[] = { 0xa1, 0x65, 'r', 'u', 'l', 'e', 's', 0x81, 0x01 };   /* {"rules": [1]} */
+
+    refused(iotc_fwd_rules_parse_cbor(&rules, not_a_map, sizeof(not_a_map), topic_ok, NULL, &why, &at),
+            IOTC_FWD_WHY_INVALID, NULL);
+    refused(iotc_fwd_rules_parse_cbor(&rules, cut_short, sizeof(cut_short), topic_ok, NULL, &why, &at),
+            IOTC_FWD_WHY_INVALID, NULL);
+    refused(iotc_fwd_rules_parse_cbor(&rules, other, sizeof(other), topic_ok, NULL, &why, &at),
+            IOTC_FWD_WHY_INVALID, NULL);
+    refused(iotc_fwd_rules_parse_cbor(&rules, rule_not_a_map, sizeof(rule_not_a_map), topic_ok, NULL, &why, &at),
+            IOTC_FWD_WHY_INVALID, NULL);
+    refused(iotc_fwd_rules_parse_cbor(&rules, NULL, 0, topic_ok, NULL, &why, &at), IOTC_FWD_WHY_INVALID, NULL);
+}
+
+/* {"rules": [{"to": "b", "dir": "up", "from": "a", "name": "r"}...]}: a rule's
+ * members in CBOR, for the cuts below. */
+#define CBOR_RULE 0xa4, 0x62, 't', 'o', 0x61, 'b', 0x63, 'd', 'i', 'r', 0x62, 'u', 'p', \
+                  0x64, 'f', 'r', 'o', 'm', 0x61, 'a', 0x64, 'n', 'a', 'm', 'e', 0x61, 'r'
+
+static void test_cbor_cut_short_or_mistyped_inside_is_refused(void)
+{
+    static const uint8_t key_not_text[] = { 0xa1, 0x65, 'r', 'u', 'l', 'e', 's', 0x81, 0xa1, 0x01, 0x01 };
+    static const uint8_t pair_missing[] = { 0xa1, 0x65, 'r', 'u', 'l', 'e', 's', 0x81, 0xa2, 0x62, 't', 'o', 0x61,
+                                            'b' };
+    static const uint8_t rule_missing[] = { 0xa1, 0x65, 'r', 'u', 'l', 'e', 's', 0x82, CBOR_RULE };
+    static const uint8_t one_rule[] = { 0xa1, 0x65, 'r', 'u', 'l', 'e', 's', 0x81, CBOR_RULE };
+    iotc_fwd_rule_t none;
+    iotc_fwd_rules_t empty = { NULL, 1, 0 };
+    iotc_fwd_rules_t too_large = { &none, IOTC_FWD_RULES_MAX + 1U, 0 };
+
+    refused(iotc_fwd_rules_parse_cbor(&rules, key_not_text, sizeof(key_not_text), topic_ok, NULL, &why, &at),
+            IOTC_FWD_WHY_INVALID, NULL);
+    refused(iotc_fwd_rules_parse_cbor(&rules, pair_missing, sizeof(pair_missing), topic_ok, NULL, &why, &at),
+            IOTC_FWD_WHY_INVALID, NULL);
+    refused(iotc_fwd_rules_parse_cbor(&rules, rule_missing, sizeof(rule_missing), topic_ok, NULL, &why, &at),
+            IOTC_FWD_WHY_INVALID, NULL);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_fwd_rules_parse_cbor(&rules, one_rule, sizeof(one_rule), topic_ok, NULL,
+                                                             &why, &at));
+    TEST_ASSERT_EQUAL_UINT16(1, rules.n);
+    /* What can't be read at all. */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_FORMAT, iotc_fwd_rules_parse_cbor(&empty, one_rule, sizeof(one_rule), topic_ok,
+                                                                   NULL, &why, &at));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_FORMAT, iotc_fwd_rules_parse_cbor(&too_large, one_rule, sizeof(one_rule),
+                                                                   topic_ok, NULL, &why, &at));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_FORMAT, iotc_fwd_rules_parse_cbor(&rules, one_rule, 0, topic_ok, NULL, &why, &at));
 }
 
 static void test_a_rule_not_as_the_schema_has_it_is_refused_by_name(void)
@@ -344,8 +560,11 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_the_schemas_example_is_read);
     RUN_TEST(test_an_empty_list_turns_forwarding_off);
+    RUN_TEST(test_retain_false_is_as_retain_left_out);
     RUN_TEST(test_the_fixed_part_is_checked_with_placeholders_as_one_character);
     RUN_TEST(test_a_domain_not_as_the_schema_has_it_is_refused);
+    RUN_TEST(test_a_cbor_content_not_a_rule_set_is_refused);
+    RUN_TEST(test_cbor_cut_short_or_mistyped_inside_is_refused);
     RUN_TEST(test_a_rule_not_as_the_schema_has_it_is_refused_by_name);
     RUN_TEST(test_names_are_as_the_schemas_pattern);
     RUN_TEST(test_escapes_and_overlong_strings_are_refused);

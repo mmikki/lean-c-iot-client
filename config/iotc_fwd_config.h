@@ -9,6 +9,7 @@
  *   topic and the packet's own bytes (FWD-20).
  * - The send queue: two such messages up, so one can wait while the other
  *   goes.
+ * - The reconciled domains' largest content: the rules (below).
  *
  * A product with other forwarder settings sizes these to them:
  * iotc_fwd_init() refuses a configuration they can't hold.
@@ -20,5 +21,10 @@
 #define IOTC_MQTT_BUFFER 17408
 #define IOTC_TX_QUEUE 34816
 #define IOTC_CONTENT_TYPE_MAX 128   /* the forwarder passes on longer ones (FWD-13) */
+
+/* The reconciled model: one domain holds the forwarder's rules (decided by
+ * the owner on 2026-12-15; api-design.md, 25.4), 16 KiB in CBOR, which a
+ * change from the cloud carries within the MQTT buffer above (FWD-32). */
+#define RECON_DOMAIN_BYTES 16384
 
 #endif /* IOTC_FWD_CONFIG_H */

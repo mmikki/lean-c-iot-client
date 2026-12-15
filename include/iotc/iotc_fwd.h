@@ -17,6 +17,7 @@
 #include "iotc.h"
 #include "iotc_json.h"
 #include "iotc_module.h"
+#include "iotc_recon.h"
 #include "iotc_reg.h"
 
 /* --- Vocabularies: the log contract's names (docs/log-events.md) ------------ */
@@ -165,7 +166,8 @@ typedef struct iotc_fwd {
     struct iotc_fwd_mem *mem;
     iotc_sub_t sub_down;            /* c2d/{serial}/fwd/# (FWD-29) */
     char topic_down[IOTC_TOPIC_MAX];
-    iotc_cfg_domain_t domain;       /* fwd (FWD-25) */
+    iotc_cfg_domain_t domain;       /* fwd (FWD-25), simple */
+    iotc_recon_domain_t recon_domain;   /* fwd, reconciled */
     iotc_fwd_stats_t stats;
 } iotc_fwd_t;
 
@@ -189,6 +191,13 @@ iotc_status_t iotc_fwd_set_rules(iotc_fwd_t *f, const iotc_json_t *fwd,
 
 /* The remote domain `fwd`, for iotc_reg_config_t's domains (FWD-25). */
 const iotc_cfg_domain_t *iotc_fwd_domain(const iotc_fwd_t *f);
+
+/* The same domain reconciled, for iotc_recon_config_t's domains: its
+ * content is the rules in CBOR (api/schemas/recon/domains/fwd.schema.json),
+ * with the same checks, and the empty map a new device starts with is no
+ * rules (FWD-31). Before iotc_recon_init(), which applies it. The rule
+ * set's version (iotc_fwd_stats_t) is then the content's hash in hex. */
+const iotc_recon_domain_t *iotc_fwd_recon_domain(const iotc_fwd_t *f);
 
 /* The local leg's transport, which the platform gives (iotc_fwd_linux.h):
  * the module moves bytes, the platform the socket. */

@@ -235,7 +235,7 @@ target_compile_options(iotc_store_lfs PRIVATE ${IOTC_WARNINGS})
 if(IOTC_FWD)
     add_library(iotc_fwd STATIC src/fwd/fwd.c src/fwd/local_leg.c src/fwd/rules.c src/fwd/fwd_linux.c)
     target_include_directories(iotc_fwd PRIVATE src/fwd)
-    target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_reg iotc_pal_linux)
+    target_link_libraries(iotc_fwd PUBLIC iotc_core iotc_reg iotc_recon iotc_pal_linux)
     target_compile_options(iotc_fwd PRIVATE ${IOTC_WARNINGS})
 endif()
 

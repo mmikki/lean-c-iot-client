@@ -26,9 +26,10 @@ info:
 
     **The client's own domains.** Every device has `debug`, its log
     levels, and `mqtt`, its keep-alive and reconnect delays from the next
-    connection, before the application's domains (RCN-20). Their contents
-    are in `schemas/recon/domains/`; an application's domains are its
-    own to describe.
+    connection, before the application's domains (RCN-20). A forwarder
+    has `fwd` too, its rules (FWD-25). Their contents are in
+    `schemas/recon/domains/`; an application's domains are its own to
+    describe.
 
     **Topics.** `d2c/{serial}/cfg/<type>` and `c2d/{serial}/cfg/<type>`:
     the message's type is the topic's last part, and the payload doesn't

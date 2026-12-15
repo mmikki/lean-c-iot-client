@@ -1,7 +1,8 @@
 /*
  * The forwarder's rules (FWD-5 to FWD-10, FWD-28; architecture section
- * 11.5): read from the `fwd` domain's JSON and checked whole, then used
- * to find a message's rule and build its target topic.
+ * 11.5): read from the `fwd` domain's JSON, or its reconciled CBOR, and
+ * checked whole, then used to find a message's rule and build its target
+ * topic.
  *
  * Topics here are below their namespaces: the caller strips the source
  * namespace before iotc_fwd_rules_match(), and gives the target's to
@@ -56,6 +57,13 @@ typedef bool (*iotc_fwd_topic_ok_fn)(void *ctx, iotc_fwd_dir_t dir, const char *
  * decode escapes. */
 iotc_status_t iotc_fwd_rules_parse(iotc_fwd_rules_t *r, const iotc_json_t *fwd, iotc_fwd_topic_ok_fn ok,
                                    void *ctx, iotc_fwd_why_t *why, const char **rule);
+
+/* The same from the reconciled `fwd` domain's content, deterministic CBOR
+ * (api/schemas/recon/domains/fwd.schema.json), with the same checks. The
+ * empty map, the content of a domain the cloud hasn't configured, is no
+ * rules (FWD-31). */
+iotc_status_t iotc_fwd_rules_parse_cbor(iotc_fwd_rules_t *r, const uint8_t *content, size_t len,
+                                        iotc_fwd_topic_ok_fn ok, void *ctx, iotc_fwd_why_t *why, const char **rule);
 
 /* The rule of a direction whose filter matches topic, or NULL: at most
  * one can (FWD-9). */

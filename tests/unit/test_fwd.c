@@ -3,12 +3,15 @@
  * fake broker, the local broker through a fake transport whose bytes the
  * tests write and read (api-design.md, section 18.4, step 8e).
  */
+#include <psa/crypto.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "fixture.h"
 #include "iotc/iotc_fwd.h"
 #include "local_leg.h"
+#include "recon_cbor.h"
+#include "recon_psa.h"
 #include "rules.h"
 
 #define WINDOW 3U
@@ -1507,6 +1510,77 @@ static void test_the_domain_checks_then_applies_and_keeps_counts_by_name(void)
     TEST_ASSERT_EQUAL_STRING(CLOUD_UP "t/a/b", p.topic);
 }
 
+/* {"rules": [{"to": "t/{#}", "dir": "up", "from": "sensors/#", "name": "tele"}]}, deterministic CBOR. */
+static size_t tele_cbor(uint8_t *buf, size_t cap, const char *from)
+{
+    recon_writer_t w;
+
+    recon_w_init(&w, buf, cap);
+    recon_w_head(&w, 5, 1);
+    recon_w_text(&w, "rules");
+    recon_w_head(&w, 4, 1);
+    recon_w_head(&w, 5, 4);
+    recon_w_text(&w, "to");
+    recon_w_text(&w, "t/{#}");
+    recon_w_text(&w, "dir");
+    recon_w_text(&w, "up");
+    recon_w_text(&w, "from");
+    recon_w_text(&w, from);
+    recon_w_text(&w, "name");
+    recon_w_text(&w, "tele");
+    TEST_ASSERT_TRUE(w.ok);
+    return w.len;
+}
+
+static void test_the_reconciled_domain_checks_applies_and_names_the_set_by_its_hash(void)
+{
+    static const uint8_t empty[] = { 0xa0 };
+    const iotc_recon_domain_t *d;
+    iotc_fwd_rule_stats_t rs[2];
+    uint8_t content[96];
+    uint8_t hash[RECON_HASH_BYTES];
+    char hex[2U * RECON_HASH_BYTES + 1U];
+    size_t len;
+
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_crypto_init());
+    both_up();
+    d = iotc_fwd_recon_domain(&fwd);
+    TEST_ASSERT_EQUAL_STRING("fwd", d->name);
+    TEST_ASSERT_EQUAL_UINT32(1, d->schema);
+
+    /* A rule set the checks refuse, and another schema, aren't valid. */
+    len = tele_cbor(content, sizeof(content), "sensors/#/x");
+    TEST_ASSERT_FALSE(d->valid(d->ctx, 1, content, len));
+    int last = -1;
+    for (int i = fake_pal_find_log(&pal, "fwd.rules"); i >= 0; i = fake_pal_find_log_from(&pal, "fwd.rules", i + 1)) {
+        last = i;
+    }
+    TEST_ASSERT_EQUAL_STRING("filter", fake_pal_log_str(&pal, last, "fwd_why"));
+    len = tele_cbor(content, sizeof(content), "sensors/#");
+    TEST_ASSERT_FALSE(d->valid(d->ctx, 2, content, len));
+
+    TEST_ASSERT_TRUE(d->valid(d->ctx, 1, content, len));
+    d->apply(d->ctx, content, len);
+    recon_psa_hash(NULL, content, len, hash);
+    for (size_t i = 0; i < sizeof(hash); i++) {
+        (void)snprintf(&hex[2U * i], 3, "%02x", hash[i]);
+    }
+    TEST_ASSERT_EQUAL_STRING(hex, stats().version);   /* the hash the cloud has (FWD-30) */
+    TEST_ASSERT_EQUAL_size_t(1, iotc_fwd_rule_stats(&fwd, rs, 2));
+    broker_publish(0, 0, "cloud/out/sensors/a/b", "1", false);
+    pump();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "t/a/b", sent_publish().topic);
+
+    /* The empty map: no rules (FWD-31). Content that isn't valid is
+     * never applied: the rules in use stay. */
+    d->apply(d->ctx, content, 3);   /* cut short */
+    TEST_ASSERT_EQUAL_size_t(1, iotc_fwd_rule_stats(&fwd, rs, 2));
+    TEST_ASSERT_TRUE(d->valid(d->ctx, 1, empty, sizeof(empty)));
+    d->apply(d->ctx, empty, sizeof(empty));
+    TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_rule_stats(&fwd, rs, 2));
+    TEST_ASSERT_NULL(iotc_fwd_recon_domain(NULL));
+}
+
 static void test_a_cloud_receive_maximum_below_the_window_is_logged(void)
 {
     int at;
@@ -1572,6 +1646,7 @@ int main(void)
     RUN(test_up_larger_than_the_clouds_packet_limit_is_dropped);
     RUN(test_a_failed_send_or_connect_ends_the_local_connection);
     RUN(test_the_domain_checks_then_applies_and_keeps_counts_by_name);
+    RUN(test_the_reconciled_domain_checks_applies_and_names_the_set_by_its_hash);
     RUN(test_a_cloud_receive_maximum_below_the_window_is_logged);
 #undef RUN
     return UNITY_END();

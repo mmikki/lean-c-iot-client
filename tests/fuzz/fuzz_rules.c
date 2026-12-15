@@ -75,6 +75,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     iotc_json_t j;
     size_t at;
 
+    /* The input as the reconciled domain's CBOR, too: refused whole, or
+     * rules within the table (the walk is bounded by the input). */
+    if (iotc_fwd_rules_parse_cbor(&r, data, size, topic_ok, NULL, &why, &rule) != IOTC_OK) {
+        check(r.n == 0U && why <= IOTC_FWD_WHY_BUILD);
+        check(rule == NULL || (rule >= (const char *)table && rule < (const char *)(table + IOTC_FWD_RULES_MAX)));
+    } else {
+        check(r.n <= r.max);
+    }
+    rule = NULL;
     if (iotc_json_parse(&j, text, json_len) != IOTC_OK) {
         return 0;
     }

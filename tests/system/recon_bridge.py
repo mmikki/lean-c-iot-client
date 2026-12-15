@@ -66,6 +66,12 @@ class Bridge:
         self.cloud.desire(self.serial, domain, 1, value)
         self.send()
 
+    def replace(self, value: dict, domain: str = "telemetry") -> None:
+        """The operator's answer to a rejected change, which the cloud holds
+        until someone decides: a new version."""
+        self.cloud.resolve(self.serial, domain, "replace", value, by="operator")
+        self.send()
+
     def registered(self, handler, timeout: float = 10) -> dict:
         """The registration, stored; the cloud takes its limits."""
         config = handler.register(timeout)["config"]

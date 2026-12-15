@@ -21,6 +21,7 @@
 #include "iotc/iotc_fwd.h"
 #include "iotc_pal.h"
 #include "local_leg.h"
+#include "recon_psa.h"
 #include "rules.h"
 
 #define QOS0_BUFFERS 4U                 /* the QoS 0 pool (FWD-16) */
@@ -483,6 +484,50 @@ static void domain_apply(void *ctx, const iotc_json_t *settings, const char *ver
 const iotc_cfg_domain_t *iotc_fwd_domain(const iotc_fwd_t *f)
 {
     return f != NULL ? &f->domain : NULL;
+}
+
+/* --- The reconciled domain (RCN-12) ------------------------------------------ */
+
+static bool recon_check(iotc_fwd_t *f, const uint8_t *content, size_t len)
+{
+    iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
+    const char *rule = NULL;
+    struct iotc_fwd_mem *m = f->mem;
+    iotc_status_t s = iotc_fwd_rules_parse_cbor(&m->rules[1U - m->cur], content, len, target_ok, f, &why, &rule);
+
+    m->spare_checked = false;   /* apply() reads its own content again */
+    if (s != IOTC_OK) {
+        log_rules(f, "", 0, false, why, rule);
+    }
+    return s == IOTC_OK;
+}
+
+static bool recon_valid(void *ctx, uint32_t schema, const uint8_t *content, size_t len)
+{
+    return schema == 1U && recon_check(ctx, content, len);
+}
+
+/* The rule set's version is the content's hash in hex, as the cloud has it
+ * (RCN-6), so the diagnostics name the set in use (FWD-30). */
+static void recon_apply(void *ctx, const uint8_t *content, size_t len)
+{
+    iotc_fwd_t *f = ctx;
+
+    if (recon_check(f, content, len)) {
+        uint8_t hash[RECON_HASH_BYTES];
+        char version[2U * RECON_HASH_BYTES + 1U];
+
+        recon_psa_hash(NULL, content, len, hash);
+        for (size_t i = 0; i < sizeof(hash); i++) {
+            (void)snprintf(&version[2U * i], 3, "%02x", hash[i]);
+        }
+        swap_rules(f, version);
+    }
+}
+
+const iotc_recon_domain_t *iotc_fwd_recon_domain(const iotc_fwd_t *f)
+{
+    return f != NULL ? &f->recon_domain : NULL;
 }
 
 /* --- Up: local to cloud ------------------------------------------------------ */
@@ -1545,6 +1590,11 @@ iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *c
     f->domain.check = domain_check;
     f->domain.apply = domain_apply;
     f->domain.ctx = f;
+    f->recon_domain.name = "fwd";
+    f->recon_domain.schema = 1;
+    f->recon_domain.valid = recon_valid;
+    f->recon_domain.apply = recon_apply;
+    f->recon_domain.ctx = f;
     f->m.name = "fwd";
     f->m.on_connected = on_connected;
     f->m.on_event = on_event;
