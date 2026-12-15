@@ -10,14 +10,23 @@ policy, and the back end that handles registrations and sends
 configuration. It covers authorization, the registration handler,
 configuration, monitoring, the forwarder's traffic, and testing. The
 messages and their schemas are in [asyncapi.yaml](../api/asyncapi.yaml),
-and the reasons for the design in [client-plan.md](client-plan.md).
+what every device shares, and
+[asyncapi-recon.yaml](../api/asyncapi-recon.yaml), the configuration.
+The reasons for the design are in [client-plan.md](client-plan.md) and
+[config-reconciliation.md](config-reconciliation.md).
+
+Configuration here is the reconciled model, the client's default. The
+simple model, kept for teaching, has its cloud's side in
+[config-simple.md](config-simple.md), section 4.
 
 ```
 device ── mutual TLS, IDevID ── MQTT server ── back end ── device database
   d2c/{serial}/register        ──────────────▶ store, then acknowledge
   c2d/{serial}/register/ack    ◀──────────────
-  c2d/{serial}/config/{domain} ◀────────────── what differs from the database
-  d2c/{serial}/config/{domain}/ack ──────────▶ applied, or why not
+  d2c/{serial}/cfg/state       ──────────────▶ store, acknowledge, compare
+  c2d/{serial}/cfg/state/ack   ◀──────────────
+  c2d/{serial}/cfg/change      ◀────────────── what differs from what you want
+  d2c/{serial}/cfg/state       ──────────────▶ the domain, changed or not
 ```
 
 ## 1. What the cloud must do
@@ -28,7 +37,9 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Tie the client ID to that identity | 2 | Otherwise one device can take another's client ID and push it off. |
 | Acknowledge a registration only after storing it | 3 | The device stops resending on the acknowledgement. |
 | Handle a resent registration idempotently | 3 | Registrations and their acknowledgements are QoS 0 and resent. |
-| Keep each configuration domain within the size the device reports | 4 | A message too large for the device is lost, and resending it doesn't help (CFG-9). |
+| Acknowledge a state report only after storing it | 4 | The device stops resending on the acknowledgement. |
+| Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
+| Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | One policy lets any device with a valid IDevID publish in its own namespace. |
 
 ## 2. Identity and authorization
@@ -100,12 +111,18 @@ registration to `d2c/{serial}/register`, with QoS 0
   "client": { "version": "0.1.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
   "platform": { "model": "sensor-x", "fw": "1.2.0", "boot": { "count": 17, "reason": "watchdog" } },
   "app": { "version": "0.4.1" },
-  "config": { "debug": "0", "mqtt": "0", "telemetry": "0" }
+  "config": { "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": true,
+              "audit_events": 32, "max_packet": 1920 }
 }
 ```
 
+`config` names the device's configuration model and its build's limits
+(RCN-4, RCN-17): keep them with the registration, as section 4 needs
+them. A device in the simple model has the versions of its domains
+there instead ([config-simple.md](config-simple.md)).
+
 Until it has the acknowledgement, the device sends nothing else: no
-telemetry, no configuration acknowledgements, no forwarded messages
+telemetry, no configuration reports, no forwarded messages
 (REG-8). One exception: a QoS 1 message the device published on an
 earlier connection, while registered, and that wasn't acknowledged, comes
 again as soon as the session resumes (architecture, R-16). Accept it.
@@ -150,92 +167,97 @@ learns its role when its configuration arrives.
 
 ## 4. Configuration
 
-The cloud configures the device in **domains**: a name, a version and a
-JSON object each. The client owns `debug` and `mqtt`, the forwarder
-`fwd`, and the application the rest. Each is sent on
-`c2d/{serial}/config/{domain}`
-([config-domain.schema.json](../api/schemas/simple/config-domain.schema.json)),
-and the device answers on `d2c/{serial}/config/{domain}/ack`
-([config-ack.schema.json](../api/schemas/simple/config-ack.schema.json)):
+The device's configuration is in **domains**, each a name, a schema
+version and a content, a CBOR map. The client owns `debug` and `mqtt`,
+the forwarder `fwd`, and the application the rest. The device and the
+cloud agree on each domain by its **state**: its schema, the content's
+hash, and two counts, `n`, the cloud's changes it has applied, and `e`,
+the local edits since. [config-reconciliation.md](config-reconciliation.md)
+has the whole model; this section is what your back end must do. The
+PoC's cloud, [poc/config-reconciliation/cloud.py](../poc/config-reconciliation/cloud.py),
+does all of it, and the system tests run the device against it.
 
-```json
-{ "v": 1, "version": "3", "settings": { "keep_alive_s": 300 } }
-```
+**The messages** are deterministic CBOR (RFC 8949, section 4.2.1), QoS
+0, on `d2c/{serial}/cfg/<type>` and `c2d/{serial}/cfg/<type>`
+([asyncapi-recon.yaml](../api/asyncapi-recon.yaml), schemas in
+[api/schemas/recon/](../api/schemas/recon/)). Every payload you send must
+be deterministic: the device checks it, and hashes contents as they
+are.
 
-```json
-{ "v": 1, "version": "3", "result": "applied_next_connection" }
-```
+**The report.** Once registered on a connection, the device sends a full
+report on `cfg/state`: every domain's state. After a change or a local
+edit it sends a report of the domains that changed. It sends a report
+again, under a new `seq`, until you acknowledge it on `cfg/state/ack`
+with that `seq`. Acknowledge only once you have stored it; acknowledge
+one you already stored, or one older than it, too.
 
-**You are authoritative** (CFG-10). A domain that controls capabilities,
-what sends data or acts, starts with them off: `fwd` (the forwarder's
-rules) and the application's, such as the reference application's
-`telemetry`. The device does nothing with them until you send the domain.
-Send it complete: a setting you leave out is off, not a default. So you
-never need to know a firmware's defaults. The client's own `debug` and
-`mqtt` are parameters, with no "off". They start at built-in values:
+**You are authoritative** (RCN-21). A domain that controls capabilities,
+what sends data or acts, such as `fwd` or the application's telemetry,
+starts with the empty content, the empty map: off. You enable what you
+want by sending the content complete; a setting you leave out is off,
+not a default. So you never need to know a firmware's defaults. The
+client's own `debug` and `mqtt` are parameters, with no "off": what
+their content leaves out is the client's built-in value:
 
 | Domain | Built-in values |
 |---|---|
 | `mqtt` | The keep-alive the application sets (the reference application: 60 s); reconnect backoff from 1 s to 60 s; 10 minutes after a refusal (CONN-9). A product may change them at build time, and documents its own. |
 | `debug` | Every module at the most detailed level the device was built with (`IOTC_LOG_LEVEL`: `debug` by default; LOG-3). A product may build with less, and documents its own. |
 
-**What to send, and when.** The registration's `config` section gives the
-version of each domain the device has. After storing the registration and
-sending `stored`, send every domain whose version differs from the
-database's. Send a domain assigned later at once if the device is
-connected; otherwise its next registration brings it. The device asks for
-nothing.
+**Changing a domain.** Compare each reported state with what you want.
+Where they differ, send a change on `cfg/change`: the domain, its schema,
+your next change number `n` for it, the counts `expect` you believe the
+device has, `[n, e]`, and the new content. The device applies it only if
+the domain is at `expect`, in that schema, and the application finds the
+content valid. Either way it answers with a report of the domain.
 
-- **Versions are opaque strings,** compared for equality only, up to 64
-  characters of `A-Z a-z 0-9 . _ : + = -`. A counter works; a hash of the
-  content may come later (CFG-7).
-- **"0" means none:** the device has no configuration of that domain from
-  you. Its capabilities are off, or its parameters at their built-in
-  values. A device that keeps its configuration
-  (CFG-6; on Linux, the application gives the client a directory for it)
-  reports the versions it kept after a restart, every domain but `debug`,
-  which is never kept. One that doesn't reports "0" for every domain
-  after every boot, and you send them all again (CFG-5). Plan the
-  traffic for that. A kept domain that fails its check at start is
-  dropped, and reported as "0".
-- **Only after `stored`.** A domain that arrives before the device has
-  its acknowledgement is ignored, without an answer. If the
-  acknowledgement was lost, your resend covers it.
-- **QoS 0, not retained.** Send again until you have the acknowledgement,
-  with backoff. A resent version is checked and applied again, which
-  leaves the device as it was, and acknowledged again.
+- **Judge by the state, not by an answer** (design, 2.5). A report whose
+  `n` is your change's says it is applied. A report still at the counts
+  you expected says it is on its way: while the device is connected,
+  send the change again, as it was, on a timer. A connection's full
+  report still at those counts means it was lost: send it anew.
+- **`rejected`** in a report is the number of a change the device
+  refused for itself: content not valid for it, or a rebase whose hash
+  isn't its content. Don't send it again. Drop it as the domain's desired
+  content, raise an alarm, and let someone decide: your tooling sent a
+  bad change.
+- **Any other state** means the device has moved: if `e > 0`, a
+  technician edited it locally, and your change met theirs. That is a
+  **conflict**; decide again from the state, through your configuration
+  management agent (design, 2.6): adopt the local content with a rebase,
+  revert it, or replace it.
+- **A content you don't have.** A report may name a hash you haven't
+  stored, after a local edit, or after a device moved from another
+  cloud. Ask for it on `cfg/fetch`, and the device answers on
+  `cfg/content`, or with its state if it has moved on.
+- **Local edits' audit.** A device that allows local edits sends their
+  events on `cfg/audit` until you acknowledge them on `cfg/audit/ack`,
+  once stored (RCN-16).
 
-**The answers:**
+**Limits** (RCN-17). The registration's `config` gives them: never send
+a content larger than `domain_bytes` in deterministic CBOR (512 bytes in
+the default build, 16 KiB in the forwarder's), never more domains than
+`domains`, and no message larger than `max_packet`. The device drops a
+message too large for it, and the cloud never hears of it.
 
-| `result` | Meaning | What to do |
-|---|---|---|
-| `applied` | In effect now. | Record the version. |
-| `applied_next_connection` | In effect from the next connection, such as a new keep-alive (CFG-3). | Record the version. |
-| `refused` | Nothing of it was applied; `reason` says why. `unknown domain` if nothing on the device owns it (CFG-2). | Don't resend that version. Alarm, fix it, and send a new version. |
-
-**Never answered.** A domain whose topic, JSON or `version` the device
-can't read is ignored without an answer, as is one too large for it (see
-below). Resending it won't help. Validate every domain against its schema
-before you send it, and give up after a few resends with an alarm.
-
-**Size (CFG-9).** A domain must fit the device's receive buffer, whose
-size the registration gives as `client.max_packet`: 1,024 bytes in the
-default build, about 17 KiB in the forwarder's. The limit is for the whole
-MQTT packet, so leave room for the topic and some 10 bytes of header.
-The device drops a larger message and reports it locally, so the cloud
-never hears of it. Check the size before sending, and split what doesn't
-fit into more domains.
+**Kept across a restart.** The device keeps every domain, its counts and
+its report numbers (RCN-14), and applies them before it connects. Its
+first report after a restart tells you what it has: send only what
+differs. A device that has never been configured reports every domain
+empty, with `n` and `e` at 0.
 
 **The client's domains:**
 - `debug`: log levels by module
-  ([debug.schema.json](../api/schemas/simple/domains/debug.schema.json)).
-  A level more detailed than the device's build kept logs what the build
-  kept.
+  ([debug.schema.json](../api/schemas/recon/domains/debug.schema.json)),
+  at once. A level more detailed than the device's build kept logs what
+  the build kept.
 - `mqtt`: the keep-alive and the reconnect backoff
-  ([mqtt.schema.json](../api/schemas/simple/domains/mqtt.schema.json)), from the
-  next connection.
+  ([mqtt.schema.json](../api/schemas/recon/domains/mqtt.schema.json)),
+  from the next connection.
 - `fwd`: the forwarder's rules
-  ([fwd-rules.schema.json](../api/schemas/fwd-rules.schema.json)); section 6.
+  ([fwd.schema.json](../api/schemas/recon/domains/fwd.schema.json)), with
+  each rule as in [fwd-rules.schema.json](../api/schemas/fwd-rules.schema.json);
+  section 6.
 
 ## 5. Monitoring, and shutting devices out
 
@@ -256,8 +278,10 @@ this monitoring.** Watch for:
 - **Traffic before registration,** other than a resumed session's QoS 1
   (section 3).
 - **Rates and sizes** beyond what the device's role explains.
-- **Repeated refusals,** of registrations or of domains, and devices that
-  reconnect again and again.
+- **Repeated refusals,** of registrations or of changes (`rejected`), and
+  devices that reconnect again and again.
+- **Drift and conflicts:** domains with local edits, and how long they
+  stay unresolved.
 
 **Shut such a device out automatically:** detach its policy, deactivate or
 revoke its certificate, or block its serial number. An IDevID lasts the
@@ -283,22 +307,24 @@ programs on the device ([forwarder-guide.md](forwarder-guide.md)):
 - **Rate.** The forwarder keeps under the cloud profile's publish rate,
   100 a second on AWS IoT Core, or less if the integrator set its share.
   The application's own publishes share the same limit.
-- **Rules from the cloud,** in the `fwd` domain. A set is checked whole;
-  a refused set's `reason` says what is wrong, such as `fwd: two rules can
-  match one topic`, and the old set stays in use. The rules can't reach outside the namespaces the
-  integrator set on the device. The domain has to fit `client.max_packet`
-  like any other: in the forwarder's build that is about 17 KiB, which
-  fits 64 short rules but only about 30 with very long topics.
+- **Rules from the cloud,** in the reconciled `fwd` domain, its content
+  the rules in CBOR. A set is checked whole; a set the device refuses is
+  `rejected` in its report, its log says what is wrong, and the old set
+  stays in use. The rules can't reach outside the namespaces the
+  integrator set on the device. A forwarder's build announces
+  `domain_bytes` of 16 KiB, which fits 64 short rules but fewer with
+  very long topics.
 
 ## 7. Testing the cloud against the device
 
 - **iotc-ref,** the client's reference application, runs on Linux with a
-  SoftHSM2 token and registers, takes configuration, and with
-  `--forwarder` forwards ([README](../README.md)).
-- **The system tests** play the cloud's side in
-  [`tests/system/conftest.py`](../tests/system/conftest.py)
-  (`CloudHandler`), with Mosquitto and the ACL in section 2. Every message
-  both ways is checked against its schema. It is a small reference for
-  the handler.
+  SoftHSM2 token and registers, takes configuration (with
+  `--state-dir`), and with `--forwarder` forwards ([README](../README.md)).
+- **The system tests** play the cloud's side: the registration handler
+  in [`tests/system/conftest.py`](../tests/system/conftest.py)
+  (`CloudHandler`), and the PoC's reconciling cloud on the broker in
+  [`tests/system/recon_bridge.py`](../tests/system/recon_bridge.py), with
+  Mosquitto and the ACL in section 2. Every message both ways is checked
+  against its schema. They are a small reference for the back end.
 - **The schemas** in [`api/schemas/`](../api/schemas/) are the contract.
   Validate what you send against them, and what you receive.

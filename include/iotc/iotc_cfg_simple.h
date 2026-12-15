@@ -28,7 +28,7 @@
 #ifndef IOTC_CFG_SIMPLE_ACK_QUEUE
 #define IOTC_CFG_SIMPLE_ACK_QUEUE 4
 #endif
-/* A domain's version: api/schemas/simple/common.schema.json, domainVersion. */
+/* A domain's version: api/schemas/common.schema.json, domainVersion. */
 #ifndef IOTC_CFG_SIMPLE_VERSION_MAX
 #define IOTC_CFG_SIMPLE_VERSION_MAX 64
 #endif

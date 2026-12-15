@@ -276,6 +276,13 @@ certificate dates.
 
 ## 6. Configuration domains
 
+**Since step 15 this is the simple model, kept for teaching** (api-design.md,
+section 25): the client's default is the reconciled model
+([config-reconciliation.md](config-reconciliation.md)).
+[config-simple.md](config-simple.md) describes the simple model as it was
+built, and [configuration-models.md](configuration-models.md) compares
+the two. This section keeps the reasons it was first designed this way.
+
 ### 6.1 The idea
 
 The cloud configures the device in separate **domains**, each owned by one

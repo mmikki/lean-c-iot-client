@@ -1,9 +1,12 @@
-# Configuration reconciliation: a design draft
+# Configuration reconciliation: the design
 
-**Status:** a draft for discussion, started on 2026-12-13. Nothing here is
-planned for implementation, and nothing here changes the client's contract.
-Whether it is built, and how, is a separate decision, to be taken only if
-the model can stay simple enough while being powerful enough.
+**Status:** started as a draft on 2026-12-13; decided by the owner on
+2026-12-14 (requirements, section 4.12), built as the client's
+`src/recon/` module, and since 2026-12-15 the default configuration
+model (api-design.md, sections 23 and 25). Its contract is
+[asyncapi-recon.yaml](../api/asyncapi-recon.yaml). The text below is the
+design as it was decided; where the built module settled a detail, the
+requirements and api-design.md say so.
 
 ## 1. Why
 
@@ -20,9 +23,10 @@ someone must bring the device back under automatic configuration.
 
 This draft is a second, separate model: a protocol of its own on top of
 MQTT, beside the simple model's, not an extension of its JSON registration.
-It covers every domain, the parameter domains (`mqtt`, `debug`) too. The
-simple model stays the default, and a product that doesn't need local edits
-pays nothing for this one.
+It covers every domain, the parameter domains (`mqtt`, `debug`) too. (The
+draft kept the simple model as the default; the owner later made this
+one the default, and kept the simple one for teaching:
+[configuration-models.md](configuration-models.md).)
 
 ## 2. The model
 

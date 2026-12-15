@@ -14,9 +14,11 @@ for these, the public API:
       its size may change in any release.
     - `iotc_config.h`'s settings are part of the API, but their default
       values aren't: a release may change a default, and lists it.
-- **The device–cloud interface:** [api/asyncapi.yaml](../api/asyncapi.yaml)
-  and its schemas in `api/schemas/`, which the cloud's side is built
-  against.
+- **The device–cloud interface:** [api/asyncapi.yaml](../api/asyncapi.yaml),
+  what every device shares, [api/asyncapi-recon.yaml](../api/asyncapi-recon.yaml),
+  the configuration, and [api/asyncapi-simple.yaml](../api/asyncapi-simple.yaml),
+  the simple model kept for teaching, with their schemas in
+  `api/schemas/`, which the cloud's side is built against.
 - **The log events** in [log-events.md](log-events.md), and the
   compact log's numbers (`pal/include/iotc_log_ids.h`), which tests and
   monitoring read.

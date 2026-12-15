@@ -83,9 +83,10 @@ out (REG-1) and tested on its own with a fake client (section 9).
 | TLS transport | (internal) | `src/tls/` | no | TLS-1 to TLS-10 |
 | Identity | (internal) | `src/identity/` | no | ID-1 to ID-12 |
 | JSON | `include/iotc/iotc_json.h` | `src/json/` | with registration | REG-11, REG-12 |
-| Registration and configuration | `include/iotc/iotc_reg.h` | `src/reg/` | yes | REG-1 to REG-12, CFG-1 to CFG-9 |
+| Registration | `include/iotc/iotc_reg.h` | `src/reg/` | yes | REG-1 to REG-12 |
 | Forwarding (section 18) | `include/iotc/iotc_fwd.h` | `src/fwd/` | yes, Linux only | FWD-1 to FWD-35 |
-| Configuration reconciliation (section 23) | `include/iotc/iotc_recon.h`, `include/iotc/recon/` | `src/recon/` | yes | RCN-1 to RCN-20 |
+| Configuration reconciliation, the default model (sections 23, 25) | `include/iotc/iotc_recon.h`, `include/iotc/recon/` | `src/recon/` | yes, with registration | RCN-1 to RCN-21 |
+| Simple configuration, for teaching (section 25) | `include/iotc/iotc_cfg_simple.h` | `src/cfg_simple/` | yes, with registration | CFG-1 to CFG-10 |
 | PAL | `pal/include/iotc_pal.h` | `pal/linux/`, `pal/freertos/` | one per platform | PAL-1 to PAL-6 |
 
 ## 3. Who calls what, and from where
@@ -3707,3 +3708,35 @@ after it:
 - `check_api.py` checks the three documents, the asyncapi step validates
   them, and the C test vectors come from the shared and the simple
   documents, the JSON ones.
+
+### 25.10 25f: the documents
+
+- **`docs/config-simple.md`** has the simple model in one place: the
+  model, running it, the device's side, and the cloud's side, which
+  moved there from the cloud guide.
+- **`docs/configuration-models.md`**, for students, sets the two side by
+  side: the same new interval in each, a local edit that only the
+  reconciled model can take, what each costs on a device, and where the
+  simple one stops. Its figures are measured: the code sizes by
+  `scripts/size.sh`, the messages from the two tours.
+- **The cloud guide's configuration** is the reconciled model's: the
+  report, the change judged by the state, conflicts and drift, fetches,
+  the audit and the limits. The PoC's cloud is its reference.
+- **The requirements:** section 4.10 is registration and the simple
+  model, its CFG table under "Simple configuration (teaching model)",
+  with a line saying it isn't deployed; section 4.12 is the
+  configuration, the default. CFG-10 got a twin, RCN-21: the cloud is
+  authoritative in both models, with the empty content as off in the
+  reconciled one (decision 3 of 25.4). The section numbers stay, as
+  other documents cite them.
+- **`config-reconciliation.md`** is the design, decided and built, no
+  longer a draft; its text is the design as decided.
+- **The code-size line (REG-1)** has both models:
+  `scripts/size.sh tls12+recon` and `tls12+reg`, with registration, each
+  model and their state on their own lines (`tests/size/size_recon.c`).
+  On 2026-12-15, at TLS 1.2: registration with the reconciled model
+  17,116 B of flash and 4,932 B of RAM; with the simple one 11,709 B and
+  2,904 B.
+- The README, the architecture's forwarder configuration,
+  `maintaining.md`'s public interface and `client-plan.md` say which
+  model is which.

@@ -1009,10 +1009,13 @@ has two pieces of configuration (FWD-26):
 - **The local file**, which only the integrator writes. It holds what
   touches the host's safety, and default rules.
 - **The remote domain `fwd`** (FWD-25), which the cloud sends like any
-  other configuration domain (CFG-1). It holds the rules.
+  other configuration domain. It holds the rules. Since step 15 it is a
+  reconciled domain (RCN-1; api-design.md, sections 25.6 and 25.7), its
+  content the same rules in CBOR.
 
-Both are JSON, and the file's `fwd` member has the remote domain's format,
-so one reader and one schema handle both (FWD-33).
+The file is JSON, and its `fwd` member has the rules' format, which the
+remote domain has in CBOR: the rule schema is one, and one set of checks
+reads both (FWD-33).
 
 **The local file**, such as `/etc/iotc/forwarder.json`:
 
@@ -1060,8 +1063,8 @@ limit. Its schema is `api/schemas/fwd-local.schema.json`, and the remote
 domain's is `api/schemas/fwd-rules.schema.json`. The cloud connection itself (host, token, CA) is the
 client's configuration, as for any application.
 
-**The remote domain**, received on `c2d/{serial}/config/fwd` with its
-version (CFG-1):
+**The remote domain**, received in a change on `c2d/{serial}/cfg/change`,
+its content the CBOR form of:
 
 ```json
 {
@@ -1080,8 +1083,9 @@ With the default namespaces, a local publish to
 `cloud/out/sensors/7/data` reaches the cloud as
 `d2c/{serial}/fwd/telemetry/7`, and a cloud publish to
 `c2d/{serial}/fwd/cmd/valve/open` reaches local programs as
-`cloud/in/actuators/valve/open`. An empty `rules` list turns forwarding
-off without touching the local session. A rule has four required
+`cloud/in/actuators/valve/open`. An empty `rules` list, or the empty
+content a new device starts with, turns forwarding off without touching
+the local session. A rule has four required
 members and one optional one; the domain has one. The stall settings of
 the first draft went with the local disconnect (section 11.3).
 

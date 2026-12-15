@@ -6,13 +6,22 @@ event loop with no dynamic allocation.
 
 **Status:** 0.1.0, the first release ([CHANGELOG.md](CHANGELOG.md)): the
 client, its registration and forwarding modules, on Linux and on FreeRTOS
-in QEMU; since then, configuration reconciliation and storage on FreeRTOS. Tested on emulated hardware only; the hardware reference devices
-come next. Before 1.0 a minor release may change the API
+in QEMU. Since then: configuration reconciliation, now the default
+configuration model, with the first one kept for teaching; and storage on
+FreeRTOS. Tested on emulated hardware only; the hardware reference
+devices come next. Before 1.0 a minor release may change the API
 ([docs/maintaining.md](docs/maintaining.md)).
 
 New here? [docs/quick-start.md](docs/quick-start.md): one command runs a
 device through registration, the cloud enabling its telemetry, a new
 interval and a command, and shows each step.
+
+**Configuration** comes in two models, each a module beside registration:
+the reconciled model, the default, in which the device and the cloud
+agree on each domain's content by its hash, with local edits and their
+audit; and the simple model, kept for teaching, in which the cloud sends
+each domain whole with a version. [docs/configuration-models.md](docs/configuration-models.md)
+sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 
 ## Documents
 
@@ -22,12 +31,14 @@ interval and a command, and shows each step.
 | [docs/requirements.md](docs/requirements.md) | What the client must do, and the owner's decisions |
 | [docs/architecture.md](docs/architecture.md) | How it is built: the event loop, TLS, identity, the platform layer, decisions and risks |
 | [docs/api-design.md](docs/api-design.md) | The public API, the modules, and how they are tested |
-| [docs/client-plan.md](docs/client-plan.md) | Why authorization, registration and configuration work as they do |
-| [docs/config-reconciliation.md](docs/config-reconciliation.md) | A draft, not planned: a second configuration model, with local edits the cloud reconciles |
+| [docs/client-plan.md](docs/client-plan.md) | Why authorization, registration and the first configuration model work as they do |
+| [docs/config-reconciliation.md](docs/config-reconciliation.md) | The configuration model, the default: local edits the cloud reconciles, by each domain's state |
+| [docs/config-simple.md](docs/config-simple.md) | The simple configuration model, kept for teaching |
+| [docs/configuration-models.md](docs/configuration-models.md) | The two models side by side, for students: the same tasks, what each costs |
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring |
-| [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface, with its JSON Schemas in [api/schemas/](api/schemas/) |
+| [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); the schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
 | [docs/maintaining.md](docs/maintaining.md) | What the version number covers, and how a release is made |
 | [poc/](poc/) | The proofs of concept and the spike that settled the design |
@@ -52,8 +63,8 @@ runs:
 
 | Step | What |
 |---|---|
-| `api` | `api/check_api.py`: the schemas, their examples, references, and the AsyncAPI document against AsyncAPI's JSON Schema |
-| `asyncapi` | AsyncAPI's own CLI validates `api/asyncapi.yaml` |
+| `api` | `api/check_api.py`: the schemas, their examples, references, and the AsyncAPI documents against AsyncAPI's JSON Schema |
+| `asyncapi` | AsyncAPI's own CLI validates the three AsyncAPI documents |
 | `gcc`, `clang` | Builds with both compilers, warnings as errors; and the release build, with the default Mbed TLS configuration (preset `release`) |
 | `unit` | The unit tests, with Unity and a fake platform layer; the store on LittleFS again under the address and undefined behaviour sanitizers |
 | `coverage` | The unit tests again with gcc's coverage; each file's lines and branches against its floor in `scripts/coverage_floors.txt` |
@@ -61,7 +72,7 @@ runs:
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
 | `fuzz` | libFuzzer on the forwarder's local leg and rules (`tests/fuzz`), with the sanitizers |
 | `cppcheck`, `tidy` | Static analysis |
-| `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token; and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
+| `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
 | `tpm` | The system tests again, with the IDevID in a tpm2-pkcs11 token on a software TPM (swtpm and tpm2-abrmd; `IOTC_TOKEN=tpm`), as on the Raspberry Pi. MQTT 5 only |
 | `firmware` | The reference firmware for QEMU's mps2-an386, and its tests (`tests/firmware`) |
 
@@ -97,10 +108,12 @@ src/core/         the core
 src/identity/     the IDevID: PKCS#11, and the PSA driver that signs with it
 src/tls/          the TLS transport and Mbed TLS's pool; config/: trim, the default, and test
 src/profiles/     cloud profiles: generic, AWS IoT Core
-src/reg/          the registration and configuration module
+src/reg/          the registration module
+src/recon/        configuration reconciliation, the default configuration model
+src/cfg_simple/   the simple configuration model, for teaching
 src/json/         the JSON writer, and the reader on coreJSON
 src/fwd/          the forwarding module: the local leg, rules, the forwarder, its Linux part
-app/              the reference application, for Linux and FreeRTOS
+app/              the reference application, for Linux (iotc-ref, iotc-ref-simple) and FreeRTOS
 firmware/, boards/  the reference firmware, and its boards: QEMU's mps2-an386; the NUCLEO's harness file
 config/           build-time settings for a product: the forwarder's build
 patches/          the change TF-PSA-Crypto needs for the PKCS#11 driver (UP-5)

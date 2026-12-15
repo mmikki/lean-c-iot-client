@@ -64,15 +64,15 @@ building much.
 - Device identity from an IDevID, with the private key behind a PKCS#11
   interface.
 - Platform layers for Linux and FreeRTOS.
-- An optional module for registration with the cloud and configuration
-  from it (section 4.10), the configuration kept across a restart where
-  the platform has storage (CFG-6).
+- An optional module for registration with the cloud (section 4.10).
 - An optional module, for Linux, that forwards messages between a local
   broker and the cloud (section 4.11; built after Q-12's comparison).
-- An optional module for configuration reconciliation (section 4.12): a
-  second configuration model, kept apart from section 4.10's, in which
-  the device and the cloud agree on each domain's content by its hash
-  and counts, with local edits and their audit.
+- Configuration from the cloud, as an optional module beside
+  registration: the reconciled model (section 4.12), the default, in
+  which the device and the cloud agree on each domain's content by its
+  hash and counts, with local edits and their audit, kept across a
+  restart where the platform has storage; and the simple model (section
+  4.10), kept for teaching and not deployed.
 - A small reference application per platform, used for tests and as an
   example.
 - Tests, including system tests with
@@ -109,7 +109,7 @@ building much.
 | LDevID | Locally significant device identifier (IEEE 802.1AR): a certificate and key that the operator issues to the device later, usually after checking its IDevID. |
 | Token | The PKCS#11 key store that holds the private key: a secure element, a TPM, a TrustZone service or, in tests, SoftHSM2. |
 | Registration | The message a device sends the cloud on each connection to say what it is, and the cloud's acknowledgement that it has stored it (section 4.10). |
-| Configuration domain | One part of the device's configuration that the cloud sets on its own, such as `debug` or `mqtt`: a name, a version and a JSON object. |
+| Configuration domain | One part of the device's configuration that the cloud sets on its own, such as `debug` or `mqtt`. In the simple model (section 4.10): a name, a version and a JSON object. |
 | Reconciled domain | One part of the device's configuration in the reconciliation model (section 4.12): a name, a schema version, and a content in deterministic CBOR, with two counts, the cloud's changes `n` and the local edits `e`. |
 | Local edit | A change to a reconciled domain made on the device, such as by a technician's tool, under a licence the device verifies. |
 | d2c, c2d | Device to cloud and cloud to device: the first level of the device's topics. |
@@ -263,7 +263,7 @@ on the basis of the numbers.
 | LOG-4 | M | P | Logs never contain secrets: no PINs, keys or message payloads unless a debug build asks for them. | Done | `test_forwarder.py` (`test_the_logs_hold_no_secrets`) |
 | LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. | Done | `iotc_stats()`, `test_connect.c` |
 
-### 4.10 Registration and configuration
+### 4.10 Registration, and the simple configuration model
 
 **Decided by the owner on 2026-12-08,** from the plan in
 [client-plan.md](client-plan.md), which explains the reasons.
@@ -272,7 +272,7 @@ on the basis of the numbers.
 
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
-| REG-1 | M | R | Registration and configuration are an optional module on top of the public API (API-1). The core doesn't depend on it, and a product with its own exchange leaves it out. Its code is measured as its own line beside MEM-2. | Done | `mapsize.py`, `size_reg.c` |
+| REG-1 | M | R | Registration and configuration are optional modules on top of the public API (API-1): registration, and beside it a configuration model, the reconciled one or the simple one (api-design.md, section 25). The core doesn't depend on them, and a product with its own exchange leaves them out. Their code is measured as its own line beside MEM-2, with each model. | Done | `mapsize.py`, `size_recon.c`, `size_reg.c` |
 | REG-2 | M | R | The device's topics are `d2c/{serial}/...`, which it publishes to, and `c2d/{serial}/...`, which it subscribes to, with no product prefix. `{serial}` is the IDevID's subject serialNumber, read from the certificate (ID-10), never set separately. An IDevID whose subject has more than one serialNumber is refused, as it doesn't say which names the device (decided by the owner on 2026-12-08). | Done | `make_tokens.py`, `test_security.py` |
 | REG-3 | M | R | Topics, payloads and the receive buffer are checked against each other before use: a topic over the cloud profile's limits (MQTT-10), or a registration that doesn't fit its buffer, fails at start with a clear error, not at every connection. | Done | `test_reg.c` |
 
@@ -280,7 +280,7 @@ on the basis of the numbers.
 
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
-| REG-4 | M | R | On every connection, the module subscribes to the topics it reads, `c2d/{serial}/register/ack` and `c2d/{serial}/config/+`, waits for both SUBACKs, and only then publishes the registration to `d2c/{serial}/register` with QoS 0. It doesn't subscribe to `c2d/{serial}/#`, which would overlap the application's topics (architecture, D-19). | Done | `test_reg.c`, `test_registration.py`, `test_security.py` |
+| REG-4 | M | R | On every connection, the module subscribes to the topic it reads, `c2d/{serial}/register/ack`, and the configuration model to its own: `c2d/{serial}/config/+` in the simple model. The module waits for its SUBACK and for the model to be ready, the simple model's SUBACK too, and only then publishes the registration to `d2c/{serial}/register` with QoS 0. It doesn't subscribe to `c2d/{serial}/#`, which would overlap the application's topics (architecture, D-19). | Done | `test_reg.c`, `test_registration.py`, `test_security.py` |
 | REG-5 | M | R | The module sends the registration again, with backoff, until the cloud acknowledges it on `c2d/{serial}/register/ack`. It uses one request ID for every resend on a connection: 32 random bits from the PAL's random source, new for each connection. | Done | `test_reg.c` |
 | REG-6 | M | R | An acknowledgement `stored` makes the device registered for the rest of the connection. `refused` is reported to the application with its reason; the module doesn't send again on that connection, and waits a configured long delay before registering on a later one. | Done | `test_reg.c`, `test_security.py` |
 | REG-7 | M | R | An acknowledgement with another request ID, or a second one for the same request, changes nothing, and is logged. | Done | `test_reg.c` |
@@ -295,7 +295,16 @@ on the basis of the numbers.
 | REG-11 | M | R | Sections write through a small JSON writer that escapes strings and refuses to write past its buffer, without `snprintf` or stdio (Q-11). A section that doesn't fit fails the registration with a clear error, naming the section. | Done | `test_json_writer.c`, `test_reg.c` |
 | REG-12 | M | R | Received JSON, acknowledgements and configuration domains alike, is read with coreJSON, in place, without allocation. | Done | `test_json_reader.c` |
 
-**Configuration**
+**Simple configuration (teaching model)**
+
+The simple model is kept for teaching, and isn't deployed: students of
+IoT architecture can build it, run it (`iotc-ref-simple`) and compare it
+with the reconciled model, the default (section 4.12;
+[configuration-models.md](configuration-models.md)). Decided by the
+owner on 2026-12-15 (api-design.md, section 25). Its own code is
+`src/cfg_simple/`, a module beside registration, and its contract
+`api/asyncapi-simple.yaml`; [config-simple.md](config-simple.md)
+describes it.
 
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
@@ -308,7 +317,7 @@ on the basis of the numbers.
 | CFG-7 | C | R | For devices with many large configurations, the device reports a hash of each domain's content instead of a version, so the cloud can compare it with what it intends. | Open |  |
 | CFG-8 | M | R | The client owns two domains: `debug`, with the log level for each module at run time, within what the build kept (LOG-3), and `mqtt`, with the keep-alive and the reconnect backoff's limits. | Done | `test_modules.c`, `test_reg.c`, `test_registration.py` |
 | CFG-9 | M | R | A domain must fit the device's receive buffer, or the device can't receive it (MQTT-8). The registration tells the cloud the limit (`client.max_packet`, REG-10), and the integrator's guide says the cloud must keep each domain within it (CLOUD-6). | Done | `test_registration.py` |
-| CFG-10 | M | R | The cloud is authoritative for the configuration it gives. A domain that controls capabilities, what sends data or acts, such as the application's telemetry or the forwarder's rules, starts with them off, and version 0 means off: the cloud enables what it wants by sending the domain complete, and a setting it leaves out is off, not a default. The device keeps what it was given across reconnects, and across a restart where it keeps configuration (CFG-6). The client's own domains, `mqtt` and `debug`, are parameters, with no "off": they start at built-in values, which the cloud guide lists (CFG-8). Decided by the owner on 2026-12-12. | Done | `test_registration.py`, `test_tour.py`, `test_security.py`, `test_forwarder.py`, `tests/firmware/test_ref.py` (api-design.md, section 22) |
+| CFG-10 | M | R | The cloud is authoritative for the configuration it gives. A domain that controls capabilities, what sends data or acts, such as the application's telemetry or the forwarder's rules, starts with them off, and version 0 means off: the cloud enables what it wants by sending the domain complete, and a setting it leaves out is off, not a default. The device keeps what it was given across reconnects, and across a restart where it keeps configuration (CFG-6). The client's own domains, `mqtt` and `debug`, are parameters, with no "off": they start at built-in values, which config-simple.md lists (CFG-8). Decided by the owner on 2026-12-12. The reconciled model's twin is RCN-21. | Done | `test_registration.py`, `test_simple_tour.py`, `test_simple_security.py` (api-design.md, section 22) |
 
 ### 4.11 Forwarding
 
@@ -388,15 +397,17 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-23 | M | P | System tests run the forwarder against a real Mosquitto as the local broker and the harness's broker as the cloud. They cover the template forms, the QoS policy, a cloud that stalls (through the harness's proxy) with QoS 1 surviving it and QoS 0 drops counted, a restart of the forwarder, and rules that overlap or loop being refused. | Done | `test_forwarder.py` |
 | FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, PoC-3 shows it is feasible and chooses how to build it (section 6), and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds (decided by the owner on 2026-12-10 and 2026-12-11). | Done | PoC-3; architecture, section 11; Q-12 |
 
-### 4.12 Configuration reconciliation
+### 4.12 Configuration (the reconciled model)
 
 **Decided by the owner on 2026-12-14,** after the design in
 [config-reconciliation.md](config-reconciliation.md), its PoC and the C
 spike (the PoC's README). The design explains the reasons, and its
-section numbers are given as "design, 2.x". A second configuration
-model, kept apart from section 4.10's: a device uses one or the other.
-Section 4.10's is a prototype too, not yet in use, so nothing migrates
-between them (decided by the owner on 2026-12-14).
+section numbers are given as "design, 2.x". The default configuration
+model since 2026-12-15 (api-design.md, section 25), in the client's
+build, the reference application and firmware, and the tour. The simple
+model (section 4.10) is kept apart, for teaching: a device uses one or
+the other, and nothing migrates between them (decided by the owner on
+2026-12-14).
 
 Each domain's state is its schema version, its content's hash, and two
 counts: `n`, the last change from the cloud it applied, and `e`, the
@@ -407,10 +418,10 @@ with what it wants, and sends a change that expects the state it saw.
 
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
-| RCN-1 | M | R | Reconciliation is an optional module on the module interface, apart from the registration module's configuration (CFG-1 to CFG-10): its own code, headers and library, `iotc_recon`. The core doesn't depend on it. Its code is measured on its own line. | Done | `iotc_recon` in `CMakeLists.txt`; `poc/config-reconciliation/c/size.sh` |
+| RCN-1 | M | R | Reconciliation is an optional module on the module interface, beside the registration module, and apart from the simple model (CFG-1 to CFG-10): its own code, headers and library, `iotc_recon`. The core doesn't depend on it. Its code is measured on its own line. | Done | `iotc_recon` in `CMakeLists.txt`; `scripts/size.sh tls12+recon`; `poc/config-reconciliation/c/size.sh` |
 | RCN-2 | M | R | Its topics are `d2c/{serial}/cfg/<type>` and `c2d/{serial}/cfg/<type>` (REG-2), the message's type being the topic's last part: `state`, `audit` and `content` up, `state/ack`, `audit/ack`, `change` and `fetch` down. It subscribes to `c2d/{serial}/cfg/#` only. Every message is at QoS 0: acknowledgements, and the reports that answer changes, do QoS 1's work (design, 2.3). | Done | `api/asyncapi-recon.yaml`, `api/schemas/recon/`; `test_recon.c`, `test_reconciliation.py`, which checks every message against its schema |
 | RCN-3 | M | R | Every payload is deterministic CBOR (RFC 8949, section 4.2.1), of a subset: integers, byte and text strings, arrays, maps, false, true and null, nested at most `RECON_MAX_DEPTH` deep. Each starts with `v`, the protocol's version. What arrives is checked whole before anything in it is read, without recursion (EVT-9), and a message that fails is ignored. | Done | `test_c_cbor.py` (against Python's checker), `test_recon.c` |
-| RCN-4 | M | R | With the registration module (REG-1), the module sends nothing until the device is registered on the connection (REG-8) and its subscription is granted. The registration's `config` section is then the module's announcement: the model, `recon`, and the build's limits (RCN-17). The registration module refuses domains of its own beside it. | Done | `test_recon.c`, `test_reconciliation.py`, `register.schema.json` |
+| RCN-4 | M | R | With the registration module (REG-1), the module sends nothing until the device is registered on the connection (REG-8) and its subscription is granted. The registration's `config` section is then the module's announcement: the model, `recon`, and the build's limits (RCN-17). It gives registration that section through `iotc_recon_model()`. | Done | `test_recon.c`, `test_reconciliation.py`, `register.schema.json` |
 | RCN-5 | M | P | Topics and limits are checked against each other at start, as REG-3: the topics within the cloud profile's limits, the largest message the device sends within the client's send queue, and the largest change within its receive buffer. A build that can't work fails at start with a clear error. | Partial | `test_recon.c` checks a build within its limits; one beyond them has no test, as the limits are the library's build settings |
 
 **State and changes**
@@ -432,6 +443,7 @@ with what it wants, and sends a change that expects the state it saw.
 | RCN-13 | M | R | After a firmware update to a newer schema, the device converts the content and reports the schema it converted from. A content it can't convert starts again from the empty map. A stored domain the firmware no longer has is kept, and refuses changes (design, 2.7). | Done | `test_recon.c`, the PoC |
 | RCN-14 | M | R | The device keeps its domains, its report block and its audit events across a restart, as records in the PAL's storage, each replaced whole. An event is written before the domain it records, and a start voids an event whose domain was never written. With power failing at any write, the next start finds the invariants holding. | Done | Linux: `pal/linux/store.c`, `test_pal_linux.c`, `test_reconciliation.py`; the PoC's `test_c_storage.py`. FreeRTOS: `test_store_lfs.c`, with a power cut at every program and erase of a simulated STM32C5 flash, and `tests/firmware/test_recon.py` in QEMU, where after a cut at each flash operation the device and the PoC's cloud reconcile again (api-design.md, section 24) |
 | RCN-20 | M | R | Every device has the client's own domains, `debug` and `mqtt`, before the application's and counted in `RECON_MAX_DOMAINS`: the simple model's settings and limits (CFG-8), as CBOR maps (`api/schemas/recon/domains/`). Each is the whole of its settings; the empty map is the built-in ones. `debug` sets the log levels at once and `mqtt` the keep-alive and reconnect delays from the next connection. Both are kept as every domain is. The application's domains may not take their names. | Done | `test_recon.c`, `test_reconciliation.py` |
+| RCN-21 | M | R | The cloud is authoritative for the configuration it gives, as in the simple model (CFG-10). A domain that controls capabilities, what sends data or acts, such as the application's telemetry or the forwarder's rules, starts with the empty content, which means off: the cloud enables what it wants by sending the content complete, and a setting it leaves out is off, not a default. The device keeps what it was given across reconnects and restarts (RCN-14). The client's own `debug` and `mqtt` are parameters, with no "off": what their content leaves out is the client's built-in value (RCN-20). Decided by the owner on 2026-12-15 (api-design.md, section 25.4, decision 3). | Done | `test_reconciliation.py`, `test_tour.py`, `test_forwarder.py`, `tests/firmware/test_recon.py`, `tests/firmware/test_ref.py` |
 
 **Local edits**
 

@@ -15,9 +15,11 @@ CORE = "core (src/core, profiles)"
 TLS = "TLS transport, identity, pool"
 TOKEN = "token bridge (p11.c, PSA driver)"
 LOG = "compact log writer (the PAL's)"
-REG = "registration, simple model (src/reg, src/cfg_simple)"
+REG = "registration module (src/reg)"
+SIMPLE = "simple configuration model (src/cfg_simple)"
+RECON = "reconciled configuration model (src/recon)"
 JSON = "JSON writer and reader (src/json)"
-REG_STATE = "their state, a section, a domain (size_reg.c)"
+REG_STATE = "state, a section, a domain (size_re*.c)"
 GROUPS = [
     # (archive, object or None for any, group)
     ("libiotc.a", ("transport_tls.c.obj", "identity.c.obj", "pool.c.obj"), TLS),
@@ -29,14 +31,15 @@ GROUPS = [
     ("libmbedx509.a", None, "Mbed TLS: X.509"),
     ("libtfpsacrypto.a", None, "Mbed TLS: TF-PSA-Crypto"),
     ("libiotc_reg.a", None, REG),
-    ("libiotc_cfg_simple.a", None, REG),
+    ("libiotc_cfg_simple.a", None, SIMPLE),
+    ("libiotc_recon.a", None, RECON),
     ("libiotc_json.a", None, JSON),
     ("libcorejson.a", None, "coreJSON"),
 ]
 OURS = {CORE, TLS, TOKEN, LOG, "coreMQTT 5.0.2"}
 MBEDTLS = {"Mbed TLS: TLS", "Mbed TLS: X.509", "Mbed TLS: TF-PSA-Crypto"}
 STATE = "the application's iotc_t (size_main.c)"
-REGISTRATION = {REG, JSON, "coreJSON", REG_STATE}
+REGISTRATION = {REG, SIMPLE, RECON, JSON, "coreJSON", REG_STATE}
 
 
 def group_of(obj: str) -> str:
@@ -46,7 +49,7 @@ def group_of(obj: str) -> str:
             return name
     if re.search(r"lib(c|c_nano|g|g_nano|gcc|nosys|m)\.a\(", obj) or "crt" in obj:
         return "C library, start-up"
-    if "size_reg.c.obj" in obj:
+    if "size_reg.c.obj" in obj or "size_recon.c.obj" in obj:
         return REG_STATE
     if "size_main.c.obj" in obj:
         return STATE
@@ -122,7 +125,7 @@ def main() -> None:
     for label, members in (("core and coreMQTT (MEM-2: 24 KiB)", OURS),
                            ("Mbed TLS", MBEDTLS),
                            ("all of the client (MEM-2: 96 KiB)", OURS | MBEDTLS | {STATE}),
-                           ("registration module, beside MEM-2 (REG-1)", REGISTRATION)):
+                           ("registration and its model, beside MEM-2 (REG-1)", REGISTRATION)):
         if label.startswith("registration") and not REGISTRATION & sizes.keys():
             continue
         flash = sum(sizes[g]["flash"] for g in members if g in sizes)

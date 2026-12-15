@@ -1,7 +1,9 @@
 #!/bin/sh
 # The client's code size on a Cortex-M4 at -Os (MEM-2; tests/size), for
 # MEM-2's configuration, TLS 1.2 (tls12), and with TLS 1.3 too (tls13);
-# tls12+reg adds the registration module, its own line (REG-1); fwd
+# tls12+recon adds the registration module with the reconciled
+# configuration model, and tls12+reg with the simple one, on their own
+# line (REG-1); fwd
 # measures the forwarding module's (FWD-1).
 # In the container, which has arm-none-eabi-gcc and newlib-nano:
 #   scripts/podman.sh scripts/size.sh
@@ -25,11 +27,11 @@ if [ "${1:-}" = fwd ]; then
     size build/fwd-size/fwd_linux.o
     exit 0
 fi
-for config in ${1:-tls12 tls13 tls12+reg}; do
-    dir=build/m4-$config reg=OFF
-    case $config in *+reg) reg=ON ;; esac
-    cmake -S tests/size -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DIOTC_SIZE_CONFIG="${config%+reg}" \
-        -DIOTC_SIZE_REG=$reg \
+for config in ${1:-tls12 tls13 tls12+recon tls12+reg}; do
+    dir=build/m4-$config reg=OFF recon=OFF
+    case $config in *+reg) reg=ON ;; *+recon) recon=ON ;; esac
+    cmake -S tests/size -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DIOTC_SIZE_CONFIG="${config%+*}" \
+        -DIOTC_SIZE_REG=$reg -DIOTC_SIZE_RECON=$recon \
         -DCMAKE_TOOLCHAIN_FILE="$PWD/tests/size/arm-none-eabi.cmake" >/dev/null
     cmake --build "$dir" --target iotc-size.elf >/dev/null
     echo "Cortex-M4, -Os, $config (bytes):"
