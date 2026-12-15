@@ -364,6 +364,9 @@ a Linux controller with gigabytes of storage.
 
 ## 3. A first sketch of the messages
 
+The contract is now `api/asyncapi-recon.yaml`, with the schemas in
+`api/schemas/recon/`; this section is the sketch it was written from.
+
 **The topic says who and what; the payload has the rest.** The device's
 serial number is in the topic, where the broker's policy checks it, never
 in the payload. The message's type is the topic's last part, and the
@@ -473,8 +476,11 @@ state instead:
 ## 4. Open questions
 
 1. **The topics and messages** of the protocol, in full, from the sketch
-   in section 3: first for the client's own domains (`telemetry`, `fwd`,
-   `mqtt`, `debug`), then for a large industrial example: the imagined
+   in section 3. **The protocol's own are written** (2026-12-14):
+   `api/asyncapi-recon.yaml` and `api/schemas/recon/`, every message
+   checked against them in the system tests. **Still open:** the
+   domains' contents, first the client's own (`telemetry`, `fwd`,
+   `mqtt`, `debug`), then a large industrial example: the imagined
    wind farm the PoC now simulates (its README, "What the integrator
    chooses, and a wind farm"). Its domains are invented, not taken from
    a real turbine:

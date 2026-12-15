@@ -66,6 +66,7 @@ target_link_libraries(test_recon PRIVATE iotc_recon iotc_reg)
 target_compile_definitions(test_log PRIVATE LOG_SAMPLES="${PROJECT_SOURCE_DIR}/tests/log/compact.txt"
                           LOG_DECODED="${PROJECT_SOURCE_DIR}/tests/log/decoded.jsonl")
 target_link_libraries(test_log PRIVATE iotc_log_json)
+target_include_directories(test_log PRIVATE ${PROJECT_SOURCE_DIR}/include/iotc/recon)   # iotc_recon.h's enums only
 
 # The identity on SoftHSM2 tokens, made before the tests run.
 add_test(NAME identity_tokens

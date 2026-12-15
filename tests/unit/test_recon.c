@@ -192,6 +192,28 @@ static void change(uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content,
     from_cloud(IN("change"), &w);
 }
 
+/* The last logged event with this name, or -1. */
+static int last_log(const char *event)
+{
+    int found = -1;
+    int i = -1;
+    while ((i = fake_pal_find_log_from(&pal, event, i + 1)) >= 0) {
+        found = i;
+    }
+    return found;
+}
+
+static uint32_t log_u32(int i, const char *key)
+{
+    const iotc_log_field_t *f = fake_pal_log_field(&pal, i, key);
+
+    if (f == NULL) {
+        TEST_FAIL_MESSAGE(key);
+        return 0;
+    }
+    return f->v.u32;
+}
+
 /* Connected, subscribed, and the full report read. */
 static recon_span_t online_report(void)
 {
@@ -231,6 +253,12 @@ static void test_a_new_device_starts_each_domain_from_its_initial_content_and_ap
     TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d0", &len));
     TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d1", &len));
     TEST_ASSERT_EQUAL_INT(IOTC_RECON_OFFLINE, iotc_recon_state(&recon));
+    int started = last_log("recon.started");
+    TEST_ASSERT_EQUAL_UINT32(2, log_u32(started, "domains"));
+    int applied = fake_pal_find_log(&pal, "recon.applied");
+    TEST_ASSERT_TRUE(applied >= 0 && applied < started);   /* each domain, before it says it started */
+    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, applied, "domain"));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(level3), log_u32(applied, "bytes"));
 }
 
 static void test_a_configuration_that_cant_work_is_refused(void)
@@ -255,9 +283,13 @@ static void test_a_configuration_that_cant_work_is_refused(void)
     rcfg.domains = twice;
     rcfg.n_domains = 2;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_STRING("config", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
     rcfg.domains = domains;
     app[0].refuse = true;   /* the initial content isn't valid in its schema */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_STRING("initial", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
+    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, last_log("recon.refused"), "domain"));
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "recon.started"));
 }
 
 static void test_without_storage_it_cant_start(void)
@@ -266,6 +298,7 @@ static void test_without_storage_it_cant_start(void)
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
     pal.store.none = true;
     TEST_ASSERT_EQUAL_INT(IOTC_E_INTERNAL, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_STRING("storage", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
 }
 
 /* --- Reporting --------------------------------------------------------------------------- */
@@ -283,6 +316,14 @@ static void test_connected_and_subscribed_it_sends_its_full_report(void)
     TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "debug"), "n"));
     TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "telemetry"), "e"));
     TEST_ASSERT_TRUE(nothing_more_sent());
+    int subscribing = fake_pal_find_log(&pal, "recon.state");
+    TEST_ASSERT_EQUAL_STRING("subscribing", fake_pal_log_str(&pal, subscribing, "recon_state"));
+    TEST_ASSERT_EQUAL_STRING("online", fake_pal_log_str(&pal, last_log("recon.state"), "recon_state"));
+    int logged = last_log("recon.sent");
+    TEST_ASSERT_EQUAL_STRING("state", fake_pal_log_str(&pal, logged, "msg"));
+    TEST_ASSERT_EQUAL_UINT32(report.len, log_u32(logged, "bytes"));
+    const iotc_log_field_t *queued = fake_pal_log_field(&pal, logged, "queued");
+    TEST_ASSERT_TRUE(queued != NULL && queued->type == IOTC_FIELD_BOOL && queued->v.b);
 }
 
 static void test_a_report_is_resent_until_acknowledged(void)
@@ -310,6 +351,11 @@ static void test_a_change_is_applied_and_answered_in_the_step_that_read_it(void)
     recon_span_t report = sent_cbor(OUT("state"));
     TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "debug"), "n"));
     TEST_ASSERT_FALSE(recon_cbor_get(get(report, "domains"), "telemetry", &report));   /* only the one changed */
+    TEST_ASSERT_EQUAL_STRING("change", fake_pal_log_str(&pal, last_log("recon.received"), "msg"));
+    int applied = last_log("recon.applied");
+    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, applied, "domain"));
+    TEST_ASSERT_EQUAL_UINT32(1, log_u32(applied, "schema"));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(level5), log_u32(applied, "bytes"));
 }
 
 static void test_a_change_for_another_state_is_answered_with_the_state_and_not_applied(void)
@@ -328,6 +374,7 @@ static void test_a_content_the_application_refuses_is_rejected(void)
     change(1, 0, 0, level5, sizeof(level5));
     TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
     TEST_ASSERT_EQUAL_UINT64(1, get_uint(sent_cbor(OUT("state")), "rejected"));
+    TEST_ASSERT_EQUAL_STRING("debug", fake_pal_log_str(&pal, last_log("recon.refused"), "domain"));
 }
 
 static void test_a_fetch_is_answered_with_the_content(void)
@@ -369,6 +416,12 @@ static void test_messages_of_unknown_types_and_before_the_full_report_are_ignore
     fake_broker_publish(&pal, IN("change"), "not cbor", 8, 0, 0);
     (void)settle();
     TEST_ASSERT_TRUE(nothing_more_sent());
+    int i = fake_pal_find_log(&pal, "recon.ignored");
+    TEST_ASSERT_EQUAL_STRING("not_online", fake_pal_log_str(&pal, i, "recon_why"));
+    i = fake_pal_find_log_from(&pal, "recon.ignored", i + 1);
+    TEST_ASSERT_EQUAL_STRING("type", fake_pal_log_str(&pal, i, "recon_why"));
+    i = fake_pal_find_log_from(&pal, "recon.ignored", i + 1);
+    TEST_ASSERT_EQUAL_STRING("invalid", fake_pal_log_str(&pal, i, "recon_why"));
 }
 
 /* --- Local edits (2.8) ------------------------------------------------------------------------- */
@@ -381,6 +434,10 @@ static void test_a_local_edit_with_a_licence_is_applied_reported_and_audited(voi
     TEST_ASSERT_EQUAL_INT(RECON_OK, iotc_recon_local_edit(&recon, "debug", level5, sizeof(level5),
                                                           (const uint8_t *)"ok", 2, 1800000000U, 3));
     TEST_ASSERT_EQUAL_UINT(2, app[0].applied);
+    int edit = fake_pal_find_log(&pal, "recon.edit");
+    TEST_ASSERT_EQUAL_STRING("signature", fake_pal_log_str(&pal, edit, "recon_result"));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, pal.log[edit].e.level);
+    TEST_ASSERT_EQUAL_STRING("ok", fake_pal_log_str(&pal, last_log("recon.edit"), "recon_result"));
     (void)settle();
     TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(sent_cbor(OUT("state")), "debug"), "e"));
     recon_span_t audit = sent_cbor(OUT("audit"));

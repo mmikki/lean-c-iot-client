@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 
+from check_api import cbor_as_json, payload_validator
 from conftest import ROOT, SERIAL, TELEMETRY
 
 sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
@@ -17,6 +18,18 @@ from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE, Cloud  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
 RECONCILING = ("--register", "--reg-ack-timeout", 1000, "--recon")
+VALIDATORS = {}
+
+
+def check(kind: str, msg: dict) -> None:
+    """A message, either way, against its schema in api/schemas/recon/
+    (api/asyncapi-recon.yaml): the test can't pass on one the contract
+    doesn't allow."""
+    name = f"recon/{kind.replace('/', '-')}.schema.json"
+    if name not in VALIDATORS:
+        VALIDATORS[name] = payload_validator(name)
+    errors = [e.message for e in VALIDATORS[name].iter_errors(cbor_as_json(msg))]
+    assert not errors, f"{name}: {errors} in {msg}"
 
 
 class Bridge:
@@ -37,6 +50,7 @@ class Bridge:
     def send(self) -> None:
         while self.cloud.out:
             serial, kind, msg = self.cloud.out.pop(0)
+            check(kind, msg)
             self.mqtt.publish(f"c2d/{serial}/cfg/{kind}", dcbor.encode(msg), qos=0)
 
     def take(self, kind: str, timeout: float = 10) -> dict:
@@ -46,6 +60,7 @@ class Bridge:
         assert message.qos == 0
         msg = dcbor.decode(message.payload)
         assert dcbor.encode(msg) == message.payload, "not deterministic CBOR"
+        check(kind, msg)
         self.cloud.receive(SERIAL, kind, msg)
         self.send()
         return msg
@@ -74,9 +89,13 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
     report = bridge.take("state")
     assert report["full"] is True
     assert report["domains"] == {"telemetry": {"schema": 1, "n": 0, "e": 0, "content": h(EMPTY)}}
+    device.wait_for_log("recon.state", recon_state="online")
+    device.wait_for_log("recon.sent", msg="state", queued=True)
     assert bridge.record.status["telemetry"] == OK
 
     bridge.desire({"enabled": True, "interval_s": 1})
+    device.wait_for_log("recon.received", msg="change")
+    device.wait_for_log("recon.applied", domain="telemetry", schema=1)
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
     report = bridge.take("state")
     assert "full" not in report
@@ -97,6 +116,7 @@ def test_a_content_invalid_for_the_device_is_rejected_and_not_applied(device, li
     assert report["rejected"] == 1
     assert report["domains"]["telemetry"]["n"] == 0
     assert bridge.record.status["telemetry"] == REJECTED
+    device.wait_for_log("recon.refused", domain="telemetry")
     device.expect_no_log("app.recon_applied", duration=0.5)
 
 

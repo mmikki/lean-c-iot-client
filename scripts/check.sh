@@ -35,7 +35,7 @@ mkdir -p build
 for s in $steps; do
     case $s in
     api)      step api $run python3 api/check_api.py --asyncapi-schema /opt/asyncapi/3.0.0-without-id.json ;;
-    asyncapi) step asyncapi podman run --rm -v "$PWD/api:/api:Z" -w /api "$asyncapi_cli" validate asyncapi.yaml ;;
+    asyncapi) step asyncapi sh -c 'for f in asyncapi.yaml asyncapi-recon.yaml; do podman run --rm -v "$PWD/api:/api:Z" -w /api "$1" validate "$f" || exit 1; done' sh "$asyncapi_cli" ;;
     gcc)      step gcc $run sh -c 'for p in gcc gcc311 release measure; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     clang)    step clang $run sh -c 'for p in clang clang311; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     unit)     step unit $run sh -c 'for p in gcc gcc311; do cmake --preset $p && cmake --build --preset $p && ctest --preset $p || exit 1; done' ;;

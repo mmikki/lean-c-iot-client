@@ -84,6 +84,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 3 | `reg`: the registration module (REG-1), when the product has it |
 | 4 | `fwd`: the forwarding module (FWD-1), when the product has it |
 | 5 | `pal`: the platform layer, for what only it sees |
+| 6 | `recon`: the configuration reconciliation module (RCN-1), when the product has it |
 
 ## Events of the core (module `core`)
 
@@ -144,6 +145,28 @@ programs' data.
 | 0x0407 | `fwd.dropped` | debug | `dir`; `fwd_drop`; `rule`: the rule's name, empty for `no_rule`; `bytes`: the payload's | A message was dropped (FWD-21). Debug, as a stall can drop thousands: the counters count them all. |
 | 0x0408 | `fwd.window` | warn | `window`; `limit`: the cloud's Receive Maximum | The cloud allows fewer QoS 1 messages in flight than the window, which then can't be used in full (FWD-35). |
 
+## Events of the reconciliation module (module `recon`)
+
+What the module sees of the model (RCN-18;
+[config-reconciliation.md](config-reconciliation.md)): what arrives and
+what goes, what is applied or refused, and local edits. Contents and
+licences are never logged: a domain's name, its schema version and the
+content's size say which one. What a message means to the model, such as
+whether a change was for the state the device has, is in the message
+itself, which the cloud keeps.
+
+| ID | Name | Level | Fields | When |
+|---|---|---|---|---|
+| 0x0601 | `recon.started` | info | `domains`: how many the device keeps; `block`: this start's block of report numbers (RCN-7) | `iotc_recon_init()` started: each domain is applied (`recon.applied` before this) and the module is attached. |
+| 0x0602 | `recon.failed` | error | `recon_why`: `config`, `too_large`, `storage` or `initial` | `iotc_recon_init()` refused to start: its configuration (`config`), a topic or a limit beyond the client's (`too_large`, RCN-5), storage that refused the start's writes (`storage`), or an initial content the application finds invalid (`initial`, after its `recon.refused`). |
+| 0x0603 | `recon.state` | info | `recon_state` | The module enters a state: `subscribing` once connected, `online` with the registration stored (RCN-4) and its subscription granted, as the full report goes, `offline` when the connection ends. |
+| 0x0604 | `recon.received` | info | `msg`; `bytes`: the payload's | A message from the cloud, checked (RCN-3), goes to the device. |
+| 0x0605 | `recon.sent` | info | `msg`; `bytes`; `queued`: false if the client couldn't take it | A message was handed to the client (RCN-11). Not queued for want of room, it stays owed and is tried again; for another reason, such as a connection that ended, it is lost, as QoS 0 allows, and the resend covers it. |
+| 0x0606 | `recon.applied` | info | `domain`; `schema`; `bytes`: the content's | The application was given a content to apply: at start, after a change, or after a local edit (RCN-8, RCN-12). |
+| 0x0607 | `recon.refused` | warn | `domain`; `schema`; `bytes` | The application found a content invalid, or the firmware no longer has the domain (RCN-8, RCN-13). A change is answered as rejected, and a local edit refused. |
+| 0x0608 | `recon.ignored` | warn | `recon_why`: `not_online`, `type` or `invalid` | A message from the cloud was dropped: before the full report (`not_online`), which the cloud sends again; of a type this firmware doesn't know (`type`); or not deterministic CBOR of the subset (`invalid`, RCN-3). |
+| 0x0609 | `recon.edit` | info, or warn if refused | `domain`; `recon_result` | A local edit was taken, or refused with its reason (RCN-15). |
+
 ## Events of the platform layer (module `pal`)
 
 Written by a PAL straight to its log, at every runtime level: the PAL
@@ -201,6 +224,14 @@ doesn't see the core's level, and its events are rare.
 | 40 | `dir` | a direction |
 | 41 | `fwd_drop` | a drop reason |
 | 42 | `http_status` | number |
+| 43 | `domains` | number |
+| 44 | `block` | number |
+| 45 | `recon_state` | a reconciliation state |
+| 46 | `msg` | a reconciliation message type |
+| 47 | `schema` | number |
+| 48 | `recon_why` | a reconciliation reason |
+| 49 | `recon_result` | a reconciliation result |
+| 50 | `queued` | boolean |
 
 ## Vocabularies
 
@@ -289,6 +320,27 @@ QoS of 0.
 
 **Drop reasons**, as `iotc_fwd_drop_t`: 0 `qos0_stall`, 1 `buffer_full`,
 2 `no_rule`, 3 `bad_target`, 4 `too_large`, 5 `refused`, 6 `expired`.
+
+**Reconciliation states**, as `iotc_recon_state_t`: 0 `offline`,
+1 `subscribing`, 2 `online`.
+
+**Reconciliation message types**, as `recon_type_t`, the topic's last
+part: 0 `state`, 1 `state_ack`, 2 `audit`, 3 `audit_ack`, 4 `change`,
+5 `fetch`, 6 `content`.
+
+**Reconciliation reasons**, as `iotc_recon_why_t`: 0 `config`,
+1 `too_large`, 2 `storage`, 3 `initial`, 4 `not_online`, 5 `type`,
+6 `invalid`, as `recon.failed` and `recon.ignored` describe them.
+
+**Reconciliation results**, as `recon_result_t`: 0 `ok`, 1 `not_allowed`:
+a build without local edits, or no verifier; 2 `clock`: the clock went
+back past the last time trusted; 3 `domain`: no such domain, or the
+licence doesn't list it; 4 `signature`: the licence isn't the licensing
+server's; 5 `device`: the licence is another device's; 6 `expired`;
+7 `licence_id`: longer than the audit keeps; 8 `invalid`: not
+deterministic CBOR, too large, or not valid in its schema; 9 `full`: no
+room for another domain; 10 `storage`: storage refused a write, and
+nothing changed.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,

@@ -85,6 +85,7 @@ out (REG-1) and tested on its own with a fake client (section 9).
 | JSON | `include/iotc/iotc_json.h` | `src/json/` | with registration | REG-11, REG-12 |
 | Registration and configuration | `include/iotc/iotc_reg.h` | `src/reg/` | yes | REG-1 to REG-12, CFG-1 to CFG-9 |
 | Forwarding (section 18) | `include/iotc/iotc_fwd.h` | `src/fwd/` | yes, Linux only | FWD-1 to FWD-35 |
+| Configuration reconciliation (section 23) | `include/iotc/iotc_recon.h`, `include/iotc/recon/` | `src/recon/` | yes | RCN-1 to RCN-19 |
 | PAL | `pal/include/iotc_pal.h` | `pal/linux/`, `pal/freertos/` | one per platform | PAL-1 to PAL-6 |
 
 ## 3. Who calls what, and from where
@@ -3009,3 +3010,200 @@ Proposed with the plan, for the owner's review: refusing
 `--register --publish-every`, and `--register` with local rules, at
 start rather than ignoring them; and `enabled` without `interval_s`
 refused rather than given a default.
+
+## 23. Step 13: the configuration reconciliation module
+
+Built on 2026-12-14, with the owner's decisions at the end. It moves the
+C spike of [config-reconciliation.md](config-reconciliation.md) into the
+client as a module (requirements, section 4.12: RCN-1 to RCN-19). The
+PoC's README, "The module inside the client", has what was measured.
+
+**Scope:**
+- the device's side, from the spike, as an optional module on the module
+  interface (RCN-1), with the application's domains;
+- its records in the PAL's storage (RCN-14);
+- the registration's announcement and gate (RCN-4);
+- log events (RCN-18);
+- the topics and messages, in an AsyncAPI document of their own;
+- the reference application's `--recon`, and system tests against the
+  PoC's cloud (RCN-19).
+
+Not in this step:
+- storage on FreeRTOS, whose PAL has none yet (section 19, decision 4);
+- local edits in the reference application, which has no verifier;
+- the client's own `mqtt` and `debug` as reconciled domains.
+
+### 23.1 Layers
+
+The second configuration model, kept apart from section 15's (decision
+1): its own files, its own requirements and its own log module. It shares
+only the registration module's registration and gate, and the PAL's
+storage.
+
+```mermaid
+flowchart TB
+    App["Application: its domains, local edits"]
+    subgraph Recon["Reconciliation module, src/recon/"]
+        API["iotc_recon.h, recon.c: the module,<br/>topics, records, log events"]
+        Dev["recon_device.c: the model's device side,<br/>no I/O, from the spike"]
+        CBOR["recon_cbor.c: deterministic CBOR,<br/>checked without recursion"]
+        PSA["recon_psa.c: SHA-256, and the example<br/>licence verifier, on PSA Crypto"]
+    end
+    Reg["Registration: iotc_reg.h,<br/>config section and gate"]
+    Client["The client: iotc.h, iotc_module.h"]
+    PAL["PAL: pal_store_read_at, pal_store_write"]
+    App --> API
+    App --> Reg
+    API --> Dev
+    Dev --> CBOR
+    API --> PSA
+    API --> Client
+    Reg -.->|"iotc_recon_announce"| API
+    API --> PAL
+```
+
+| File | What |
+|---|---|
+| `include/iotc/iotc_recon.h` | the module's API and its complete type |
+| `include/iotc/recon/` | the device's side, its CBOR, its PSA hooks, and the build's limits (`recon_config.h`), which the PoC builds too |
+| `src/recon/recon.c` | the module: topics, the device's hooks on the client and the PAL, the application's domains, log events |
+| `src/recon/recon_device.c`, `recon_cbor.c`, `recon_psa.c` | from the spike, unchanged but for what section 23.3 says |
+| `pal/include/iotc_pal.h` | `pal_store_read_at`, and records replaced whole |
+| `include/iotc/iotc_reg.h` | the `config` section's writer, `config` and `config_ctx` |
+| `pal/include/iotc_log_ids.h`, `docs/log-events.md` | the log module `recon` |
+| `api/schemas/register.schema.json` | the announcement, beside the domains' versions |
+| `api/asyncapi-recon.yaml`, `api/schemas/recon/` | the topics and messages, apart from `asyncapi.yaml`'s; CBOR described as JSON Schema can, a byte string as hex (`check_api.py`'s `cbor_as_json`) |
+
+### 23.2 The API
+
+```c
+typedef struct {
+    const char *name;           /* [a-z][a-z0-9_]*, at most RECON_NAME_BYTES */
+    uint32_t schema;            /* the firmware's schema version, from 1 */
+    bool (*valid)(void *ctx, uint32_t schema, const uint8_t *content, size_t len);
+    void (*apply)(void *ctx, const uint8_t *content, size_t len);   /* can't fail */
+    long (*convert)(void *ctx, uint32_t from, const uint8_t *in, size_t len,
+                    uint8_t *out, size_t cap);                      /* or NULL */
+    const uint8_t *initial;     /* NULL: the empty map */
+    size_t initial_len;
+    void *ctx;
+} iotc_recon_domain_t;
+
+typedef struct {
+    const iotc_recon_domain_t *domains;     /* kept, not copied */
+    size_t n_domains;                       /* at most RECON_MAX_DOMAINS */
+    iotc_recon_verify_fn verify;            /* NULL: every local edit is refused */
+    void *verify_ctx;
+    uint32_t resend_ms;                     /* 0: 10 s */
+} iotc_recon_config_t;
+
+/* After iotc_init(), before the first step: applies every domain. */
+iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_config_t *cfg);
+
+/* The registration's config section (iotc_reg_config_t's config). */
+iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx);
+
+/* The loop's task: a technician's edit, under a licence. */
+recon_result_t iotc_recon_local_edit(iotc_recon_t *r, const char *domain, const uint8_t *content,
+                                     size_t len, const uint8_t *licence, size_t licence_len,
+                                     uint64_t now, int32_t reason);
+
+long iotc_recon_content(iotc_recon_t *r, const char *domain, uint8_t *buf, size_t cap);
+iotc_recon_state_t iotc_recon_state(const iotc_recon_t *r);
+```
+
+**Choices in it:**
+- **The registration module registers; this one configures** (decision
+  2). With `iotc_reg_config_t`'s `config` set to `iotc_recon_announce`,
+  the registration's `config` section is the module's announcement, and
+  the registration module subscribes to its acknowledgement only, not to
+  `config/+`. It refuses domains of its own beside it: one model at a
+  time.
+- **The full report waits for the gate** (REG-8), and for the module's
+  subscription. The cloud then has the device's limits before the first
+  report, and its answers can arrive.
+- **Every message goes through `iotc_module_publish()`,** at QoS 0. The
+  gate holds the application's publishes, not the module's. QoS 0 is
+  serialised at once, so the device's one message buffer is free again
+  when the call returns.
+- **The application's domains are a table,** checked whole at start:
+  names, no duplicates, an `apply` for each. A content the application
+  can't apply has to fail `valid` first: `apply` can't fail.
+- **`valid` and `apply` are callbacks of the loop** (EVT-6). For a
+  change, they run inside the client's read, as a subscription's
+  callback does, and the change's records are written there too, as the
+  registration module writes a domain it applies. They must return
+  quickly, and may use the public API as any callback may. Only the
+  module's own messages wait for its step (section 23.3). For a local
+  edit, they run in `iotc_recon_local_edit()`'s caller, the loop's task.
+- **Its memory is the caller's struct,** 4,088 B on x86-64 with the
+  defaults, of which 1,920 B is the message buffer
+  (`RECON_MAX_PACKET`). It allocates nothing.
+
+### 23.3 What changed from the spike
+
+- **Messages are answered in the step that read them** (RCN-11). A
+  message arrives inside the client's read, where nothing may be
+  published. The device now marks what it owes (a full report, a
+  domain's report, a rejection, a content, the audit), and
+  `recon_flush()`, from the module's step, sends it in that order. A
+  send the client can't take (`IOTC_E_FULL`) leaves the rest owed, and
+  the step tries again 100 ms later.
+- **The send hook returns whether the message went,** and the apply
+  hook is new: the device calls it after a change or a local edit is
+  stored.
+- **The CBOR checker is a loop,** over an array of the open containers,
+  `RECON_MAX_DEPTH` long, in place of a recursion (EVT-9, clang-tidy's
+  `misc-no-recursion`). Its frame is 200 B on a Cortex-M4.
+- **The client's defaults:** `RECON_DOMAIN_BYTES` 512, within the
+  client's 1 KB receive buffer, and `RECON_MAX_PACKET` the send queue's
+  2 KB less 128 B for the topic and the header.
+
+### 23.4 Storage
+
+Each record is replaced whole by the PAL, and a part of one can be read
+(decision 3):
+
+```c
+/* Read up to len bytes of the record named name from offset; *got says
+ * how many, 0 past its end. IOTC_E_NOT_FOUND if there is none. */
+iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *name, size_t offset,
+                                uint8_t *buf, size_t len, size_t *got);
+```
+
+The records are `recon_c`, the counters; `recon_d<slot>`, a domain's
+header and content; and `recon_e<n>`, an audit event. The device's
+recovery needs each write to be all or nothing: an event is written
+before its domain, and a start voids an event whose domain was never
+written. Section 19's registration records have a CRC and don't need
+that. Linux's writes were already atomic: a temporary file, renamed. The
+partial read lets the device read a content, or an event's counts,
+without its whole record in RAM.
+
+### 23.5 Tests
+
+| Where | What |
+|---|---|
+| `tests/unit/test_recon.c` | 16 tests on the fake PAL and broker: start from storage, from the initial content and through a conversion; reports and resends; changes, rejections, fetches; local edits and the audit; a restart; the gate and the announcement; log events |
+| `tests/unit/test_log.c` | the `recon` vocabularies against their enums |
+| `tests/unit/test_pal_linux.c` | `pal_store_read_at` |
+| `tests/system/test_reconciliation.py` | `iotc-ref --register --recon` against the PoC's cloud over Mosquitto, MQTT 5 and 3.1.1, every message checked against its schema |
+| `poc/config-reconciliation` | the PoC's tests and randomised runs, and the QEMU replay, on the same sources |
+
+### 23.6 Decisions
+
+Decided by the owner on 2026-12-14:
+
+1. **Two models, kept apart.** The registration module's configuration
+   and reconciliation stay separate in the repository: their own
+   requirements, files and documents. Both are prototypes, so nothing
+   migrates between them.
+2. **The registration module registers; the reconciliation module
+   configures,** through the registration's `config` section.
+3. **Atomic records are the PAL's.** The PAL contract asks for a record
+   replaced whole, and for a partial read, rather than the module
+   building them on a simpler store.
+4. **The module, then a system test:** the module and its unit tests
+   first, then the reference application against the PoC's cloud over a
+   broker, before the formal documents.
+

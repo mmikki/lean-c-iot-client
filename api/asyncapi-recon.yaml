@@ -1,0 +1,354 @@
+asyncapi: 3.0.0
+
+info:
+  title: lean-c-iot-client configuration reconciliation
+  version: 1.0.0
+  description: |
+    The MQTT interface between a device running lean-c-iot-client's
+    configuration reconciliation module (RCN-1), and the cloud
+    (docs/config-reconciliation.md; requirements, section 4.12). It is
+    written from the **device's** point of view: `send` is device to
+    cloud, `receive` is cloud to device.
+
+    A second configuration model, apart from the registration module's
+    configuration domains (asyncapi.yaml, `c2d/{serial}/config/{domain}`):
+    a device uses one or the other. It shares the registration, whose
+    `config` section is then this module's announcement of its limits
+    (RCN-4, RCN-17; schemas/register.schema.json), and the topics' rules:
+    the serial number at the second level, and only a device's own topics
+    allowed it (REG-2, CLOUD-6).
+
+    **The model.** Each domain's state is its schema version, its
+    content's hash, and two counts: `n`, the changes from the cloud it has
+    had, and `e`, the local edits since (RCN-6). The device reports its
+    state; the cloud compares it with what it wants, and sends a change
+    that names the state it expects (RCN-8).
+
+    **Topics.** `d2c/{serial}/cfg/<type>` and `c2d/{serial}/cfg/<type>`:
+    the message's type is the topic's last part, and the payload doesn't
+    repeat it (RCN-2). The device subscribes to `c2d/{serial}/cfg/#` on
+    every connection.
+
+    **When.** Nothing before the registration is acknowledged on the
+    connection and the module's subscription is granted (RCN-4). Then the
+    device sends a full report, which every exchange follows from.
+
+    **Delivery.** Every message is QoS 0 and not retained. The
+    acknowledgements, and the reports that answer changes, do QoS 1's work:
+    the device sends a report or the audit again until it has the
+    acknowledgement, and the cloud sends a change or a fetch again until
+    a report answers it (design, 2.3).
+
+    **Payloads** are deterministic CBOR (RFC 8949, section 4.2.1), of the
+    subset RCN-3 names, and every one starts with `v`. The schemas in
+    `schemas/recon/` describe CBOR's data model as JSON Schema can: a byte
+    string is shown, and checked, as its bytes in lower-case hex
+    (`api/check_api.py`, `cbor_as_json`). Every message must fit the
+    device's limits, as it announced them (RCN-17).
+
+defaultContentType: application/cbor
+
+servers:
+  test-broker:
+    host: 'localhost:8883'
+    protocol: secure-mqtt
+    protocolVersion: '5'
+    description: |
+      Mosquitto in the system tests, with the access rules of
+      asyncapi.yaml's test-broker: a device writes only `d2c/{serial}/#`
+      and reads only `c2d/{serial}/#`.
+    security:
+      - $ref: '#/components/securitySchemes/idevid'
+
+channels:
+  state:
+    address: 'd2c/{serial}/cfg/state'
+    title: State report
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      state:
+        $ref: '#/components/messages/state'
+
+  stateAck:
+    address: 'c2d/{serial}/cfg/state/ack'
+    title: State report acknowledgement
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      stateAck:
+        $ref: '#/components/messages/stateAck'
+
+  audit:
+    address: 'd2c/{serial}/cfg/audit'
+    title: Audit events
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      audit:
+        $ref: '#/components/messages/audit'
+
+  auditAck:
+    address: 'c2d/{serial}/cfg/audit/ack'
+    title: Audit acknowledgement
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      auditAck:
+        $ref: '#/components/messages/auditAck'
+
+  change:
+    address: 'c2d/{serial}/cfg/change'
+    title: Change
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      change:
+        $ref: '#/components/messages/change'
+
+  fetch:
+    address: 'c2d/{serial}/cfg/fetch'
+    title: Fetch
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      fetch:
+        $ref: '#/components/messages/fetch'
+
+  content:
+    address: 'd2c/{serial}/cfg/content'
+    title: Content
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      content:
+        $ref: '#/components/messages/content'
+
+operations:
+  sendState:
+    action: send
+    channel:
+      $ref: '#/channels/state'
+    title: Report the state
+    summary: The device's domains, until the cloud has stored the report.
+    description: |
+      A full report at each connection, once registered (RCN-4); after a
+      change or a local edit, a report of the domains it changed (RCN-7).
+      Until acknowledged, the device sends again every resend interval
+      (10 s by default) with what the domains have then, under a new
+      `seq`. A report names a change the device rejected for itself
+      (RCN-8).
+
+      The cloud acknowledges a report only once it has stored it, and
+      acknowledges one already stored, or older than one, too. It judges
+      by the state, not by an answer: a report whose `n` is a change's
+      says the change is applied.
+    bindings:
+      $ref: '#/components/operationBindings/qos0'
+    messages:
+      - $ref: '#/channels/state/messages/state'
+    reply:
+      channel:
+        $ref: '#/channels/stateAck'
+      messages:
+        - $ref: '#/channels/stateAck/messages/stateAck'
+
+  sendAudit:
+    action: send
+    channel:
+      $ref: '#/channels/audit'
+    title: Send the audit
+    summary: The local edits' events, until the cloud has stored them.
+    description: |
+      After local edits, and again with the resend until acknowledged
+      (RCN-16). The events are in order, and as many as fit `max_packet`;
+      `lost` counts those the device's queue dropped. A device without an
+      audit queue never sends this.
+    bindings:
+      $ref: '#/components/operationBindings/qos0'
+    messages:
+      - $ref: '#/channels/audit/messages/audit'
+    reply:
+      channel:
+        $ref: '#/channels/auditAck'
+      messages:
+        - $ref: '#/channels/auditAck/messages/auditAck'
+
+  receiveChange:
+    action: receive
+    channel:
+      $ref: '#/channels/change'
+    title: Change a domain
+    summary: A new content, or a rebase, for the state the cloud saw.
+    description: |
+      The device applies it only if its domain is at `expect` and in
+      `schema`, and the application finds the content valid; a rebase
+      only if its hash is the device's content (RCN-8, RCN-9). Either way
+      it answers with a report of the domain: applied, its `n` is the
+      change's; refused for itself, the report names it in `rejected`;
+      made for another state, the report says which. The cloud sends the
+      change again while the device is connected and no report has
+      answered it. A change larger than the device announced is never
+      sent (RCN-17).
+    bindings:
+      $ref: '#/components/operationBindings/qos0'
+    messages:
+      - $ref: '#/channels/change/messages/change'
+    reply:
+      channel:
+        $ref: '#/channels/state'
+      messages:
+        - $ref: '#/channels/state/messages/state'
+
+  receiveFetch:
+    action: receive
+    channel:
+      $ref: '#/channels/fetch'
+    title: Fetch a content
+    summary: The bytes of a hash the cloud hasn't stored.
+    description: |
+      The device answers with the content, if its domain still has that
+      hash, or else with a report of the domain (RCN-10). The cloud sends
+      again while the device is connected and hasn't answered.
+    bindings:
+      $ref: '#/components/operationBindings/qos0'
+    messages:
+      - $ref: '#/channels/fetch/messages/fetch'
+    reply:
+      channel:
+        $ref: '#/channels/content'
+      messages:
+        - $ref: '#/channels/content/messages/content'
+
+components:
+  parameters:
+    serial:
+      description: |
+        The IDevID's subject serialNumber, read from the certificate (REG-2,
+        ID-10), as in asyncapi.yaml.
+      examples:
+        - SX100-000300
+
+  messages:
+    state:
+      name: state
+      title: State report
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/recon/state.schema.json'
+      examples:
+        - name: full
+          summary: A new device's first full report, its debug domain from the firmware's initial content.
+          payload:
+            v: 1
+            seq: 65537
+            full: true
+            domains:
+              debug: { schema: 1, content: 6875cb03321d95b26888223eca168e39, n: 0, e: 0 }
+              telemetry: { schema: 1, content: c19a797fa1fd590cd2e5b42d1cf5f246, n: 0, e: 0 }
+        - name: rejected
+          summary: The answer to change 1, which the application found invalid.
+          payload:
+            v: 1
+            seq: 65538
+            rejected: 1
+            domains:
+              debug: { schema: 1, content: 6875cb03321d95b26888223eca168e39, n: 0, e: 0 }
+
+    stateAck:
+      name: stateAck
+      title: State report acknowledgement
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/recon/state-ack.schema.json'
+      examples:
+        - name: stored
+          payload: { v: 1, seq: 65537 }
+
+    audit:
+      name: audit
+      title: Audit events
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/recon/audit.schema.json'
+      examples:
+        - name: one-edit
+          summary: A technician's recalibration, with the tool's reason code 3.
+          payload:
+            v: 1
+            lost: 0
+            events:
+              - { seq: 12, domain: calibration, schema: 1, n: 2, e: 1, before: 37d743658ce947d10472af681040fc23,
+                  after: d4c939d937001a2968f88687bf88f7ff, at: 1797160000, licence: L-2026-0042, reason: 3 }
+
+    auditAck:
+      name: auditAck
+      title: Audit acknowledgement
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/recon/audit-ack.schema.json'
+      examples:
+        - name: stored
+          payload: { v: 1, seq: 12 }
+
+    change:
+      name: change
+      title: Change
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/recon/change.schema.json'
+      examples:
+        - name: content
+          summary: 'Change 1 of telemetry, for a device with no change yet: {"enabled": true, "interval_s": 1}.'
+          payload: { v: 1, domain: telemetry, schema: 1, n: 1, expect: [0, 0], content: a267656e61626c6564f56a696e74657276616c5f7301 }
+        - name: rebase
+          summary: Adopting the device's content, after a local edit, as change 3.
+          payload: { v: 1, domain: calibration, schema: 1, n: 3, expect: [2, 1], rebase: d4c939d937001a2968f88687bf88f7ff }
+
+    fetch:
+      name: fetch
+      title: Fetch
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/recon/fetch.schema.json'
+      examples:
+        - name: debug
+          payload: { v: 1, domain: debug, hash: 6875cb03321d95b26888223eca168e39 }
+
+    content:
+      name: content
+      title: Content
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/recon/content.schema.json'
+      examples:
+        - name: telemetry
+          payload: { v: 1, domain: telemetry, schema: 1, content: a267656e61626c6564f56a696e74657276616c5f7303 }
+
+  operationBindings:
+    qos0:
+      mqtt:
+        qos: 0
+        retain: false
+        bindingVersion: 0.2.0
+
+  securitySchemes:
+    idevid:
+      type: X509
+      description: |
+        Mutual TLS with the device's IEEE 802.1AR IDevID, as in
+        asyncapi.yaml.

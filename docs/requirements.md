@@ -69,6 +69,10 @@ building much.
   the platform has storage (CFG-6).
 - An optional module, for Linux, that forwards messages between a local
   broker and the cloud (section 4.11; built after Q-12's comparison).
+- An optional module for configuration reconciliation (section 4.12): a
+  second configuration model, kept apart from section 4.10's, in which
+  the device and the cloud agree on each domain's content by its hash
+  and counts, with local edits and their audit.
 - A small reference application per platform, used for tests and as an
   example.
 - Tests, including system tests with
@@ -106,6 +110,8 @@ building much.
 | Token | The PKCS#11 key store that holds the private key: a secure element, a TPM, a TrustZone service or, in tests, SoftHSM2. |
 | Registration | The message a device sends the cloud on each connection to say what it is, and the cloud's acknowledgement that it has stored it (section 4.10). |
 | Configuration domain | One part of the device's configuration that the cloud sets on its own, such as `debug` or `mqtt`: a name, a version and a JSON object. |
+| Reconciled domain | One part of the device's configuration in the reconciliation model (section 4.12): a name, a schema version, and a content in deterministic CBOR, with two counts, the cloud's changes `n` and the local edits `e`. |
+| Local edit | A change to a reconciled domain made on the device, such as by a technician's tool, under a licence the device verifies. |
 | d2c, c2d | Device to cloud and cloud to device: the first level of the device's topics. |
 | Reference device | A board or emulator on which the project builds, measures and tests the client. |
 
@@ -285,7 +291,7 @@ on the basis of the numbers.
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
 | REG-9 | M | R | The registration is a JSON object: its format version `v`, the request ID `req`, the `serial` (for the cloud to cross-check only), and sections. | Done | `test_reg.c` |
-| REG-10 | M | R | Each section is a name and a function that writes one JSON object into the registration. The client writes `client` (MQTT version, TLS version and the largest packet it can receive) and `config` (CFG-4); the PAL writes `platform` (such as model, firmware version, boot count and reason, as far as the platform knows them); the application can add its own. | Done | `test_modules.c`, `test_reg.c`, `test_tls.c` |
+| REG-10 | M | R | Each section is a name and a function that writes one JSON object into the registration. The client writes `client` (MQTT version, TLS version and the largest packet it can receive) and `config` (CFG-4, or the reconciliation module's announcement, RCN-4); the PAL writes `platform` (such as model, firmware version, boot count and reason, as far as the platform knows them); the application can add its own. | Done | `test_modules.c`, `test_reg.c`, `test_tls.c` |
 | REG-11 | M | R | Sections write through a small JSON writer that escapes strings and refuses to write past its buffer, without `snprintf` or stdio (Q-11). A section that doesn't fit fails the registration with a clear error, naming the section. | Done | `test_json_writer.c`, `test_reg.c` |
 | REG-12 | M | R | Received JSON, acknowledgements and configuration domains alike, is read with coreJSON, in place, without allocation. | Done | `test_json_reader.c` |
 
@@ -381,6 +387,65 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-22 | M | P | Every rule, its counters and its stalls can be read at run time, so a support person can see why a message didn't arrive. | Done | `iotc_fwd_stats()`, `test_fwd.c` |
 | FWD-23 | M | P | System tests run the forwarder against a real Mosquitto as the local broker and the harness's broker as the cloud. They cover the template forms, the QoS policy, a cloud that stalls (through the harness's proxy) with QoS 1 surviving it and QoS 0 drops counted, a restart of the forwarder, and rules that overlap or loop being refused. | Done | `test_forwarder.py` |
 | FWD-24 | M | R | Design first. Before anything is built, the design is reviewed, PoC-3 shows it is feasible and chooses how to build it (section 6), and an honest comparison with the alternatives (Q-12), against the same criteria, shows what building it adds (decided by the owner on 2026-12-10 and 2026-12-11). | Done | PoC-3; architecture, section 11; Q-12 |
+
+### 4.12 Configuration reconciliation
+
+**Decided by the owner on 2026-12-14,** after the design in
+[config-reconciliation.md](config-reconciliation.md), its PoC and the C
+spike (the PoC's README). The design explains the reasons, and its
+section numbers are given as "design, 2.x". A second configuration
+model, kept apart from section 4.10's: a device uses one or the other.
+Section 4.10's is a prototype too, not yet in use, so nothing migrates
+between them (decided by the owner on 2026-12-14).
+
+Each domain's state is its schema version, its content's hash, and two
+counts: `n`, the last change from the cloud it applied, and `e`, the
+local edits since. The device reports that state; the cloud compares it
+with what it wants, and sends a change that expects the state it saw.
+
+**The module and the topics**
+
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| RCN-1 | M | R | Reconciliation is an optional module on the module interface, apart from the registration module's configuration (CFG-1 to CFG-10): its own code, headers and library, `iotc_recon`. The core doesn't depend on it. Its code is measured on its own line. | Done | `iotc_recon` in `CMakeLists.txt`; `poc/config-reconciliation/c/size.sh` |
+| RCN-2 | M | R | Its topics are `d2c/{serial}/cfg/<type>` and `c2d/{serial}/cfg/<type>` (REG-2), the message's type being the topic's last part: `state`, `audit` and `content` up, `state/ack`, `audit/ack`, `change` and `fetch` down. It subscribes to `c2d/{serial}/cfg/#` only. Every message is at QoS 0: acknowledgements, and the reports that answer changes, do QoS 1's work (design, 2.3). | Done | `api/asyncapi-recon.yaml`, `api/schemas/recon/`; `test_recon.c`, `test_reconciliation.py`, which checks every message against its schema |
+| RCN-3 | M | R | Every payload is deterministic CBOR (RFC 8949, section 4.2.1), of a subset: integers, byte and text strings, arrays, maps, false, true and null, nested at most `RECON_MAX_DEPTH` deep. Each starts with `v`, the protocol's version. What arrives is checked whole before anything in it is read, without recursion (EVT-9), and a message that fails is ignored. | Done | `test_c_cbor.py` (against Python's checker), `test_recon.c` |
+| RCN-4 | M | R | With the registration module (REG-1), the module sends nothing until the device is registered on the connection (REG-8) and its subscription is granted. The registration's `config` section is then the module's announcement: the model, `recon`, and the build's limits (RCN-17). The registration module refuses domains of its own beside it. | Done | `test_recon.c`, `test_reconciliation.py`, `register.schema.json` |
+| RCN-5 | M | P | Topics and limits are checked against each other at start, as REG-3: the topics within the cloud profile's limits, the largest message the device sends within the client's send queue, and the largest change within its receive buffer. A build that can't work fails at start with a clear error. | Partial | `test_recon.c` checks a build within its limits; one beyond them has no test, as the limits are the library's build settings |
+
+**State and changes**
+
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| RCN-6 | M | R | Each domain's state is its schema version, its content's hash (the first 128 bits of SHA-256), `n` and `e` (design, 2.1). A domain without configuration is the empty map, which is valid in every schema (design, 2.4). | Done | `test_recon.c`, the PoC |
+| RCN-7 | M | R | The device reports every domain at each connection (a full report), and after a change only the domains it changed. It sends a report again, with what the domains have then, until the cloud acknowledges it. Reports are numbered by a block taken from storage once a start, and a count in RAM, so a restart never reuses a number (design, 2.3). | Done | `test_recon.c`, `test_reconciliation.py`, the PoC's `test_acks.py` |
+| RCN-8 | M | R | A change names the state it expects, `n` and `e`, and its schema. The device applies it only if its domain is in that state and schema, and the application finds the content valid. Otherwise it answers with its state. A content the application refuses is answered with a report that names the change as rejected (design, 2.5). | Done | `test_recon.c`, `test_reconciliation.py` |
+| RCN-9 | M | R | A rebase adopts the device's own content: a change with the content's hash in place of its bytes, applied only if the hash is the device's (design, 2.6). | Done | The PoC's `test_rebase.py`, on the C device |
+| RCN-10 | M | R | A fetch is answered with the domain's content, or with its state if the content is no longer that hash. | Done | `test_recon.c`, `test_reconciliation.py`, the PoC's `test_acks.py` |
+| RCN-11 | M | P | A message is answered in the step that read it. The device marks what it owes while the client reads; the module's step sends it. What the client's queue can't take stays owed and is tried again. | Done | `test_recon.c`; the PoC with `RECON_FLUSH=random` |
+
+**The application's domains and storage**
+
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| RCN-12 | M | R | The application gives each of its domains a name, the firmware's schema version, a check of a content's validity, the function that applies a content, a conversion from older schemas, and the content a new device starts with. At start, each domain's stored content, or the initial one, is applied before the first step. | Done | `test_recon.c`, `test_reconciliation.py` |
+| RCN-13 | M | R | After a firmware update to a newer schema, the device converts the content and reports the schema it converted from. A content it can't convert starts again from the empty map. A stored domain the firmware no longer has is kept, and refuses changes (design, 2.7). | Done | `test_recon.c`, the PoC |
+| RCN-14 | M | R | The device keeps its domains, its report block and its audit events across a restart, as records in the PAL's storage, each replaced whole. An event is written before the domain it records, and a start voids an event whose domain was never written. With power failing at any write, the next start finds the invariants holding. | Partial | Linux: `pal/linux/store.c`, `test_pal_linux.c`, `test_reconciliation.py`; the PoC's `test_c_storage.py`. FreeRTOS's PAL has no storage yet (CFG-6) |
+
+**Local edits**
+
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| RCN-15 | M | R | A local edit is taken only with a licence that the integrator's verifier accepts for this device, this domain and the time. Without a verifier, every local edit is refused. A build may leave local edits out entirely (design, 2.8, 2.11). | Done | `test_recon.c`, the PoC's `test_limits.py` and `test_c_psa.py` |
+| RCN-16 | M | R | Each local edit is an audit event: the domain, the counts, the contents' hashes before and after, the time, the licence's ID and the tool's reason code, passed through and never read. The device sends the events until the cloud acknowledges them, and counts those its queue had to drop. The queue's length is the integrator's, 0 for none (design, 2.3, 2.11). | Done | `test_recon.c`, the PoC's `test_limits.py` |
+
+**The integrator's choices and the record**
+
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| RCN-17 | M | R | The limits are build-time settings: the most domains, the largest content, local edits or not, the audit queue's length, and the largest message. The device announces them (RCN-4), and the cloud checks a change against them before it sends it (design, 2.11). | Done | `recon_config.h`, `test_reconciliation.py`, the PoC's `test_limits.py` |
+| RCN-18 | M | P | The module reports what it does through log events (LOG-1): its start, its state, each message received and sent, each content applied or refused, local edits, and messages it ignores. Contents and licences are never logged. | Done | `test_recon.c`, `test_log.c`; log-events.md, module `recon` |
+| RCN-19 | M | P | The module is tested against the PoC's cloud over a real broker: the reference application's telemetry domain, reconciled (`iotc-ref --recon`). | Done | `test_reconciliation.py` |
 
 ## 5. Quality requirements
 

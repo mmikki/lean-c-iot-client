@@ -21,7 +21,8 @@
     X(IOTC_LOG_MODULE_IDENTITY, 2, "identity") \
     X(IOTC_LOG_MODULE_REG, 3, "reg") \
     X(IOTC_LOG_MODULE_FWD, 4, "fwd") \
-    X(IOTC_LOG_MODULE_PAL, 5, "pal")
+    X(IOTC_LOG_MODULE_PAL, 5, "pal") \
+    X(IOTC_LOG_MODULE_RECON, 6, "recon")
 
 /* Events: the module in the high byte. */
 #define IOTC_LOG_EVENTS(X) \
@@ -57,7 +58,16 @@
     X(IOTC_LOG_FWD_WINDOW, 0x0408, "fwd.window") \
     X(IOTC_LOG_PROXY_REPLY, 0x0501, "proxy.reply") \
     X(IOTC_LOG_SOCK_SEND_ERROR, 0x0502, "sock.send_error") \
-    X(IOTC_LOG_SOCK_RECV_ERROR, 0x0503, "sock.recv_error")
+    X(IOTC_LOG_SOCK_RECV_ERROR, 0x0503, "sock.recv_error") \
+    X(IOTC_LOG_RECON_STARTED, 0x0601, "recon.started") \
+    X(IOTC_LOG_RECON_FAILED, 0x0602, "recon.failed") \
+    X(IOTC_LOG_RECON_STATE, 0x0603, "recon.state") \
+    X(IOTC_LOG_RECON_RECEIVED, 0x0604, "recon.received") \
+    X(IOTC_LOG_RECON_SENT, 0x0605, "recon.sent") \
+    X(IOTC_LOG_RECON_APPLIED, 0x0606, "recon.applied") \
+    X(IOTC_LOG_RECON_REFUSED, 0x0607, "recon.refused") \
+    X(IOTC_LOG_RECON_IGNORED, 0x0608, "recon.ignored") \
+    X(IOTC_LOG_RECON_EDIT, 0x0609, "recon.edit")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -77,7 +87,11 @@
     X(IOTC_VOCAB_LOCAL_WHY, 13, "local_why") \
     X(IOTC_VOCAB_STALL_CAUSE, 14, "stall_cause") \
     X(IOTC_VOCAB_FWD_DIR, 15, "fwd_dir") \
-    X(IOTC_VOCAB_FWD_DROP, 16, "fwd_drop")
+    X(IOTC_VOCAB_FWD_DROP, 16, "fwd_drop") \
+    X(IOTC_VOCAB_RECON_STATE, 17, "recon_state") \
+    X(IOTC_VOCAB_RECON_MSG, 18, "recon_msg") \
+    X(IOTC_VOCAB_RECON_WHY, 19, "recon_why") \
+    X(IOTC_VOCAB_RECON_RESULT, 20, "recon_result")
 
 /* Field keys, shared by every module. */
 #define IOTC_LOG_KEYS(X) \
@@ -122,7 +136,15 @@
     X(IOTC_KEY_HELD, 39, "held", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_DIR, 40, "dir", IOTC_VOCAB_FWD_DIR) \
     X(IOTC_KEY_FWD_DROP, 41, "fwd_drop", IOTC_VOCAB_FWD_DROP) \
-    X(IOTC_KEY_HTTP_STATUS, 42, "http_status", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_HTTP_STATUS, 42, "http_status", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_DOMAINS, 43, "domains", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_BLOCK, 44, "block", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_RECON_STATE, 45, "recon_state", IOTC_VOCAB_RECON_STATE) \
+    X(IOTC_KEY_MSG, 46, "msg", IOTC_VOCAB_RECON_MSG) \
+    X(IOTC_KEY_SCHEMA, 47, "schema", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_RECON_WHY, 48, "recon_why", IOTC_VOCAB_RECON_WHY) \
+    X(IOTC_KEY_RECON_RESULT, 49, "recon_result", IOTC_VOCAB_RECON_RESULT) \
+    X(IOTC_KEY_QUEUED, 50, "queued", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
@@ -266,7 +288,35 @@
     X(IOTC_VOCAB_FWD_DROP, 3, "bad_target") \
     X(IOTC_VOCAB_FWD_DROP, 4, "too_large") \
     X(IOTC_VOCAB_FWD_DROP, 5, "refused") \
-    X(IOTC_VOCAB_FWD_DROP, 6, "expired")
+    X(IOTC_VOCAB_FWD_DROP, 6, "expired") \
+    X(IOTC_VOCAB_RECON_STATE, 0, "offline") \
+    X(IOTC_VOCAB_RECON_STATE, 1, "subscribing") \
+    X(IOTC_VOCAB_RECON_STATE, 2, "online") \
+    X(IOTC_VOCAB_RECON_MSG, 0, "state") \
+    X(IOTC_VOCAB_RECON_MSG, 1, "state_ack") \
+    X(IOTC_VOCAB_RECON_MSG, 2, "audit") \
+    X(IOTC_VOCAB_RECON_MSG, 3, "audit_ack") \
+    X(IOTC_VOCAB_RECON_MSG, 4, "change") \
+    X(IOTC_VOCAB_RECON_MSG, 5, "fetch") \
+    X(IOTC_VOCAB_RECON_MSG, 6, "content") \
+    X(IOTC_VOCAB_RECON_WHY, 0, "config") \
+    X(IOTC_VOCAB_RECON_WHY, 1, "too_large") \
+    X(IOTC_VOCAB_RECON_WHY, 2, "storage") \
+    X(IOTC_VOCAB_RECON_WHY, 3, "initial") \
+    X(IOTC_VOCAB_RECON_WHY, 4, "not_online") \
+    X(IOTC_VOCAB_RECON_WHY, 5, "type") \
+    X(IOTC_VOCAB_RECON_WHY, 6, "invalid") \
+    X(IOTC_VOCAB_RECON_RESULT, 0, "ok") \
+    X(IOTC_VOCAB_RECON_RESULT, 1, "not_allowed") \
+    X(IOTC_VOCAB_RECON_RESULT, 2, "clock") \
+    X(IOTC_VOCAB_RECON_RESULT, 3, "domain") \
+    X(IOTC_VOCAB_RECON_RESULT, 4, "signature") \
+    X(IOTC_VOCAB_RECON_RESULT, 5, "device") \
+    X(IOTC_VOCAB_RECON_RESULT, 6, "expired") \
+    X(IOTC_VOCAB_RECON_RESULT, 7, "licence_id") \
+    X(IOTC_VOCAB_RECON_RESULT, 8, "invalid") \
+    X(IOTC_VOCAB_RECON_RESULT, 9, "full") \
+    X(IOTC_VOCAB_RECON_RESULT, 10, "storage")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;
@@ -328,5 +378,17 @@ typedef enum {
     IOTC_REG_WHY_ACKS_FULL,         /* a domain's acknowledgement found no room to wait */
     IOTC_REG_WHY_CRC                /* a stored domain's record is damaged (CFG-6) */
 } iotc_reg_why_t;
+
+/* Why the reconciliation module failed to start or ignored a message
+ * (recon.failed, recon.ignored). */
+typedef enum {
+    IOTC_RECON_WHY_CONFIG,      /* iotc_recon_init()'s configuration */
+    IOTC_RECON_WHY_TOO_LARGE,   /* a topic or a limit doesn't fit the client (RCN-5) */
+    IOTC_RECON_WHY_STORAGE,     /* storage refused the start's writes */
+    IOTC_RECON_WHY_INITIAL,     /* an initial content the application finds invalid */
+    IOTC_RECON_WHY_NOT_ONLINE,  /* a message before the full report: the cloud sends again */
+    IOTC_RECON_WHY_TYPE,        /* a message type this firmware doesn't know */
+    IOTC_RECON_WHY_INVALID      /* not deterministic CBOR of the subset (RCN-3) */
+} iotc_recon_why_t;
 
 #endif /* IOTC_LOG_IDS_H */

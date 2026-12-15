@@ -42,6 +42,13 @@ info:
     application's own messages, which this document doesn't describe, come
     after that, on further topics under `d2c/{serial}/` and `c2d/{serial}/`.
 
+    **Configuration reconciliation** (RCN-1) is a second configuration
+    model, described in its own document, `asyncapi-recon.yaml`. A device
+    with it uses this document's registration, whose `config` section is
+    then the module's announcement, and not the configuration domains
+    here: the registration module subscribes to `c2d/{serial}/register/ack`
+    only (RCN-4).
+
     **Payloads** are UTF-8 JSON, described by the JSON Schemas in `schemas/`.
     Every message must fit the device's receive buffer, which it reports as
     `client.max_packet` in its registration (CFG-9).
@@ -178,7 +185,10 @@ operations:
     summary: Say what the device is, and wait until the cloud has stored it.
     description: |
       On every connection, after the SUBACKs for `c2d/{serial}/register/ack`
-      and `c2d/{serial}/config/+` (REG-4).
+      and `c2d/{serial}/config/+` (REG-4); with configuration
+      reconciliation, for `c2d/{serial}/register/ack` alone, and the
+      `config` section is the reconciliation module's announcement
+      (RCN-4, asyncapi-recon.yaml).
       The device sends again, with backoff, until it has the
       acknowledgement, with the same `req` on one connection (REG-5).
       `stored` makes the device registered for the rest of the connection;

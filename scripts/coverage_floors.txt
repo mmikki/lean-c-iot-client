@@ -29,7 +29,7 @@ src/profiles/aws_iot.c          100 100
 src/profiles/generic.c          100 100
 src/recon/recon.c               89  73
 src/recon/recon_cbor.c          80  61   # the PoC's test_c_cbor.py checks it against Python's
-src/recon/recon_device.c        82  59   # the PoC's 470 tests, chaos and the QEMU replay (RECON_DEVICE=c)
+src/recon/recon_device.c        82  58   # the PoC's 470 tests, chaos and the QEMU replay (RECON_DEVICE=c); 58: the module checks CBOR first (recon.ignored)
 src/recon/recon_psa.c           10   1   # licences: the PoC's test_c_psa.py
 src/reg/config.c                94  79
 src/reg/domains.c               97  87

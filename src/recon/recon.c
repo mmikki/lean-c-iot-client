@@ -13,6 +13,7 @@
 
 #include "iotc/iotc_recon.h"
 #include "iotc_pal.h"
+#include "recon_cbor.h"
 #include "recon_psa.h"
 
 /* After a full send buffer, or a full command queue. */
@@ -32,6 +33,71 @@ static iotc_recon_t *recon_of(iotc_module_t *m)
     return (iotc_recon_t *)m;   /* m is the first member */
 }
 
+/* --- Log events (docs/log-events.md, module recon) ------------------------------------- */
+
+static void set_state(iotc_recon_t *r, iotc_recon_state_t state)
+{
+    if (r->state == state) {
+        return;
+    }
+    r->state = state;
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[1] = {
+            IOTC_F_NAME(IOTC_KEY_RECON_STATE, (uint32_t)state),
+        };
+
+        iotc_log(r->c, IOTC_LOG_INFO, IOTC_LOG_RECON_STATE, f, 1);
+    }
+}
+
+static void log_why(iotc_recon_t *r, iotc_log_level_t level, iotc_log_id_t id, iotc_recon_why_t why)
+{
+    const iotc_log_field_t f[1] = {
+        IOTC_F_NAME(IOTC_KEY_RECON_WHY, (uint32_t)why),
+    };
+
+    iotc_log(r->c, level, id, f, 1);
+}
+
+static iotc_status_t failed(iotc_recon_t *r, iotc_recon_why_t why, iotc_status_t status)
+{
+    if (IOTC_LOG_ON(IOTC_LOG_ERROR)) {
+        log_why(r, IOTC_LOG_ERROR, IOTC_LOG_RECON_FAILED, why);
+    }
+    return status;
+}
+
+static void ignored(iotc_recon_t *r, iotc_recon_why_t why)
+{
+    if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        log_why(r, IOTC_LOG_WARN, IOTC_LOG_RECON_IGNORED, why);
+    }
+}
+
+/* recon.applied or recon.refused: a content and what the application made of it. */
+static void log_content(iotc_recon_t *r, iotc_log_level_t level, iotc_log_id_t id, const char *domain,
+                        uint32_t schema, size_t len)
+{
+    const iotc_log_field_t f[3] = {
+        IOTC_F_STR(IOTC_KEY_DOMAIN, domain),
+        IOTC_F_U32(IOTC_KEY_SCHEMA, schema),
+        IOTC_F_U32(IOTC_KEY_BYTES, len),
+    };
+
+    iotc_log(r->c, level, id, f, 3);
+}
+
+static void log_message(iotc_recon_t *r, iotc_log_id_t id, recon_type_t type, size_t len, bool queued)
+{
+    const iotc_log_field_t f[3] = {
+        IOTC_F_NAME(IOTC_KEY_MSG, (uint32_t)type),
+        IOTC_F_U32(IOTC_KEY_BYTES, len),
+        IOTC_F_BOOL(IOTC_KEY_QUEUED, queued),
+    };
+
+    iotc_log(r->c, IOTC_LOG_INFO, id, f, id == IOTC_LOG_RECON_SENT ? 3U : 2U);
+}
+
 static const iotc_recon_domain_t *domain_of(const iotc_recon_t *r, const char *name)
 {
     for (size_t i = 0; i < r->cfg.n_domains; i++) {
@@ -47,19 +113,27 @@ static const iotc_recon_domain_t *domain_of(const iotc_recon_t *r, const char *n
 // cppcheck-suppress constParameterCallback ; the device's hook type
 static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len)
 {
-    const iotc_recon_domain_t *d = domain_of(ctx, domain);
-
+    iotc_recon_t *r = ctx;
+    const iotc_recon_domain_t *d = domain_of(r, domain);
     /* A domain the firmware no longer has takes nothing. */
-    return d != NULL && (d->valid == NULL || d->valid(d->ctx, schema, content, len));
+    bool ok = d != NULL && (d->valid == NULL || d->valid(d->ctx, schema, content, len));
+
+    if (!ok && IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        log_content(r, IOTC_LOG_WARN, IOTC_LOG_RECON_REFUSED, domain, schema, len);
+    }
+    return ok;
 }
 
 // cppcheck-suppress constParameterCallback ; the device's hook type
 static void apply(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len)
 {
-    const iotc_recon_domain_t *d = domain_of(ctx, domain);
+    iotc_recon_t *r = ctx;
+    const iotc_recon_domain_t *d = domain_of(r, domain);
 
-    (void)schema;
     if (d != NULL) {
+        if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+            log_content(r, IOTC_LOG_INFO, IOTC_LOG_RECON_APPLIED, domain, schema, len);
+        }
         d->apply(d->ctx, content, len);
     }
 }
@@ -88,6 +162,9 @@ static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t le
     msg.payload = payload;
     msg.payload_len = len;
     status = iotc_module_publish(r->c, &r->m, &msg, NULL);
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        log_message(r, IOTC_LOG_RECON_SENT, type, len, status == IOTC_OK);
+    }
     /* No room now: owed still. Anything else, such as a connection that
      * is gone, is a message lost, as QoS 0 allows: the resend covers it. */
     return status != IOTC_E_FULL;
@@ -145,8 +222,9 @@ static void on_message(void *ctx, const iotc_rx_msg_t *m)
     size_t len = m->topic_len > at ? m->topic_len - at : 0U;
     recon_type_t t;
 
-    if (r->state != IOTC_RECON_ONLINE || m->topic_len <= at) {
-        return;   /* before the full report: the cloud sends again */
+    if (r->state != IOTC_RECON_ONLINE) {
+        ignored(r, IOTC_RECON_WHY_NOT_ONLINE);   /* before the full report: the cloud sends again */
+        return;
     }
     if (is(type, len, "state/ack")) {
         t = RECON_STATE_ACK;
@@ -157,7 +235,15 @@ static void on_message(void *ctx, const iotc_rx_msg_t *m)
     } else if (is(type, len, "fetch")) {
         t = RECON_FETCH;
     } else {
-        return;   /* a type this firmware doesn't know */
+        ignored(r, IOTC_RECON_WHY_TYPE);   /* a type this firmware doesn't know */
+        return;
+    }
+    if (!recon_cbor_check(m->payload, m->payload_len)) {
+        ignored(r, IOTC_RECON_WHY_INVALID);
+        return;
+    }
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        log_message(r, IOTC_LOG_RECON_RECEIVED, t, m->payload_len, true);
     }
     recon_receive(&r->dev, t, m->payload, m->payload_len);
 }
@@ -175,7 +261,7 @@ static void on_connected(iotc_module_t *m, bool session_present)
     iotc_recon_t *r = recon_of(m);
 
     (void)session_present;
-    r->state = IOTC_RECON_SUBSCRIBING;
+    set_state(r, IOTC_RECON_SUBSCRIBING);
     subscribe(r, iotc_module_now(r->c));
 }
 
@@ -184,7 +270,7 @@ static void on_disconnected(iotc_module_t *m)
     iotc_recon_t *r = recon_of(m);
 
     recon_disconnect(&r->dev);
-    r->state = IOTC_RECON_OFFLINE;
+    set_state(r, IOTC_RECON_OFFLINE);
     r->subscribe = false;
     r->owed = false;
 }
@@ -225,7 +311,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
      * the device's limits: the full report. */
     if (r->state == IOTC_RECON_SUBSCRIBING && iotc_module_subscribed(r->c, &r->sub) &&
         iotc_module_gate_open(r->c)) {
-        r->state = IOTC_RECON_ONLINE;
+        set_state(r, IOTC_RECON_ONLINE);
         recon_connect(&r->dev);
         r->resend_ms = now + r->cfg.resend_ms;
     }
@@ -365,7 +451,7 @@ static iotc_status_t start_domains(iotc_recon_t *r)
         if (len < 0) {
             return IOTC_E_INTERNAL;
         }
-        d->apply(d->ctx, r->dev.buf, (size_t)len);
+        apply(r, d->name, d->schema, r->dev.buf, (size_t)len);   /* logged, as every content applied */
     }
     return IOTC_OK;
 }
@@ -383,7 +469,7 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     memset(r, 0, sizeof(*r));
     r->c = c;
     if (!config_ok(cfg)) {
-        return IOTC_E_ARG;
+        return failed(r, IOTC_RECON_WHY_CONFIG, IOTC_E_ARG);
     }
     r->cfg = *cfg;
     if (r->cfg.resend_ms == 0U) {
@@ -391,7 +477,7 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     }
     status = sizes_ok(r);
     if (status != IOTC_OK) {
-        return status;
+        return failed(r, IOTC_RECON_WHY_TOO_LARGE, status);
     }
 
     r->hooks.ctx = r;
@@ -403,11 +489,19 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     r->hooks.read = read_record;
     r->hooks.write = write_record;
     if (recon_init(&r->dev, &r->hooks, iotc_serial(c)) != RECON_OK) {
-        return IOTC_E_INTERNAL;   /* storage refused the start's write */
+        return failed(r, IOTC_RECON_WHY_STORAGE, IOTC_E_INTERNAL);   /* storage refused the start's write */
     }
     status = start_domains(r);
     if (status != IOTC_OK) {
-        return status;
+        return failed(r, status == IOTC_E_ARG ? IOTC_RECON_WHY_INITIAL : IOTC_RECON_WHY_STORAGE, status);
+    }
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[2] = {
+            IOTC_F_U32(IOTC_KEY_DOMAINS, r->dev.count),
+            IOTC_F_U32(IOTC_KEY_BLOCK, r->dev.counts.report_block),
+        };
+
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_RECON_STARTED, f, 2);
     }
 
     r->sub.filter = r->filter;
@@ -418,7 +512,7 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     r->m.on_disconnected = on_disconnected;
     r->m.on_event = on_event;
     r->m.on_step = on_step;
-    r->state = IOTC_RECON_OFFLINE;
+    r->state = IOTC_RECON_OFFLINE;   /* not logged: the state it starts in */
     return iotc_attach(c, &r->m);
 }
 
@@ -441,6 +535,14 @@ recon_result_t iotc_recon_local_edit(iotc_recon_t *r, const char *domain, const 
 {
     recon_result_t res = recon_local_edit(&r->dev, domain, content, len, licence, licence_len, now, reason);
 
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[2] = {
+            IOTC_F_STR(IOTC_KEY_DOMAIN, domain),
+            IOTC_F_NAME(IOTC_KEY_RECON_RESULT, (uint32_t)res),
+        };
+
+        iotc_log(r->c, res == RECON_OK ? IOTC_LOG_INFO : IOTC_LOG_WARN, IOTC_LOG_RECON_EDIT, f, 2);
+    }
     if (res == RECON_OK) {
         pal_wake(iotc_module_pal(r->c));   /* the report and the event, at the next step */
     }

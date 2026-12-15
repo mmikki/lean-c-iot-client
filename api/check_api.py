@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Check the device interface's contract: the JSON Schemas in schemas/ and
-asyncapi.yaml.
+"""Check the device interface's contract: the JSON Schemas in schemas/,
+asyncapi.yaml, and asyncapi-recon.yaml for configuration reconciliation.
 
     python3 api/check_api.py [--asyncapi-schema PATH]
 
 It checks that:
 - every schema is a valid JSON Schema draft-07, the newest AsyncAPI's
   tools read, and its examples pass it;
-- every `$ref` in asyncapi.yaml resolves, inside the document or to a schema
-  file;
-- every message example in asyncapi.yaml passes its payload schema;
+- in each AsyncAPI document, every `$ref` resolves, inside the document or
+  to a schema file;
+- every message example passes its payload schema;
 - every channel's address parameters are declared, and only those;
-- with --asyncapi-schema, asyncapi.yaml is valid against AsyncAPI's own JSON
-  Schema for 3.0.0 (3.0.0-without-$id.json from
+- with --asyncapi-schema, each document is valid against AsyncAPI's own
+  JSON Schema for 3.0.0 (3.0.0-without-$id.json from
   github.com/asyncapi/spec-json-schemas).
 
 The system tests use payload_validator() to check what the device sends and
-what the test's cloud handler sends back.
+what the test's cloud handler sends back. Reconciliation's messages are
+CBOR: cbor_as_json() shows a decoded one as its schemas describe it, a
+byte string as lower-case hex.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from referencing import Registry, Resource
 
 API = Path(__file__).resolve().parent
 SCHEMAS = API / "schemas"
-ASYNCAPI = API / "asyncapi.yaml"
+DOCUMENTS = (API / "asyncapi.yaml", API / "asyncapi-recon.yaml")
 
 
 def load_schemas() -> dict[Path, dict[str, Any]]:
@@ -57,6 +59,18 @@ def payload_validator(name: str) -> Draft7Validator:
     return Draft7Validator(
         schemas[SCHEMAS / name], registry=registry(schemas), format_checker=FormatChecker()
     )
+
+
+def cbor_as_json(value: Any) -> Any:
+    """A decoded CBOR item as the recon schemas describe it: each byte
+    string as its bytes in lower-case hex, the rest as it is."""
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, dict):
+        return {key: cbor_as_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [cbor_as_json(item) for item in value]
+    return value
 
 
 def file_refs_to_ids(node: Any, base: Path, schemas: dict[Path, dict[str, Any]]) -> Any:
@@ -117,43 +131,52 @@ def check(asyncapi_schema: Path | None) -> list[str]:
             for error in validator.iter_errors(example):
                 problems.append(f"{name}: example {n}: {error.message}")
 
-    document = yaml.safe_load(ASYNCAPI.read_text())
+    for path in DOCUMENTS:
+        problems += check_document(path, schemas, reg, asyncapi_schema)
+    return problems
+
+
+def check_document(path: Path, schemas: dict[Path, dict[str, Any]], reg: Registry,
+                   asyncapi_schema: Path | None) -> list[str]:
+    problems: list[str] = []
+    doc = path.name
+    document = yaml.safe_load(path.read_text())
     if asyncapi_schema is not None:
         meta = json.loads(asyncapi_schema.read_text())
         for error in Draft7Validator(meta).iter_errors(document):
-            problems.append(f"asyncapi.yaml: AsyncAPI 3.0.0: {error.json_path}: {error.message}")
+            problems.append(f"{doc}: AsyncAPI 3.0.0: {error.json_path}: {error.message}")
 
     for where, ref in refs(document):
         if ref.startswith("#"):
             try:
                 pointer(document, ref)
             except (KeyError, IndexError, TypeError):
-                problems.append(f"asyncapi.yaml{where}: $ref {ref} doesn't resolve")
+                problems.append(f"{doc}{where}: $ref {ref} doesn't resolve")
         else:
             file = (API / ref.partition("#")[0]).resolve()
             if file not in schemas:
-                problems.append(f"asyncapi.yaml{where}: $ref {ref}: no such schema file")
+                problems.append(f"{doc}{where}: $ref {ref}: no such schema file")
 
     for name, channel in document.get("channels", {}).items():
         in_address = set(re.findall(r"{(\w+)}", channel["address"]))
         declared = set(channel.get("parameters", {}))
         if in_address != declared:
-            problems.append(f"asyncapi.yaml: channel {name}: address parameters {sorted(in_address)}, "
+            problems.append(f"{doc}: channel {name}: address parameters {sorted(in_address)}, "
                             f"declared {sorted(declared)}")
 
     for name, message in document.get("components", {}).get("messages", {}).items():
         payload = message["payload"]
         if payload.get("schemaFormat") != "application/schema+json;version=draft-07":
-            problems.append(f"asyncapi.yaml: message {name}: payload isn't JSON Schema draft-07")
+            problems.append(f"{doc}: message {name}: payload isn't JSON Schema draft-07")
             continue
         schema = file_refs_to_ids(payload["schema"], API, schemas)
         schema = {"$schema": "http://json-schema.org/draft-07/schema#", **schema}
         validator = Draft7Validator(schema, registry=reg, format_checker=FormatChecker())
         if not message.get("examples"):
-            problems.append(f"asyncapi.yaml: message {name}: no examples")
+            problems.append(f"{doc}: message {name}: no examples")
         for example in message.get("examples", []):
             for error in validator.iter_errors(example["payload"]):
-                problems.append(f"asyncapi.yaml: message {name}, example {example.get('name')}: {error.message}")
+                problems.append(f"{doc}: message {name}, example {example.get('name')}: {error.message}")
     return problems
 
 
@@ -165,7 +188,7 @@ def main() -> int:
     for problem in problems:
         print(problem, file=sys.stderr)
     schemas = len(load_schemas())
-    print(f"{schemas} schemas and asyncapi.yaml: " + ("OK" if not problems else f"{len(problems)} problems"))
+    print(f"{schemas} schemas, {len(DOCUMENTS)} AsyncAPI documents: " + ("OK" if not problems else f"{len(problems)} problems"))
     return 1 if problems else 0
 
 

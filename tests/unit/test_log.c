@@ -7,6 +7,7 @@
 
 #include "fixture.h"
 #include "iotc/iotc_fwd.h"
+#include "iotc/iotc_recon.h"
 #include "iotc/iotc_reg.h"
 #include "iotc_log_compact.h"
 #include "iotc_log_json.h"
@@ -141,6 +142,36 @@ static void test_the_forwarders_names_are_its_enums(void)
     names_are(IOTC_KEY_CAUSE, causes, COUNT(causes));
     names_are(IOTC_KEY_DIR, dirs, COUNT(dirs));
     names_are(IOTC_KEY_FWD_DROP, drops, COUNT(drops));
+}
+
+static void test_the_reconciliations_names_are_its_enums(void)
+{
+    static const named_t states[] = {
+        { IOTC_RECON_OFFLINE, "offline" }, { IOTC_RECON_SUBSCRIBING, "subscribing" },
+        { IOTC_RECON_ONLINE, "online" },
+    };
+    static const named_t msgs[] = {
+        { RECON_STATE, "state" }, { RECON_STATE_ACK, "state_ack" }, { RECON_AUDIT, "audit" },
+        { RECON_AUDIT_ACK, "audit_ack" }, { RECON_CHANGE, "change" }, { RECON_FETCH, "fetch" },
+        { RECON_CONTENT, "content" },
+    };
+    static const named_t whys[] = {
+        { IOTC_RECON_WHY_CONFIG, "config" }, { IOTC_RECON_WHY_TOO_LARGE, "too_large" },
+        { IOTC_RECON_WHY_STORAGE, "storage" }, { IOTC_RECON_WHY_INITIAL, "initial" },
+        { IOTC_RECON_WHY_NOT_ONLINE, "not_online" }, { IOTC_RECON_WHY_TYPE, "type" },
+        { IOTC_RECON_WHY_INVALID, "invalid" },
+    };
+    static const named_t results[] = {
+        { RECON_OK, "ok" }, { RECON_E_NOT_ALLOWED, "not_allowed" }, { RECON_E_CLOCK, "clock" },
+        { RECON_E_DOMAIN, "domain" }, { RECON_E_SIGNATURE, "signature" }, { RECON_E_DEVICE, "device" },
+        { RECON_E_EXPIRED, "expired" }, { RECON_E_LICENCE_ID, "licence_id" }, { RECON_E_INVALID, "invalid" },
+        { RECON_E_FULL, "full" }, { RECON_E_STORAGE, "storage" },
+    };
+
+    names_are(IOTC_KEY_RECON_STATE, states, COUNT(states));
+    names_are(IOTC_KEY_MSG, msgs, COUNT(msgs));
+    names_are(IOTC_KEY_RECON_WHY, whys, COUNT(whys));
+    names_are(IOTC_KEY_RECON_RESULT, results, COUNT(results));
 }
 
 /* coreMQTT's own names: its MQTT_Status_strerror() misses two. */
@@ -325,6 +356,7 @@ int main(void)
     RUN_TEST(test_states_reasons_and_operations_are_named_as_their_enums);
     RUN_TEST(test_the_registrations_names_are_its_enums);
     RUN_TEST(test_the_forwarders_names_are_its_enums);
+    RUN_TEST(test_the_reconciliations_names_are_its_enums);
     RUN_TEST(test_coremqtt_statuses_are_named_as_its_enum);
     RUN_TEST(test_every_number_and_name_is_its_own);
     RUN_TEST(test_compact_records_are_as_the_decoder_expects);
