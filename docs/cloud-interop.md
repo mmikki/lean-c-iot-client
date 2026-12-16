@@ -1,0 +1,106 @@
+# Cloud interoperability: what servers may do differently
+
+Status: **notes for further thinking**, started on 2026-12-16 from the
+tests of step 16 (api-design.md, section 27). It collects what the
+client does when an MQTT server uses the freedom the standard gives it,
+what the tests have found, and the questions still open. Decisions,
+when made, go to the requirements and api-design.md; this page keeps
+the questions and the reasons.
+
+CLOUD-1 says the client works with any MQTT server that supports MQTT 5,
+or 3.1.1 with the 3.1.1 build. Its tests run Mosquitto and the fake
+broker; EMQX comes next (api-design.md, section 27), AWS IoT Core with
+milestone 3.
+
+## 1. What a server tells the client, and what the client does
+
+MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
+3.1.1's has none: the client assumes everything it uses is allowed.
+
+| The server's | The client | Tested |
+|---|---|---|
+| Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then. The forwarder drops it as `too_large`. A registration larger is logged (`reg.failed`, `too_large`) and tried again after its backoff; a reconciled report larger stays owed and is tried at the resend time (`recon.sent`, `queued` false). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
+| Receive Maximum | QoS 1 publishes wait for a place. The forwarder logs `fwd.window` if it is below its window. | `test_session.c`, `test_fwd.c` |
+| Maximum QoS 0 | A QoS 1 publish fails, the connection stays. The forwarder holds QoS 1 messages (stall cause `qos`) and lets QoS 0 pass, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
+| Retain Available 0 | A retained publish fails, the connection stays. The forwarder sends without the flag, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
+| Wildcard Subscription Available 0 | A wildcard subscription fails, the connection stays. Both configuration models need one (`config/+`, `cfg/#`): they say so once (`reg.failed` or `recon.failed`, `no_wildcards`) and don't subscribe on that connection. The simple model's is a refusal registration takes as the server's (REG-6). | `test_session.c`, `test_cfg_simple.c`, `test_recon.c` |
+| Server Keep Alive | Used in place of the client's, shorter or longer; 0 turns PINGREQ off. | `test_session.c` |
+| Topic Alias Maximum | Not used: the client sends no aliases. | — |
+| Subscription Identifiers, Shared Subscriptions Available | Not used by the client's modules; an application's subscription that needs them fails as above. | — |
+| Assigned Client Identifier | Not used: the client always sends its ID, the serial. | — |
+| Server Reference (with 0x9C, 0x9D) | Not followed: the client connects again to its own server, after its backoff. | — |
+| Reason Strings | Logged with the refusal they come with. | `test_session.c` |
+| A property left out | MQTT's default for it, whatever an earlier server said (UP-11). | `test_session.c` |
+
+## 2. What the tests have found
+
+- **A subscription the client couldn't send was asked for again at
+  once** (registration, the simple model): a loop with no time passing
+  on a server whose Maximum Packet Size is below the SUBSCRIBE. Fixed
+  in 0.2.1: they wait their retry time.
+- **The forwarder tried a message the cloud forbids again at once:**
+  QoS 1 to a server of Maximum QoS 0, or retained to one without
+  retain. A loop, as above. Fixed with section 1's behaviour (step 16,
+  27a).
+- **Without wildcard subscriptions the configuration models waited
+  silently for good,** asking every 100 ms or 10 s, and registration
+  with the simple model never completed. Fixed with section 1's
+  behaviour (27a).
+- **A server's limits outlive its connection.** coreMQTT 5.0.2 sets the
+  server's limits to MQTT's defaults once, at `MQTT_Init()`; a CONNACK
+  updates only the properties it carries. A later CONNACK without one
+  leaves the earlier server's value: after a connection that said
+  Maximum Packet Size 128, a 300-byte publish fails on the next one,
+  which set no limit; the same holds for Maximum QoS, Retain Available,
+  wildcards and Receive Maximum. MQTT 5 says a property left out means
+  its default. coreMQTT also lowers its count of QoS 1 records to a
+  server's Receive Maximum and never raises it: one server's limit of 1
+  held every later connection to one QoS 1 publish in flight. Found in
+  27a, 2026-12-16. Fixed: the core sets the server's limits back to
+  MQTT's defaults before each CONNACK is read (UP-11 in
+  [upstream-issues.md](upstream-issues.md), to report).
+
+## 3. Open questions
+
+1. **A failure doesn't say why.** `IOTC_PUB_FAILED` and a failed
+   subscription mean "not sent": gated, disconnected, the session lost,
+   or forbidden by the server. A module can't tell what passes from what
+   won't, so each guesses: section 2's loops came from guessing
+   "passes". The connection info now tells a module the server's limits
+   up front; a reason in the event would let it tell afterwards too.
+2. **How long may QoS 1 wait for a cloud that takes it?** On a server
+   of Maximum QoS 0 the forwarder holds QoS 1 messages until a
+   connection that takes QoS 1, which may never come; the local broker
+   holds them too, and its own limits decide what then. A time limit,
+   after which they are dropped and counted, would bound it; sending
+   them at QoS 0 would not keep their guarantee.
+3. **QoS 0 overtakes QoS 1** while the cloud takes no QoS 1: order
+   between the two isn't kept. Does any integrator rely on it?
+4. **A retained message without its flag** loses what retain was for: a
+   new subscriber gets no last value. Should a rule say whether to send
+   it anyway, or hold it?
+5. **A stall that changes cause is reported by its last one:** a QoS
+   stall ended by a lost connection counts as `disconnected`.
+6. **Server Reference** (a server moving its clients elsewhere) isn't
+   followed. AWS IoT Core doesn't use it, as far as we know; EMQX may.
+   Should the client follow it, and how would that fit the identity's
+   server name and the TLS checks?
+7. **A server too small for the device's own messages.** A
+   registration or a reconciled report larger than the server's Maximum
+   Packet Size can never go on that connection; registration says
+   `too_large` at each try, the reconciled model only that its report
+   wasn't queued. Should both say once, at the connection, that the
+   server is too small, as RCN-5 does at start for the profile's limits?
+   (The simple model's acknowledgements are smaller than the
+   registration, which goes first.)
+8. **Cloud-specific limits** the profiles hold today (topic length and
+   levels, keep-alive range, publish rate) are each cloud's documented
+   ones. To check with milestone 3, against AWS IoT Core itself: its
+   Maximum QoS, Receive Maximum and Maximum Packet Size as its CONNACK
+   gives them, its session expiry, retained messages, and how it
+   refuses.
+9. **Azure IoT Hub (CLOUD-3)** fixes its device topics
+   (`devices/{id}/messages/events/` and its own for commands and
+   twins), which the client's layout (`d2c/{serial}/...`) doesn't
+   match: a profile would have to map topics, not only limits. To check
+   before planning it, as with its MQTT 5 support.

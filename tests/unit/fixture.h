@@ -47,6 +47,9 @@ uint32_t settle(void);
 void connect_with(void (*connack)(void));
 void plain_connack(void);
 void connected(void);
+/* Connected to a server whose CONNACK has these MQTT 5 properties, n bytes
+ * as encoded: its limits (fake_broker_connack_props()). */
+void connected_with_limits(const uint8_t *props, size_t n);
 
 /* What the client sent, in order. */
 fake_packet_t sent(void);

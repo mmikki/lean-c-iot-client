@@ -147,6 +147,21 @@ void connected(void)
     connect_with(plain_connack);
 }
 
+static const uint8_t *limits;
+static size_t n_limits;
+
+static void limits_connack(void)
+{
+    fake_broker_connack_props(&pal, limits, n_limits);
+}
+
+void connected_with_limits(const uint8_t *props, size_t n)
+{
+    limits = props;
+    n_limits = n;
+    connect_with(limits_connack);
+}
+
 /* The next packet the client sent; fails the test if there is none. */
 fake_packet_t sent(void)
 {

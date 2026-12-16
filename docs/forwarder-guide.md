@@ -328,6 +328,7 @@ do with domains in general is in [cloud-guide.md](cloud-guide.md).
 | `fwd.session_lost` | The local broker had lost the forwarder's session |
 | `fwd.stall` | Up forwarding stalled for longer than `stall_report_ms`, with its cause and length |
 | `fwd.window` | The cloud allows fewer QoS 1 messages in flight than the window |
+| `fwd.cloud_limits` | The cloud takes no QoS 1, or no retained messages, on this connection |
 | `fwd.dropped` | Each dropped message, at debug level |
 
 **Counters.** `iotc_fwd_stats()` and `iotc_fwd_rule_stats()` can be read
@@ -340,7 +341,7 @@ from any task. Watch these:
 | `down.dropped[buffer_full]` | Commands lost: the down buffer is too small, or the local broker is away too long |
 | `up.dropped[expired]`, `down.dropped[expired]` | Messages whose message expiry ran out while they waited in the forwarder |
 | `up_props_dropped`, `down_props_dropped` | Messages forwarded without a content type the other side couldn't take: longer than `IOTC_CONTENT_TYPE_MAX`, or not UTF-8 |
-| `stalls`, `stalled_ms` by cause | Stalls longer than `stall_report_ms`. `slots_full`: the cloud is slow. `gated`: registration holds the device's publishes. `disconnected`: the cloud connection is down. `rate`: the forwarder is at `publish_per_s`. |
+| `stalls`, `stalled_ms` by cause | Stalls longer than `stall_report_ms`. `slots_full`: the cloud is slow. `gated`: registration holds the device's publishes. `disconnected`: the cloud connection is down. `rate`: the forwarder is at `publish_per_s`. `qos`: the cloud takes no QoS 1 on this connection. |
 | `window_full_ms`, `window_peak` | Section 5 |
 | `local_sessions_lost` | The local broker lost messages |
 | `latency_max_ms`, `latency_hist` | From local receipt to the cloud's PUBACK |
@@ -353,7 +354,12 @@ from any task. Watch these:
   cloud should treat messages as idempotent, or use an ID in the
   payload.
 - **QoS 0 is dropped when the cloud stalls,** and for one round trip
-  after: it would take room that QoS 1 needs.
+  after: it would take room that QoS 1 needs. Not when the cloud takes
+  no QoS 1 at all (stall cause `qos`): QoS 1 then waits, held by the
+  local broker too, for a connection that takes it, and QoS 0 goes
+  past it, out of order with it.
+- **A cloud that keeps no retained messages** gets them without the
+  flag (`fwd.cloud_limits`): a rule's `retain` then does nothing.
 - **Down QoS 1 is safe only as far as the down buffer.** The client
   acknowledges a message to the cloud once the forwarder has it in
   memory. A crash of the forwarder before the local broker takes it loses

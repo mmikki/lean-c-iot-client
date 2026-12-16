@@ -445,6 +445,29 @@ static void test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while
 }
 #endif
 
+#if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
+static void test_a_registration_larger_than_the_server_takes_is_tried_after_its_backoff(void)
+{
+    static const uint8_t max_200[] = { 0x27, 0x00, 0x00, 0x00, 0xC8 };   /* the registration is larger */
+    fake_packet_t k;
+
+    reg_defaults();
+    after_init = attach_reg;
+    connected_with_limits(max_200, sizeof(max_200));
+    fake_broker_suback(&pal, sent_sub(0x80, TOPIC_ACK), 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING("too_large", fake_pal_log_str(&pal, last_log("reg.failed"), "why"));
+    unsigned int wakes = pal.wakes;
+    for (int i = 0; i < 100; i++) {
+        pal.now_ms += 100U;
+        (void)settle();
+    }
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing sent */
+    TEST_ASSERT_TRUE(pal.wakes - wakes <= 3U);                  /* tried after its backoff, not at once */
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERING, iotc_reg_state(&reg));
+}
+#endif
+
 static void test_a_refused_subscription_is_a_refusal(void)
 {
     connected_with_reg();
@@ -501,6 +524,9 @@ int main(void)
     RUN_TEST(test_refused_it_registers_on_a_later_connection_only_after_the_delay);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while);
+#endif
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_registration_larger_than_the_server_takes_is_tried_after_its_backoff);
 #endif
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
     RUN_TEST(test_no_random_bytes_no_registration_until_there_are);

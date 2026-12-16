@@ -252,4 +252,7 @@ void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out)
     out->tls_version = iotc_transport_tls_version(&c->net);
     out->max_packet = IOTC_MQTT_BUFFER;
     out->server_receive_max = c->state == IOTC_CONNECTED ? iotc_mqttv_server_receive_max(&c->mqtt) : 0U;
+    out->server_max_qos = c->state == IOTC_CONNECTED ? iotc_mqttv_server_max_qos(&c->mqtt) : 1U;
+    out->server_retain = c->state != IOTC_CONNECTED || iotc_mqttv_server_retain(&c->mqtt);
+    out->server_wildcards = c->state != IOTC_CONNECTED || iotc_mqttv_server_wildcards(&c->mqtt);
 }

@@ -215,7 +215,7 @@ milestone 3, or the hardware reference devices).
 
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
-| CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 5, or MQTT 3.1.1 with the 3.1.1 build (MQTT-2), over mutual TLS. Tests use Mosquitto. | Done | `test_profile.c` |
+| CLOUD-1 | M | B | Work with any MQTT server that supports MQTT 5, or MQTT 3.1.1 with the 3.1.1 build (MQTT-2), over mutual TLS: within the limits each server's CONNACK sets on its connection, and only that connection (docs/cloud-interop.md). Tests use Mosquitto. | Done | `test_profile.c`; each CONNACK limit, and a limit that ends with its connection: `test_session.c`, `test_modules.c`; the modules against them: `test_fwd.c`, `test_cfg_simple.c`, `test_recon.c` |
 | CLOUD-2 | M | B | Provide a profile for AWS IoT Core: endpoint, ALPN, client ID rules, and its limits on topic length, topic levels, keep-alive and message size. The profile documents an IoT policy that ties the client ID and the device's topics (REG-2) to `${iot:Certificate.Subject.SerialNumber}` (client-plan.md, section 2). | Done | `test_modules.c`, `test_profile.c` |
 | CLOUD-3 | S | P | Provide a profile for Azure IoT Hub with X.509 authentication: the user name format and its topic rules. | Open |  |
 | CLOUD-4 | S | P | Cloud-specific services, such as AWS Device Shadow, can be added as separate modules on top of the public API, without changing the core. | Done | `test_modules.c` |
@@ -357,7 +357,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
 | FWD-11 | M | R | A message keeps its publisher's QoS, but QoS 2 becomes 1: the forwarder subscribes with QoS 1 at most, and publishes at the QoS it received. | Done | `test_fwd.c`, `test_forwarder.py` |
-| FWD-12 | M | P | The retain flag is forwarded only if a rule asks for it. Subscriptions don't ask for retained messages again on a reconnect (MQTT 5's Retain Handling 1), so a reconnect doesn't forward old messages again. | Done | `test_fwd.c`, `test_local_leg.c`, `test_session.c` |
+| FWD-12 | M | P | The retain flag is forwarded only if a rule asks for it, and to the cloud only if it keeps retained messages. Subscriptions don't ask for retained messages again on a reconnect (MQTT 5's Retain Handling 1), so a reconnect doesn't forward old messages again. | Done | `test_fwd.c`, `test_local_leg.c`, `test_session.c` |
 | FWD-13 | S | P | With MQTT 5 on both sides, the content type, the payload format indicator and the message expiry (what is left of it) are passed on. Other properties, such as user properties, response topic and correlation data, are dropped. This needs properties in the client's publish API (architecture, section 11.7). | Done | `test_session.c`, `test_local_leg.c`, `test_fwd.c`, `test_forwarder.py` (api-design.md, section 20) |
 
 **When one side is slower than the other**
@@ -468,7 +468,7 @@ reference devices (section 7) will replace them.
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
 | MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 48 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. | Done | `test_memory.py` (`check.sh firmware`). The 32 KiB target waits for TLS-9 |
-| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). | Partial | `scripts/size.sh`: the core and coreMQTT are 28,643 B, 4.1 KB over, accepted for now (R-11); everything 90,299 B (2026-12-12) |
+| MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 24 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). | Partial | `scripts/size.sh`: the core and coreMQTT are 29,211 B, 4.5 KB over, accepted for now (R-11); everything 90,920 B (2026-12-16) |
 | MEM-3 | M | R | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, sized from its measured peak and the pool's own overhead (architecture, R-15). | Done | Sizes set in `iotc_config.h`; the Mbed TLS pool (R-15) |
 | MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. | Done | `memory_report.py`, `test_memory.py` |
 | MEM-5 | M | P | Stack depth is measured on the RTOS build, and the client's task stack size is documented. | Done | At most 2,636 B (api-design.md, section 12) |

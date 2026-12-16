@@ -32,6 +32,68 @@ static inline uint16_t iotc_mqttv_server_receive_max(const MQTTContext_t *ctx)
 #endif
 }
 
+/* Before a CONNACK is read: the server's limits back to MQTT's defaults,
+ * which a property the CONNACK leaves out means (MQTT 5, 3.2.2.3).
+ * coreMQTT 5.0.2 sets them once, in MQTT_Init(), and a CONNACK changes
+ * only those it carries: a server's limit would outlive its connection
+ * (docs/upstream-issues.md, UP-11). Not the client's own properties.
+ * records: the QoS 1 records given MQTT_InitStatefulQoS(), each way. */
+static inline void iotc_mqttv_server_defaults(MQTTContext_t *ctx, size_t records)
+{
+#if IOTC_MQTT_V311
+    (void)ctx, (void)records;
+#else
+    MQTTConnectionProperties_t *p = &ctx->connectionProperties;
+
+    /* CONNACK lowers coreMQTT's QoS 1 records to the server's Receive
+     * Maximum, and nothing raises them again: back to the client's own. */
+    ctx->outgoingPublishRecordMaxCount = records;
+    ctx->incomingPublishRecordMaxCount = records;
+
+    p->serverReceiveMax = UINT16_MAX;
+    p->serverMaxQos = 2U;
+    p->serverMaxPacketSize = 268435460U;   /* coreMQTT's MQTT_MAX_PACKET_SIZE, a private header's */
+    p->isWildcardAvailable = 1U;
+    p->isSubscriptionIdAvailable = 1U;
+    p->isSharedAvailable = 1U;
+    p->retainAvailable = 1U;
+    p->serverTopicAliasMax = 0U;
+#endif
+}
+
+/* What the server allows (MQTT 5, 3.2.2.3.4, .5 and .11): its Maximum QoS,
+ * retained messages, and wildcard subscriptions. MQTT 3.1.1 says nothing:
+ * all of them, as far as the client goes (QoS 1). */
+static inline uint8_t iotc_mqttv_server_max_qos(const MQTTContext_t *ctx)
+{
+#if IOTC_MQTT_V311
+    (void)ctx;
+    return 1U;
+#else
+    return ctx->connectionProperties.serverMaxQos >= 1U ? 1U : 0U;
+#endif
+}
+
+static inline bool iotc_mqttv_server_retain(const MQTTContext_t *ctx)
+{
+#if IOTC_MQTT_V311
+    (void)ctx;
+    return true;
+#else
+    return ctx->connectionProperties.retainAvailable != 0U;
+#endif
+}
+
+static inline bool iotc_mqttv_server_wildcards(const MQTTContext_t *ctx)
+{
+#if IOTC_MQTT_V311
+    (void)ctx;
+    return true;
+#else
+    return ctx->connectionProperties.isWildcardAvailable != 0U;
+#endif
+}
+
 #if IOTC_MQTT_V311
 /* coreMQTT 2.3.1 knows no limit: apply it as 5.0.2 does. */
 static inline MQTTStatus_t iotc_mqttv_within(MQTTStatus_t status, size_t total, uint32_t max, uint32_t *size)

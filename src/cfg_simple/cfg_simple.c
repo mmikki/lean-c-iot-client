@@ -89,10 +89,19 @@ static void on_config(void *ctx, const iotc_rx_msg_t *m)
 static void on_connected(iotc_module_t *m, bool session_present)
 {
     iotc_cfg_simple_t *r = simple_of(m);
+    iotc_conn_info_t info;
 
     (void)session_present;   /* a subscription the session kept is simply held */
     r->connected = true;
     r->sub_refused = false;
+    iotc_module_conn_info(r->c, &info);
+    if (!info.server_wildcards) {
+        /* config/+ can't be had: a refusal for this connection, said once,
+         * which registration takes as the server's own (REG-6). */
+        failed(r, IOTC_REG_WHY_NO_WILDCARDS, NULL);
+        r->sub_refused = true;
+        return;
+    }
     subscribe(r, iotc_module_now(r->c));
 }
 

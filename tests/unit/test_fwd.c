@@ -1438,6 +1438,81 @@ static void test_up_larger_than_the_clouds_packet_limit_is_dropped(void)
     TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
+/* Both sides connected, the cloud with these limits in its CONNACK. */
+static void both_up_limited(const uint8_t *props, size_t n)
+{
+    after_init = init_fwd;
+    connected_with_limits(props, n);
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
+}
+
+static void test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_does(void)
+{
+    static const uint8_t max_qos_0[] = { 0x24, 0x00 };
+    fake_publish_t p;
+    int i;
+
+    both_up_limited(max_qos_0, sizeof(max_qos_0));
+    i = fake_pal_find_log(&pal, "fwd.cloud_limits");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_UINT32(0, fake_pal_log_field(&pal, i, "max_qos")->v.u32);
+    broker_publish(1, 7, "cloud/out/sensors/t1", "21.5", false);
+    pump();
+    n_events = 0;
+    unsigned int wakes = pal.wakes;
+    for (int k = 0; k < 10; k++) {
+        (void)step();
+    }
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));   /* not tried and failed, again and again */
+    TEST_ASSERT_EQUAL_UINT(wakes, pal.wakes);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_TRUE(local_nothing_more());   /* the local broker keeps it too */
+
+    broker_publish(0, 0, "cloud/out/sensors/t2", "1", false);   /* QoS 0 still goes */
+    pump();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t2", p.topic);
+    TEST_ASSERT_EQUAL_UINT8(0, p.qos);
+
+    lose();
+    pal.now_ms += 300U;
+    (void)settle();
+    reconnect(false);   /* a cloud that takes QoS 1 */
+    (void)settle();
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", p.topic);
+    TEST_ASSERT_EQUAL_UINT8(1, p.qos);
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+}
+
+static void test_retained_up_goes_without_the_flag_to_a_cloud_that_keeps_none(void)
+{
+    static const uint8_t no_retain[] = { 0x25, 0x00 };
+    fake_publish_t p;
+    int i;
+
+    both_up_limited(no_retain, sizeof(no_retain));
+    i = fake_pal_find_log(&pal, "fwd.cloud_limits");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_FALSE(fake_pal_log_field(&pal, i, "retain")->v.b);
+    broker_publish_props(1, 7, "cloud/out/stats/cpu", "0.5", 0x01, NULL, 0);   /* its rule retains */
+    pump();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "stats/cpu", p.topic);
+    TEST_ASSERT_FALSE(p.retain);
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+}
+#endif
+
 static void test_a_failed_send_or_connect_ends_the_local_connection(void)
 {
     both_up();
@@ -1607,6 +1682,10 @@ int main(void)
     RUN(test_a_local_rule_set_that_cant_work_is_refused_with_why);
     RUN(test_the_api_refuses_what_cant_work);
     RUN(test_up_larger_than_the_clouds_packet_limit_is_dropped);
+#if !IOTC_MQTT_V311
+    RUN(test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_does);
+    RUN(test_retained_up_goes_without_the_flag_to_a_cloud_that_keeps_none);
+#endif
     RUN(test_a_failed_send_or_connect_ends_the_local_connection);
     RUN(test_the_reconciled_domain_checks_applies_and_names_the_set_by_its_hash);
     RUN(test_a_cloud_receive_maximum_below_the_window_is_logged);

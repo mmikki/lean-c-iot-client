@@ -44,9 +44,10 @@ typedef enum {
     IOTC_FWD_STALL_SLOTS_FULL,  /* the window is full: the cloud is slow */
     IOTC_FWD_STALL_GATED,       /* registration holds the device's publishes (FWD-19) */
     IOTC_FWD_STALL_DISCONNECTED,/* the cloud connection is down */
-    IOTC_FWD_STALL_RATE         /* the profile's publish rate (FWD-18) */
+    IOTC_FWD_STALL_RATE,        /* the profile's publish rate (FWD-18) */
+    IOTC_FWD_STALL_QOS          /* the cloud takes no QoS 1 on this connection (its Maximum QoS) */
 } iotc_fwd_stall_t;
-#define IOTC_FWD_STALLS 4
+#define IOTC_FWD_STALLS 5
 
 /* The local connection (FWD-21). */
 typedef enum {

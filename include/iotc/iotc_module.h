@@ -134,6 +134,11 @@ typedef struct {
     uint16_t tls_version;       /* 0x0303 (1.2) or 0x0304 (1.3); 0 before a handshake */
     uint32_t max_packet;        /* the largest packet the client receives (MQTT-8) */
     uint16_t server_receive_max; /* as IOTC_EV_CONNECTED's receive_max; 0 when not connected */
+    /* What the server allows on this connection, from its CONNACK (MQTT 5);
+     * when not connected, or with MQTT 3.1.1, everything the client uses. */
+    uint8_t server_max_qos;     /* 0 or 1: the client publishes at QoS 1 at most */
+    bool server_retain;         /* retained messages */
+    bool server_wildcards;      /* wildcard subscriptions */
 } iotc_conn_info_t;
 void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out);
 

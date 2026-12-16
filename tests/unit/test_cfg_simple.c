@@ -344,6 +344,38 @@ static void test_a_subscription_lost_with_the_connection_is_asked_for_on_the_nex
     TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
+static void attach_reg_and_connect_without_wildcards(void)
+{
+    static const uint8_t no_wildcards[] = { 0x28, 0x00 };
+
+    reg_defaults();
+    after_init = attach_reg;
+    connected_with_limits(no_wildcards, sizeof(no_wildcards));
+}
+
+static void test_a_server_without_wildcards_is_a_refusal_said_once(void)
+{
+    fake_packet_t k;
+    uint16_t ack_id = 0;
+
+    attach_reg_and_connect_without_wildcards();
+    TEST_ASSERT_EQUAL_STRING("no_wildcards", fake_pal_log_str(&pal, fake_pal_find_log(&pal, "reg.failed"), "why"));
+    ack_id = sent_sub(0x80, TOPIC_ACK);   /* registration's own, not the model's config/+ */
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    fake_broker_suback(&pal, ack_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
+    unsigned int logs = pal.n_log;
+    for (int i = 0; i < 100; i++) {
+        pal.now_ms += 100U;
+        (void)settle();
+    }
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing asked for again */
+    TEST_ASSERT_EQUAL_UINT(logs, pal.n_log);                    /* nor said again */
+}
+#endif
+
 static void test_configuration_before_the_acknowledgement_is_dropped_and_logged(void)
 {
     static const char domain[] = "{\"v\":1,\"version\":\"7\",\"settings\":{}}";
@@ -781,6 +813,9 @@ int main(void)
     RUN_TEST(test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while);
 #endif
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_server_without_wildcards_is_a_refusal_said_once);
+#endif
     RUN_TEST(test_a_subscription_the_full_queue_couldnt_take_is_asked_for_again);
     RUN_TEST(test_a_subscription_lost_with_the_connection_is_asked_for_on_the_next);
     RUN_TEST(test_configuration_before_the_acknowledgement_is_dropped_and_logged);

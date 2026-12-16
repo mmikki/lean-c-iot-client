@@ -213,6 +213,144 @@ static void test_the_servers_receive_maximum_holds_publishes_back(void)
 }
 #endif
 
+#if !IOTC_MQTT_V311   /* MQTT 5 only: a server's limits in CONNACK (3.2.2.3) */
+/* A publish the server's limits forbid fails, nothing is sent, and the
+ * connection stays: what is allowed still goes. */
+static void forbidden_publish_fails_and_the_rest_goes(iotc_msg_t forbidden)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &forbidden, NULL));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT8(0, sent_publish().qos);
+}
+
+static void test_a_qos1_publish_to_a_server_of_qos_0_fails_and_the_connection_stays(void)
+{
+    static const uint8_t max_qos_0[] = { 0x24, 0x00 };
+    iotc_msg_t m = msg;
+
+    connected_with_limits(max_qos_0, sizeof(max_qos_0));
+    m.qos = 1;
+    forbidden_publish_fails_and_the_rest_goes(m);
+}
+
+static void test_a_retained_publish_to_a_server_without_retain_fails_and_the_connection_stays(void)
+{
+    static const uint8_t no_retain[] = { 0x25, 0x00 };
+    iotc_msg_t m = msg;
+
+    connected_with_limits(no_retain, sizeof(no_retain));
+    m.retain = true;
+    forbidden_publish_fails_and_the_rest_goes(m);
+}
+
+/* The server's keep-alive replaces ours (3.2.2.3.14): PINGREQ after it. */
+static void pings_after(uint32_t keep_alive_ms)
+{
+    uint32_t connected_at = pal.now_ms;
+
+    while (pal.now_ms - connected_at < keep_alive_ms - 1U) {   /* other timers, the stable connection's, between */
+        uint32_t next = settle();
+        pal.now_ms = next - connected_at < keep_alive_ms - 1U ? next : connected_at + keep_alive_ms - 1U;
+    }
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    pal.now_ms = connected_at + keep_alive_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_HEX8(0xC0, sent().type);   /* PINGREQ */
+}
+
+static void test_a_servers_shorter_keep_alive_is_kept(void)
+{
+    static const uint8_t keep_alive_10[] = { 0x13, 0x00, 0x0A };
+
+    connected_with_limits(keep_alive_10, sizeof(keep_alive_10));
+    pings_after(10000U);
+}
+
+static void test_a_servers_longer_keep_alive_is_kept(void)
+{
+    static const uint8_t keep_alive_120[] = { 0x13, 0x00, 0x78 };
+
+    connected_with_limits(keep_alive_120, sizeof(keep_alive_120));
+    pings_after(120000U);
+}
+
+static void test_a_servers_keep_alive_of_0_turns_pings_off(void)
+{
+    static const uint8_t keep_alive_0[] = { 0x13, 0x00, 0x00 };
+
+    connected_with_limits(keep_alive_0, sizeof(keep_alive_0));
+    for (int i = 0; i < 24; i++) {
+        pal.now_ms += 3600000U / 24U;
+        (void)settle();
+    }
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* an hour, and no PINGREQ */
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+/* A CONNACK leaves out what it doesn't limit (MQTT 5, 3.2.2.3): the last
+ * server's limits don't hold on the next connection (UP-11). */
+static void test_a_servers_limits_end_with_its_connection(void)
+{
+    static const uint8_t limits[] = {
+        0x27, 0x00, 0x00, 0x00, 0x80,   /* Maximum Packet Size 128 */
+        0x21, 0x00, 0x01,               /* Receive Maximum 1 */
+        0x24, 0x00, 0x25, 0x00, 0x28, 0x00,   /* QoS 0, no retain, no wildcards */
+    };
+    static uint8_t big[300];
+    iotc_msg_t m = msg;
+    iotc_sub_t wild = sub_on("a/+", 0);
+    iotc_conn_info_t info;
+    fake_publish_t p;
+
+    connected_with_limits(limits, sizeof(limits));
+    lose();
+    reconnect(false);   /* a CONNACK that limits nothing */
+    iotc_module_conn_info(&client, &info);
+    TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, info.server_receive_max);
+    TEST_ASSERT_EQUAL_UINT8(1, info.server_max_qos);
+    TEST_ASSERT_TRUE(info.server_retain);
+    TEST_ASSERT_TRUE(info.server_wildcards);
+
+    m.payload = big;
+    m.payload_len = sizeof(big);
+    m.qos = 1;
+    m.retain = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &m, NULL));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &m, NULL));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &wild));
+    (void)settle();
+    p = sent_publish();   /* larger than 128, QoS 1, retained */
+    TEST_ASSERT_EQUAL_size_t(sizeof(big), p.payload_len);
+    TEST_ASSERT_EQUAL_UINT8(1, p.qos);
+    TEST_ASSERT_TRUE(p.retain);
+    TEST_ASSERT_EQUAL_size_t(sizeof(big), sent_publish().payload_len);   /* the second, not held at 1 */
+    (void)sent_sub(0x80, "a/+");
+}
+
+static void test_a_wildcard_subscription_to_a_server_without_them_fails_and_the_connection_stays(void)
+{
+    static const uint8_t no_wildcards[] = { 0x28, 0x00 };
+    iotc_sub_t wild = sub_on("a/+", 0);
+    iotc_sub_t plain = sub_on("a/b", 0);
+
+    connected_with_limits(no_wildcards, sizeof(no_wildcards));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &wild));
+    (void)settle();
+    TEST_ASSERT_FALSE(last_event(IOTC_EV_SUBSCRIBED)->u.subscription.ok);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &plain));
+    (void)settle();
+    (void)sent_sub(0x80, "a/b");
+}
+#endif
+
 static void test_a_publish_waits_for_room_to_send(void)
 {
     static uint8_t big[1500];
@@ -922,6 +1060,13 @@ int main(void)
     RUN_TEST(test_qos1_publishes_beyond_the_slots_fail_at_once);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_the_servers_receive_maximum_holds_publishes_back);
+    RUN_TEST(test_a_qos1_publish_to_a_server_of_qos_0_fails_and_the_connection_stays);
+    RUN_TEST(test_a_retained_publish_to_a_server_without_retain_fails_and_the_connection_stays);
+    RUN_TEST(test_a_servers_shorter_keep_alive_is_kept);
+    RUN_TEST(test_a_servers_longer_keep_alive_is_kept);
+    RUN_TEST(test_a_servers_keep_alive_of_0_turns_pings_off);
+    RUN_TEST(test_a_wildcard_subscription_to_a_server_without_them_fails_and_the_connection_stays);
+    RUN_TEST(test_a_servers_limits_end_with_its_connection);
 #endif
     RUN_TEST(test_a_publish_waits_for_room_to_send);
 #if !IOTC_MQTT_V311

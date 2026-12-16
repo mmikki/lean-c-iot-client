@@ -35,6 +35,9 @@ void fake_broker_connack(iotc_pal_t *p, bool session_present, uint8_t reason_cod
 
 /* A CONNACK with the server's Receive Maximum (MQTT 5, 3.2.2.3.3). */
 void fake_broker_connack_receive_max(iotc_pal_t *p, uint16_t receive_max);
+/* A CONNACK with any of MQTT 5's properties (3.2.2.3), as encoded, n bytes
+ * of them: the server's limits. MQTT 3.1.1 has none: a plain CONNACK. */
+void fake_broker_connack_props(iotc_pal_t *p, const uint8_t *props, size_t n);
 
 /* The broker's other packets. reason may be NULL: no Reason String. In
  * MQTT 3.1.1 there is none, PUBACK and UNSUBACK have no reason code, and

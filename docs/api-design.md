@@ -4179,3 +4179,37 @@ Each finding stops the step and is shown to the owner, as before.
 - **In the dev image,** as the tests start and stop their broker; one
   broker per session if a start per test proves too slow (27.3).
 - **In CI on every push,** as a job of its own beside the present one.
+
+### 27.7 27a: every CONNACK limit
+
+Done on 2026-12-16. The fake broker sends a CONNACK with any of MQTT 5's
+properties (`fake_broker_connack_props()`), and the fixture connects to
+it (`connected_with_limits()`). What the client does with each limit is
+in [cloud-interop.md](cloud-interop.md), section 1; the core passes on
+three more of them in `iotc_conn_info_t`: `server_max_qos`,
+`server_retain` and `server_wildcards`.
+
+**The core** was right with each: a publish or subscription the server
+forbids fails and the connection stays; the server's keep-alive is
+used, longer, shorter or 0.
+
+**What the tests found, and the owner's decisions (2026-12-16):**
+- **The forwarder tried a message the cloud forbids again at once,**
+  QoS 1 to a server of Maximum QoS 0 or retained to one without
+  retained messages: a loop on that connection. Decided: QoS 1 waits,
+  as a stall of its own cause, `qos`, for a connection that takes it,
+  and QoS 0 goes past it; retained messages go without the flag;
+  `fwd.cloud_limits` says so once a connection.
+- **Without wildcard subscriptions the configuration models waited
+  silently for good.** Decided: they say so once a connection
+  (`no_wildcards`) and don't subscribe; for the simple model it is a
+  refusal registration takes as the server's.
+- **A server's limits outlived its connection:** coreMQTT keeps the
+  last CONNACK's limits, and its count of QoS 1 records once lowered to
+  a Receive Maximum, for every later connection (UP-11). Decided: the
+  core sets them back to MQTT's defaults before each CONNACK is read.
+
+Each has a test that fails without its fix. A registration or a
+reconciled report larger than the server takes doesn't loop: each is
+tried after its backoff or resend time; whether they should say plainly
+that the server is too small is an open question in cloud-interop.md.

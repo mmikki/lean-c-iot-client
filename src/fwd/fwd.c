@@ -611,11 +611,20 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause)
 {
     iotc_msg_t msg;
     iotc_props_t *props = &s->props;
+    iotc_conn_info_t info;
     iotc_status_t st;
 
     if (iotc_state(f->c) != IOTC_CONNECTED) {
         *cause = IOTC_FWD_STALL_DISCONNECTED;
         return IOTC_E_STATE;
+    }
+    iotc_module_conn_info(f->c, &info);
+    if (s->qos == 1U && info.server_max_qos == 0U) {
+        /* The cloud takes no QoS 1 on this connection: it waits, held by the
+         * local broker too, for a connection that does. Sent at QoS 0 it
+         * would lose its guarantee; failed, it would be tried at once. */
+        *cause = IOTC_FWD_STALL_QOS;
+        return IOTC_E_FULL;
     }
     if (!cloud_rate_ok(f)) {
         *cause = IOTC_FWD_STALL_RATE;
@@ -627,7 +636,7 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause)
     msg.payload = s->payload;
     msg.payload_len = s->payload_len;
     msg.qos = s->qos;
-    msg.retain = s->retain;
+    msg.retain = s->retain && info.server_retain;   /* FWD-12, as far as the cloud keeps any */
     (void)expiry_left(s->expiry_s, s->t0, f->mem->now, &props->expiry_s);   /* the caller dropped it if run out */
     if (props->content_type != NULL || props->payload_format != 0U || props->expiry_s != 0U) {
         msg.props = props;
@@ -753,8 +762,10 @@ static bool qos0_may_go(const iotc_fwd_t *f)
 {
     const struct iotc_fwd_mem *m = f->mem;
 
-    return !m->stalled && !m->window_was_full && (int32_t)(m->now - m->q0_hold_until) >= 0 &&
-           iotc_state(f->c) == IOTC_CONNECTED;
+    /* A cloud that takes no QoS 1 still takes QoS 0: that stall holds QoS 1
+     * only, and QoS 0 goes past it. */
+    return (!m->stalled || m->stall_cause == IOTC_FWD_STALL_QOS) && !m->window_was_full &&
+           (int32_t)(m->now - m->q0_hold_until) >= 0 && iotc_state(f->c) == IOTC_CONNECTED;
 }
 
 static void up_message(void *ctx, const iotc_leg_msg_t *lm)
@@ -1383,6 +1394,24 @@ static uint32_t on_step(iotc_module_t *mod, uint32_t now_ms)
     return m->queued ? now_ms : next;
 }
 
+/* Once a connection: what the cloud won't take of what the forwarder
+ * sends. QoS 1 up then waits (IOTC_FWD_STALL_QOS); retained up goes
+ * without the flag. */
+static void cloud_limits(iotc_fwd_t *f)
+{
+    iotc_conn_info_t info;
+
+    iotc_module_conn_info(f->c, &info);
+    if ((info.server_max_qos == 0U || !info.server_retain) && IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        const iotc_log_field_t fl[2] = {
+            IOTC_F_U32(IOTC_KEY_MAX_QOS, info.server_max_qos),
+            IOTC_F_BOOL(IOTC_KEY_RETAIN, info.server_retain),
+        };
+
+        iotc_log(f->c, IOTC_LOG_WARN, IOTC_LOG_FWD_CLOUD_LIMITS, fl, 2);
+    }
+}
+
 static void on_event(iotc_module_t *mod, const iotc_event_t *e)
 {
     iotc_fwd_t *f = (iotc_fwd_t *)mod;
@@ -1400,6 +1429,9 @@ static void on_event(iotc_module_t *mod, const iotc_event_t *e)
 
             iotc_log(f->c, IOTC_LOG_WARN, IOTC_LOG_FWD_WINDOW, fl, 2);
         }
+    }
+    if (e->type == IOTC_EV_CONNECTED) {
+        cloud_limits(f);
     }
     sync_stats(f);
 }

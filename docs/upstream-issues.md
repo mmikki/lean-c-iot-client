@@ -132,6 +132,33 @@ as its documentation shows.
   (`tests/unit/test_resume.c`) expects the refused delay for 0x9F, so a
   build without the patch fails.
 
+### UP-11: a server's limits outlive its connection
+
+- **Status:** to check, and to report. Found by the core's unit tests in
+  step 16 (api-design.md, 27a; 2026-12-16), `core_mqtt.c` lines 4222
+  and 4566.
+- **What happens:** `MQTT_Init()` sets the server's limits in
+  `connectionProperties` to MQTT's defaults (`MQTT_InitConnect()`), and
+  nothing sets them again. A CONNACK changes only the properties it
+  carries, so a later CONNACK that leaves one out keeps the value an
+  earlier server gave: its Maximum Packet Size, Receive Maximum,
+  Maximum QoS, Retain Available, and the wildcard, subscription
+  identifier and shared subscription flags. And `MQTT_Connect()` lowers
+  `outgoingPublishRecordMaxCount` to the server's Receive Maximum but
+  never raises it: one server's Receive Maximum of 1 leaves every later
+  connection one QoS 1 publish in flight.
+- **Why it matters:** MQTT 5 says a property left out of CONNACK means
+  its default (section 3.2.2.3). A device whose next server is set up
+  differently, after a failover or a configuration change, keeps the
+  last one's limits: publishes refused as too large, QoS 1 or retained
+  refused, subscriptions refused, all on a server that allows them.
+- **Our workaround:** before each CONNACK is read, the core sets the
+  server's limits back to MQTT's defaults and the QoS 1 records back to
+  its own count (`iotc_mqttv_server_defaults()`, `src/core/mqtt_api.h`).
+- **Test:** `test_a_servers_limits_end_with_its_connection`
+  (`tests/unit/test_session.c`) connects to a server with every limit,
+  then to one with none, and fails without the workaround.
+
 ### Also worth raising (not bugs)
 
 - coreMQTT 5.x's `MQTT_Connect()`, like 2.x's, waits for CONNACK, so an

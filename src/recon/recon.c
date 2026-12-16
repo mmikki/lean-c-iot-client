@@ -303,8 +303,16 @@ static void subscribe(iotc_recon_t *r, uint32_t now)
 static void on_connected(iotc_module_t *m, bool session_present)
 {
     iotc_recon_t *r = recon_of(m);
+    iotc_conn_info_t info;
 
     (void)session_present;
+    iotc_module_conn_info(r->c, &info);
+    if (!info.server_wildcards) {
+        /* cfg/# can't be had: no configuration on this connection, said
+         * once, rather than a subscription asked for again for good. */
+        (void)failed(r, IOTC_RECON_WHY_NO_WILDCARDS, IOTC_E_STATE);
+        return;
+    }
     set_state(r, IOTC_RECON_SUBSCRIBING);
     subscribe(r, iotc_module_now(r->c));
 }

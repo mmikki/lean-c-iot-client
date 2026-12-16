@@ -239,6 +239,7 @@ MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
     replay.rx_pos = 0;
     replay.tx_discard = c->conn.connect_len;
     n->replay = &replay;
+    iotc_mqttv_server_defaults(&c->mqtt, IOTC_QOS1_SLOTS);   /* this server's limits only, not the last one's */
 #if IOTC_MQTT_V311
     status = MQTT_Connect(&c->mqtt, &c->connect_info, c->will, 0U, session_present);
 #else

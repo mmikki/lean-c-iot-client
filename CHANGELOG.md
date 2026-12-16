@@ -9,6 +9,43 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- **`IOTC_FWD_STALLS` is 5:** a stall cause `qos`
+  (`IOTC_FWD_STALL_QOS`), so `iotc_fwd_stats_t`'s `stalls` and
+  `stalled_ms` have one more entry. Code that sizes its own arrays by
+  `IOTC_FWD_STALLS` needs only a rebuild.
+
+### Fixed
+
+- **A server's limits outlived its connection.** coreMQTT keeps the
+  limits of the last CONNACK that set them, and its count of QoS 1
+  records once lowered to a server's Receive Maximum: the next server,
+  which set none, was held to them. The core now sets them back to
+  MQTT's defaults before each CONNACK is read (upstream-issues.md,
+  UP-11).
+- **The forwarder tried again at once a message the cloud forbids:** QoS
+  1 to a server of Maximum QoS 0, or retained to one without retained
+  messages, a loop on that connection. QoS 1 now waits for a connection
+  that takes it (stall cause `qos`) while QoS 0 goes past it, and
+  retained messages go without the flag; `fwd.cloud_limits` says so once
+  a connection.
+- **Without wildcard subscriptions the configuration models waited
+  silently,** asking again for good, and registration with the simple
+  model never completed. They now say so once a connection (`reg.failed`
+  or `recon.failed`, `no_wildcards`) and don't subscribe; for the simple
+  model it is a refusal, as the server's own would be.
+
+### Added
+
+- `iotc_conn_info_t` has what the server allows on this connection:
+  `server_max_qos`, `server_retain` and `server_wildcards`.
+- Unit tests of every limit a server's CONNACK sets, for the core and
+  each module, and the fake broker's `fake_broker_connack_props()`.
+- [docs/cloud-interop.md](docs/cloud-interop.md): what the client does
+  with each server's limits, what the tests found, and the questions
+  still open.
+
 ## [0.2.1] - 2026-12-16
 
 The reconciled device checksums what it stores, the client no longer

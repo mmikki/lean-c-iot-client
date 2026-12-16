@@ -87,7 +87,7 @@ static void test_the_registrations_names_are_its_enums(void)
         { IOTC_REG_WHY_SUBSCRIBE_REFUSED, "subscribe_refused" },
         { IOTC_REG_WHY_NOT_REGISTERED, "not_registered" }, { IOTC_REG_WHY_CONFIG, "config" },
         { IOTC_REG_WHY_ACKS_FULL, "acks_full" },
-        { IOTC_REG_WHY_CRC, "crc" },
+        { IOTC_REG_WHY_CRC, "crc" }, { IOTC_REG_WHY_NO_WILDCARDS, "no_wildcards" },
     };
     static const named_t cfg_results[] = {
         { IOTC_CFG_APPLIED, "applied" }, { IOTC_CFG_APPLIED_NEXT_CONNECTION, "applied_next_connection" },
@@ -126,6 +126,7 @@ static void test_the_forwarders_names_are_its_enums(void)
     static const named_t causes[] = {
         { IOTC_FWD_STALL_SLOTS_FULL, "slots_full" }, { IOTC_FWD_STALL_GATED, "gated" },
         { IOTC_FWD_STALL_DISCONNECTED, "disconnected" }, { IOTC_FWD_STALL_RATE, "rate" },
+        { IOTC_FWD_STALL_QOS, "qos" },
     };
     static const named_t dirs[] = { { IOTC_FWD_UP, "up" }, { IOTC_FWD_DOWN, "down" } };
     static const named_t drops[] = {
@@ -161,7 +162,7 @@ static void test_the_reconciliations_names_are_its_enums(void)
         { IOTC_RECON_WHY_STORAGE, "storage" }, { IOTC_RECON_WHY_INITIAL, "initial" },
         { IOTC_RECON_WHY_NOT_ONLINE, "not_online" }, { IOTC_RECON_WHY_TYPE, "type" },
         { IOTC_RECON_WHY_INVALID, "invalid" }, { IOTC_RECON_WHY_APP, "app" },
-        { IOTC_RECON_WHY_NO_DOMAIN, "no_domain" },
+        { IOTC_RECON_WHY_NO_DOMAIN, "no_domain" }, { IOTC_RECON_WHY_NO_WILDCARDS, "no_wildcards" },
     };
     static const named_t results[] = {
         { RECON_OK, "ok" }, { RECON_E_NOT_ALLOWED, "not_allowed" }, { RECON_E_CLOCK, "clock" },

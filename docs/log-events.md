@@ -144,6 +144,7 @@ programs' data.
 | 0x0406 | `fwd.stall` | info | `cause`; `ms`: its length; `held`: QoS 1 messages in the window at its end | Up forwarding stalled for longer than `stall_report_ms` and has gone on again (FWD-21). Shorter stalls are only counted (`window_full_ms`). |
 | 0x0407 | `fwd.dropped` | debug | `dir`; `fwd_drop`; `rule`: the rule's name, empty for `no_rule`; `bytes`: the payload's | A message was dropped (FWD-21). Debug, as a stall can drop thousands: the counters count them all. |
 | 0x0408 | `fwd.window` | warn | `window`; `limit`: the cloud's Receive Maximum | The cloud allows fewer QoS 1 messages in flight than the window, which then can't be used in full (FWD-35). |
+| 0x0409 | `fwd.cloud_limits` | warn | `max_qos`: the cloud's Maximum QoS, 0 or 1; `retain`: whether it keeps retained messages | Once a connection, when the cloud takes no QoS 1 or no retained messages: QoS 1 up then waits for a connection that takes it (stall cause `qos`), and retained up goes without its flag. |
 
 ## Events of the reconciliation module (module `recon`)
 
@@ -158,7 +159,7 @@ itself, which the cloud keeps.
 | ID | Name | Level | Fields | When |
 |---|---|---|---|---|
 | 0x0601 | `recon.started` | info; warn if `damaged` | `domains`: how many the device keeps; `block`: this start's block of report numbers (RCN-7); `damaged`: records storage held damaged, dropped (RCN-14) | `iotc_recon_init()` started: each domain is applied (`recon.applied` before this) and the module is attached. A damaged domain starts again from its initial content, and the cloud sends it again; damaged counters start a new life; a damaged audit event is counted as lost. |
-| 0x0602 | `recon.failed` | error | `recon_why`: `config`, `too_large`, `storage` or `initial` | `iotc_recon_init()` refused to start: its configuration (`config`), a topic or a limit beyond the client's (`too_large`, RCN-5), storage that refused the start's writes (`storage`), or an initial content the application finds invalid (`initial`, after its `recon.refused`). |
+| 0x0602 | `recon.failed` | error | `recon_why`: `config`, `too_large`, `storage`, `initial` or `no_wildcards` | On a connection to a server that takes no wildcard subscriptions (`no_wildcards`), once: the module can't subscribe to `cfg/#`, and has no configuration on that connection. Otherwise `iotc_recon_init()` refused to start: its configuration (`config`), a topic or a limit beyond the client's (`too_large`, RCN-5), storage that refused the start's writes (`storage`), or an initial content the application finds invalid (`initial`, after its `recon.refused`). |
 | 0x0603 | `recon.state` | info | `recon_state` | The module enters a state: `subscribing` once connected, `online` with the registration stored (RCN-4) and its subscription granted, as the full report goes, `offline` when the connection ends. |
 | 0x0604 | `recon.received` | info | `msg`; `bytes`: the payload's | A message from the cloud, checked (RCN-3), goes to the device. |
 | 0x0605 | `recon.sent` | info | `msg`; `bytes`; `queued`: false if the client couldn't take it | A message was handed to the client (RCN-11). Not queued for want of room, it stays owed and is tried again; for another reason, such as a connection that ended, it is lost, as QoS 0 allows, and the resend covers it. |
@@ -235,6 +236,8 @@ doesn't see the core's level, and its events are rare.
 | 49 | `recon_result` | a reconciliation result |
 | 50 | `queued` | boolean |
 | 51 | `damaged` | number |
+| 52 | `max_qos` | number |
+| 53 | `retain` | boolean |
 
 ## Vocabularies
 
@@ -289,7 +292,9 @@ has it; 3 `too_large`; 4 `section`: a section's function failed;
 stored; 8 `config`: `iotc_reg_init()`'s configuration; 9 `acks_full`: a
 domain's acknowledgement found its queue (`IOTC_CFG_SIMPLE_ACK_QUEUE`) full;
 10 `crc`: a kept domain's record fails its CRC, as after a write cut
-short (CFG-6).
+short (CFG-6); 11 `no_wildcards`: the server takes no wildcard
+subscriptions, so the simple model's `config/+` can't be had on this
+connection, a refusal (logged once a connection).
 
 **Configuration results**, as `iotc_cfg_result_t`: 0 `applied`,
 1 `applied_next_connection`, 2 `refused`.
@@ -317,7 +322,8 @@ CONNACK, SUBACK or PINGRESP in time; 8 `server`: the broker's DISCONNECT;
 QoS of 0.
 
 **Stall causes**, as `iotc_fwd_stall_t`: 0 `slots_full`, 1 `gated`,
-2 `disconnected`, 3 `rate`.
+2 `disconnected`, 3 `rate`, 4 `qos`: the cloud takes no QoS 1 on this
+connection (its Maximum QoS), so QoS 1 waits and QoS 0 goes.
 
 **Directions**, as `iotc_fwd_dir_t`: 0 `up`, 1 `down`.
 
@@ -333,7 +339,7 @@ part: 0 `state`, 1 `state_ack`, 2 `audit`, 3 `audit_ack`, 4 `change`,
 
 **Reconciliation reasons**, as `iotc_recon_why_t`: 0 `config`,
 1 `too_large`, 2 `storage`, 3 `initial`, 4 `not_online`, 5 `type`,
-6 `invalid`, 7 `app`, 8 `no_domain`, as `recon.failed`, `recon.ignored`
+6 `invalid`, 7 `app`, 8 `no_domain`, 9 `no_wildcards`, as `recon.failed`, `recon.ignored`
 and `recon.refused` describe them.
 
 **Reconciliation results**, as `recon_result_t`: 0 `ok`, 1 `not_allowed`:

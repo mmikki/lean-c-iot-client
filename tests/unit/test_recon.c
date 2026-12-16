@@ -356,6 +356,60 @@ static void test_a_start_takes_the_default_resend_time_and_a_life_without_a_rand
 
 /* --- Reporting --------------------------------------------------------------------------- */
 
+#if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
+static void test_a_server_without_wildcards_gets_no_configuration_said_once(void)
+{
+    static const uint8_t no_wildcards[] = { 0x28, 0x00 };
+    fake_packet_t k;
+
+    defaults();
+    after_init = attach;
+    connected_with_limits(no_wildcards, sizeof(no_wildcards));
+    TEST_ASSERT_EQUAL_STRING("no_wildcards", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_OFFLINE, iotc_recon_state(&recon));
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* no SUBSCRIBE */
+    unsigned int logs = pal.n_log;
+    for (int i = 0; i < 6; i++) {
+        pal.now_ms += RESEND_MS;
+        (void)settle();
+    }
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing asked for again */
+    TEST_ASSERT_EQUAL_UINT(logs, pal.n_log);                    /* nor said again */
+    lose();
+    reconnect(false);   /* a server that takes them */
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_SUBSCRIBING, iotc_recon_state(&recon));
+    suback();
+    (void)sent_cbor(OUT("state"));
+}
+#endif
+
+#if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
+static void test_a_report_larger_than_the_server_takes_stays_owed_and_is_tried_at_its_resend_time(void)
+{
+    static const uint8_t max_64[] = { 0x27, 0x00, 0x00, 0x00, 0x40 };   /* the full report is larger */
+    fake_packet_t k;
+
+    defaults();
+    after_init = attach;
+    connected_with_limits(max_64, sizeof(max_64));
+    suback();
+    unsigned int tries = 0;
+    for (int i = 0; i < 100; i++) {
+        pal.now_ms += 100U;
+        (void)settle();
+    }
+    for (unsigned int i = 0; i < pal.n_log; i++) {
+        int at = fake_pal_find_log_from(&pal, "recon.sent", (int)i);
+        if (at == (int)i) {
+            tries++;
+            TEST_ASSERT_FALSE(fake_pal_log_field(&pal, at, "queued")->v.b);
+        }
+    }
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing sent */
+    TEST_ASSERT_TRUE(tries >= 1U && tries <= 10000U / RESEND_MS + 1U);   /* at its resend time, not at once */
+}
+#endif
+
 static void test_connected_and_subscribed_it_sends_its_full_report(void)
 {
     defaults();
@@ -887,6 +941,12 @@ int main(void)
     RUN_TEST(test_without_storage_it_cant_start);
     RUN_TEST(test_topics_or_messages_over_the_profile_s_limits_fail_at_start);
     RUN_TEST(test_a_start_takes_the_default_resend_time_and_a_life_without_a_random_source);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_server_without_wildcards_gets_no_configuration_said_once);
+#endif
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_report_larger_than_the_server_takes_stays_owed_and_is_tried_at_its_resend_time);
+#endif
     RUN_TEST(test_connected_and_subscribed_it_sends_its_full_report);
     RUN_TEST(test_a_report_is_resent_until_acknowledged);
     RUN_TEST(test_a_lost_connection_takes_it_offline_and_the_next_one_reports_in_full);

@@ -405,11 +405,33 @@ static void test_the_connection_info_is_the_builds(void)
     TEST_ASSERT_EQUAL_UINT8(IOTC_MQTT_V311 ? 4 : 5, info.mqtt_version);
     TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_BUFFER, info.max_packet);
     TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, info.server_receive_max);   /* the broker set none */
+    TEST_ASSERT_EQUAL_UINT8(1, info.server_max_qos);                 /* nor limited anything else */
+    TEST_ASSERT_TRUE(info.server_retain);
+    TEST_ASSERT_TRUE(info.server_wildcards);
     lose();
     iotc_module_conn_info(&client, &info);
     TEST_ASSERT_EQUAL_UINT16(0, info.server_receive_max);   /* not connected */
     TEST_ASSERT_EQUAL_UINT16(0, info.tls_version);   /* the plain transport; test_tls.c has TLS's */
 }
+
+#if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
+static void test_the_connection_info_has_what_the_server_allows(void)
+{
+    static const uint8_t limits[] = { 0x24, 0x00, 0x25, 0x00, 0x28, 0x00 };   /* QoS 0; no retain, no wildcards */
+    iotc_conn_info_t info;
+
+    connected_with_limits(limits, sizeof(limits));
+    iotc_module_conn_info(&client, &info);
+    TEST_ASSERT_EQUAL_UINT8(0, info.server_max_qos);
+    TEST_ASSERT_FALSE(info.server_retain);
+    TEST_ASSERT_FALSE(info.server_wildcards);
+    lose();
+    iotc_module_conn_info(&client, &info);
+    TEST_ASSERT_EQUAL_UINT8(1, info.server_max_qos);   /* not connected: everything the client uses */
+    TEST_ASSERT_TRUE(info.server_retain);
+    TEST_ASSERT_TRUE(info.server_wildcards);
+}
+#endif
 
 /* --- A module's own work ------------------------------------------------- */
 
@@ -497,6 +519,9 @@ int main(void)
     RUN_TEST(test_mqtt_settings_take_effect_at_the_next_connection);
     RUN_TEST(test_mqtt_settings_are_checked_whole);
     RUN_TEST(test_the_connection_info_is_the_builds);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_the_connection_info_has_what_the_server_allows);
+#endif
     RUN_TEST(test_a_subscription_is_held_from_its_suback_and_again_after_a_lost_session);
     RUN_TEST(test_checks_before_connecting_are_iotc_publishs_but_for_the_state);
     RUN_TEST(test_the_profiles_publish_rate);
