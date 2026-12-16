@@ -83,6 +83,11 @@ item is there because a release once depended on it.
   from the seeds alone. For each target `t`:
   `build/fuzz/tests/fuzz/t -merge=1 tests/fuzz/corpus/t build/fuzz/corpus/t`
   in `scripts/podman.sh`, and the new files committed.
+- [ ] **The second broker:** `scripts/check.sh emqx` passes on the
+  release commit, as CI's `emqx` job does: the system tests marked
+  `emqx` against EMQX, on both MQTT versions. A test new since the last
+  release that is about the server's behaviour (connecting, sessions,
+  refusals, the access rules) is marked `emqx`, or says why not.
 - [ ] **Proofs of concept** whose code the client ships
   (`poc/config-reconciliation`) pass, on each device, as the `poc` step.
 - [ ] A bug a test finds is fixed with a test that would have found it,

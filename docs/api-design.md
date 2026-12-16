@@ -4312,3 +4312,26 @@ servers differ, the client is right with both, as
   application nor the cloud can tell when commands reach the device
   again, as the client reports a subscription made again only if the
   server refuses it. That is open question 10 in cloud-interop.md.
+
+### 27.10 27d: CI, the check step and the documents
+
+Done on 2026-12-16. Step 16 is complete.
+
+- **CI.** `check.yml`'s job is now a matrix of two jobs:
+  - `check` runs `scripts/check.sh`'s default steps, as before.
+  - `emqx` runs its step `emqx`.
+
+  Neither cancels the other when it fails (`fail-fast: false`). Each
+  keeps its own logs and journals, as `check-logs` and `emqx-logs`.
+- **`scripts/check.sh emqx`** runs the system tests marked `emqx`
+  against EMQX, for both MQTT versions: about 3 minutes, builds
+  included. It isn't among the default steps, as CI runs it beside
+  them. Run it locally with `scripts/check.sh emqx`.
+- **The documents:**
+  - CLOUD-1 says "Tests use Mosquitto and EMQX", with the EMQX subset
+    as evidence.
+  - The README's table of steps has `emqx`.
+  - The release checklist (maintaining.md, section 2.1) has the second
+    broker: `scripts/check.sh emqx` passes on the release commit. A new
+    test about the server's behaviour is marked `emqx`, or says why
+    not.

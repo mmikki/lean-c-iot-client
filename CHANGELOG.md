@@ -51,6 +51,9 @@ the public API.
   access rules and reconciliation (api-design.md, section 27).
 - System tests of a publish and a subscription to another device's
   topic, and of commands after the server restarts.
+- CI runs the EMQX tests as a job of its own, `emqx`, beside `check`;
+  `scripts/check.sh emqx` runs them locally, and the release checklist
+  asks for them. CLOUD-1's tests now use Mosquitto and EMQX.
 
 ## [0.2.1] - 2026-12-16
 

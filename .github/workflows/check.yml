@@ -1,11 +1,16 @@
 # Every check a change must pass: scripts/check.sh, in the same container
-# as on a developer's machine (README.md, "Building and checking"). It runs
-# the builds, unit tests, static analysis, the system tests against
-# Mosquitto, and the firmware tests in QEMU (TEST-1, TEST-2).
+# as on a developer's machine (README.md, "Building and checking"). The job
+# check runs its default steps: the builds, unit tests, static analysis, the
+# system tests against Mosquitto, and the firmware tests in QEMU (TEST-1,
+# TEST-2). The job emqx, beside it, runs its step emqx: the system tests
+# marked emqx against EMQX (docs/api-design.md, section 27). Neither cancels
+# the other when it fails.
 #
 # The repository uses SHA-256 object IDs, which actions/checkout doesn't
 # handle, so the job checks out with git. The container image and the
-# pinned libraries are cached, keyed on the files that define them.
+# pinned libraries are cached, keyed on the files that define them; when
+# the Containerfile changes, both jobs build the image, and the first to
+# finish saves it.
 name: check
 
 on:
@@ -23,8 +28,17 @@ concurrency:
 
 jobs:
   check:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: check
+            steps: ""
+          - name: emqx
+            steps: emqx
     steps:
       - name: Check out
         env:
@@ -80,8 +94,8 @@ jobs:
           path: third_party
           key: ${{ steps.libs.outputs.cache-primary-key }}
 
-      - name: Run every check
-        run: scripts/check.sh
+      - name: Run the checks
+        run: scripts/check.sh ${{ matrix.steps }}
 
       - name: Show the logs
         if: failure()
@@ -96,7 +110,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: check-logs
+          name: ${{ matrix.name }}-logs
           path: |
             build/check-*.log
             build/*.db
