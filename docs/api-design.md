@@ -4063,3 +4063,119 @@ list in [maintaining.md](maintaining.md), section 2:
   code grows by the records' CRC, 730 B with the reconciled model, and
   2 B with the simple one, for the retry wait.
 - **Breaking:** records written by 0.2.0 read as damaged once.
+
+## 27. Step 16: a second broker, EMQX
+
+Planned on 2026-12-16, at the owner's request, and approved by the
+owner with the decisions in 27.6.
+
+### 27.1 Why
+
+- **CLOUD-1 claims more than its evidence.** The client works "with
+  any MQTT server that supports MQTT 5", but the only real server the
+  tests run is Mosquitto; the rest is the fake broker, which behaves as
+  we assumed a server would.
+- **Servers differ where MQTT 5 lets them choose,** and those are the
+  client's least-tried paths: the limits a CONNACK announces (Maximum
+  Packet Size, Receive Maximum, Server Keep Alive, Maximum QoS, Retain
+  Available, Topic Alias Maximum); how a server refuses (a reason code
+  in SUBACK or PUBACK, or a DISCONNECT); what happens to a session when
+  the same client ID connects again; which reason codes and strings it
+  sends. Section 26.6's loop was in exactly this place, and only the
+  fake broker could reach it: Mosquitto announces no small Maximum
+  Packet Size.
+- **EMQX** is widely deployed, implements MQTT 5 fully, and maps a
+  device's certificate to its identity and permissions as this project
+  needs (section 2 of [client-plan.md](client-plan.md)): the listener
+  takes the certificate's CN as the user name
+  (`peer_cert_as_username = cn`, with `verify = verify_peer` and
+  `fail_if_no_peer_cert = true`), and a file of rules grants topics by
+  `${username}`.
+
+It doesn't replace milestone 3: AWS IoT Core is the product's target,
+with limits of its own that no self-hosted server stands in for.
+
+### 27.2 What runs against EMQX
+
+A subset of the system tests, with MQTT 5 and with the 3.1.1 build:
+
+| Suite | Cases |
+|---|---|
+| `test_connection.py` | mutual TLS with the IDevID; a server certificate refused; a session kept across a reconnect; the reconnect after the server goes away and comes back |
+| `test_messages.py` | QoS 0 and 1 both ways; a subscription granted; one refused by the rules |
+| `test_security.py` | a device can't read or write another device's topics |
+| `test_reconciliation.py` | registration, a full report, a change from the cloud applied and acknowledged, a restart |
+
+Not against EMQX: the forwarder (its local broker is a separate
+question; NanoMQ is the likelier one there, later), memory, the tour,
+the TPM and the simple model.
+
+The one test that reads Mosquitto's own log (the certificate's CN as
+the user name, `test_connection.py`) is made broker-neutral: it checks
+the identity by its effect, the device allowed its own topics and no
+other, which the rules in 27.3 give on both servers.
+
+### 27.3 How
+
+- **The fixture.** `IOTC_BROKER=emqx` selects EMQX in `conftest.py`'s
+  `broker` fixture; Mosquitto stays the default. tiny-test-harness has
+  only Mosquitto, so the project adds an `Emqx` class beside
+  `connect_proxy.py` with what the tests use: `start()`, `stop()`, the
+  port, and the server's log into the journal.
+- **Its configuration,** written by the fixture: one TLS listener
+  requiring a client certificate from the test CAs, the CN as the user
+  name, file authorization with no match denied, and the rules
+  Mosquitto's ACL has now:
+  publish on `d2c/${username}/#`, subscribe on `c2d/${username}/#`, and
+  the `cloud` user everything.
+- **Where it runs.** EMQX is an Erlang release of its own, larger than
+  Mosquitto, and slower to start. The tests start and stop their broker
+  per test, and one restarts it. The first sub-step installs EMQX in
+  the dev image (`Containerfile`), pinned, and measures its start: if a
+  start per test is too slow, the broker becomes one per session, its
+  state cleared between tests, and the restart test stays
+  Mosquitto-only.
+- **CI.** A job of its own in `check.yml`, beside the present one, so
+  the run doesn't grow longer; and a `scripts/check.sh` step, `emqx`,
+  run on demand and before a release.
+
+### 27.4 Unit tests: every CONNACK limit
+
+A real server announces few limits, and only the fake broker can try
+every value. The fake broker gains a CONNACK with any of MQTT 5's
+limits, and each module is tried against each: the core, registration,
+both configuration models and the forwarder. Some are tested already
+(the forwarder's Receive Maximum and Maximum Packet Size,
+`test_fwd.c`); the first sub-step lists what is and isn't, and adds
+the rest: Maximum QoS 0, Retain Available 0, Server Keep Alive shorter
+and longer than ours, Topic Alias Maximum, and a Maximum Packet Size
+just under each message each module sends.
+
+### 27.5 Sub-steps
+
+- **27a:** the CONNACK limits in unit tests (27.4). It needs no EMQX,
+  and it is where a finding is likeliest.
+- **27b:** EMQX in the image, the fixture and its configuration, and
+  the first test, a connection with the IDevID, on both MQTT versions.
+  Its start measured.
+- **27c:** the subset (27.2), the CN test made broker-neutral.
+- **27d:** the CI job and the `check.sh` step; CLOUD-1's text ("Tests
+  use Mosquitto and EMQX") and evidence; the README, CHANGELOG and
+  release checklist.
+
+Each finding stops the step and is shown to the owner, as before.
+
+### 27.6 Decisions
+
+**Decided by the owner on 2026-12-16:**
+- **The latest EMQX release,** pinned. Since 5.9.0 EMQX is under the
+  Business Source License 1.1, source-available rather than open
+  source (5.8 and earlier stay Apache 2.0). The owner judges it safe
+  for the project's use: the licence restricts offering EMQX as a
+  hosted service or embedding it in a product sold, and the project
+  only runs it in its tests, neither distributing nor shipping it. The
+  latest release is the behaviour devices meet on servers deployed
+  today.
+- **In the dev image,** as the tests start and stop their broker; one
+  broker per session if a start per test proves too slow (27.3).
+- **In CI on every push,** as a job of its own beside the present one.
