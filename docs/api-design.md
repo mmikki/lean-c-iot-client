@@ -4213,3 +4213,61 @@ Each has a test that fails without its fix. A registration or a
 reconciled report larger than the server takes doesn't loop: each is
 tried after its backoff or resend time; whether they should say plainly
 that the server is too small is an open question in cloud-interop.md.
+
+### 27.8 27b: EMQX in the image, its fixture, the first test
+
+Done on 2026-12-16.
+
+- **The release.** EMQX 6.3.3, the latest release, a long-term support
+  one, from its tarball for Debian 13 on amd64, pinned by version and
+  SHA-256 in the `Containerfile` and unpacked in `/opt/emqx`. It is 212 MB
+  in the image. Since 6.0 there is one edition, named Enterprise. It
+  starts without a licence key under the EMQX Community License that
+  comes with it: "free use of a single node in your internal
+  environment", which is what the tests do (27.6).
+- **The fixture.** `tests/system/emqx.py`'s `Emqx` has Mosquitto's
+  interface: `start()`, `stop()`, `restart()`, `port`, `log_lines()` and
+  `wait_for_log()`, and its log goes into the journal line by line. Each
+  test's EMQX has its configuration, data and log in the test's own
+  directory (`BASE_RUNNER_ROOT_DIR`), and the release stays read-only.
+  The fixture's settings:
+  - One TLS listener requires a certificate from the test CAs and takes
+    its CN as the user name.
+  - File authorization has Mosquitto's rules (`EMQX_RULES` in
+    `conftest.py`). A request no rule allows is denied, and a denied
+    publish is dropped while the connection stays.
+  - Only the broker boots (`EMQX_FEATURES=ESSENTIAL`): no dashboard, no
+    REST API.
+- **Selecting it.** `IOTC_BROKER=emqx` runs the `broker` fixture as EMQX,
+  and only the tests marked `@pytest.mark.emqx`; the others are skipped,
+  saying so. Mosquitto stays the default.
+- **The first test,**
+  `test_connects_with_the_idevid_from_a_factory_token`, passes against
+  EMQX on both MQTT versions. Its check of Mosquitto's log, which shows
+  the CN as the user name, is now Mosquitto-only, for two reasons:
+  - EMQX doesn't log a connection at the info level.
+  - The telemetry arriving already shows the user name, as on either
+    broker only SN-0001 may publish it. 27c makes this check
+    broker-neutral, as planned.
+
+**Measured:** EMQX starts in 4.0 to 4.3 s, and Mosquitto in well under
+a second. With 27.2's subset of about 15 tests and both MQTT versions,
+the starts take about 2 minutes, in a CI job of its own (27.3).
+
+**Found, for the owner:**
+- **The security profile.** EMQX 6.3 has a profile, `legacy` or
+  `hardened`. 6.3.3 starts with `legacy`, and its emqx.env says
+  `hardened` becomes the default in 7.0. (A comment in its acl.conf
+  says `hardened` is already the default from 6.3; that comment is
+  wrong.) With `hardened`, a client is refused when no authenticator
+  is configured, even with a verified client certificate. The fixture
+  sets `legacy`, so that it doesn't depend on the default: the
+  certificate alone is the device's identity, as on Mosquitto. A server run with `hardened` needs an authenticator for
+  certificate-only devices; that is the server's configuration, and the
+  device does nothing different.
+- **For 27c to check, not yet tried:**
+  - A subscription to `#` from a device the rules restrict: Mosquitto
+    grants it and filters what it delivers, and EMQX's rules decide on
+    the filter itself (`other_device`, `test_security.py`).
+  - Whether a session outlives a restart of EMQX: its sessions are kept
+    in memory unless durable sessions are enabled.

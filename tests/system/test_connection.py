@@ -10,14 +10,15 @@ import ssl
 
 import pytest
 from conftest import (
-    BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS, SERIAL, TELEMETRY, V311,
+    BACKOFF_BASE_MS, BACKOFF_MAX_MS, BROKER, REFUSED_MS, SERIAL, TELEMETRY, V311,
 )  # fmt: skip
 from connect_proxy import ConnectProxy  # pytest puts this directory on sys.path
 from tiny_test_harness.mqtt_codec import Packet
 
 
+@pytest.mark.emqx
 def test_connects_with_the_idevid_from_a_factory_token(device, link, broker, cloud, token):
-    """Straight to Mosquitto, which checks the chain against the
+    """Straight to the broker, which checks the chain against the
     manufacturer's root alone: the device sends its IDevID CA too."""
     device.start("--publish-every", 200)
 
@@ -26,7 +27,9 @@ def test_connects_with_the_idevid_from_a_factory_token(device, link, broker, clo
     assert link.wait_for_server_hello().attributes["version"] == "TLS 1.3"
     device.wait_for_log("identity.opened", key_bits=256, certs=2)
     device.wait_connected()
-    broker.wait_for_log(f"u'{SERIAL}'")  # the IDevID's common name as the user name
+    if BROKER == "mosquitto":
+        broker.wait_for_log(f"u'{SERIAL}'")  # the IDevID's common name as the user name
+    # On either broker, the rules let only SN-0001 publish its telemetry.
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 0}
     token.expect_protected_key("idevid")
 

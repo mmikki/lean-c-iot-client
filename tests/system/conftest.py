@@ -29,6 +29,9 @@ model's; the tests in simple/ run iotc-ref-simple beside it, the simple
 configuration model's (api-design.md, section 25).
 IOTC_MQTT_V311=1 says it is the MQTT 3.1.1 build, and IOTC_TOKEN=tpm puts
 the IDevID in a tpm2-pkcs11 token on a software TPM instead of SoftHSM2.
+IOTC_BROKER=emqx runs the broker as EMQX (emqx.py) instead of Mosquitto,
+with the same rules, and only the tests marked `emqx` (api-design.md,
+section 27.2); the others are skipped.
 
 Limits of this setup:
 - A test of the device's own PINGRESP timeout needs a keep-alive of 5 s or
@@ -67,6 +70,7 @@ from tiny_test_harness.pki import CertificateAuthority
 from tiny_test_harness.tpm import TpmToken
 
 from dns_server import DnsServer  # pytest puts this directory on sys.path
+from emqx import Emqx
 
 ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT / "api"))
@@ -75,6 +79,7 @@ IOTC_REF = Path(os.environ.get("IOTC_REF", ROOT / "build/gcc/iotc-ref"))
 IOTC_REF_SIMPLE = IOTC_REF.with_name("iotc-ref-simple")
 V311 = os.environ.get("IOTC_MQTT_V311") == "1"
 TOKEN = os.environ.get("IOTC_TOKEN", "softhsm")
+BROKER = os.environ.get("IOTC_BROKER", "mosquitto")
 SERIAL = "SN-0001"
 SERVER_NAMES = ("localhost", "broker.test")
 
@@ -90,10 +95,31 @@ REGISTER_ACK = f"c2d/{SERIAL}/register/ack"
 # The AsyncAPI document's test-broker (client-plan.md, section 8), and the
 # cloud's own rule.
 ACL = ["pattern write d2c/%u/#", "pattern read c2d/%u/#", "user cloud", "topic readwrite #"]
+# The same rules in EMQX's file authorization; what no rule allows is denied.
+EMQX_RULES = [
+    '{allow, {username, "cloud"}, all, ["#"]}.',
+    '{allow, all, publish, ["d2c/${username}/#"]}.',
+    '{allow, all, subscribe, ["c2d/${username}/#"]}.',
+]
 
 
 def pytest_report_header() -> str:
-    return f"device: {IOTC_REF} (MQTT {'3.1.1' if V311 else '5'}, token: {TOKEN})"
+    return f"device: {IOTC_REF} (MQTT {'3.1.1' if V311 else '5'}, token: {TOKEN}, broker: {BROKER})"
+
+
+def pytest_configure(config) -> None:
+    config.addinivalue_line("markers", "emqx: also run against EMQX, with IOTC_BROKER=emqx")
+
+
+def pytest_collection_modifyitems(items) -> None:
+    if BROKER == "mosquitto":
+        return
+    if BROKER != "emqx":
+        raise pytest.UsageError(f"IOTC_BROKER={BROKER}: mosquitto or emqx")
+    skip = pytest.mark.skip(reason="not run against EMQX (api-design.md, section 27.2)")
+    for item in items:
+        if item.get_closest_marker("emqx") is None:
+            item.add_marker(skip)
 
 
 @pytest.fixture(scope="session")
@@ -176,7 +202,7 @@ def broker_trusts_device(request) -> bool:
 
 
 @pytest.fixture
-def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trusts_device) -> Mosquitto:
+def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trusts_device) -> Mosquitto | Emqx:
     workdir = tmp_path / "broker"
     workdir.mkdir()
     broker_cert.cert_chain_pems[0].write_to_path(workdir / "cert.pem")
@@ -184,6 +210,12 @@ def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trust
     # The cloud's and the MQTT proxy's certificates are the server CA's.
     trusted = server_ca.cert_pem.bytes() + (manufacturer.root.cert_pem if broker_trusts_device else b"")
     (workdir / "clients-ca.pem").write_bytes(trusted)
+    if BROKER == "emqx":
+        with Emqx(journal, workdir, certfile=workdir / "cert.pem", keyfile=workdir / "key.pem",
+                  cafile=workdir / "clients-ca.pem", rules=EMQX_RULES) as emqx:  # fmt: skip
+            emqx.start()
+            yield emqx
+        return
     with Mosquitto(journal, workdir, certfile=workdir / "cert.pem", keyfile=workdir / "key.pem",
                    cafile=workdir / "clients-ca.pem", acl=ACL) as broker:  # fmt: skip
         broker.start()

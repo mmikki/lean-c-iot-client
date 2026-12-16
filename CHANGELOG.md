@@ -45,6 +45,10 @@ the public API.
 - [docs/cloud-interop.md](docs/cloud-interop.md): what the client does
   with each server's limits, what the tests found, and the questions
   still open.
+- EMQX 6.3.3 in the dev image, and `IOTC_BROKER=emqx`, which runs the
+  system tests marked `emqx` against it instead of Mosquitto
+  (`tests/system/emqx.py`). For now that is one test, the connection
+  with the IDevID (api-design.md, section 27).
 
 ## [0.2.1] - 2026-12-16
 

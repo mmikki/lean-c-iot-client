@@ -17,6 +17,10 @@
 # compiler too. For the system tests with a TPM's token (IOTC_TOKEN=tpm,
 # tiny-test-harness's TpmToken): swtpm, tpm2-abrmd on a D-Bus session bus,
 # tpm2-pkcs11 and its tpm2_ptool, and tpm2-tools, which tpm2_ptool runs.
+# EMQX, the system tests' second broker (docs/api-design.md, section 27),
+# pinned, from its release for Debian 13 on amd64, in /opt/emqx: since 5.9
+# under the Business Source License 1.1, which the project's use, running it
+# in its tests, neither distributing nor shipping it, is within (27.6).
 # Run everything through scripts/podman.sh, which mounts the repository at
 # /work.
 FROM docker.io/library/debian:trixie-slim
@@ -37,6 +41,13 @@ RUN python3 -m venv --system-site-packages /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check \
        "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@v0.10.0" "python-pkcs11>=0.10"
 ENV PATH=/opt/venv/bin:$PATH
+
+ARG EMQX_VERSION=6.3.3
+ARG EMQX_SHA256=b9efe1139f38c28fcf868b3e2ac9abf5d753e8503ec39f48c916243cf5278a7a
+RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/emqx.tar.gz')" \
+       "https://www.emqx.com/downloads/enterprise/${EMQX_VERSION}/emqx-enterprise-${EMQX_VERSION}-debian13-amd64.tar.gz" \
+    && echo "${EMQX_SHA256}  /tmp/emqx.tar.gz" | sha256sum -c - \
+    && mkdir /opt/emqx && tar xzf /tmp/emqx.tar.gz -C /opt/emqx && rm /tmp/emqx.tar.gz
 
 # AsyncAPI's own JSON Schema for 3.0.0, pinned, for check_api.py
 # --asyncapi-schema.
