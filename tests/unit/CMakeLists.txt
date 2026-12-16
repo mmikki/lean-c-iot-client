@@ -68,6 +68,19 @@ target_link_libraries(test_cfg_simple PRIVATE iotc_cfg_simple)
 add_dependencies(test_cfg_simple api_vectors)
 iotc_unit_test(test_recon)
 target_link_libraries(test_recon PRIVATE iotc_recon iotc_reg)
+# RCN-5: the module built beyond the client's receive buffer, which only
+# its start can check. Its objects are under tests/, which
+# scripts/coverage.py doesn't measure: the module is measured as built.
+add_library(iotc_recon_variant STATIC ${PROJECT_SOURCE_DIR}/src/recon/recon.c ${PROJECT_SOURCE_DIR}/src/recon/recon_device.c
+    ${PROJECT_SOURCE_DIR}/src/recon/recon_cbor.c ${PROJECT_SOURCE_DIR}/src/recon/recon_own.c
+    ${PROJECT_SOURCE_DIR}/src/recon/recon_psa.c)
+target_include_directories(iotc_recon_variant PUBLIC ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/include/iotc/recon
+    ${PROJECT_SOURCE_DIR}/pal/include)
+target_compile_definitions(iotc_recon_variant PUBLIC RECON_DOMAIN_BYTES=1024)
+target_link_libraries(iotc_recon_variant PUBLIC iotc_reg tfpsacrypto)
+target_compile_options(iotc_recon_variant PRIVATE ${IOTC_WARNINGS})
+iotc_unit_test(test_recon_limits)
+target_link_libraries(test_recon_limits PRIVATE iotc_recon_variant)
 iotc_unit_test(test_store_lfs)
 target_sources(test_store_lfs PRIVATE sim_flash.c)
 target_link_libraries(test_store_lfs PRIVATE iotc_store_lfs)

@@ -413,6 +413,38 @@ static void test_refused_it_registers_on_a_later_connection_only_after_the_delay
     (void)registration();
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 3.1.1 has no Maximum Packet Size: the SUBSCRIBE goes */
+/* Failures of the registration subscription among the events since n_events was 0. */
+static unsigned int unsent(const char *filter)
+{
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; i < n_events; i++) {
+        n += events[i].type == IOTC_EV_SUBSCRIBED && !events[i].u.subscription.ok &&
+             strcmp(events[i].u.subscription.sub->filter, filter) == 0;
+    }
+    return n;
+}
+
+static void test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while(void)
+{
+    connected_with_reg();
+    (void)sent_sub(0x80, TOPIC_ACK);
+    lose();
+    n_events = 0;
+    reconnect_max(false, 20);   /* a SUBSCRIBE larger than the server takes: it can't be sent */
+    TEST_ASSERT_EQUAL_UINT(1, unsent(TOPIC_ACK));
+    for (int i = 0; i < 10; i++) {
+        (void)step();
+    }
+    TEST_ASSERT_EQUAL_UINT(1, unsent(TOPIC_ACK));   /* not again at once: the client would loop */
+    pal.now_ms += 100U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(2, unsent(TOPIC_ACK));   /* again after the retry time */
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+#endif
+
 static void test_a_refused_subscription_is_a_refusal(void)
 {
     connected_with_reg();
@@ -467,6 +499,9 @@ int main(void)
     RUN_TEST(test_acknowledgements_not_as_the_contract_has_them_are_ignored);
     RUN_TEST(test_refused_it_says_why_and_sends_nothing_more_on_the_connection);
     RUN_TEST(test_refused_it_registers_on_a_later_connection_only_after_the_delay);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while);
+#endif
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
     RUN_TEST(test_no_random_bytes_no_registration_until_there_are);
     RUN_TEST(test_the_state_is_logged);

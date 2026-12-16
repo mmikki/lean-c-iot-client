@@ -4019,3 +4019,27 @@ has the item and the `-merge=1` command for each target.
 The unit tests' coverage of `recon_device.c` is now 99% of lines and
 88% of branches, its floor raised to 87%: the field checks behind the
 CRC have their cases, a field flipped where the CRC alone would pass.
+
+### 26.6 The last two test gaps
+
+**RCN-5, a build beyond its limits.** `recon_config.h` refuses at
+compile time a domain larger than the send queue takes; the receive
+buffer, the core's `IOTC_MQTT_BUFFER`, only the start can check.
+`test_recon_limits.c` builds the module apart, with domains of 1,024
+bytes, and its start must fail with `too_large`. RCN-5 is done.
+
+**The simple model's subscription asked for again.** Two tests on the
+fake broker: a module attached first fills the client's command queue,
+and the model asks again after its retry time; and a connection lost
+before the SUBACK, after which the next connection subscribes once.
+`cfg_simple.c` is now at 99% and 79%, its floor raised and its note
+gone.
+
+**What the tests found:** registration and the simple model asked again
+*at once* for a subscription the client couldn't send. A server whose
+Maximum Packet Size is below the SUBSCRIBE makes that last: the module
+queued it, the client failed it and woke, and so on, in a loop with no
+time passing. Decided by the owner on 2026-12-16: they wait their retry
+time, 100 ms, as for a full queue. Each has a test, a server that takes
+20-byte packets, which fails without the fix ("the client never
+settles"). The reconciled module already waited its resend time.

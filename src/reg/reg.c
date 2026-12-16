@@ -307,8 +307,11 @@ static void on_event(iotc_module_t *m, const iotc_event_t *e)
         failed(r, IOTC_REG_WHY_SUBSCRIBE_REFUSED, NULL);
         refuse(r, why, sizeof(why) - 1U);
     } else {
-        r->subscribe = true;   /* not sent: again at the next step */
-        r->subscribe_ms = iotc_module_now(r->c);
+        /* Not sent: again after a while, not at the next step. What kept it
+         * from going, a server's Maximum Packet Size below it say, may not
+         * pass, and asking at once would wake the client in a loop. */
+        r->subscribe = true;
+        r->subscribe_ms = iotc_module_now(r->c) + REG_RETRY_MS;
     }
 }
 

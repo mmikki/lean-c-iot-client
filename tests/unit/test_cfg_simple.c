@@ -208,6 +208,39 @@ static void test_it_subscribes_again_after_a_lost_session(void)
     (void)registration();
 }
 
+#if !IOTC_MQTT_V311   /* MQTT 3.1.1 has no Maximum Packet Size: the SUBSCRIBE goes */
+/* Failures of the model's subscription among the events since n_events was 0. */
+static unsigned int unsent(const char *filter)
+{
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; i < n_events; i++) {
+        n += events[i].type == IOTC_EV_SUBSCRIBED && !events[i].u.subscription.ok &&
+             strcmp(events[i].u.subscription.sub->filter, filter) == 0;
+    }
+    return n;
+}
+
+static void test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while(void)
+{
+    connected_with_reg();
+    (void)sent_sub(0x80, TOPIC_CONFIG);
+    (void)sent_sub(0x80, TOPIC_ACK);
+    lose();
+    n_events = 0;
+    reconnect_max(false, 20);   /* a SUBSCRIBE larger than the server takes: it can't be sent */
+    TEST_ASSERT_EQUAL_UINT(1, unsent(TOPIC_CONFIG));
+    for (int i = 0; i < 10; i++) {
+        (void)step();
+    }
+    TEST_ASSERT_EQUAL_UINT(1, unsent(TOPIC_CONFIG));   /* not again at once: the client would loop */
+    pal.now_ms += 100U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(2, unsent(TOPIC_CONFIG));   /* again after the retry time */
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+#endif
+
 static void test_a_refused_subscription_is_a_refusal(void)
 {
     connected_with_reg();
@@ -216,6 +249,92 @@ static void test_a_refused_subscription_is_a_refusal(void)
     TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_REFUSED));
     TEST_ASSERT_EQUAL_STRING("subscription refused", refused_reason);
     TEST_ASSERT_EQUAL_STRING("subscribe_refused", fake_pal_log_str(&pal, last_log("reg.failed"), "why"));
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+/* A module attached before the others that fills the client's command
+ * queue from its connected hook, as a module with many subscriptions may. */
+static char hog_filters[IOTC_COMMAND_QUEUE_LEN][16];
+static struct {
+    iotc_sub_t sub;
+} hog_subs[IOTC_COMMAND_QUEUE_LEN];
+
+static void hog_connected(iotc_module_t *m, bool session_present)
+{
+    (void)m, (void)session_present;
+    for (int i = 0; i < IOTC_COMMAND_QUEUE_LEN; i++) {
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &hog_subs[i].sub));
+    }
+}
+
+static iotc_module_t hog = { "hog", hog_connected, NULL, NULL, NULL, NULL, false };
+
+static void attach_hog_and_reg(void)
+{
+    for (int i = 0; i < IOTC_COMMAND_QUEUE_LEN; i++) {
+        (void)snprintf(hog_filters[i], sizeof(hog_filters[i]), "hog/%d", i);
+        hog_subs[i].sub = sub_on(hog_filters[i], 0);
+    }
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_attach(&client, &hog));
+    attach_reg();
+}
+
+/* Every SUBSCRIBE sent since the last look, granted; whether one was the
+ * model's. */
+static bool grant_subscribes(void)
+{
+    fake_packet_t k;
+    bool config = false;
+
+    while (fake_broker_next(&pal, &sent_pos, &k)) {
+        uint16_t packet_id = 0;
+        char filter[128];
+        uint8_t options;
+
+        if (k.type != 0x80) {
+            continue;
+        }
+        TEST_ASSERT_TRUE(fake_broker_parse_sub(&k, &packet_id, filter, sizeof(filter), &options));
+        config = config || strcmp(filter, TOPIC_CONFIG) == 0;
+        fake_broker_suback(&pal, packet_id, 0, NULL);
+    }
+    return config;
+}
+
+static void test_a_subscription_the_full_queue_couldnt_take_is_asked_for_again(void)
+{
+    bool config = false;
+    uint32_t from;
+
+    reg_defaults();
+    after_init = attach_hog_and_reg;
+    connected();
+    from = pal.now_ms;
+    for (int i = 0; i < 20 && !config; i++) {
+        config = grant_subscribes();
+        TEST_ASSERT_TRUE(!config || pal.now_ms - from >= 100U);   /* not before the retry time */
+        (void)settle();
+        pal.now_ms += 50U;
+        (void)settle();
+    }
+    TEST_ASSERT_TRUE(config);
+    (void)grant_subscribes();
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERING, iotc_reg_state(&reg));
+}
+
+static void test_a_subscription_lost_with_the_connection_is_asked_for_on_the_next(void)
+{
+    connected_with_reg();
+    (void)sent_sub(0x80, TOPIC_CONFIG);   /* no SUBACK: the connection goes first */
+    (void)sent_sub(0x80, TOPIC_ACK);
+    lose();
+    reconnect(false);
+    (void)sent_sub(0x80, TOPIC_CONFIG);   /* once: the lost one isn't asked for again as well */
+    (void)sent_sub(0x80, TOPIC_ACK);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    pal.now_ms += 1000U;
+    (void)settle();
     TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
@@ -652,7 +771,12 @@ int main(void)
     RUN_TEST(test_topics_over_the_profiles_limits_fail_at_start);
     RUN_TEST(test_registration_waits_for_its_subscription_too);
     RUN_TEST(test_it_subscribes_again_after_a_lost_session);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while);
+#endif
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
+    RUN_TEST(test_a_subscription_the_full_queue_couldnt_take_is_asked_for_again);
+    RUN_TEST(test_a_subscription_lost_with_the_connection_is_asked_for_on_the_next);
     RUN_TEST(test_configuration_before_the_acknowledgement_is_dropped_and_logged);
     RUN_TEST(test_the_debug_domain_sets_log_levels_now);
     RUN_TEST(test_a_debug_domain_with_any_part_wrong_is_refused_whole);

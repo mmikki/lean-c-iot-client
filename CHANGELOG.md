@@ -28,6 +28,11 @@ the public API.
   ran the flipped content while reporting the hash of the one it had,
   a drift nothing repaired. Found by the new storage faults in
   `fuzz_recon`.
+- Registration, and the simple model, asked again at once for a
+  subscription the client couldn't send, as when it is larger than the
+  server's Maximum Packet Size: the client woke itself in a loop on that
+  connection. They now ask again after their retry time, 100 ms, as for
+  a full command queue.
 
 ### Added
 
@@ -39,6 +44,8 @@ the public API.
 - The unit tests' `settle()` takes a wake (`pal_wake()`) as work, as
   the PALs do, so a test sees a command a module queues in its step.
 - The release checklist keeps the fuzz corpora.
+- Tests of a build beyond its limits (RCN-5, `test_recon_limits.c`)
+  and of the simple model's subscription asked for again.
 
 ## [0.2.0] - 2026-12-15
 

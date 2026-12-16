@@ -116,8 +116,11 @@ static void on_event(iotc_module_t *m, const iotc_event_t *e)
     if (e->u.subscription.server.code >= 0x80U) {
         r->sub_refused = true;   /* the server won't let the device read its domains */
     } else {
-        r->subscribe = true;   /* not sent: again at the next step */
-        r->subscribe_ms = iotc_module_now(r->c);
+        /* Not sent: again after a while, not at the next step. What kept it
+         * from going, a server's Maximum Packet Size below it say, may not
+         * pass, and asking at once would wake the client in a loop. */
+        r->subscribe = true;
+        r->subscribe_ms = iotc_module_now(r->c) + CFG_RETRY_MS;
     }
 }
 
