@@ -547,13 +547,15 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     if (status != IOTC_OK) {
         return failed(r, status == IOTC_E_ARG ? IOTC_RECON_WHY_INITIAL : IOTC_RECON_WHY_STORAGE, status);
     }
-    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
-        const iotc_log_field_t f[2] = {
+    /* A warning if storage had damaged records: flash that fails. */
+    if (IOTC_LOG_ON(r->dev.damaged > 0U ? IOTC_LOG_WARN : IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[3] = {
             IOTC_F_U32(IOTC_KEY_DOMAINS, r->dev.count),
             IOTC_F_U32(IOTC_KEY_BLOCK, r->dev.counts.report_block),
+            IOTC_F_U32(IOTC_KEY_DAMAGED, r->dev.damaged),
         };
 
-        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_RECON_STARTED, f, 2);
+        iotc_log(c, r->dev.damaged > 0U ? IOTC_LOG_WARN : IOTC_LOG_INFO, IOTC_LOG_RECON_STARTED, f, 3);
     }
 
     r->sub.filter = r->filter;

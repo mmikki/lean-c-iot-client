@@ -100,11 +100,15 @@ uint32_t step(void)
     return next;
 }
 
+/* Steps until the client waits: until a step asks for a later time and
+ * didn't wake the client (pal_wake), as the PALs' pal_wait() returns at
+ * once after a wake. */
 uint32_t settle(void)
 {
     for (int i = 0; i < 50; i++) {
+        unsigned int wakes = pal.wakes;
         uint32_t next = step();
-        if (next != pal.now_ms) {
+        if (next != pal.now_ms && pal.wakes == wakes) {
             return next;
         }
     }

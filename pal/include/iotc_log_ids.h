@@ -146,7 +146,8 @@
     X(IOTC_KEY_SCHEMA, 47, "schema", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_RECON_WHY, 48, "recon_why", IOTC_VOCAB_RECON_WHY) \
     X(IOTC_KEY_RECON_RESULT, 49, "recon_result", IOTC_VOCAB_RECON_RESULT) \
-    X(IOTC_KEY_QUEUED, 50, "queued", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_QUEUED, 50, "queued", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_DAMAGED, 51, "damaged", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;

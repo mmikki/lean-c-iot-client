@@ -243,7 +243,9 @@ content valid. Either way it answers with a report of the domain.
   `cfg/content`, or with its state if it has moved on.
 - **Local edits' audit.** A device that allows local edits sends their
   events on `cfg/audit` until you acknowledge them on `cfg/audit/ack`,
-  with the message's `life`, once stored (RCN-16).
+  with the message's `life`, once stored (RCN-16). Its `lost` counts
+  the events it couldn't send: those its full queue dropped, and those
+  storage damaged.
 
 **Limits** (RCN-17). The registration's `config` gives them: never send
 a content larger than `domain_bytes` in deterministic CBOR (512 bytes in
@@ -258,7 +260,8 @@ differs. A device that has never been configured reports every domain
 empty, with `n` and `e` at 0.
 
 **Storage lost.** A device that lost its storage, or a domain's record,
-reports what it has left: a domain back at `n = 0` and `e = 0` with the
+which includes a record it found damaged at a start (each carries a
+CRC), reports what it has left: a domain back at `n = 0` and `e = 0` with the
 factory's content (the empty map for most) is as the factory made it.
 So keep each device's factory record of every domain for as long as you
 keep the device, even once you drop older records of your changes; then

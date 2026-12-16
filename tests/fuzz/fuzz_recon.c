@@ -11,14 +11,22 @@
  * and flush, 7 disconnect, 8 the resend timer and flush, 9 a restart
  * (RAM lost, storage kept), 10 storage that refuses writes from the
  * payload[0] % 8'th on (0: none), 11 a send hook that refuses
- * (payload[0] odd). Seeds: seeds_recon.py.
+ * (payload[0] odd), 12 storage damaged: record payload[0] % RECORDS
+ * becomes the rest of the payload, or is erased if there is none, as
+ * flash may hold anything after a fault; 13 storage damaged in place:
+ * in record payload[0] % RECORDS, if it has one, the byte at payload[1..2]
+ * (big-endian, within the record) XORed with payload[3], as a few bits
+ * flipped. The device reads either at the next restart. Seeds:
+ * seeds_recon.py.
  *
  * Beyond the sanitizers, it checks what the device promises: each message
  * it sends is deterministic CBOR within a packet, each content it applies
  * is deterministic CBOR within a domain's size, each domain's stored
- * content is the one its hash names, and the device's life is never 0 and
- * outlives a restart. Each licence goes to the example verifier as well
- * (recon_psa.c), with a key of the fuzzer's own.
+ * content is the one its hash names, also after storage was damaged, and
+ * the device's life is never 0 and outlives a restart, unless its counters
+ * were damaged. Its verifier stands in for the integrator's: the
+ * example one (recon_psa.c) has a target of its own, fuzz_licence, as its
+ * signature check would take most of this one's time.
  */
 #include <psa/crypto.h>
 #include <stddef.h>
@@ -51,8 +59,9 @@ static struct {
 } store[RECORDS];
 static unsigned writes, fail_from;
 static bool sends_fail;
+static bool counters_damaged;   /* since the last start: a new life is allowed */
+static bool damaged;            /* since the last start: RAM and storage may differ until it */
 static recon_device_t dev;
-static recon_psa_licensing_t lic;
 
 static void hash(void *ctx, const uint8_t *d, size_t len, uint8_t *out)
 {
@@ -67,14 +76,11 @@ static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t 
 }
 
 /* The licence's first byte stands for the verifier's verdict, the rest is
- * its ID; and the example verifier reads all of it, too. */
+ * its ID, as an integrator's verifier might give any bytes. */
 static recon_result_t verify(void *ctx, const uint8_t *licence, size_t len, const char *serial,
                              const char *domain, uint64_t now, uint8_t *id, size_t cap, size_t *id_len)
 {
-    size_t n = 0;
-    uint8_t psa_id[8];
-    (void)ctx;
-    (void)recon_psa_verify(&lic, licence, len, serial, domain, now, psa_id, sizeof psa_id, &n);
+    (void)ctx, (void)serial, (void)domain, (void)now;
     if (len == 0) {
         return RECON_E_SIGNATURE;
     }
@@ -162,32 +168,13 @@ static bool start(void)
     memset(&dev, 0, sizeof dev);
     writes = fail_from = 0;
     sends_fail = false;
+    counters_damaged = damaged = false;
     check(recon_init(&dev, &hooks, SERIAL) == RECON_OK);
     check(recon_add_domain(&dev, "alpha", 1, alpha, sizeof alpha) == RECON_OK);
     check(recon_add_domain(&dev, "beta", 2, empty, sizeof empty) == RECON_OK);
     return true;
 }
 
-static void licensing_key(void)
-{
-    static bool done;
-    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
-    psa_key_id_t key;
-    uint8_t point[PSA_EXPORT_PUBLIC_KEY_MAX_SIZE];
-    size_t len = 0;
-    if (done) {
-        return;
-    }
-    check(psa_crypto_init() == PSA_SUCCESS);
-    psa_set_key_type(&a, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
-    psa_set_key_bits(&a, 256);
-    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_MESSAGE);
-    psa_set_key_algorithm(&a, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
-    check(psa_generate_key(&a, &key) == PSA_SUCCESS);
-    check(psa_export_public_key(key, point, sizeof point, &len) == PSA_SUCCESS);
-    check(recon_psa_licensing(&lic, point, len) == PSA_SUCCESS);
-    done = true;
-}
 
 static void local_edit(const uint8_t *p, size_t len)
 {
@@ -212,7 +199,11 @@ static void local_edit(const uint8_t *p, size_t len)
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    licensing_key();
+    static bool psa_ready;
+    if (!psa_ready) {
+        check(psa_crypto_init() == PSA_SUCCESS);   /* SHA-256, the device's hash */
+        psa_ready = true;
+    }
     if (!start()) {
         return 0;
     }
@@ -262,7 +253,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (recon_init(&dev, &hooks, SERIAL) != RECON_OK) {
                 return 0;   /* storage refused: the device doesn't start, as it says */
             }
-            check(dev.counts.life == life);
+            check(counters_damaged || dev.counts.life == life);
+            counters_damaged = damaged = false;
             break;
         case 10:
             writes = 0;
@@ -271,10 +263,32 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         case 11:
             sends_fail = len > 0 && (p[0] & 1);
             break;
+        case 12:
+            if (len > 0) {
+                uint32_t id = p[0] % RECORDS;
+                size_t n = len - 1 < RECORD_MAX ? len - 1 : RECORD_MAX;
+                store[id].has = n > 0;
+                store[id].len = n;
+                memcpy(store[id].data, p + 1, n);
+                counters_damaged |= id == RECON_ID_COUNTS;
+                damaged = true;
+            }
+            break;
+        case 13:
+            if (len >= 4 && store[p[0] % RECORDS].has && store[p[0] % RECORDS].len > 0) {
+                uint32_t id = p[0] % RECORDS;
+                size_t offset = ((size_t)p[1] << 8 | p[2]) % store[id].len;
+                store[id].data[offset] ^= p[3];
+                counters_damaged |= id == RECON_ID_COUNTS;
+                damaged = true;
+            }
+            break;
         default:
             break;
         }
-        consistent();
+        if (!damaged) {
+            consistent();
+        }
     }
     return 0;
 }

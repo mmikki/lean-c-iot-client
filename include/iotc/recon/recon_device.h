@@ -39,7 +39,10 @@ typedef enum {
     RECON_E_STORAGE,        /* storage refused a write: nothing changed */
 } recon_result_t;
 
-/* The records in storage, by number. */
+/* The records in storage, by number. Each record's fixed part holds a
+ * CRC-32 over the record as written, its content too, with the CRC's own
+ * field 0 while it is computed. A record whose CRC, format or fields don't
+ * hold is damaged, and the device treats it as missing (RCN-14). */
 #define RECON_ID_COUNTS 0u                                /* the counters */
 #define RECON_ID_DOMAIN(slot) (1u + (uint32_t)(slot))     /* a domain: its header, then its content */
 #define RECON_ID_EVENT(seq) (1u + RECON_MAX_DOMAINS + (uint32_t)((seq) % (RECON_AUDIT_EVENTS ? RECON_AUDIT_EVENTS : 1)))
@@ -89,6 +92,7 @@ typedef struct {
     uint8_t has_from;           /* converted by a firmware update, not yet reported as applied */
     uint16_t len;               /* the content's */
     uint16_t reserved;
+    uint32_t crc;               /* the record's, with its content */
     uint32_t schema;
     uint32_t n;                 /* the last change from the cloud applied */
     uint32_t e;                 /* local edits since */
@@ -114,6 +118,7 @@ typedef struct {
     uint32_t n;
     uint32_t e;
     uint32_t lost;              /* the events lost so far, with this one written */
+    uint32_t crc;               /* the record's */
     uint64_t at;
     uint8_t before[RECON_HASH_BYTES];
     uint8_t after[RECON_HASH_BYTES];
@@ -129,6 +134,7 @@ typedef struct {
     uint32_t acked;             /* the audit's events up to this one are stored in the cloud */
     uint32_t lost;
     uint32_t life;              /* random, not 0: the numbers above are this life's */
+    uint32_t crc;               /* the record's */
 } recon_counts_t;
 
 typedef struct {
@@ -147,6 +153,7 @@ typedef struct {
     uint8_t count;
     recon_domain_t domains[RECON_MAX_DOMAINS];   /* in the order of their names' CBOR encodings */
     recon_counts_t counts;
+    uint8_t damaged;            /* records found damaged at the start, and dropped */
     uint32_t in_block;          /* the reports in this block */
     uint64_t full;              /* a full report waiting for its acknowledgement */
     bool owe_full;              /* a full report is owed */

@@ -40,7 +40,8 @@ void on_event(void *ctx, const iotc_event_t *e);
 
 /* One step at the fake clock's time; returns the next deadline. */
 uint32_t step(void);
-/* Step until the client has nothing more to do now. */
+/* Step until the client has nothing more to do now, a wake (pal_wake)
+ * being something to do, as on the PALs. */
 uint32_t settle(void);
 /* Connect, with connack() as the broker's answer; CONNECT read, events cleared. */
 void connect_with(void (*connack)(void));

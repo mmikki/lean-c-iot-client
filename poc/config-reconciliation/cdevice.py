@@ -54,7 +54,7 @@ REJECTED = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uin
 # random source would give, but the same in every run of a seeded test.
 LIVES = itertools.count(0x5EED0001)
 
-E_AT = 16   # a domain header's e: after format, name_len, slot, has_from, len, reserved, schema, n
+E_AT = 20   # a domain header's e: after format, name_len, slot, has_from, len, reserved, crc, schema, n
 
 # The replay on a target (fw/): with RECORDING a list, each C device made
 # appends (its limits, its trace), and the trace gets what the device was

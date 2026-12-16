@@ -78,17 +78,17 @@ conflict, never silently overwritten.
 
 Measured on a Cortex-M4 at `-Os`, MQTT 5 and TLS 1.2 (`scripts/size.sh
 tls12+recon tls12+reg`), with the reference application's one domain,
-on 2026-12-15:
+on 2026-12-16:
 
 | | Simple | Reconciled |
 |---|---|---|
-| The model's code | 4,762 B | 10,890 B |
-| With registration, the JSON code they use, and the application's domain | 11,709 B | 17,446 B |
-| Their state in RAM, registration's included | 2,904 B | 4,940 B |
+| The model's code | 4,762 B | 11,620 B |
+| With registration, the JSON code they use, and the application's domain | 11,709 B | 18,176 B |
+| Their state in RAM, registration's included | 2,904 B | 4,948 B |
 | What it keeps in storage | each domain's JSON and version, but `debug` | each domain's content and counts, the report's numbers and the storage's life, and the local edits' audit events |
 
 The whole client is about 91 KB of code on the same build, so the
-difference between the models is some 6 % of it. The reconciled model's
+difference between the models is some 7 % of it. The reconciled model's
 CBOR reader and writer are its own; its hashing is Mbed TLS's SHA-256,
 which TLS needs anyway.
 

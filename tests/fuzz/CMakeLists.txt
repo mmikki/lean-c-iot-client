@@ -16,6 +16,14 @@ function(iotc_fuzz name)
 endfunction()
 
 iotc_fuzz(fuzz_recon iotc_recon)
+iotc_fuzz(fuzz_licence iotc_recon)
+
+# The client whole, over the unit tests' fake PAL and broker.
+if(TARGET fake_pal)
+    iotc_fuzz(fuzz_reg iotc_cfg_simple iotc_reg iotc_core iotc_transport_plain fake_identity fake_broker fake_pal
+              iotc_json iotc_log_names iotc_log_compact)
+    target_include_directories(fuzz_reg PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+endif()
 
 if(IOTC_FWD)
     iotc_fuzz(fuzz_local_leg iotc_fwd)

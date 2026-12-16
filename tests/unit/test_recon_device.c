@@ -731,6 +731,120 @@ static void test_the_audit_goes_in_batches_counts_what_it_lost_and_survives_a_re
     TEST_ASSERT_EQUAL_UINT16(RECON_AUDIT_EVENTS - count, dev.queued);
 }
 
+/* --- Storage damaged (RCN-14) ---------------------------------------------------------------- */
+
+/* RAM gone, storage kept, and nothing added again: what the start makes
+ * of storage alone. */
+static void start_on_storage(void)
+{
+    memset(&dev, 0, sizeof(dev));
+    n_sent = 0;
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_init(&dev, &hooks, SERIAL));
+}
+
+static void flip(uint32_t id, size_t offset, uint8_t bits)
+{
+    TEST_ASSERT_TRUE(store[id].has && offset < store[id].len);
+    store[id].data[offset] ^= bits;
+}
+
+static void test_a_domain_record_with_any_bit_flipped_is_dropped_and_counted(void)
+{
+    static const struct {
+        size_t offset;      /* in alpha's record */
+        uint8_t bits;
+    } faults[] = {
+        { sizeof(recon_head_t) + sizeof(level3) - 1U, 0x04 },   /* the content: {"level": 7}, still valid */
+        { sizeof(recon_head_t), 0x01 },                          /* the content: no longer CBOR */
+        { offsetof(recon_head_t, n), 0x01 },                     /* a count */
+        { offsetof(recon_head_t, len), 0x01 },
+        { offsetof(recon_head_t, hash), 0x80 },
+        { offsetof(recon_head_t, crc), 0x01 },
+        { offsetof(recon_head_t, name), 0x20 },                  /* "Alpha" */
+        { offsetof(recon_head_t, format), 0x01 },                /* fields a CRC alone would pass */
+        { offsetof(recon_head_t, slot), 0x01 },
+        { offsetof(recon_head_t, name_len), 0x05 },              /* 0 */
+        { offsetof(recon_head_t, name_len), 0x10 },              /* over RECON_NAME_BYTES */
+        { offsetof(recon_head_t, name) + 5U, 0x41 },             /* no NUL after "alpha" */
+        { offsetof(recon_head_t, len) + 1U, 0x02 },              /* over RECON_DOMAIN_BYTES */
+    };
+    uint8_t buf[RECON_DOMAIN_BYTES];
+
+    for (size_t k = 0; k < sizeof(faults) / sizeof(faults[0]); k++) {
+        setUp();
+        start();
+        flip(RECON_ID_DOMAIN(head_of("alpha")->slot), faults[k].offset, faults[k].bits);
+        start_on_storage();
+        TEST_ASSERT_EQUAL_UINT8(1, dev.damaged);
+        TEST_ASSERT_EQUAL_UINT8(1, dev.count);   /* beta only */
+        TEST_ASSERT_EQUAL_INT(-1, recon_read_content(&dev, "alpha", buf, sizeof(buf)));
+        /* The application starts it again, as a domain it never had. */
+        TEST_ASSERT_EQUAL_INT(RECON_OK, recon_add_domain(&dev, "alpha", 1, level3, sizeof(level3)));
+        start_on_storage();
+        TEST_ASSERT_EQUAL_UINT8(0, dev.damaged);
+        TEST_ASSERT_EQUAL_INT((long)sizeof(level3), recon_read_content(&dev, "alpha", buf, sizeof(buf)));
+    }
+}
+
+static void test_a_content_damaged_after_the_start_isnt_read(void)
+{
+    uint8_t buf[RECON_DOMAIN_BYTES];
+
+    start();
+    flip(RECON_ID_DOMAIN(head_of("alpha")->slot), sizeof(recon_head_t) + sizeof(level3) - 1U, 0x04);
+    TEST_ASSERT_EQUAL_INT(-1, recon_read_content(&dev, "alpha", buf, sizeof(buf)));
+}
+
+static void test_damaged_counters_start_a_new_life(void)
+{
+    static const size_t offsets[] = { offsetof(recon_counts_t, acked), offsetof(recon_counts_t, format) };
+
+    for (size_t k = 0; k < sizeof(offsets) / sizeof(offsets[0]); k++) {
+        setUp();
+        start();
+        uint32_t life = dev.counts.life;
+        flip(RECON_ID_COUNTS, offsets[k], 0x01);
+        life_bytes[0] = 0x55, life_bytes[1] = 0x66, life_bytes[2] = 0x77, life_bytes[3] = 0x88;
+        start_on_storage();
+        TEST_ASSERT_EQUAL_UINT8(1, dev.damaged);
+        TEST_ASSERT_TRUE(dev.counts.life != life);
+        TEST_ASSERT_EQUAL_UINT32(1, dev.counts.report_block);   /* numbers start again */
+        TEST_ASSERT_EQUAL_UINT8(2, dev.count);                  /* the domains are kept */
+    }
+}
+
+static void test_a_damaged_audit_event_is_counted_lost_once(void)
+{
+    static const size_t offsets[] = { offsetof(recon_event_t, at), offsetof(recon_event_t, format) };
+
+    for (size_t k = 0; k < sizeof(offsets) / sizeof(offsets[0]); k++) {
+        setUp();
+        start();
+        TEST_ASSERT_EQUAL_INT(RECON_OK, edit(level5, sizeof(level5), 1000));
+        uint32_t seq = head_of("alpha")->edit_seq;
+        flip(RECON_ID_EVENT(seq), offsets[k], 0x01);
+        start_on_storage();
+        TEST_ASSERT_EQUAL_UINT8(1, dev.damaged);
+        TEST_ASSERT_EQUAL_UINT32(1, dev.counts.lost);
+        TEST_ASSERT_EQUAL_UINT16(0, dev.queued);
+        start_on_storage();   /* voided in place: not counted again */
+        TEST_ASSERT_EQUAL_UINT8(0, dev.damaged);
+        TEST_ASSERT_EQUAL_UINT32(1, dev.counts.lost);
+    }
+}
+
+static void test_the_events_of_a_damaged_domain_are_counted_lost(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, edit(level5, sizeof(level5), 1000));
+    TEST_ASSERT_EQUAL_UINT16(1, dev.queued);
+    flip(RECON_ID_DOMAIN(head_of("alpha")->slot), offsetof(recon_head_t, e), 0x02);
+    start_on_storage();
+    TEST_ASSERT_EQUAL_UINT8(1, dev.damaged);
+    TEST_ASSERT_EQUAL_UINT16(0, dev.queued);       /* its domain is gone: it can't be sent */
+    TEST_ASSERT_EQUAL_UINT32(1, dev.counts.lost);  /* but the audit says one was lost */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -751,5 +865,10 @@ int main(void)
     RUN_TEST(test_an_edit_power_cut_short_is_voided_at_the_next_start);
     RUN_TEST(test_a_start_that_cant_void_an_edit_cut_short_fails);
     RUN_TEST(test_the_audit_goes_in_batches_counts_what_it_lost_and_survives_a_restart);
+    RUN_TEST(test_a_domain_record_with_any_bit_flipped_is_dropped_and_counted);
+    RUN_TEST(test_a_content_damaged_after_the_start_isnt_read);
+    RUN_TEST(test_damaged_counters_start_a_new_life);
+    RUN_TEST(test_a_damaged_audit_event_is_counted_lost_once);
+    RUN_TEST(test_the_events_of_a_damaged_domain_are_counted_lost);
     return UNITY_END();
 }

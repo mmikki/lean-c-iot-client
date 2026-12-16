@@ -422,10 +422,7 @@ static void test_a_refused_subscription_is_asked_for_again_after_the_resend_time
     (void)settle();
     TEST_ASSERT_TRUE(nothing_more_sent());
     pal.now_ms += 1U;
-    unsigned int wakes = pal.wakes;
-    (void)settle();   /* the module asks again, and wakes the client (pal_wake) */
-    TEST_ASSERT_TRUE(pal.wakes > wakes);
-    (void)settle();   /* the step the wake brings: the SUBSCRIBE */
+    (void)settle();   /* the module asks again: the SUBSCRIBE, in the step its wake brings */
     suback();
     (void)sent_cbor(OUT("state"));
     TEST_ASSERT_EQUAL_INT(IOTC_RECON_ONLINE, iotc_recon_state(&recon));
@@ -787,6 +784,28 @@ static void test_a_restart_keeps_the_life_and_lost_counters_start_a_new_one(void
     TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
 }
 
+static void test_a_domain_record_damaged_in_storage_starts_again_from_its_initial_content(void)
+{
+    static uint8_t record[sizeof(recon_head_t) + RECON_DOMAIN_BYTES];
+    size_t len = 0;
+
+    (void)online();
+    change(1, 0, 0, level5, sizeof(level5));
+    restart();
+    /* One bit of display's content: {"level": 5} would read as {"level": 7}. */
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d2", &len));
+    TEST_ASSERT_EQUAL_size_t(sizeof(recon_head_t) + sizeof(level5), len);
+    memcpy(record, fake_pal_record(&pal, "recon_d2", &len), len);
+    record[len - 1U] ^= 0x02;
+    fake_pal_put_record(&pal, "recon_d2", record, len);
+    recon_span_t report = online_report();
+    TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));   /* the initial content, not level 7 */
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "display"), "n"));   /* the cloud sends it again */
+    int started = last_log("recon.started");
+    TEST_ASSERT_EQUAL_UINT32(1, log_u32(started, "damaged"));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, pal.log[started].e.level);
+}
+
 static void test_after_a_restart_the_client_s_domains_apply_what_storage_kept(void)
 {
     iotc_mqtt_settings_t s;
@@ -882,6 +901,7 @@ int main(void)
     RUN_TEST(test_a_debug_content_with_any_part_wrong_is_refused_whole);
     RUN_TEST(test_the_client_s_mqtt_domain_sets_the_next_connection_s_settings);
     RUN_TEST(test_an_mqtt_content_with_any_part_wrong_is_refused_whole);
+    RUN_TEST(test_a_domain_record_damaged_in_storage_starts_again_from_its_initial_content);
     RUN_TEST(test_after_a_restart_the_client_s_domains_apply_what_storage_kept);
     RUN_TEST(test_a_local_edit_with_a_licence_is_applied_reported_and_audited);
     RUN_TEST(test_without_a_verifier_every_local_edit_is_refused);

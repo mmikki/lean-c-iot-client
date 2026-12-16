@@ -10,7 +10,7 @@
 #define V 1                 /* the protocol's version, in every payload */
 #define NONE UINT64_MAX
 #define BLOCK 0x10000u      /* report numbers in a block */
-#define FORMAT 1            /* the records' format */
+#define FORMAT 2            /* the records' format: 2 with their CRC */
 
 /* --- Domains in RAM ------------------------------------------------------------------ */
 
@@ -79,24 +79,63 @@ static bool acceptable(const recon_device_t *dev, const char *name, uint32_t sch
 
 /* --- Storage ---------------------------------------------------------------------------- */
 
+/* CRC-32 (IEEE 802.3), four bits at a time: a table of 64 bytes, for a
+ * start that checks every record. Continues crc, as zlib's does. */
+static uint32_t crc32(uint32_t crc, const uint8_t *p, size_t n)
+{
+    static const uint32_t nibble[16] = {
+        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
+    };
+    crc = ~crc;
+    while (n-- > 0) {
+        crc ^= *p++;
+        crc = (crc >> 4) ^ nibble[crc & 15u];
+        crc = (crc >> 4) ^ nibble[crc & 15u];
+    }
+    return ~crc;
+}
+
+/* A record's CRC: its fixed part, with the CRC's field 0, then its body.
+ * The bytes as written, padding too, so they read back the same. */
+static uint32_t record_crc(const void *fixed, size_t size, uint32_t *field, const uint8_t *body, size_t len)
+{
+    uint32_t kept = *field;
+    *field = 0;
+    uint32_t crc = crc32(crc32(0, (const uint8_t *)fixed, size), body, len);
+    *field = kept;
+    return crc;
+}
+
 /* A domain's record: its header and its content, at once (2.5). */
 static bool write_domain(recon_device_t *dev, const recon_head_t *h, const uint8_t *content, size_t len)
 {
-    return dev->hooks->write(dev->hooks->ctx, RECON_ID_DOMAIN(h->slot), (const uint8_t *)h, sizeof *h, content, len);
+    recon_head_t sealed = *h;
+    sealed.crc = record_crc(&sealed, sizeof sealed, &sealed.crc, content, len);
+    return dev->hooks->write(dev->hooks->ctx, RECON_ID_DOMAIN(h->slot), (const uint8_t *)&sealed, sizeof sealed,
+                             content, len);
 }
 
+/* A domain's content, if it is still the one its header names: the start
+ * checked the record whole, so a later fault shows here. */
 static long read_content(const recon_device_t *dev, int i, uint8_t *buf, size_t cap)
 {
     const recon_head_t *h = &dev->domains[i].head;
+    uint8_t hash[RECON_HASH_BYTES];
     if (h->len > cap) {
         return -1;
     }
     long got = dev->hooks->read(dev->hooks->ctx, RECON_ID_DOMAIN(h->slot), sizeof *h, buf, h->len);
-    return got == (long)h->len ? got : -1;
+    if (got != (long)h->len) {
+        return -1;
+    }
+    dev->hooks->hash(dev->hooks->ctx, buf, h->len, hash);
+    return memcmp(hash, h->hash, RECON_HASH_BYTES) == 0 ? got : -1;
 }
 
 static bool write_counts(recon_device_t *dev)
 {
+    dev->counts.crc = record_crc(&dev->counts, sizeof dev->counts, &dev->counts.crc, NULL, 0);
     return dev->hooks->write(dev->hooks->ctx, RECON_ID_COUNTS, (const uint8_t *)&dev->counts, sizeof dev->counts,
                              NULL, 0);
 }
@@ -107,7 +146,8 @@ static bool write_counts(recon_device_t *dev)
 static bool read_event(const recon_device_t *dev, uint32_t seq, recon_event_t *ev)
 {
     long got = dev->hooks->read(dev->hooks->ctx, RECON_ID_EVENT(seq), 0, (uint8_t *)ev, sizeof *ev);
-    return got == (long)sizeof *ev && ev->format == FORMAT && ev->seq == seq && !ev->is_void;
+    return got == (long)sizeof *ev && ev->format == FORMAT && ev->seq == seq && !ev->is_void &&
+           ev->crc == record_crc(ev, sizeof *ev, &ev->crc, NULL, 0);
 }
 
 /* Is the event with this number queued? Its record's first fields only. */
@@ -119,9 +159,18 @@ static bool queued(const recon_device_t *dev, uint32_t seq)
     return got == (long)len && ev.format == FORMAT && ev.seq == seq && !ev.is_void && seq > dev->counts.acked;
 }
 
+/* An event's record, as record id: its own, RECON_ID_EVENT(seq), or the
+ * one it replaces when a damaged record is voided in place. */
+static bool write_event_at(recon_device_t *dev, uint32_t id, const recon_event_t *ev)
+{
+    recon_event_t sealed = *ev;
+    sealed.crc = record_crc(&sealed, sizeof sealed, &sealed.crc, NULL, 0);
+    return dev->hooks->write(dev->hooks->ctx, id, (const uint8_t *)&sealed, sizeof sealed, NULL, 0);
+}
+
 static bool write_event(recon_device_t *dev, const recon_event_t *ev)
 {
-    return dev->hooks->write(dev->hooks->ctx, RECON_ID_EVENT(ev->seq), (const uint8_t *)ev, sizeof *ev, NULL, 0);
+    return write_event_at(dev, RECON_ID_EVENT(ev->seq), ev);
 }
 
 /* The oldest event that may still be queued. */
@@ -137,13 +186,44 @@ static uint32_t oldest(const recon_device_t *dev)
 
 /* --- A start ------------------------------------------------------------------------------ */
 
+static void count_damaged(recon_device_t *dev)
+{
+    if (dev->damaged < UINT8_MAX) {
+        dev->damaged++;
+    }
+}
+
+/* Is the domain record in slot, whose header h is got bytes, whole: its
+ * fields within their limits, its content deterministic CBOR that hashes
+ * as the header says, and the CRC over both right? */
+static bool domain_ok(recon_device_t *dev, unsigned slot, recon_head_t *h, long got)
+{
+    if (got != (long)sizeof *h || h->format != FORMAT || h->slot != slot || h->name_len == 0 ||
+        h->name_len > RECON_NAME_BYTES || h->name[h->name_len] != '\0' || h->len > RECON_DOMAIN_BYTES ||
+        h->len > sizeof dev->buf) {
+        return false;
+    }
+    uint8_t hash[RECON_HASH_BYTES];
+    got = dev->hooks->read(dev->hooks->ctx, RECON_ID_DOMAIN(slot), sizeof *h, dev->buf, h->len);
+    if (got != (long)h->len || h->crc != record_crc(h, sizeof *h, &h->crc, dev->buf, h->len) ||
+        !recon_cbor_check(dev->buf, h->len)) {
+        return false;
+    }
+    dev->hooks->hash(dev->hooks->ctx, dev->buf, h->len, hash);
+    return memcmp(hash, h->hash, RECON_HASH_BYTES) == 0;
+}
+
 recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const char *serial)
 {
     memset(dev, 0, sizeof *dev);
     dev->hooks = hooks;
     dev->serial = serial;
     long got = hooks->read(hooks->ctx, RECON_ID_COUNTS, 0, (uint8_t *)&dev->counts, sizeof dev->counts);
-    if (got != (long)sizeof dev->counts || dev->counts.format != FORMAT || dev->counts.life == 0) {
+    if (got != (long)sizeof dev->counts || dev->counts.format != FORMAT || dev->counts.life == 0 ||
+        dev->counts.crc != record_crc(&dev->counts, sizeof dev->counts, &dev->counts.crc, NULL, 0)) {
+        if (got >= 0) {
+            count_damaged(dev);   /* there, but not the counters */
+        }
         /* A new life: the storage is new, or lost its counters. Its
          * numbers start again, under a random life the cloud hasn't seen
          * (2.3); the domains keep what storage has of them. */
@@ -160,17 +240,32 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
     if (!write_counts(dev)) {
         return RECON_E_STORAGE;
     }
+#if RECON_AUDIT_EVENTS
+    bool dropped[RECON_MAX_DOMAINS];   /* a domain damaged: its events can't be sent, so are lost */
+    uint32_t lost = 0;
+    memset(dropped, 0, sizeof dropped);
+#endif
     for (unsigned slot = 0; slot < RECON_MAX_DOMAINS; slot++) {
         recon_head_t h;
         got = hooks->read(hooks->ctx, RECON_ID_DOMAIN(slot), 0, (uint8_t *)&h, sizeof h);
-        if (got == (long)sizeof h && h.format == FORMAT && h.slot == slot) {
-            insert(dev, &h);
-#if RECON_LOCAL_EDITS
-            if (h.edited_at > dev->trusted_time) {
-                dev->trusted_time = h.edited_at;
-            }
-#endif
+        if (got < 0) {
+            continue;   /* none */
         }
+        if (!domain_ok(dev, slot, &h, got)) {
+            /* As if missing: the application starts it again, and the
+             * cloud sends it again (RCN-14). */
+            count_damaged(dev);
+#if RECON_AUDIT_EVENTS
+            dropped[slot] = true;
+#endif
+            continue;
+        }
+        insert(dev, &h);
+#if RECON_LOCAL_EDITS
+        if (h.edited_at > dev->trusted_time) {
+            dev->trusted_time = h.edited_at;
+        }
+#endif
     }
 #if RECON_AUDIT_EVENTS
     dev->next_seq = dev->counts.acked + 1;
@@ -182,7 +277,20 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
     for (unsigned k = 0; k < RECON_AUDIT_EVENTS; k++) {
         recon_event_t ev;
         got = hooks->read(hooks->ctx, 1u + RECON_MAX_DOMAINS + k, 0, (uint8_t *)&ev, sizeof ev);
-        if (got != (long)sizeof ev || ev.format != FORMAT) {
+        if (got < 0) {
+            continue;   /* none */
+        }
+        if (got != (long)sizeof ev || ev.format != FORMAT || ev.crc != record_crc(&ev, sizeof ev, &ev.crc, NULL, 0)) {
+            /* Damaged: none of its fields can be trusted. Lost, unless it
+             * looks acknowledged; voided in place, so it counts once. */
+            count_damaged(dev);
+            lost += got != (long)sizeof ev || (!ev.is_void && ev.seq > dev->counts.acked);
+            memset(&ev, 0, sizeof ev);
+            ev.format = FORMAT;
+            ev.is_void = 1;
+            if (!write_event_at(dev, 1u + RECON_MAX_DOMAINS + k, &ev)) {
+                return RECON_E_STORAGE;
+            }
             continue;
         }
         if (ev.lost > dev->counts.lost) {
@@ -200,6 +308,7 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
          * stays. */
         int i = by_slot(dev, ev.domain);
         if (i < 0 || dev->domains[i].head.edit_seq < ev.seq) {
+            lost += i < 0 && ev.domain < RECON_MAX_DOMAINS && dropped[ev.domain];   /* it happened */
             ev.is_void = 1;
             if (!write_event(dev, &ev)) {
                 return RECON_E_STORAGE;
@@ -207,6 +316,12 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
             continue;
         }
         dev->queued++;
+    }
+    if (lost > 0) {
+        dev->counts.lost += lost;   /* the audit's next batch says so */
+        if (!write_counts(dev)) {
+            return RECON_E_STORAGE;
+        }
     }
 #endif
     return RECON_OK;

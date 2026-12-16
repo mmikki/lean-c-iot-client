@@ -3924,3 +3924,98 @@ coverage with no floor leaning on a suite CI doesn't run, a fuzz target
 for every parser of untrusted data, MEM-1 with the pool as built, the
 requirements' evidence, the PoC suite, the version's places and the
 CHANGELOG's Breaking section.
+
+## 26. After 0.2.0: the test gaps closed
+
+Planned on 2026-12-16 from the gaps the owner asked about after the
+release, and done in the order agreed: the unit tests' fixture, the
+reconciled fuzz target's speed, a fuzz target for the cloud's JSON, the
+store damaged under the fuzzer, and the corpora at release.
+
+### 26.1 The fixture sees wakes
+
+`settle()` in `tests/unit/fixture.c` stepped the client until the next
+deadline lay ahead of the fake clock. A module that queued a message
+from inside a step called `pal_wake()`, which on both real PALs ends the
+next `pal_wait()` at once, but the fixture didn't count it: the queued
+message waited for a deadline the test never reached. The test of a
+refused subscription asked again had to step by hand around it. Now
+`settle()` stops only when the next deadline is ahead **and** no wake
+came during the step, so the tests run the client as the PALs do. The
+refused subscription's test is plain again. (Checked by taking the wake
+out of the send queue: that test then fails.)
+
+### 26.2 fuzz_recon made fast, the licence apart
+
+Measured: `fuzz_recon` ran about 1,350 inputs a second, and 98% of the
+time went to the example verifier's ECDSA on every technician's edit.
+The signature check is fuzzed on its own now, `fuzz_licence`: a key the
+target makes once, its public point given to the verifier, and any input
+as a licence. It must always be refused, with no ID given. In
+`fuzz_recon` the verifier is a stand-in, the first byte its verdict and
+the rest the ID, so the fuzzer reaches every verdict and every ID,
+UTF-8 or not, without a signature. From fresh seeds it runs about 7,000
+inputs a second.
+
+### 26.3 fuzz_reg: the cloud's JSON
+
+The registration acks and the simple model's configuration documents are
+JSON from the network with no fuzz target of their own. `fuzz_reg` runs
+the whole client (core, registration, the simple model) on the fake PAL
+and broker, given acks, configuration on each domain's topic, time
+passing, and acks that carry the request ID the client sent, so the
+fuzzer gets past the ID check. Every message the client publishes must
+be valid JSON. Seeds: `seeds_reg.py`. Two minutes and 841,000 inputs
+found nothing.
+
+### 26.4 fuzz_recon starts from a damaged store
+
+Two operations were added: one replaces or erases a stored record, one
+flips bits in it. The checks that hold for an intact store are skipped
+once the store is damaged, except that nothing may crash, read out of
+bounds, or send anything but deterministic CBOR.
+
+**What the fuzzer found:** a bit flipped in a domain's stored content,
+`{"level":3}` to `{"level":7}`, was applied after a restart: the hash
+in the header was checked when the domain was written, not when it was
+read back. A flip in the header's hash or length gave a domain whose
+state the device and the cloud no longer agreed on. Events and counters
+had no check at all.
+
+**Decided by the owner on 2026-12-16: a checksum on every record.**
+- Every record, domain header, audit event and counters, carries a
+  CRC-32 (IEEE, as zlib's), over its fixed part as written and, for a
+  domain, its content. A small table (64 B of flash) keeps it cheap.
+- At start the device checks each domain's CRC, its fields, its content
+  as CBOR, and the content against the hash. A domain that fails is
+  dropped: it starts again from its initial content, and the cloud's
+  reconciliation sends it again (RCN-14).
+- Damaged counters start a new life. A damaged audit event is rewritten
+  as a void one, and counted in the audit's `lost` if it wasn't yet
+  acknowledged; so are the events of a dropped domain.
+- `recon.started` gains the field `damaged` (key 51), and is logged at
+  warn when any was found.
+- The record format is 2. Records written by 0.2.0 have no CRC and read
+  as damaged: a device updated from 0.2.0 starts its domains from their
+  initial content once, and the cloud sends them again. 0.2.0 isn't
+  deployed, so there's no migration.
+- The counters grow by 4 B and the device by 8 B of RAM, 3,672 B. The
+  module's code grows from 10,890 B to 11,620 B on a Cortex-M4 at
+  `-Os`, and registration with it from 17,446 B to 18,176 B
+  (`scripts/size.sh`). MEM-1 is unchanged: the device is in the
+  application's static data, not the pool.
+
+The cases are unit tests in `test_recon_device.c` (any bit of a domain
+record, content damaged after the start, counters, events, the events
+of a dropped domain) and `test_recon.c` (the client's start), and the
+fuzzer's inputs are named seeds in `seeds_recon.py`.
+
+### 26.5 The corpora at release
+
+What the fuzzers grow between releases is merged back into the seeds:
+the release checklist in [maintaining.md](maintaining.md), section 2,
+has the item and the `-merge=1` command for each target.
+
+The unit tests' coverage of `recon_device.c` is now 99% of lines and
+88% of branches, its floor raised to 87%: the field checks behind the
+CRC have their cases, a field flipped where the CRC alone would pass.

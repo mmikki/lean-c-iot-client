@@ -19,7 +19,7 @@
       "$ref": "common.schema.json#/definitions/life"
     },
     "lost": {
-      "description": "Events the device's queue dropped, unsent, since it started counting.",
+      "description": "Events the device lost, unsent, since it started counting: dropped by its full queue, or found damaged in storage.",
       "type": "integer",
       "minimum": 0
     },

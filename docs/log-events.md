@@ -157,7 +157,7 @@ itself, which the cloud keeps.
 
 | ID | Name | Level | Fields | When |
 |---|---|---|---|---|
-| 0x0601 | `recon.started` | info | `domains`: how many the device keeps; `block`: this start's block of report numbers (RCN-7) | `iotc_recon_init()` started: each domain is applied (`recon.applied` before this) and the module is attached. |
+| 0x0601 | `recon.started` | info; warn if `damaged` | `domains`: how many the device keeps; `block`: this start's block of report numbers (RCN-7); `damaged`: records storage held damaged, dropped (RCN-14) | `iotc_recon_init()` started: each domain is applied (`recon.applied` before this) and the module is attached. A damaged domain starts again from its initial content, and the cloud sends it again; damaged counters start a new life; a damaged audit event is counted as lost. |
 | 0x0602 | `recon.failed` | error | `recon_why`: `config`, `too_large`, `storage` or `initial` | `iotc_recon_init()` refused to start: its configuration (`config`), a topic or a limit beyond the client's (`too_large`, RCN-5), storage that refused the start's writes (`storage`), or an initial content the application finds invalid (`initial`, after its `recon.refused`). |
 | 0x0603 | `recon.state` | info | `recon_state` | The module enters a state: `subscribing` once connected, `online` with the registration stored (RCN-4) and its subscription granted, as the full report goes, `offline` when the connection ends. |
 | 0x0604 | `recon.received` | info | `msg`; `bytes`: the payload's | A message from the cloud, checked (RCN-3), goes to the device. |
@@ -234,6 +234,7 @@ doesn't see the core's level, and its events are rare.
 | 48 | `recon_why` | a reconciliation reason |
 | 49 | `recon_result` | a reconciliation result |
 | 50 | `queued` | boolean |
+| 51 | `damaged` | number |
 
 ## Vocabularies
 

@@ -260,6 +260,20 @@ the audit couldn't account for. (Tried by the C spike, with power
 failing at every write: the PoC's README, "The C spike's storage, in
 records".)
 
+**Every record carries a CRC-32**, over the record as written, its
+content too, and a start checks each record before it trusts it: the
+CRC, the fields' limits, and for a domain that its content is
+deterministic CBOR with the hash its header names. Flash can flip a bit
+in a record that is otherwise whole, which an atomic write doesn't
+prevent, and neither the Linux store nor LittleFS's file data is
+checked for it. A damaged record is treated as missing: a domain starts
+again from its initial content and the cloud sends it again, damaged
+counters start a new life, and an audit event damaged, or of a domain
+damaged, is counted among the lost, so the audit still accounts for it.
+The start logs how many it found (`recon.started`, `damaged`). (Found by
+the fuzz target `fuzz_recon`, with bits flipped in storage, after
+0.2.0: api-design.md, section 26.)
+
 ### 2.6 Drift and its resolution
 
 A domain with local edits (`e > 0`) has **drifted**. The cloud marks it,

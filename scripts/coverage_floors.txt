@@ -39,7 +39,7 @@ src/profiles/aws_iot.c          100 100
 src/profiles/generic.c          100 100
 src/recon/recon.c               98  82
 src/recon/recon_cbor.c          100 98
-src/recon/recon_device.c        99  86
+src/recon/recon_device.c        99  87
 src/recon/recon_own.c           96  84   # test_recon.c; test_reconciliation.py against the PoC's cloud
 src/recon/recon_psa.c           95  88
 src/reg/reg.c                   92  81

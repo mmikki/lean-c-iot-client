@@ -78,6 +78,11 @@ item is there because a release once depended on it.
   targets and in `scripts/check.sh`'s list, with seeds that reach its
   deep paths; each run long enough to stop finding (minutes, not the
   default 30 s) once before the release.
+- [ ] **The fuzz corpora kept:** what those runs learned goes back into
+  the seeds, minimised, so CI and the next release start from it, not
+  from the seeds alone. For each target `t`:
+  `build/fuzz/tests/fuzz/t -merge=1 tests/fuzz/corpus/t build/fuzz/corpus/t`
+  in `scripts/podman.sh`, and the new files committed.
 - [ ] **Proofs of concept** whose code the client ships
   (`poc/config-reconciliation`) pass, on each device, as the `poc` step.
 - [ ] A bug a test finds is fixed with a test that would have found it,

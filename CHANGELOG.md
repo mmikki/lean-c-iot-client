@@ -9,6 +9,37 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- **The reconciled device's records carry a CRC-32** (record format 2),
+  and a start checks every record: the CRC, the fields' limits, and a
+  domain's content against its hash. A record with a bit flipped in
+  flash is treated as lost, as one cut short already was (RCN-14): the
+  domain starts again from its initial content and the cloud sends it
+  again; damaged counters start a new life; an audit event damaged, or
+  of a domain damaged, counts in the audit's `lost`. `recon.started`
+  gives the number of damaged records, and is a warning if any. Records
+  written by 0.2.0 read as damaged: a device updated from it starts
+  anew, and the cloud configures it again. 8 bytes more RAM.
+
+### Fixed
+
+- A bit flipped in a stored domain's content went unseen: the device
+  ran the flipped content while reporting the hash of the one it had,
+  a drift nothing repaired. Found by the new storage faults in
+  `fuzz_recon`.
+
+### Added
+
+- **Fuzz targets:** `fuzz_licence`, the example licence verifier, apart
+  from `fuzz_recon`, which runs about six times faster for it;
+  `fuzz_reg`, registration and the simple model's configuration, JSON
+  from the cloud, on the whole client; and `fuzz_recon` damages and
+  flips bits in storage before a restart.
+- The unit tests' `settle()` takes a wake (`pal_wake()`) as work, as
+  the PALs do, so a test sees a command a module queues in its step.
+- The release checklist keeps the fuzz corpora.
+
 ## [0.2.0] - 2026-12-15
 
 Configuration reconciliation becomes the client's configuration model,

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Seeds for fuzz_recon: a cloud's and a technician's side of a few
 sessions, in the fuzz target's input format, { op, len[2], payload }...
-(fuzz_recon.c).
+(fuzz_recon.c); and for fuzz_licence, licences (fuzz_licence.c).
 
-    python3 -I tests/fuzz/seeds_recon.py tests/fuzz/corpus/fuzz_recon
+    python3 -I tests/fuzz/seeds_recon.py tests/fuzz/corpus
 """
 import hashlib
 import pathlib
 import struct
 import sys
 
-STATE_ACK, AUDIT_ACK, CHANGE, FETCH, OTHER, EDIT, CONNECT, DISCONNECT, RESEND, RESTART, STORAGE, SENDS = range(12)
+STATE_ACK, AUDIT_ACK, CHANGE, FETCH, OTHER, EDIT, CONNECT, DISCONNECT, RESEND, RESTART, STORAGE, SENDS, DAMAGE, FLIP = range(14)
+COUNTS, FIRST_DOMAIN, FIRST_EVENT = 0, 1, 17   # record numbers: RECON_ID_* with the default limits
 LIFE = 0x5A5A5A5A          # the fuzz target's random bytes
 FIRST_REPORT = 65537       # block 1, count 1
 
@@ -96,17 +97,51 @@ SEEDS = {
     "restart": op(EDIT, edit(0, 10, b"\x00L-1", cbor({"level": 5}))) + op(RESTART) + ONLINE,
     "storage_fails": op(STORAGE, b"\x02") + op(EDIT, edit(0, 10, b"\x00L-1", cbor({"level": 5}))) + op(RESTART),
     "sends_fail": op(SENDS, b"\x01") + op(CONNECT) + op(SENDS, b"\x00") + op(RESEND) + op(DISCONNECT),
+    # Storage damaged, then read at a restart.
+    "damaged_counters": op(DAMAGE, bytes([COUNTS]) + b"\xff" * 8) + op(RESTART) + ONLINE,
+    "erased_counters": op(DAMAGE, bytes([COUNTS])) + op(RESTART) + ONLINE,
+    "damaged_domain": op(DAMAGE, bytes([FIRST_DOMAIN]) + bytes(40)) + op(RESTART) + op(CONNECT),
+    "erased_domain": op(DAMAGE, bytes([FIRST_DOMAIN + 1])) + op(RESTART) + op(CONNECT),
+    "damaged_event": op(EDIT, edit(0, 10, b"\x00L-1", cbor({"level": 5}))) + op(DAMAGE, bytes([FIRST_EVENT, 1, 2]))
+    + op(RESTART) + op(CONNECT),
+    "flipped_domain_len": op(FLIP, bytes([FIRST_DOMAIN, 0, 4, 0x01])) + op(RESTART) + op(CONNECT),
+    "flipped_domain_hash": op(FLIP, bytes([FIRST_DOMAIN, 0, 40, 0x80])) + op(RESTART) + op(CONNECT),
+    "flipped_content": op(FLIP, bytes([FIRST_DOMAIN, 0, 0xA0, 0x01])) + op(RESTART) + op(CONNECT)
+    + op(FETCH, cbor({"v": 1, "hash": h(ALPHA), "domain": "alpha"})) + op(RESEND),
+    "flipped_counters": op(FLIP, bytes([COUNTS, 0, 8, 0x10])) + op(RESTART) + ONLINE,
+    "flipped_event": op(EDIT, edit(0, 10, b"\x00L-1", cbor({"level": 5}))) + op(FLIP, bytes([FIRST_EVENT, 0, 12, 0x04]))
+    + op(RESTART) + op(CONNECT),
     "other_type": op(CONNECT) + op(OTHER, b"\x00" + ack(FIRST_REPORT)) + op(OTHER, b"\x04" + ack(1)),
-    "licence": op(EDIT, edit(1, 10, cbor({"sig": bytes(64), "body": cbor({
-        "id": "L-1", "device": "SN-0001", "domains": ["beta"], "not_after": 100})}), cbor({}))),
+}
+
+
+def licence(sig=bytes(64), **body):
+    fields = {"id": "L-1", "device": "SN-0001", "domains": ["display"], "not_after": 100}
+    fields.update(body)
+    return cbor({"sig": sig, "body": cbor({k: v for k, v in fields.items() if v is not None})})
+
+
+# The example verifier's input: well formed, then each part wrong. None is
+# signed by the fuzzer's key, which no one has.
+LICENCES = {
+    "unsigned": licence(),
+    "other_device": licence(device="SN-0002"),
+    "other_domains": licence(domains=["fwd", "debug"]),
+    "no_id": licence(id=None),
+    "short_sig": licence(sig=bytes(63)),
+    "text_body": cbor({"sig": bytes(64), "body": "{}"}),
+    "no_sig": cbor({"body": cbor({})}),
+    "not_cbor": b"\xa2\x63sig",
 }
 
 
 def main():
-    out = pathlib.Path(sys.argv[1])
-    out.mkdir(parents=True, exist_ok=True)
-    for name, data in SEEDS.items():
-        (out / name).write_bytes(data)
+    root = pathlib.Path(sys.argv[1])
+    for target, seeds in (("fuzz_recon", SEEDS), ("fuzz_licence", LICENCES)):
+        out = root / target
+        out.mkdir(parents=True, exist_ok=True)
+        for name, data in seeds.items():
+            (out / name).write_bytes(data)
 
 
 if __name__ == "__main__":
