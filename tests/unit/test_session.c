@@ -294,7 +294,7 @@ static void test_a_servers_keep_alive_of_0_turns_pings_off(void)
 }
 
 /* A CONNACK leaves out what it doesn't limit (MQTT 5, 3.2.2.3): the last
- * server's limits don't hold on the next connection (UP-11). */
+ * server's limits don't hold on the next connection (UP-15). */
 static void test_a_servers_limits_end_with_its_connection(void)
 {
     static const uint8_t limits[] = {

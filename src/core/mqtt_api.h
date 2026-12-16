@@ -36,7 +36,7 @@ static inline uint16_t iotc_mqttv_server_receive_max(const MQTTContext_t *ctx)
  * which a property the CONNACK leaves out means (MQTT 5, 3.2.2.3).
  * coreMQTT 5.0.2 sets them once, in MQTT_Init(), and a CONNACK changes
  * only those it carries: a server's limit would outlive its connection
- * (docs/upstream-issues.md, UP-11). Not the client's own properties.
+ * (docs/upstream-issues.md, UP-15). Not the client's own properties.
  * records: the QoS 1 records given MQTT_InitStatefulQoS(), each way. */
 static inline void iotc_mqttv_server_defaults(MQTTContext_t *ctx, size_t records)
 {

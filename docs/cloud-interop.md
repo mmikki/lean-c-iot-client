@@ -30,7 +30,7 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
 | Assigned Client Identifier | Not used: the client always sends its ID, the serial. | — |
 | Server Reference (with 0x9C, 0x9D) | Not followed: the client connects again to its own server, after its backoff. | — |
 | Reason Strings | Logged with the refusal they come with. | `test_session.c` |
-| A property left out | MQTT's default for it, whatever an earlier server said (UP-11). | `test_session.c` |
+| A property left out | MQTT's default for it, whatever an earlier server said (UP-15). | `test_session.c` |
 
 ## 2. What the tests have found
 
@@ -57,7 +57,7 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
   server's Receive Maximum and never raises it: one server's limit of 1
   held every later connection to one QoS 1 publish in flight. Found in
   27a, 2026-12-16. Fixed: the core sets the server's limits back to
-  MQTT's defaults before each CONNACK is read (UP-11 in
+  MQTT's defaults before each CONNACK is read (UP-15 in
   [upstream-issues.md](upstream-issues.md), to report).
 - **Against EMQX** (27c), the same system tests pass as against
   Mosquitto, on both MQTT versions. Where the servers differ, the

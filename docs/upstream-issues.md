@@ -132,7 +132,7 @@ as its documentation shows.
   (`tests/unit/test_resume.c`) expects the refused delay for 0x9F, so a
   build without the patch fails.
 
-### UP-11: a server's limits outlive its connection
+### UP-15: a server's limits outlive its connection
 
 - **Status:** to check, and to report. Found by the core's unit tests in
   step 16 (api-design.md, 27a; 2026-12-16), `core_mqtt.c` lines 4222

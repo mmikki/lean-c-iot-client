@@ -23,7 +23,7 @@ the public API.
   records once lowered to a server's Receive Maximum: the next server,
   which set none, was held to them. The core now sets them back to
   MQTT's defaults before each CONNACK is read (upstream-issues.md,
-  UP-11).
+  UP-15).
 - **The forwarder tried again at once a message the cloud forbids:** QoS
   1 to a server of Maximum QoS 0, or retained to one without retained
   messages, a loop on that connection. QoS 1 now waits for a connection

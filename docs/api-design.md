@@ -4206,7 +4206,7 @@ used, longer, shorter or 0.
   refusal registration takes as the server's.
 - **A server's limits outlived its connection:** coreMQTT keeps the
   last CONNACK's limits, and its count of QoS 1 records once lowered to
-  a Receive Maximum, for every later connection (UP-11). Decided: the
+  a Receive Maximum, for every later connection (UP-15). Decided: the
   core sets them back to MQTT's defaults before each CONNACK is read.
 
 Each has a test that fails without its fix. A registration or a
