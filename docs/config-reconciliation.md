@@ -56,6 +56,14 @@ of each change it sent and the factory's record of each device.
 - **The base always exists.** A new device's base is what it was given at
   manufacture, or the empty domain (2.4), and the factory system tells the
   cloud which, per serial number. A factory reset returns to it.
+- **The cloud keeps the factory's base** for as long as it keeps the
+  device, though it may drop the records of changes older than the
+  device's `n`. A device whose storage was reset, replaced, or lost a
+  domain's record is back at `n = 0` with the factory's content: in step
+  with the cloud, which configures it again as a new device. Decided by
+  the owner on 2026-12-15, when the system tests found that a device back
+  at 0 met a cloud that had dropped that record, and waited for an
+  operator.
 - **The cloud checks its record** against what the device says, twice:
   with `e == 0`, the content must be the base; and the audit event of the
   first edit on change `n` (2.3) has the base as its content before. A
@@ -135,6 +143,18 @@ SHA-256 over those bytes, cut to its first **128 bits**.
   So storage is written once a start, not once a report, which matters
   for flash while the device resends. The number is one integer on the
   wire, 5 bytes in CBOR.
+- **The numbers rise within one life of the device's storage.** Storage
+  can be lost: a factory reset, a new flash, a damaged record of the
+  counters. The numbers start again, so the cloud would take every new
+  report for a late copy of an old one. So the device takes a random
+  32-bit **life**, not 0, whenever it starts without its counters, keeps
+  it with them, and sends it in every report and audit message (10 bytes
+  in CBOR). The cloud acknowledges with the life too, and the device
+  ignores an acknowledgement of another. At a new life the cloud starts
+  the device's numbers again; a message of a life it has seen before is a
+  late copy, and changes nothing. Random, because a count would be lost
+  with the storage it counts. Decided by the owner on 2026-12-15, when the
+  system tests found that a wiped device was never configured again.
 - **Every message is QoS 0, acknowledged by the application**, as in the
   simple model's registration. The cloud handles a report in four steps:
   it receives it, records it in its database, sees the write succeed, and
@@ -301,8 +321,10 @@ be edited:
 - **The licence's format is the integrator's.** The client defines only
   the verifier it calls: given the licence, the device's serial number,
   the domain and the time, the verifier says yes or no, and gives the
-  licence ID that the audit event keeps, as opaque bytes up to a length
-  set at build time. The protocol never reads a licence. The client's
+  licence ID that the audit event keeps, as UTF-8 text up to a length
+  set at build time; the device refuses an edit whose ID is longer or
+  isn't text, which the audit couldn't send. The protocol never reads a
+  licence. The client's
   example is the PoC's: signed with ECDSA P-256, which a device that
   speaks TLS has already, for one device, listing the domains it allows,
   short-lived.
@@ -401,7 +423,7 @@ from schema 2 to 3:
 
 ```
 {
-  "v": 1, "seq": 196649, "full": true,
+  "v": 1, "seq": 196649, "full": true, "life": 2731499201,
   "domains": {
     "telemetry":   { "schema": 3, "content": h'…', "n": 7, "e": 1,
                      "from": { "schema": 2, "content": h'…' } },
@@ -410,19 +432,20 @@ from schema 2 to 3:
 }
 ```
 
-`seq` 196649 is block 3, the device's third start, and count 41.
+`seq` 196649 is block 3, the device's third start in this life of its
+storage, and count 41.
 
 A report after a change has only the domain it changed, without `full`.
 One answering a change the device rejected for itself names the change:
 
 ```
-{ "v": 1, "seq": 196650, "domains": { "telemetry": { … } }, "rejected": 8 }
+{ "v": 1, "seq": 196650, "life": 2731499201, "domains": { "telemetry": { … } }, "rejected": 8 }
 ```
 
-**`c2d/{serial}/cfg/state/ack`**: once the report is stored (13 B):
+**`c2d/{serial}/cfg/state/ack`**: once the report is stored (23 B):
 
 ```
-{ "v": 1, "seq": 196649 }
+{ "v": 1, "seq": 196649, "life": 2731499201 }
 ```
 
 **`d2c/{serial}/cfg/audit`**: the events not yet acknowledged, and how
@@ -430,7 +453,7 @@ many the device's queue has dropped:
 
 ```
 {
-  "v": 1, "lost": 0,
+  "v": 1, "life": 2731499201, "lost": 0,
   "events": [
     { "seq": 12, "domain": "calibration", "schema": 1, "n": 2, "e": 1,
       "before": h'…', "after": h'…',
@@ -446,7 +469,7 @@ tool gave one, the product's own code (2.11).
 device drops them from its queue:
 
 ```
-{ "v": 1, "seq": 12 }
+{ "v": 1, "seq": 12, "life": 2731499201 }
 ```
 
 **`c2d/{serial}/cfg/change`**: a change, identified by its domain and `n`

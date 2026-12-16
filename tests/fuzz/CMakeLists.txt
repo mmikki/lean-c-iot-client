@@ -15,6 +15,8 @@ function(iotc_fuzz name)
     endif()
 endfunction()
 
+iotc_fuzz(fuzz_recon iotc_recon)
+
 if(IOTC_FWD)
     iotc_fuzz(fuzz_local_leg iotc_fwd)
     target_include_directories(fuzz_local_leg PRIVATE ${PROJECT_SOURCE_DIR}/src/fwd)

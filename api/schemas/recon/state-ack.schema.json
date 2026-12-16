@@ -6,7 +6,8 @@
   "type": "object",
   "required": [
     "v",
-    "seq"
+    "seq",
+    "life"
   ],
   "additionalProperties": false,
   "properties": {
@@ -15,12 +16,16 @@
     },
     "seq": {
       "$ref": "common.schema.json#/definitions/reportNumber"
+    },
+    "life": {
+      "$ref": "common.schema.json#/definitions/life"
     }
   },
   "examples": [
     {
       "v": 1,
-      "seq": 65537
+      "seq": 65537,
+      "life": 2731499201
     }
   ]
 }

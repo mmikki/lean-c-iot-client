@@ -6,7 +6,7 @@ has succeeded."""
 import dcbor
 from cloud import DRIFTED, OK, PENDING, REJECTED, UNKNOWN_BASE
 from recon import BLOCK, FIRST_REPORT, h
-from sim import Faults, World
+from sim import Faults, World, life
 
 
 def world() -> World:
@@ -53,7 +53,7 @@ def test_a_report_already_recorded_is_acknowledged_again():
     w = world()
     dev = w.devices["SN-1"]
     full = w.sizes["up.state"][0]
-    first = dcbor.encode({"v": 1, "seq": FIRST_REPORT, "full": True,
+    first = dcbor.encode({"v": 1, "seq": FIRST_REPORT, "full": True, **life(w, "SN-1"),
                           "domains": {d: dev.entry(d) for d in dev.flash["domains"]}})
     assert len(first) == full
     acks = len(w.sizes["down.state/ack"])

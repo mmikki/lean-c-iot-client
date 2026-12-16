@@ -36,12 +36,18 @@ class Record:
     n: dict = field(default_factory=dict)          # domain -> the last change's number
     # The bases: domain -> {n: (schema, hash)}, the factory's record as 0
     # and each change sent; the device reports only n. Kept from the n the
-    # device last reported.
+    # device last reported, and the factory's always: a device that lost
+    # its storage is back at it (the draft, 2.1).
     bases: dict = field(default_factory=dict)
     contradicted: dict = field(default_factory=dict)   # domain -> the n whose record the audit contradicted
     audit: dict = field(default_factory=dict)      # seq -> event
     lost: int = 0
     limits: dict | None = None   # the registration's config section (the draft, 2.11), once connected
+    # The device's storage's life (the draft, 2.3): the numbers above are
+    # its. A device without one has one life.
+    life: int | None = None
+    lives: set = field(default_factory=set)        # every life seen: a late copy of an old one changes nothing
+    past_audit: list = field(default_factory=list)  # the audits of lives before, with what they lost
 
 
 class Cloud:
@@ -138,6 +144,19 @@ class Cloud:
         if msg.get("v") != V:
             return   # a protocol the cloud doesn't know: not acknowledged
         rec = self.devices[serial]
+        life = msg.get("life")
+        if kind in ("state", "audit") and life != rec.life:
+            if life in rec.lives:
+                return   # a late copy from a life before: its device is gone, nothing to acknowledge
+            # A new life: the device's storage is new, or was lost. Its
+            # numbers start again; what it had is in its full report.
+            rec.lives.add(life)
+            rec.life = life
+            rec.seq = {}
+            if rec.audit or rec.lost:
+                rec.past_audit.append((rec.audit, rec.lost))
+            rec.audit, rec.lost = {}, 0
+        acked = {"life": life} if life is not None else {}
         if kind == "state":
             # 1. received; 2. recorded, with what it leads to; 3. the write
             # succeeded (the simulation drops a message whose write fails,
@@ -148,7 +167,7 @@ class Cloud:
             first = len(self.out)
             for domain, entry in msg["domains"].items():
                 self._state(rec, domain, entry, msg["seq"], msg.get("full", False), msg.get("rejected"))
-            self.out.insert(first, (serial, "state/ack", {"v": V, "seq": msg["seq"]}))
+            self.out.insert(first, (serial, "state/ack", {"v": V, "seq": msg["seq"], **acked}))
         elif kind == "content":
             domain = msg["domain"]
             self.store(msg["content"], domain, msg["schema"])
@@ -158,7 +177,7 @@ class Cloud:
                 rec.audit[e["seq"]] = e
                 self._check_event(rec, e)
             rec.lost = max(rec.lost, msg["lost"])
-            self._send(serial, "audit/ack", {"seq": max(rec.audit)})
+            self._send(serial, "audit/ack", {"seq": max(rec.audit), **acked})
         else:
             raise ValueError(kind)
 
@@ -187,7 +206,7 @@ class Cloud:
         rec.view[domain] = entry
         # The records older than the device's n can't be its base again.
         if domain in rec.bases:
-            rec.bases[domain] = {k: v for k, v in rec.bases[domain].items() if k >= entry["n"]}
+            rec.bases[domain] = {k: v for k, v in rec.bases[domain].items() if k >= entry["n"] or k == 0}
         if rec.contradicted.get(domain, entry["n"]) != entry["n"]:
             del rec.contradicted[domain]   # a newer change applied: a base the cloud sent
         sent = rec.pending.get(domain)

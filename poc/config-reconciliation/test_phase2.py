@@ -6,7 +6,7 @@ import pytest
 import dcbor
 from chaos import Run
 from cloud import CONFLICT, DRIFTED, OK
-from sim import World
+from sim import World, life
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def test_a_lost_answer_is_read_from_the_next_report(world):
 def test_a_late_copy_of_an_old_report_is_ignored(world):
     dev = world.devices["SN-1"]
     world.edit("SN-1", "debug", {"level": 5})
-    old = dcbor.encode({"v": 1, "seq": 1, "full": True,
+    old = dcbor.encode({"v": 1, "seq": 1, "full": True, **life(world, "SN-1"),
                         "domains": {"debug": {**dev.entry("debug"), "content": b"\0" * 16}}})
     world.up["SN-1"].append(("state", old))
     world.run()

@@ -3,7 +3,10 @@
 Status: **decided** on 2026-12-08. The owner's answers (marked **WA**,
 working assumptions while planning) are now requirements: requirements.md,
 section 4.10. This page keeps the reasons. Where it and the requirements
-differ, the requirements win.
+differ, the requirements win. Its configuration (section 6) is the
+simple model's, which is now kept for teaching; the client's default is
+the reconciled model (api-design.md, section 25), with its own topics,
+`cfg/#`.
 
 ## 1. Where we are
 

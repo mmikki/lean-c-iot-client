@@ -75,17 +75,18 @@ static void ignored(iotc_recon_t *r, iotc_recon_why_t why)
     }
 }
 
-/* recon.applied or recon.refused: a content and what the application made of it. */
+/* recon.applied, or recon.refused with why: a content and what became of it. */
 static void log_content(iotc_recon_t *r, iotc_log_level_t level, iotc_log_id_t id, const char *domain,
-                        uint32_t schema, size_t len)
+                        uint32_t schema, size_t len, iotc_recon_why_t why)
 {
-    const iotc_log_field_t f[3] = {
+    const iotc_log_field_t f[4] = {
         IOTC_F_STR(IOTC_KEY_DOMAIN, domain),
         IOTC_F_U32(IOTC_KEY_SCHEMA, schema),
         IOTC_F_U32(IOTC_KEY_BYTES, len),
+        IOTC_F_NAME(IOTC_KEY_RECON_WHY, (uint32_t)why),
     };
 
-    iotc_log(r->c, level, id, f, 3);
+    iotc_log(r->c, level, id, f, id == IOTC_LOG_RECON_REFUSED ? 4U : 3U);
 }
 
 static void log_message(iotc_recon_t *r, iotc_log_id_t id, recon_type_t type, size_t len, bool queued)
@@ -140,9 +141,31 @@ static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t 
     bool ok = d != NULL && (d->valid == NULL || d->valid(ctx_at(r, i), schema, content, len));
 
     if (!ok && IOTC_LOG_ON(IOTC_LOG_WARN)) {
-        log_content(r, IOTC_LOG_WARN, IOTC_LOG_RECON_REFUSED, domain, schema, len);
+        log_content(r, IOTC_LOG_WARN, IOTC_LOG_RECON_REFUSED, domain, schema, len,
+                    d == NULL ? IOTC_RECON_WHY_NO_DOMAIN : IOTC_RECON_WHY_APP);
     }
     return ok;
+}
+
+// cppcheck-suppress constParameterCallback ; the device's hook type
+static void rejected(void *ctx, const char *domain, uint32_t schema, size_t len, bool too_large)
+{
+    if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        iotc_recon_t *r = ctx;
+
+        log_content(r, IOTC_LOG_WARN, IOTC_LOG_RECON_REFUSED, domain, schema, len,
+                    too_large ? IOTC_RECON_WHY_TOO_LARGE : IOTC_RECON_WHY_INVALID);
+    }
+}
+
+// cppcheck-suppress constParameterCallback ; the device's hook type
+static void random_bytes(void *ctx, uint8_t *out, size_t len)
+{
+    const iotc_recon_t *r = ctx;
+
+    if (pal_random(iotc_module_pal(r->c), out, len) != IOTC_OK) {
+        memset(out, 0, len);   /* the device takes a life of 1 */
+    }
 }
 
 // cppcheck-suppress constParameterCallback ; the device's hook type
@@ -153,7 +176,7 @@ static void apply(void *ctx, const char *domain, uint32_t schema, const uint8_t 
 
     if (i < domains(r)) {
         if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
-            log_content(r, IOTC_LOG_INFO, IOTC_LOG_RECON_APPLIED, domain, schema, len);
+            log_content(r, IOTC_LOG_INFO, IOTC_LOG_RECON_APPLIED, domain, schema, len, IOTC_RECON_WHY_APP);
         }
         domain_at(r, i)->apply(ctx_at(r, i), content, len);
     }
@@ -515,6 +538,8 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     r->hooks.apply = apply;
     r->hooks.read = read_record;
     r->hooks.write = write_record;
+    r->hooks.random = random_bytes;
+    r->hooks.rejected = rejected;
     if (recon_init(&r->dev, &r->hooks, iotc_serial(c)) != RECON_OK) {
         return failed(r, IOTC_RECON_WHY_STORAGE, IOTC_E_INTERNAL);   /* storage refused the start's write */
     }

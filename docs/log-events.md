@@ -122,8 +122,8 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x0304 | `reg.ignored` | warn | `why`: `other_request`, `repeated`, `invalid`, `not_registered`, `acks_full` or `too_large` | An acknowledgement that changes nothing (REG-7); a configuration domain before the registration was stored, or without a name or a version to answer with (`invalid`); or a domain's acknowledgement that couldn't wait (`acks_full`) or go (`too_large`): the cloud sends the domain again. |
 | 0x0305 | `reg.failed` | error | `why`; `section`, when one is to blame: a section's name, or `topic` | `iotc_reg_init()` or `iotc_cfg_simple_init()` refused its configuration (`config`), or a topic or the registration doesn't fit (`too_large`, REG-3); or, on a connection, the registration couldn't be written (`too_large`, `section`: REG-11), there were no random bytes for its request ID (`random`), or the server refused a subscription of the module's (`subscribe_refused`), which the module treats as a refusal. |
 
-| 0x0306 | `cfg.handled` | info, or warn if refused | `domain`; `cfg_result` | A configuration domain was handled (CFG-1, CFG-2): applied, applied from the next connection, or refused. Its acknowledgement follows. The settings and the reason aren't logged: the application has them, in `IOTC_REG_EV_CONFIG`. |
-| 0x0307 | `cfg.restored` | info, or warn if refused | `domain`; `cfg_result`; `why`, when the record was damaged: `crc`, `invalid` or `too_large` | `iotc_cfg_simple_init()` read a domain the PAL kept (CFG-6) and applied it, or erased it: a damaged record (`why`), or one its handler refused (no `why`; the reason is in `IOTC_REG_EV_CONFIG`, with `restored`). A refused domain stays on its defaults, at version 0, until the cloud sends it. |
+| 0x0306 | `cfg.handled` | info, or warn if refused | `domain`; `cfg_result` | A configuration domain was handled (CFG-1, CFG-2): applied, applied from the next connection, or refused. Its acknowledgement follows. The settings and the reason aren't logged: the application has them, in the simple model's event (`iotc_cfg_event_t`). |
+| 0x0307 | `cfg.restored` | info, or warn if refused | `domain`; `cfg_result`; `why`, when the record was damaged: `crc`, `invalid` or `too_large` | `iotc_cfg_simple_init()` read a domain the PAL kept (CFG-6) and applied it, or erased it: a damaged record (`why`), or one its handler refused (no `why`; the reason is in the simple model's event, `iotc_cfg_event_t`, with `restored`). A refused domain stays on its defaults, at version 0, until the cloud sends it. |
 | 0x0308 | `cfg.store_failed` | warn | `domain`; `error`: the PAL's `iotc_status_t` | A domain applied couldn't be kept (CFG-6). It is applied all the same; after a restart it is at version 0, and the cloud sends it again. |
 
 ## Events of the forwarding module (module `fwd`)
@@ -163,7 +163,7 @@ itself, which the cloud keeps.
 | 0x0604 | `recon.received` | info | `msg`; `bytes`: the payload's | A message from the cloud, checked (RCN-3), goes to the device. |
 | 0x0605 | `recon.sent` | info | `msg`; `bytes`; `queued`: false if the client couldn't take it | A message was handed to the client (RCN-11). Not queued for want of room, it stays owed and is tried again; for another reason, such as a connection that ended, it is lost, as QoS 0 allows, and the resend covers it. |
 | 0x0606 | `recon.applied` | info | `domain`; `schema`; `bytes`: the content's | The application was given a content to apply: at start, after a change, or after a local edit (RCN-8, RCN-12). |
-| 0x0607 | `recon.refused` | warn | `domain`; `schema`; `bytes` | The application found a content invalid, or the firmware no longer has the domain (RCN-8, RCN-13). A change is answered as rejected, and a local edit refused. |
+| 0x0607 | `recon.refused` | warn | `domain`; `schema`; `bytes`; `recon_why`: `too_large`, `invalid`, `app` or `no_domain` | A content was refused: larger than a domain may be (`too_large`, RCN-17), not deterministic CBOR (`invalid`, RCN-3), invalid for the application (`app`), or of a domain the firmware no longer has (`no_domain`, RCN-13). A change is answered as rejected, and a local edit refused. |
 | 0x0608 | `recon.ignored` | warn | `recon_why`: `not_online`, `type` or `invalid` | A message from the cloud was dropped: before the full report (`not_online`), which the cloud sends again; of a type this firmware doesn't know (`type`); or not deterministic CBOR of the subset (`invalid`, RCN-3). |
 | 0x0609 | `recon.edit` | info, or warn if refused | `domain`; `recon_result` | A local edit was taken, or refused with its reason (RCN-15). |
 
@@ -332,17 +332,18 @@ part: 0 `state`, 1 `state_ack`, 2 `audit`, 3 `audit_ack`, 4 `change`,
 
 **Reconciliation reasons**, as `iotc_recon_why_t`: 0 `config`,
 1 `too_large`, 2 `storage`, 3 `initial`, 4 `not_online`, 5 `type`,
-6 `invalid`, as `recon.failed` and `recon.ignored` describe them.
+6 `invalid`, 7 `app`, 8 `no_domain`, as `recon.failed`, `recon.ignored`
+and `recon.refused` describe them.
 
 **Reconciliation results**, as `recon_result_t`: 0 `ok`, 1 `not_allowed`:
 a build without local edits, or no verifier; 2 `clock`: the clock went
 back past the last time trusted; 3 `domain`: no such domain, or the
 licence doesn't list it; 4 `signature`: the licence isn't the licensing
 server's; 5 `device`: the licence is another device's; 6 `expired`;
-7 `licence_id`: longer than the audit keeps; 8 `invalid`: not
-deterministic CBOR, too large, or not valid in its schema; 9 `full`: no
-room for another domain; 10 `storage`: storage refused a write, and
-nothing changed.
+7 `licence_id`: longer than the audit keeps, or not UTF-8 text; 8
+`invalid`: not deterministic CBOR, too large, or not valid in its
+schema; 9 `full`: no room for another domain; 10 `storage`: storage
+refused a write, and nothing changed.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,

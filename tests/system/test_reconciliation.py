@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import sys
 
-from conftest import ROOT, SERIAL, TELEMETRY
-from recon_bridge import Bridge
+import pytest
+from conftest import COMMAND, REPLY, ROOT, SERIAL, TELEMETRY, V311
+from recon_bridge import Bridge, check
 
 sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
 import dcbor  # noqa: E402  the PoC's deterministic CBOR
@@ -18,6 +19,24 @@ from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
 RECONCILING = ("--register", "--reg-ack-timeout", 1000)
+STATE = f"d2c/{SERIAL}/cfg/state"
+RESEND_S = 10  # IOTC_RECON_RESEND_MS
+
+
+def unanswered(cloud) -> dict:
+    """The device's next report, lost before the cloud had it: no
+    acknowledgement."""
+    message = cloud.wait_for_publish(STATE)
+    msg = dcbor.decode(message.payload)
+    check("state", msg)
+    return msg
+
+
+def raw_change(cloud, fields: dict) -> None:
+    """A change the PoC's cloud wouldn't make, still within the contract."""
+    msg = {"v": 1, **fields}
+    check("change", msg)
+    cloud.publish(f"c2d/{SERIAL}/cfg/change", dcbor.encode(msg), qos=0)
 
 
 def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, link, handler, cloud, tmp_path):
@@ -63,7 +82,7 @@ def test_the_client_s_own_domains_set_its_log_levels_and_its_next_connection(
     assert bridge.take("state")["domains"]["mqtt"]["n"] == 1
     bridge.desire({"keep_alive_s": 29}, domain="mqtt")  # under the limit
     assert bridge.take("state")["rejected"] == 2  # the change's number
-    device.wait_for_log("recon.refused", domain="mqtt")
+    device.wait_for_log("recon.refused", domain="mqtt", recon_why="app")
 
     bridge.desire({"level": {"recon": "warn"}}, domain="debug")
     device.wait_for_log("recon.applied", domain="debug", schema=1)  # logged before the new levels
@@ -133,3 +152,249 @@ def test_a_cloud_without_the_content_fetches_it(device, link, handler, cloud, tm
     assert content["domain"] == "telemetry" and content["schema"] == 1
     assert dcbor.decode(content["content"]) == {"enabled": True, "interval_s": 3}
     assert bridge.record.status["telemetry"] == UNKNOWN_BASE  # the content, but not the change that gave it
+
+
+# --- Registration's gate, with the reconciled model (REG-8, RCN-4, RCN-7) --------------------
+
+
+def test_nothing_goes_before_the_registration_is_stored_on_every_connection(device, link, handler, cloud, tmp_path):
+    """Neither the application's publishes nor the reconciliation's report
+    go before the cloud has stored the registration, with the device's
+    limits; after a reconnect, the same, then a full report again.
+    QoS 0: a QoS 1 message the client still holds would be sent again on
+    the new connection before the registration (api-design.md, 15, 6d)."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--qos", 0, "--state-dir", tmp_path)
+    first = handler.registration()
+    device.wait_for_log("app.subscribed", filter=COMMAND)
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    device.wait_for_log("app.not_published", topic=REPLY, why="IOTC_E_GATED")  # at once, not queued
+    cloud.expect_no_publish(STATE, duration=1.5)  # resent registrations, but no report
+
+    handler.ack(first["req"])
+    bridge.cloud.registered(SERIAL, first["config"])
+    device.wait_for_log("app.registered")
+    assert bridge.take("state")["full"] is True
+    bridge.desire({"enabled": True, "interval_s": 1})
+    bridge.take("state")
+    cloud.wait_for_publish(TELEMETRY)
+
+    link.drop_connections()
+    device.wait_for_log("app.unregistered")
+    second = handler.registration()
+    while second["req"] == first["req"]:  # a resend before the first acknowledgement
+        second = handler.registration()
+    device.wait_for_log("app.not_published", topic=TELEMETRY, why="IOTC_E_GATED")  # still enabled, gated again
+    cloud.expect_no_publish(STATE, duration=1.5)
+    cloud.expect_no_publish(TELEMETRY, duration=0.1)
+
+    handler.ack(second["req"])
+    bridge.cloud.registered(SERIAL, second["config"])
+    report = bridge.take("state")
+    assert report["full"] is True  # each connection's first report is whole
+    assert report["domains"]["telemetry"]["n"] == 1
+    assert bridge.record.status["telemetry"] == OK
+    cloud.wait_for_publish(TELEMETRY)
+
+
+# --- Lost messages: QoS 0, acknowledged by the application (RCN-7, RCN-10) -------------------
+
+
+def test_a_report_the_cloud_doesnt_acknowledge_is_sent_again_until_it_does(device, link, handler, cloud, tmp_path):
+    """The full report, and later a domain's, each lost on the way back:
+    sent again after IOTC_RECON_RESEND_MS, with a new number and what the
+    domains have then, and no more once acknowledged."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    lost = unanswered(cloud)
+    assert lost["full"] is True
+    again = bridge.take("state", timeout=RESEND_S + 5)
+    assert again["full"] is True and again["seq"] > lost["seq"]
+    assert again["domains"] == lost["domains"]
+
+    bridge.desire({"enabled": True, "interval_s": 1})
+    lost = unanswered(cloud)
+    assert lost["domains"]["telemetry"]["n"] == 1
+    again = bridge.take("state", timeout=RESEND_S + 5)
+    assert "full" not in again and again["seq"] > lost["seq"]
+    assert again["domains"]["telemetry"] == lost["domains"]["telemetry"]
+    assert bridge.record.status["telemetry"] == OK and not bridge.record.pending
+
+    cloud.expect_no_publish(STATE, duration=RESEND_S + 1)  # acknowledged: no more
+
+
+def test_a_change_sent_again_is_answered_again_and_applied_once(device, link, handler, cloud, tmp_path):
+    """The cloud resends a change whose answer it lost: the device has
+    applied it, so it answers with its state and applies nothing."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    bridge.desire({"enabled": True, "interval_s": 1})
+    lost = unanswered(cloud)  # the answer lost
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+
+    assert bridge.cloud.resend(SERIAL)  # the cloud's timer: the same change
+    bridge.send()
+    report = bridge.take("state")
+    assert report["domains"]["telemetry"] == lost["domains"]["telemetry"]
+    assert bridge.record.status["telemetry"] == OK and not bridge.record.pending
+    device.expect_no_log("app.recon_applied", duration=1)  # once only
+
+
+# --- Changes the device doesn't take (RCN-8, RCN-17) -----------------------------------------
+
+
+def test_a_change_made_for_another_state_or_schema_is_answered_with_the_state(device, link, handler, cloud,
+                                                                              tmp_path):  # fmt: skip
+    """The device never decides between two versions (design, 2.5): a
+    change that expects a state it isn't in, or another schema, is not
+    applied, and its answer is the domain's state, not a rejection."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    bridge.desire({"enabled": True, "interval_s": 1})
+    have = bridge.take("state")["domains"]["telemetry"]
+    assert have["n"] == 1
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+
+    for wrong in ({"schema": 1, "expect": [0, 0]}, {"schema": 2, "expect": [1, 0]}):
+        raw_change(cloud, {"domain": "telemetry", "n": 2, "content": dcbor.encode({"enabled": False}), **wrong})
+        report = bridge.take("state")
+        assert report["domains"]["telemetry"] == have, wrong
+        assert "rejected" not in report, wrong
+    device.expect_no_log("app.recon_applied", duration=1)
+    device.expect_no_log("recon.applied", duration=0.1)
+    cloud.wait_for_publish(TELEMETRY)  # still the cloud's settings
+
+
+def test_a_change_for_a_domain_the_device_doesnt_have_is_ignored(device, link, handler, cloud, tmp_path):
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+
+    raw_change(cloud, {"domain": "lights", "schema": 1, "n": 1, "expect": [0, 0], "content": dcbor.encode({})})
+    cloud.expect_no_publish(STATE, duration=1.5)  # nothing to report of a domain it hasn't
+    device.expect_no_log("conn.failed", duration=0.1)
+
+    bridge.desire({"enabled": True, "interval_s": 1})  # and the device goes on
+    assert bridge.take("state")["domains"]["telemetry"]["n"] == 1
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+
+
+def test_a_content_larger_than_the_device_announced_is_never_applied(device, link, handler, cloud, tmp_path):
+    """RCN-17: a content over domain_bytes is rejected; a change over the
+    client's max_packet doesn't reach the module at all, and the device
+    stays connected. The PoC's cloud refuses to make either."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    limits = bridge.registered(handler)
+    bridge.take("state")
+    with pytest.raises(ValueError):
+        bridge.desire({"enabled": True, "interval_s": 1, "note": "x" * limits["domain_bytes"]})
+
+    over = dcbor.encode({"interval_s": 1, "note": "x" * limits["domain_bytes"]})
+    assert limits["domain_bytes"] < len(over) < limits["max_packet"] - 100
+    raw_change(cloud, {"domain": "telemetry", "schema": 1, "n": 1, "expect": [0, 0], "content": over})
+    report = bridge.take("state")
+    assert report["rejected"] == 1
+    assert report["domains"]["telemetry"]["n"] == 0
+    device.wait_for_log("recon.refused", domain="telemetry", recon_why="too_large", bytes=len(over))
+    device.expect_no_log("app.recon_applied", duration=0.5)
+
+    huge = dcbor.encode({"interval_s": 1, "note": "x" * limits["max_packet"]})
+    raw_change(cloud, {"domain": "telemetry", "schema": 1, "n": 1, "expect": [0, 0], "content": huge})
+    if V311:
+        device.wait_for_log("mqtt.dropped")
+    cloud.expect_no_publish(STATE, duration=1.5)
+    device.expect_no_log("conn.failed", duration=0.1)  # still connected, still registered
+
+    bridge.desire({"enabled": True, "interval_s": 1})
+    assert bridge.take("state")["domains"]["telemetry"]["n"] == 1
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+
+
+# --- The cloud is authoritative (RCN-21) -----------------------------------------------------
+
+
+def test_the_empty_content_turns_telemetry_off_again(device, link, handler, cloud, tmp_path):
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    cloud.expect_no_publish(TELEMETRY, duration=1.5)  # off until the cloud enables it
+
+    bridge.desire({"enabled": True, "interval_s": 1})
+    bridge.take("state")
+    cloud.wait_for_publish(TELEMETRY)
+
+    bridge.desire({})  # the domain without configuration (design, 2.4)
+    report = bridge.take("state")
+    assert report["domains"]["telemetry"]["n"] == 2
+    assert report["domains"]["telemetry"]["content"] == h(EMPTY)
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)
+    cloud.expect_no_publish(TELEMETRY, duration=2.5)
+
+
+def test_registration_without_a_state_directory_is_refused_at_start(device, link):
+    """RCN-14: the reconciled domains are kept, or the cloud's view of the
+    device would be wrong after every restart."""
+    device.start("--register")
+    device.wait_for_log("app.config_error")
+    device.wait_for_exit(code=2)
+
+
+# --- Storage lost or damaged (RCN-14) --------------------------------------------------------
+
+
+def test_a_damaged_domain_record_starts_the_domain_empty_and_the_cloud_sends_it_again(device, link, handler,
+                                                                                       cloud, tmp_path):  # fmt: skip
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    bridge.desire({"enabled": True, "interval_s": 1})
+    bridge.take("state")
+    assert device.stop().code == 0
+
+    records = [p for p in tmp_path.glob("recon_d*.cfg") if b"telemetry" in p.read_bytes()]
+    assert len(records) == 1
+    records[0].write_bytes(records[0].read_bytes()[:7])  # cut short
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)  # empty: off
+    bridge.registered(handler)
+    report = bridge.take("state")
+    assert report["domains"]["telemetry"]["n"] == 0
+    assert report["domains"]["telemetry"]["content"] == h(EMPTY)
+    assert bridge.take("state")["domains"]["telemetry"]["n"] == 2  # the cloud's settings again
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    assert bridge.record.status["telemetry"] == OK
+
+
+def test_a_device_whose_storage_was_wiped_gets_the_clouds_configuration_again(device, link, handler, cloud,
+                                                                               tmp_path):  # fmt: skip
+    """A factory reset, or a new storage: the device is as the factory
+    left it (design, 2.1), and the cloud, which remembers it, brings it
+    back to what it wants."""
+    bridge = Bridge(cloud, SERIAL)
+    first, wiped = tmp_path / "first", tmp_path / "wiped"
+    first.mkdir()
+    wiped.mkdir()
+    device.start(*RECONCILING, "--state-dir", first)
+    bridge.registered(handler)
+    bridge.take("state")
+    bridge.desire({"enabled": True, "interval_s": 1})
+    bridge.take("state")
+    assert device.stop().code == 0
+
+    device.start(*RECONCILING, "--state-dir", wiped)
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)
+    bridge.registered(handler)
+    report = bridge.take("state")
+    assert report["domains"]["telemetry"]["n"] == 0
+    bridge.take("state")
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    assert bridge.record.status["telemetry"] == OK

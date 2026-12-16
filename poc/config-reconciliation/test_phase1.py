@@ -90,7 +90,9 @@ def test_drift_adopted_makes_the_edit_the_managed_version(world):
     assert world.content_of("SN-1", "debug") == {"level": 5}
     d = world.devices["SN-1"].flash["domains"]["debug"]
     assert (d["n"], d["e"]) == (1, 0)
-    assert world.cloud.devices["SN-1"].bases["debug"] == {1: (1, h(dcbor.encode({"level": 5})))}   # the base of n
+    bases = world.cloud.devices["SN-1"].bases["debug"]
+    assert bases[1] == (1, h(dcbor.encode({"level": 5})))   # the base of n
+    assert sorted(bases) == [0, 1]                          # and the factory's, kept
 
 
 def test_drift_reverted_brings_the_base_back(world):

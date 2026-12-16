@@ -217,3 +217,14 @@ if(IOTC_FWD)
     target_compile_options(test_fwd_linux PRIVATE ${IOTC_WARNINGS})
     add_test(NAME test_fwd_linux COMMAND test_fwd_linux)
 endif()
+
+# The device's side of reconciliation on its own, with fake hooks.
+add_executable(test_recon_device test_recon_device.c)
+target_link_libraries(test_recon_device PRIVATE iotc_recon unity)
+target_compile_options(test_recon_device PRIVATE ${IOTC_WARNINGS})
+add_test(NAME test_recon_device COMMAND test_recon_device)
+
+add_executable(test_recon_cbor test_recon_cbor.c)
+target_link_libraries(test_recon_cbor PRIVATE iotc_recon unity)
+target_compile_options(test_recon_cbor PRIVATE ${IOTC_WARNINGS})
+add_test(NAME test_recon_cbor COMMAND test_recon_cbor)

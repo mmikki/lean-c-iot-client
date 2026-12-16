@@ -82,10 +82,10 @@ on 2026-12-15:
 
 | | Simple | Reconciled |
 |---|---|---|
-| The model's code | 4,762 B | 10,561 B |
-| With registration, the JSON code they use, and the application's domain | 11,709 B | 17,116 B |
-| Their state in RAM, registration's included | 2,904 B | 4,932 B |
-| What it keeps in storage | each domain's JSON and version, but `debug` | each domain's content and counts, the report's numbers, and the local edits' audit events |
+| The model's code | 4,762 B | 10,890 B |
+| With registration, the JSON code they use, and the application's domain | 11,709 B | 17,446 B |
+| Their state in RAM, registration's included | 2,904 B | 4,940 B |
+| What it keeps in storage | each domain's JSON and version, but `debug` | each domain's content and counts, the report's numbers and the storage's life, and the local edits' audit events |
 
 The whole client is about 91 KB of code on the same build, so the
 difference between the models is some 6 % of it. The reconciled model's
@@ -97,8 +97,8 @@ topic):
 
 | | Simple | Reconciled |
 |---|---|---|
-| A change applied | 104 B: the domain, 64, and its acknowledgement, 40 | 158 B: the change, 73, the report, 72, and its acknowledgement, 13 |
-| At each connection, beyond the registration | nothing, unless a version differs | a full report, 169 B for three domains, and its acknowledgement, 13 |
+| A change applied | 104 B: the domain, 64, and its acknowledgement, 40 | 178 B: the change, 73, the report, 82, and its acknowledgement, 23 |
+| At each connection, beyond the registration | nothing, unless a version differs | a full report, 179 B for three domains, and its acknowledgement, 23 |
 | The registration's `config` | each domain's version | the model and the build's limits |
 
 The reconciled model sends a little more on every connection; in return
@@ -112,7 +112,10 @@ sent.
 - **A version is a name, not the content.** The cloud trusts that a
   version string means what it meant when it sent it. A restored cloud
   database, a second cloud, or a device that had its storage replaced
-  can disagree with the device unseen. A content's hash can't.
+  can disagree with the device unseen. A content's hash can't, and the
+  reconciled model's report says when the device's storage is new: a
+  wiped or reset device reports a new life, and the cloud configures it
+  again (design, 2.3).
 - **An acknowledgement, not a state.** The cloud learns that a domain was
   applied, but a lost acknowledgement leaves it guessing, and it resends
   the whole domain. The reconciled model judges by the state the device

@@ -107,9 +107,19 @@ static void test_init_checks_its_arguments_and_needs_the_client_started(void)
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_cfg_simple_init(&simple, &client, &scfg));
 }
 
+static void test_a_model_started_after_the_client_s_first_step_is_refused(void)
+{
+    reg_defaults();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    (void)step();   /* modules attach before it */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_STATE, iotc_cfg_simple_init(&simple, &client, &scfg));
+}
+
 static void test_init_refuses_domains_the_contract_wont_take(void)
 {
     iotc_cfg_domain_t bad_domains[] = {
+        { "tele-metry", check_ok, apply_nothing, NULL, false },                  /* not a name's character */
+        { "telemetry_of_the_whole_device_123", check_ok, apply_nothing, NULL, false },   /* 33: too long */
         { "mqtt", check_ok, apply_nothing, NULL, false },          /* the client's */
         { "Telemetry", check_ok, apply_nothing, NULL, false },
         { "telemetry", NULL, apply_nothing, NULL, false },
@@ -637,6 +647,7 @@ int main(void)
     with_config_sub = true;
     UNITY_BEGIN();
     RUN_TEST(test_init_checks_its_arguments_and_needs_the_client_started);
+    RUN_TEST(test_a_model_started_after_the_client_s_first_step_is_refused);
     RUN_TEST(test_init_refuses_domains_the_contract_wont_take);
     RUN_TEST(test_topics_over_the_profiles_limits_fail_at_start);
     RUN_TEST(test_registration_waits_for_its_subscription_too);

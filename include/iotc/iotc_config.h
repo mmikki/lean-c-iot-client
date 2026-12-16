@@ -153,8 +153,10 @@
  * and a full 16 KiB record arriving. The same after 1,000 reconnects
  * (MEM-4). 38 KiB leaves 7.3 KB (19%), and the client within MEM-1's
  * 48 KiB (owner, 2026-12-09). On Linux, with headers twice the size, the
- * peak is 35.5 KB. PSA's buffer copies are off; with them on (TF-M), add
- * two full records. */
+ * peak is 35.5 KB. The reference firmware, with its store's buffers in
+ * the PAL, sets 36 KiB to stay within MEM-1 (firmware/CMakeLists.txt;
+ * owner, 2026-12-15). PSA's buffer copies are off; with them on (TF-M),
+ * add two full records. */
 #ifndef IOTC_TLS_POOL
 #define IOTC_TLS_POOL 38912
 #endif

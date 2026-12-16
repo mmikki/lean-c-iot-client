@@ -13,7 +13,7 @@ contract, which both sides are checked against. The client has four:
 | Boundary | Contract | Checked by |
 |---|---|---|
 | Application and client | The C headers in `include/iotc/`, with the rules in section 4 | Unit tests on the host, and the reference application |
-| Device and cloud | [api/asyncapi.yaml](../api/asyncapi.yaml) and the JSON Schemas in [api/schemas/](../api/schemas/) (section 7) | `api/check_api.py`; the system tests validate every message both ways |
+| Device and cloud | [api/asyncapi.yaml](../api/asyncapi.yaml), shared, with [api/asyncapi-recon.yaml](../api/asyncapi-recon.yaml) or [api/asyncapi-simple.yaml](../api/asyncapi-simple.yaml) for the configuration model, and the JSON Schemas in [api/schemas/](../api/schemas/) (section 7) | `api/check_api.py`; the system tests validate every message both ways |
 | Client and platform | `pal/include/iotc_pal.h` (architecture, section 7) | The fake PAL in unit tests, and each real PAL in system tests |
 | Client and tests | The log events (LOG-2) | The system tests, through tiny-test-harness |
 
@@ -27,8 +27,11 @@ flowchart TB
     App["Application"]
 
     subgraph Optional["Optional modules (REG-1, CLOUD-4)"]
-        Reg["Registration and configuration<br/>iotc_reg.h, src/reg/"]
-        Later["Later: shadow, local broker<br/>forwarding, ..."]
+        Recon["Configuration, reconciled (the default)<br/>iotc_recon.h, src/recon/"]
+        Simple["Configuration, simple (for teaching)<br/>iotc_cfg_simple.h, src/cfg_simple/"]
+        Reg["Registration<br/>iotc_reg.h, src/reg/"]
+        Fwd["Forwarding, Linux<br/>iotc_fwd.h, src/fwd/"]
+        Later["Later: shadow, ..."]
     end
 
     subgraph Client["The client"]
@@ -51,9 +54,19 @@ flowchart TB
 
     App --> API
     App --> Reg
+    App --> Recon
+    App -.->|"or"| Simple
+    App --> Fwd
+    Recon -->|"model hook"| Reg
+    Simple -->|"model hook"| Reg
+    Fwd -->|"the fwd domain"| Recon
     Reg --> API
     Reg --> ModIf
     Reg --> JSON
+    Recon --> ModIf
+    Simple --> ModIf
+    Simple --> JSON
+    Fwd --> API
     Later --> ModIf
     API --> Core
     ModIf --> Core
@@ -69,9 +82,12 @@ flowchart TB
     Reg -.->|"platform section"| PAL
 ```
 
-Dependencies point down only. The registration module uses the public API
-and the module interface, never the core's internals, so it can be left
-out (REG-1) and tested on its own with a fake client (section 9).
+Dependencies point down only. Registration and the configuration models
+use the public API and the module interface, never the core's internals,
+so they can be left out (REG-1) and tested on their own with a fake
+client (section 9). Registration knows no model: a product links one, the
+reconciled one by default, which gives registration its config section
+and says when it can register (section 5, and 25.7).
 
 | Module | Header | Source | Optional | Requirements |
 |---|---|---|---|---|
@@ -96,7 +112,7 @@ may come from:
 
 | Calls | From | How |
 |---|---|---|
-| `iotc_init()`, `iotc_attach()`, `iotc_reg_init()` | the client's task, before the first step | directly |
+| `iotc_init()`, `iotc_attach()`, the model's init (`iotc_recon_init()` or `iotc_cfg_simple_init()`), then `iotc_reg_init()` | the client's task, before the first step | directly |
 | `iotc_step()` | the client's task only | directly, from the platform loop |
 | `iotc_connect()`, `iotc_disconnect()`, `iotc_publish()`, `iotc_subscribe()`, `iotc_unsubscribe()` | any task, and callbacks | checked at once, then queued; the loop does the work (API-2) |
 | `iotc_state()`, `iotc_stats()` | any task | a copy, taken under the PAL's lock |
@@ -333,6 +349,16 @@ later uses the same interface.
 
 ## 5. The registration module: `iotc_reg.h`
 
+Registration is the gate before anything else is sent, and is shared by
+both configuration models. Each model is a module of its own, and fills
+registration's `config` section through a hook: the reconciled model
+(`iotc_recon.h`, section 23, and
+[config-reconciliation.md](config-reconciliation.md)), the default, or the
+simple one (`iotc_cfg_simple.h`, [config-simple.md](config-simple.md)),
+kept for teaching. [configuration-models.md](configuration-models.md)
+compares them. Until step 15 registration held the simple model's domains
+itself (section 25 has the split).
+
 ### 5.1 API
 
 ```c
@@ -345,40 +371,43 @@ typedef struct {
     void               *ctx;
 } iotc_reg_section_t;
 
-/* A configuration domain's handler (CFG-2). check() looks at every setting
- * and changes nothing; apply() applies what check() accepted, and can't
- * fail. */
-typedef enum { IOTC_CFG_NOW, IOTC_CFG_NEXT_CONNECTION } iotc_cfg_when_t;
+/* The configuration model's place in registration: iotc_recon_model() or
+ * iotc_cfg_simple_model(). */
+typedef enum {
+    IOTC_REG_MODEL_WAIT,        /* not yet: register later */
+    IOTC_REG_MODEL_READY,       /* register now */
+    IOTC_REG_MODEL_REFUSED      /* the server won't let the model read: a refusal (REG-6) */
+} iotc_reg_model_state_t;
 
 typedef struct {
-    const char *name;
-    iotc_status_t (*check)(void *ctx, const iotc_json_t *settings,
-                           iotc_cfg_when_t *when, const char **reason);
-    void          (*apply)(void *ctx, const iotc_json_t *settings, const char *version);
-    void        *ctx;
-    bool         not_kept;   /* not kept across a restart (CFG-6, section 19) */
-} iotc_cfg_domain_t;
+    iotc_reg_section_fn config;                  /* the config section (CFG-4, RCN-4) */
+    iotc_reg_model_state_t (*ready)(void *ctx);  /* NULL: ready */
+    void *ctx;
+} iotc_reg_model_t;
 
 typedef struct {
     const iotc_reg_section_t *sections;  size_t n_sections;   /* the application's */
-    const iotc_cfg_domain_t  *domains;   size_t n_domains;    /* the application's */
+    iotc_reg_model_t model;             /* the configuration model's */
     uint32_t ack_timeout_ms;            /* then resend, with backoff (REG-5) */
-    iotc_reg_event_fn on_event;         /* registered, refused, a domain handled */
+    iotc_reg_event_fn on_event;         /* registered, refused, unregistered */
     void    *event_ctx;
 } iotc_reg_config_t;
 
-/* Before the first step. Attaches itself as a module, closes the gate, adds
- * the client's own domains (debug, mqtt: CFG-8) and sections (client, and
- * platform through the PAL), and checks that topics and payloads fit
- * (REG-3). */
+/* After iotc_init() and the model's init, before the first step. Attaches
+ * itself as a module, closes the gate, adds the client's own sections
+ * (client, and platform through the PAL), and checks that topics and
+ * payloads fit (REG-3). */
 iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *cfg);
 
 iotc_reg_state_t iotc_reg_state(const iotc_reg_t *r);   /* any task */
 ```
 
 Registration events: `IOTC_REG_EV_REGISTERED`, `IOTC_REG_EV_REFUSED` (with
-the cloud's reason), `IOTC_REG_EV_CONFIG` (domain, version, result) and
-`IOTC_REG_EV_UNREGISTERED` (the connection ended).
+the cloud's reason) and `IOTC_REG_EV_UNREGISTERED` (the connection ended).
+What the cloud configures is the model's to report: the reconciled
+model's domains and their events are in `iotc_recon.h`, the simple
+model's handlers (`iotc_cfg_domain_t`, check and apply) and its events in
+`iotc_cfg_simple.h`.
 
 ### 5.2 States
 
@@ -386,7 +415,7 @@ the cloud's reason), `IOTC_REG_EV_CONFIG` (domain, version, result) and
 stateDiagram-v2
     [*] --> Offline
     Offline --> Subscribing: connected
-    Subscribing --> Registering: SUBACKs for register/ack and config/+
+    Subscribing --> Registering: SUBACK for register/ack, and the model ready
     Registering --> Registering: no ack in time, resend with backoff
     Registering --> Registered: ack stored, open the gate
     Registering --> Refused: ack refused
@@ -400,24 +429,23 @@ stateDiagram-v2
     end note
 ```
 
-Configuration domains are handled only while `Registered`: a domain that
-comes before the acknowledgement is dropped and logged, and the cloud,
-which sends domains only after storing the registration, sends it again.
+The model says when it is ready. The simple model waits for its own
+subscription, `c2d/{serial}/config/+`, as a domain the cloud sends once
+it has the registration must not be lost; a domain that comes before the
+acknowledgement is dropped and logged, and the cloud sends it again. The
+reconciled model is ready at once: it subscribes to `c2d/{serial}/cfg/#`,
+and sends its full report once the gate is open, so the cloud has the
+registration, with the device's limits, before the report (RCN-4).
 
 ### 5.3 Its memory
 
-All fixed by build settings:
-- one registration buffer (`IOTC_REG_PAYLOAD_MAX`, 512 bytes by default),
-  which also writes each configuration acknowledgement once the
-  registration is stored (step 6c: no buffer of their own);
-- for each domain, the client's two and `IOTC_REG_DOMAINS_MAX` of the
-  application's (4), its version, 65 bytes each;
-- the acknowledgements waiting to be sent, `IOTC_REG_ACK_QUEUE` of them
-  (4), about 104 bytes each, as a domain arrives inside the client's read,
-  where nothing can be sent;
-- its topics, 3 of 82 bytes, and the cloud's reason for a refusal.
-
-About 1.8 KB, measured as its own line beside MEM-1 and MEM-2 (REG-1).
+All fixed by build settings: one registration buffer
+(`IOTC_REG_PAYLOAD_MAX`, 512 bytes by default), its two topics, and the
+cloud's reason for a refusal, under 1 KB in all. Each model's memory is
+its own (its header). Registration and its model are measured as one line
+beside MEM-1 and MEM-2 (REG-1, `scripts/size.sh`): with the reconciled
+model 17,446 bytes of flash and 4,940 of RAM, with the simple one 11,709
+and 2,904 (Cortex-M4, `-Os`, 25.11).
 
 ## 6. JSON: `iotc_json.h`
 
@@ -467,9 +495,16 @@ all. It belongs to the registration module's own line beside MEM-2
 
 ## 7. The device–cloud interface
 
-[api/asyncapi.yaml](../api/asyncapi.yaml) (AsyncAPI 3.0) is the contract
-between the device and the cloud: its topics, who sends what, QoS, the
-security scheme, and which message answers which. The payloads are JSON
+The contract between the device and the cloud is three AsyncAPI 3.0
+documents: their topics, who sends what, QoS, the security scheme, and
+which message answers which.
+- [api/asyncapi.yaml](../api/asyncapi.yaml): what every device has,
+  registration;
+- [api/asyncapi-recon.yaml](../api/asyncapi-recon.yaml): the reconciled
+  configuration model, the default;
+- [api/asyncapi-simple.yaml](../api/asyncapi-simple.yaml): the simple one.
+
+A device uses the shared document and its model's. The payloads are JSON
 Schemas in [api/schemas/](../api/schemas/), in draft-07, the newest
 version AsyncAPI's parser reads:
 
@@ -477,9 +512,17 @@ version AsyncAPI's parser reads:
 |---|---|---|
 | `register.schema.json`, with `sections/client` and `sections/platform` | registration | `d2c/{serial}/register` |
 | `register-ack.schema.json` | its acknowledgement | `c2d/{serial}/register/ack` |
-| `config-domain.schema.json`, with `domains/debug` and `domains/mqtt` | a configuration domain | `c2d/{serial}/config/{domain}` |
-| `config-ack.schema.json` | its acknowledgement | `d2c/{serial}/config/{domain}/ack` |
+| `recon/state`, `recon/state-ack` | the reconciled model's report, and its acknowledgement | `d2c/{serial}/cfg/state`, `c2d/{serial}/cfg/state/ack` |
+| `recon/change`, `recon/fetch`, `recon/content` | a change, a fetch, and a domain's content sent back | `c2d/{serial}/cfg/change`, `c2d/{serial}/cfg/fetch`, `d2c/{serial}/cfg/content` |
+| `recon/audit`, `recon/audit-ack` | local edits, and their acknowledgement | `d2c/{serial}/cfg/audit`, `c2d/{serial}/cfg/audit/ack` |
+| `recon/domains/debug`, `mqtt`, `fwd` | the reconciled domains' contents (CBOR, described as JSON) | |
+| `simple/config-domain`, with `simple/domains/debug` and `mqtt` | a simple configuration domain | `c2d/{serial}/config/{domain}` |
+| `simple/config-ack` | its acknowledgement | `d2c/{serial}/config/{domain}/ack` |
+| `fwd-rules.schema.json` | the forwarder's rules, shared by the local file and both models | |
 | `common.schema.json` | shared types: serial, request ID, versions | |
+
+The bullets below were decided with the simple model, in step 2; the
+reconciled model's choices are in section 23 and the design.
 
 **What the schemas fix that the plan left open:**
 - **Every string has a maximum length,** so the device can read it into a
@@ -497,9 +540,9 @@ version AsyncAPI's parser reads:
 application describes them in its own AsyncAPI document, with the same
 layout and conventions, and its own `app` section and domains.
 
-**Checking.** `api/check_api.py` checks that every schema is valid, every
-example passes its schema, every reference resolves, and every channel's
-parameters are declared; with `--asyncapi-schema`, it also validates the
+**Checking.** `api/check_api.py` checks, in all three documents, that every
+schema is valid, every example passes its schema, every reference
+resolves, and every channel's parameters are declared; with `--asyncapi-schema`, it also validates the
 document against AsyncAPI's own JSON Schema for 3.0.0. All pass today.
 CI, set up in step 1 of section 10, runs it, and AsyncAPI's own CLI
 (`asyncapi validate`, which also renders HTML documentation) beside it.
@@ -508,38 +551,44 @@ CI, set up in step 1 of section 10, runs it, and AsyncAPI's own CLI
 
 ### 8.1 Start, register and configure
 
+With the reconciled model, the default; the simple model's exchange is in
+[config-simple.md](config-simple.md), and the reconciled one in full in
+[config-reconciliation.md](config-reconciliation.md).
+
 ```mermaid
 sequenceDiagram
     participant App as Application
+    participant Rcn as Reconciliation module
     participant Reg as Registration module
     participant Core as Core
     participant Srv as MQTT server
     participant Cloud as Cloud handler
     App->>Core: iotc_init()
-    App->>Reg: iotc_reg_init(): attach, close the gate
+    App->>Rcn: iotc_recon_init(): attach, read the kept state
+    App->>Reg: iotc_reg_init(iotc_recon_model()): attach, close the gate
     App->>Core: iotc_connect()
     Core->>Srv: TCP, TLS with the IDevID, CONNECT
     Srv-->>Core: CONNACK
     Core->>Reg: on_connected()
-    Reg->>Core: iotc_subscribe(c2d/{serial}/register/ack, c2d/{serial}/config/+)
+    Reg->>Core: iotc_subscribe(c2d/{serial}/register/ack)
+    Core->>Rcn: on_connected()
+    Rcn->>Core: iotc_subscribe(c2d/{serial}/cfg/#)
     Core->>Srv: SUBSCRIBE
     Srv-->>Core: SUBACK
-    Core->>Reg: on_event(SUBSCRIBED)
     Reg->>Core: iotc_module_publish(d2c/{serial}/register)
     Core->>Srv: PUBLISH, QoS 0
-    Srv->>Cloud: registration
+    Srv->>Cloud: registration, with the model's limits
     Cloud->>Srv: register/ack: stored
     Srv->>Core: PUBLISH
     Core->>Reg: on_message()
     Reg->>Core: iotc_module_gate(open)
     Reg->>App: IOTC_REG_EV_REGISTERED
-    Cloud->>Srv: config/mqtt
+    Rcn->>Core: iotc_module_publish(d2c/{serial}/cfg/state): the full report
+    Cloud->>Srv: cfg/state/ack, then cfg/change for a domain behind
     Srv->>Core: PUBLISH
-    Core->>Reg: on_message()
-    Reg->>Reg: check(), then apply() for the next connection
-    Reg->>Core: iotc_module_publish(config/mqtt/ack)
-    Core->>Srv: PUBLISH, QoS 0
-    Reg->>App: IOTC_REG_EV_CONFIG
+    Core->>Rcn: on_message()
+    Rcn->>App: the domain's check, then apply
+    Rcn->>Core: iotc_module_publish(d2c/{serial}/cfg/state): the new state
 ```
 
 ### 8.2 A publish from another task, before and after registration
@@ -3740,3 +3789,138 @@ after it:
 - The README, the architecture's forwarder configuration,
   `maintaining.md`'s public interface and `client-plan.md` say which
   model is which.
+
+### 25.11 25g: release 0.2.0
+
+**The documents checked against the code** before the release: the
+overview sections written in step 2 (1, 2, 3, 5, 7 and 8.1 here) still
+had registration and configuration as one module, one contract and the
+simple model's topics; they now have registration with a model hook, the
+reconciled model as the default, the three AsyncAPI documents and a
+reconciled start. The forwarder guide's rules from the cloud are the
+reconciled domain `fwd`; the architecture's source layout has the new
+modules. The step sections stay as they were written.
+
+**MEM-1, measured for the release** (`scripts/memory.sh firmware`): the
+store on LittleFS (section 24) put 3,408 B of buffers in the PAL, so
+with the 38 KiB pool as built the reference firmware took 51,013 B, over
+48 KiB, though its peak was 43,677 B. **The owner chose (2026-12-15) a
+36 KiB pool for the firmware** (36,864 B, `firmware/CMakeLists.txt`):
+5.3 KB (17%) over the pool's worst peak, 31,576 B. `iotc_config.h`'s
+default stays 38 KiB, which Linux, with a peak of 35.5 KB, needs.
+
+**The reconciled model's system tests, before the release.** The
+simple model had fifteen system tests of registration and configuration,
+the reconciled one five. The owner asked for the default model to set the
+example, so `test_reconciliation.py` gained ten, each through the PoC's
+cloud on the broker, with every message checked against its schema:
+- registration's gate on every connection, and a full report after a
+  reconnect (REG-8, RCN-4, RCN-7);
+- a report the cloud doesn't acknowledge, sent again until it does, then
+  no more (RCN-7, RCN-10);
+- a change sent again, answered again and applied once;
+- a change made for another state or another schema, answered with the
+  state and not applied (RCN-8);
+- a change for a domain the device doesn't have, ignored;
+- a content over `domain_bytes` rejected, and a change over `max_packet`
+  never taken, the device still connected (RCN-17);
+- the empty content turning telemetry off again (RCN-21);
+- `--register` without `--state-dir` refused at start (RCN-14);
+- a damaged domain record, and storage wiped whole (RCN-14).
+
+REG-4, REG-6 and REG-8 cited `test_registration.py` and `test_security.py`
+as if they ran the default model; they now name each model's tests.
+
+**What they found** (shown to the owner before any fix):
+1. **A wiped device was never configured again.** Report numbers are a
+   block from storage and a count; a device that lost its storage
+   started at block 1 again, below the numbers the cloud had applied, so
+   the cloud took every report for a late copy and dropped it. Its view
+   said telemetry was on; the device had it off.
+2. **A damaged domain record waited for an operator.** The device did
+   right: the domain started from its initial content at `n = 0`. But
+   the PoC's cloud dropped its records older than the device's `n`, the
+   factory's among them, so at 0 it found no base: "unknown base".
+3. **A content rejected for its size or encoding wasn't logged:**
+   `recon.refused` was the application's only.
+
+**Decided by the owner (2026-12-15), all in 0.2.0:**
+1. **The storage's life** (design, 2.3; RCN-7): a random 32-bit number,
+   not 0, that the device takes whenever it starts without its counters
+   (`pal_random()`, through a new `random` hook), keeps with them, and
+   sends in every report and audit message. The cloud echoes it in its
+   acknowledgements, and the device ignores those of another life. At a
+   new life the cloud starts the device's numbers again, and drops a
+   message of an old one. 10 bytes a message: a full report is 179 B, a
+   domain's 82 B, an acknowledgement 23 B.
+2. **The cloud keeps the factory's base** (design, 2.1): the PoC's cloud
+   and the cloud guide.
+3. **`recon.refused` has `recon_why`:** `too_large`, `invalid`, `app` or
+   `no_domain`, the first two through a new, optional `rejected` hook of
+   the device's.
+
+The PoC's own suite, which runs the module's device code through ctypes,
+follows: its hooks gain `random` and `rejected`, the trace for the
+replay in QEMU records the random bytes, and three of its tests give
+their hand-made reports the device's life or expect the factory's base
+kept. It passes, 470 tests, with the Python device and with the C one.
+
+**The code it costs:** the life and the `rejected` hook take the
+reconciled module from 10,561 to 10,890 bytes; registration with it is
+17,446 bytes of flash and 4,940 of RAM (`scripts/size.sh tls12+recon`),
+the simple model's line unchanged.
+
+**The unit tests, raised to the standard** (the owner's question, before
+the release: was unit coverage checked too? It wasn't). The reconciled
+device's own code had leaned on the PoC's suite, which CI didn't run:
+`recon_device.c` was at 84% of lines and 65% of branch outcomes,
+`recon_cbor.c` at 90% and 78%, `recon_psa.c` at 10%. Now:
+
+- `tests/unit/test_recon_device.c`: the device on its hooks alone, with
+  storage and sends that fail on cue. It covers the life, the
+  counters, the domains' limits, a firmware's conversion, the report
+  blocks, what is owed and resent, fetches, changes and rebases,
+  local edits and each of their refusals, an edit cut short by power,
+  and the audit's batches and losses.
+- `tests/unit/test_recon_cbor.c`: the checker (shortest forms, strict
+  UTF-8, map order, nesting, no floats or tags), the reader, the writer
+  at each head size, SHA-256, and the example verifier against
+  licences the test signs with a key of its own, for each verdict.
+- `test_recon.c` gains the module's lost connection, a refused
+  subscription asked for again, a report that waits for room in the
+  send queue, the profile's limits at start, and a start without a
+  random source.
+- `tests/fuzz/fuzz_recon.c`: the device on an in-memory store, given
+  a run of the cloud's messages, a technician's edits, restarts, and
+  storage and sends that fail. It checks that every message sent is
+  deterministic CBOR within a packet, every content applied is checked,
+  every stored content is the one its hash names, and the life holds;
+  each licence goes to the example verifier too. Seeds:
+  `seeds_recon.py`.
+- The PoC's suite is the `poc` step of `scripts/check.sh`, on both
+  devices, so CI runs it.
+
+The figures now: `recon_cbor.c` 100% and 99%, `recon_device.c` 99% and
+87%, `recon.c` 98% and 83%, `recon_psa.c` 96% and 88%, and the floors
+raised to them. The simple model's `cfg_simple.c` gains its start-time
+cases (94% and 72%); what's left there, a SUBSCRIBE the client couldn't
+send and its retry, is beyond the fake broker, as its floor says.
+
+**What the fuzzer found** within a minute: a licence ID that isn't UTF-8
+text. The device took the verifier's ID as it was and sent it in the
+audit as a CBOR text string, so the audit message wasn't deterministic
+CBOR. The cloud would refuse it, and since the audit is sent in order,
+every later event would wait behind it for good. The example verifier
+can't give such an ID, but an integrator's own could, from a binary
+licence serial for example. Decided by the owner: the device refuses
+the edit, `RECON_E_LICENCE_ID`, as for an ID too long, and nothing
+changes. The check is the CBOR checker's own, on the ID written as text.
+The case is a unit test, and the fuzzer's input a named seed.
+
+**The release checklist.** What this release nearly missed is now a list
+in [maintaining.md](maintaining.md), section 2: the documents read
+against the code, system-test parity for the default product, unit
+coverage with no floor leaning on a suite CI doesn't run, a fuzz target
+for every parser of untrusted data, MEM-1 with the pool as built, the
+requirements' evidence, the PoC suite, the version's places and the
+CHANGELOG's Breaking section.

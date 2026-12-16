@@ -12,6 +12,7 @@
 #include "iotc/iotc_recon.h"
 #include "iotc/iotc_reg.h"
 #include "recon_cbor.h"
+#include "transport.h"
 
 #define SERIAL "SX100-000300"
 #define FILTER "c2d/" SERIAL "/cfg/#"
@@ -153,18 +154,26 @@ static void from_cloud(const char *topic, const recon_writer_t *w)
     (void)settle();
 }
 
-static void ack(const char *topic, uint64_t seq)
+/* The cloud's acknowledgement of seq, of the device's life or another. */
+static void ack_of(const char *topic, uint64_t seq, uint64_t life)
 {
     uint8_t buf[32];
     recon_writer_t w;
 
     recon_w_init(&w, buf, sizeof(buf));
-    recon_w_head(&w, 5, 2);
+    recon_w_head(&w, 5, 3);
     recon_w_text(&w, "v");
     recon_w_uint(&w, 1);
     recon_w_text(&w, "seq");
     recon_w_uint(&w, seq);
+    recon_w_text(&w, "life");
+    recon_w_uint(&w, life);
     from_cloud(topic, &w);
+}
+
+static void ack(const char *topic, uint64_t seq)
+{
+    ack_of(topic, seq, recon.dev.counts.life);
 }
 
 /* A change to display, for the counts (n, e) the cloud expects. */
@@ -191,6 +200,8 @@ static void change(uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content,
     recon_w_bytes(&w, RECON_CBOR_BSTR, content, len);
     from_cloud(IN("change"), &w);
 }
+
+static recon_result_t licensed_edit(const char *domain, const uint8_t *content, size_t len);
 
 /* The last logged event with this name, or -1. */
 static int last_log(const char *event)
@@ -314,6 +325,35 @@ static void test_without_storage_it_cant_start(void)
     TEST_ASSERT_EQUAL_STRING("storage", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
 }
 
+static void test_topics_or_messages_over_the_profile_s_limits_fail_at_start(void)
+{
+    /* Topics of at most 24 bytes; then messages of at most 64. */
+    static const iotc_profile_t short_topics = { 24, 7, 128, 0, UINT16_MAX, 4096, NULL, 0 };
+    static const iotc_profile_t small_payloads = { 256, 7, 128, 0, UINT16_MAX, 64, NULL, 0 };
+
+    defaults();
+    cfg.profile = &short_topics;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_STRING("too_large", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
+    defaults();
+    cfg.profile = &small_payloads;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "recon.started"));
+}
+
+static void test_a_start_takes_the_default_resend_time_and_a_life_without_a_random_source(void)
+{
+    defaults();
+    rcfg.resend_ms = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    pal.random_fails = true;   /* the device takes a life of 1 */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_UINT32(IOTC_RECON_RESEND_MS, recon.cfg.resend_ms);
+    TEST_ASSERT_EQUAL_UINT32(1, recon.dev.counts.life);
+}
+
 /* --- Reporting --------------------------------------------------------------------------- */
 
 static void test_connected_and_subscribed_it_sends_its_full_report(void)
@@ -353,6 +393,70 @@ static void test_a_report_is_resent_until_acknowledged(void)
     TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
+static void test_a_lost_connection_takes_it_offline_and_the_next_one_reports_in_full(void)
+{
+    uint64_t seq = online();
+
+    lose();
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_OFFLINE, iotc_recon_state(&recon));
+    TEST_ASSERT_EQUAL_STRING("offline", fake_pal_log_str(&pal, last_log("recon.state"), "recon_state"));
+    reconnect(false);
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_SUBSCRIBING, iotc_recon_state(&recon));
+    suback();
+    recon_span_t report = sent_cbor(OUT("state"));
+    TEST_ASSERT_EQUAL_UINT8(0xf5, get(report, "full").p[0]);
+    TEST_ASSERT_TRUE(get_uint(report, "seq") > seq);
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_ONLINE, iotc_recon_state(&recon));
+}
+
+static void test_a_refused_subscription_is_asked_for_again_after_the_resend_time(void)
+{
+    defaults();
+    after_init = attach;
+    connected();
+    fake_broker_suback(&pal, sent_sub(0x80, FILTER), 0x87, NULL);   /* not authorized */
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_SUBSCRIBING, iotc_recon_state(&recon));
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* no report: the cloud's answers couldn't come */
+    pal.now_ms += RESEND_MS - 1U;
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    pal.now_ms += 1U;
+    unsigned int wakes = pal.wakes;
+    (void)settle();   /* the module asks again, and wakes the client (pal_wake) */
+    TEST_ASSERT_TRUE(pal.wakes > wakes);
+    (void)settle();   /* the step the wake brings: the SUBSCRIBE */
+    suback();
+    (void)sent_cbor(OUT("state"));
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_ONLINE, iotc_recon_state(&recon));
+}
+
+static void test_a_report_with_no_room_to_go_is_sent_once_there_is(void)
+{
+    uint64_t seq = online();
+
+    pal.send_blocked = true;
+    while (iotc_transport_tx_room(&client.net) >= 64U) {   /* no room for a report */
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+        (void)settle();
+    }
+    pal.now_ms += RESEND_MS;
+    (void)settle();
+    int refused = last_log("recon.sent");
+    const iotc_log_field_t *queued = fake_pal_log_field(&pal, refused, "queued");
+    TEST_ASSERT_TRUE(queued != NULL && !queued->v.b);
+    pal.send_blocked = false;
+    (void)settle();
+    pal.now_ms += 100U;   /* the retry */
+    (void)settle();
+    fake_publish_t p;
+    do {
+        p = sent_publish();   /* the application's, then the report */
+    } while (strcmp(p.topic, OUT("state")) != 0);
+    recon_span_t report = { p.payload, p.payload_len };
+    TEST_ASSERT_TRUE(get_uint(report, "seq") > seq);
+}
+
 static void test_a_change_is_applied_and_answered_in_the_step_that_read_it(void)
 {
     uint64_t seq = online();
@@ -388,6 +492,53 @@ static void test_a_content_the_application_refuses_is_rejected(void)
     TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
     TEST_ASSERT_EQUAL_UINT64(1, get_uint(sent_cbor(OUT("state")), "rejected"));
     TEST_ASSERT_EQUAL_STRING("display", fake_pal_log_str(&pal, last_log("recon.refused"), "domain"));
+    TEST_ASSERT_EQUAL_STRING("app", fake_pal_log_str(&pal, last_log("recon.refused"), "recon_why"));
+}
+
+static void test_a_content_rejected_before_the_application_sees_it_is_logged_with_why(void)
+{
+    static uint8_t large[RECON_DOMAIN_BYTES + 1];
+    static const uint8_t not_minimal[] = { 0xa1, 0x65, 'l', 'e', 'v', 'e', 'l', 0x18, 0x05 };   /* 5 in two bytes */
+
+    (void)online();
+    change(1, 0, 0, not_minimal, sizeof(not_minimal));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(sent_cbor(OUT("state")), "rejected"));
+    int refused = last_log("recon.refused");
+    TEST_ASSERT_EQUAL_STRING("invalid", fake_pal_log_str(&pal, refused, "recon_why"));
+    TEST_ASSERT_EQUAL_STRING("display", fake_pal_log_str(&pal, refused, "domain"));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(not_minimal), log_u32(refused, "bytes"));
+
+    memset(large, 0xa0, sizeof(large));   /* its size is what counts */
+    TEST_ASSERT_EQUAL_INT(RECON_E_INVALID, licensed_edit("display", large, sizeof(large)));
+    refused = last_log("recon.refused");
+    TEST_ASSERT_EQUAL_STRING("too_large", fake_pal_log_str(&pal, refused, "recon_why"));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(large), log_u32(refused, "bytes"));
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);   /* the initial content only */
+}
+
+/* --- The device's life (design, 2.3) ----------------------------------------------------- */
+
+static uint64_t life_of(recon_span_t report)
+{
+    return get_uint(report, "life");
+}
+
+static void test_reports_carry_the_life_and_an_acknowledgement_of_another_clears_nothing(void)
+{
+    recon_span_t report = online_report();
+    uint64_t life = life_of(report);
+
+    TEST_ASSERT_NOT_EQUAL_UINT64(0, life);
+    TEST_ASSERT_EQUAL_UINT64(recon.dev.counts.life, life);
+    ack_of(IN("state/ack"), get_uint(report, "seq"), life + 1U);   /* a late copy from a life before */
+    pal.now_ms += RESEND_MS;
+    (void)settle();
+    report = sent_cbor(OUT("state"));   /* still owed */
+    TEST_ASSERT_EQUAL_UINT64(life, life_of(report));
+    ack(IN("state/ack"), get_uint(report, "seq"));
+    pal.now_ms += RESEND_MS;
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
 static void test_a_fetch_is_answered_with_the_content(void)
@@ -612,6 +763,30 @@ static void test_after_a_restart_it_applies_what_storage_kept_and_numbers_report
     TEST_ASSERT_TRUE(later > seq + 1U);   /* a new block */
 }
 
+static void test_a_restart_keeps_the_life_and_lost_counters_start_a_new_one(void)
+{
+    static const uint8_t cut_short[] = { 1, 0, 0 };
+    recon_span_t report = online_report();
+    uint64_t life = life_of(report);
+
+    change(1, 0, 0, level5, sizeof(level5));
+    restart();
+    report = online_report();
+    TEST_ASSERT_EQUAL_UINT64(life, life_of(report));
+    uint64_t seq = get_uint(report, "seq");
+
+    /* The counters lost, the domains kept: a new life, its numbers from
+     * the start again, and the domains as storage has them. */
+    restart();
+    fake_pal_put_record(&pal, "recon_c", cut_short, sizeof(cut_short));
+    pal.next_random = 0x40;   /* not the bytes the first life took */
+    report = online_report();
+    TEST_ASSERT_NOT_EQUAL_UINT64(life, life_of(report));
+    TEST_ASSERT_TRUE(get_uint(report, "seq") < seq);
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "display"), "n"));
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
+}
+
 static void test_after_a_restart_the_client_s_domains_apply_what_storage_kept(void)
 {
     iotc_mqtt_settings_t s;
@@ -691,8 +866,13 @@ int main(void)
     RUN_TEST(test_a_new_device_starts_each_domain_from_its_initial_content_and_applies_it);
     RUN_TEST(test_a_configuration_that_cant_work_is_refused);
     RUN_TEST(test_without_storage_it_cant_start);
+    RUN_TEST(test_topics_or_messages_over_the_profile_s_limits_fail_at_start);
+    RUN_TEST(test_a_start_takes_the_default_resend_time_and_a_life_without_a_random_source);
     RUN_TEST(test_connected_and_subscribed_it_sends_its_full_report);
     RUN_TEST(test_a_report_is_resent_until_acknowledged);
+    RUN_TEST(test_a_lost_connection_takes_it_offline_and_the_next_one_reports_in_full);
+    RUN_TEST(test_a_refused_subscription_is_asked_for_again_after_the_resend_time);
+    RUN_TEST(test_a_report_with_no_room_to_go_is_sent_once_there_is);
     RUN_TEST(test_a_change_is_applied_and_answered_in_the_step_that_read_it);
     RUN_TEST(test_a_change_for_another_state_is_answered_with_the_state_and_not_applied);
     RUN_TEST(test_a_content_the_application_refuses_is_rejected);
@@ -706,6 +886,9 @@ int main(void)
     RUN_TEST(test_a_local_edit_with_a_licence_is_applied_reported_and_audited);
     RUN_TEST(test_without_a_verifier_every_local_edit_is_refused);
     RUN_TEST(test_after_a_restart_it_applies_what_storage_kept_and_numbers_reports_higher);
+    RUN_TEST(test_a_restart_keeps_the_life_and_lost_counters_start_a_new_one);
+    RUN_TEST(test_reports_carry_the_life_and_an_acknowledgement_of_another_clears_nothing);
+    RUN_TEST(test_a_content_rejected_before_the_application_sees_it_is_logged_with_why);
     RUN_TEST(test_a_firmware_with_a_later_schema_converts_the_content);
     RUN_TEST(test_it_reports_once_registered_and_the_registration_announces_its_limits);
     return UNITY_END();

@@ -38,6 +38,12 @@
       "description": "A state report's number: the start's block times 65536, plus a count (RCN-7). Never reused by a device.",
       "type": "integer",
       "minimum": 0
+    },
+    "life": {
+      "description": "The device's storage's life, random and not 0, taken when the device starts with no counters: new, reset or lost storage (design, 2.3). Report and audit numbers are a life's; the cloud starts them again at a new life, and a late copy from a life it has seen before changes nothing.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
     }
   }
 }

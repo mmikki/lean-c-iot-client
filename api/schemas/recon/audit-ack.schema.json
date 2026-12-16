@@ -6,7 +6,8 @@
   "type": "object",
   "required": [
     "v",
-    "seq"
+    "seq",
+    "life"
   ],
   "additionalProperties": false,
   "properties": {
@@ -16,12 +17,16 @@
     "seq": {
       "type": "integer",
       "minimum": 1
+    },
+    "life": {
+      "$ref": "common.schema.json#/definitions/life"
     }
   },
   "examples": [
     {
       "v": 1,
-      "seq": 12
+      "seq": 12,
+      "life": 2731499201
     }
   ]
 }

@@ -33,7 +33,7 @@ typedef enum {
     RECON_E_SIGNATURE,      /* the licence isn't the licensing server's */
     RECON_E_DEVICE,         /* the licence is for another device */
     RECON_E_EXPIRED,
-    RECON_E_LICENCE_ID,     /* longer than the audit keeps */
+    RECON_E_LICENCE_ID,     /* longer than the audit keeps, or not UTF-8 text */
     RECON_E_INVALID,        /* not deterministic CBOR, too large, or not valid in its schema */
     RECON_E_FULL,           /* no room for another domain */
     RECON_E_STORAGE,        /* storage refused a write: nothing changed */
@@ -53,7 +53,9 @@ typedef struct {
      * schema? The empty map is valid in every schema (2.4). */
     bool (*valid)(void *ctx, const char *domain, uint32_t schema, const uint8_t *content, size_t len);
     /* The integrator's licence verifier (2.8): RECON_OK and the licence
-     * ID's length in *id_len, its first cap bytes in id; or why not. */
+     * ID's length in *id_len, its first cap bytes in id; or why not. The
+     * ID is UTF-8 text, which the audit sends: the device refuses any
+     * other with RECON_E_LICENCE_ID. */
     recon_result_t (*verify)(void *ctx, const uint8_t *licence, size_t len, const char *serial,
                              const char *domain, uint64_t now, uint8_t *id, size_t cap, size_t *id_len);
     /* A message to send, at QoS 0, on d2c/{serial}/cfg/<type>: false if it
@@ -70,6 +72,12 @@ typedef struct {
     long (*read)(void *ctx, uint32_t id, size_t offset, uint8_t *buf, size_t len);
     bool (*write)(void *ctx, uint32_t id, const uint8_t *head, size_t head_len, const uint8_t *body,
                   size_t body_len);
+    /* len random bytes, for the device's life (2.3). */
+    void (*random)(void *ctx, uint8_t *out, size_t len);
+    /* Or NULL: a content the device rejects before the application sees
+     * it, larger than a domain may be (too_large) or not deterministic
+     * CBOR, from the cloud or a local edit. */
+    void (*rejected)(void *ctx, const char *domain, uint32_t schema, size_t len, bool too_large);
 } recon_hooks_t;
 
 /* A domain's record in storage, its header: what RAM keeps of it too. Its
@@ -113,12 +121,14 @@ typedef struct {
 } recon_event_t;
 #endif
 
-/* The counters' record. */
+/* The counters' record. Without it, the device starts a new life: its
+ * storage is new, or was lost (2.3). */
 typedef struct {
     uint8_t format;
     uint32_t report_block;      /* reports are numbered block * 65536 + count */
     uint32_t acked;             /* the audit's events up to this one are stored in the cloud */
     uint32_t lost;
+    uint32_t life;              /* random, not 0: the numbers above are this life's */
 } recon_counts_t;
 
 typedef struct {
@@ -153,7 +163,7 @@ typedef struct {
 
 /* The device at a start: what storage holds, a new block of report
  * numbers, and the recovery of a local edit that power cut short. Empty
- * storage is a new device. */
+ * storage, or storage without the counters, is a new life (2.3). */
 recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const char *serial);
 
 /* Manufacture, or a firmware update that brings a domain: its first

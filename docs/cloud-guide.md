@@ -108,7 +108,7 @@ registration to `d2c/{serial}/register`, with QoS 0
   "v": 1,
   "req": "9c1f2a07",
   "serial": "SX100-000300",
-  "client": { "version": "0.1.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
+  "client": { "version": "0.2.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
   "platform": { "model": "sensor-x", "fw": "1.2.0", "boot": { "count": 17, "reason": "watchdog" } },
   "app": { "version": "0.4.1" },
   "config": { "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": true,
@@ -188,8 +188,19 @@ are.
 report on `cfg/state`: every domain's state. After a change or a local
 edit it sends a report of the domains that changed. It sends a report
 again, under a new `seq`, until you acknowledge it on `cfg/state/ack`
-with that `seq`. Acknowledge only once you have stored it; acknowledge
-one you already stored, or one older than it, too.
+with that `seq` and the report's `life`. Acknowledge only once you have
+stored it; acknowledge one you already stored, or one older than it,
+too.
+
+- **Apply a domain's entry only if its `seq` is newer** than the last
+  you applied for that domain: MQTT may deliver a late copy of an old
+  report.
+- **`life`** names the device's storage. A device whose storage was
+  reset, replaced or lost takes a new one, and its `seq` start again.
+  At a `life` you haven't seen, forget the device's report and audit
+  numbers and take its full report as it is; a message of a `life` you
+  have seen before, but not the latest, is a late copy: drop it. Keep
+  every life you've seen per device, or at least the last few.
 
 **You are authoritative** (RCN-21). A domain that controls capabilities,
 what sends data or acts, such as `fwd` or the application's telemetry,
@@ -232,7 +243,7 @@ content valid. Either way it answers with a report of the domain.
   `cfg/content`, or with its state if it has moved on.
 - **Local edits' audit.** A device that allows local edits sends their
   events on `cfg/audit` until you acknowledge them on `cfg/audit/ack`,
-  once stored (RCN-16).
+  with the message's `life`, once stored (RCN-16).
 
 **Limits** (RCN-17). The registration's `config` gives them: never send
 a content larger than `domain_bytes` in deterministic CBOR (512 bytes in
@@ -245,6 +256,14 @@ its report numbers (RCN-14), and applies them before it connects. Its
 first report after a restart tells you what it has: send only what
 differs. A device that has never been configured reports every domain
 empty, with `n` and `e` at 0.
+
+**Storage lost.** A device that lost its storage, or a domain's record,
+reports what it has left: a domain back at `n = 0` and `e = 0` with the
+factory's content (the empty map for most) is as the factory made it.
+So keep each device's factory record of every domain for as long as you
+keep the device, even once you drop older records of your changes; then
+such a domain is in step with you, and you send it what you want, as to
+a new device. The PoC's cloud does both.
 
 **The client's domains:**
 - `debug`: log levels by module

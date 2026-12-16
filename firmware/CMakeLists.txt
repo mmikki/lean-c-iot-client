@@ -23,10 +23,15 @@ endif()
 # The client, as a device builds it. IOTC_FW_MEASURE builds the reference
 # firmware that reports its memory (7e: scripts/memory.sh firmware, into
 # build/fw-measure); IOTC_FW_TLS_POOL sets Mbed TLS's pool, in bytes.
+# The firmware's is 36 KiB, not iotc_config.h's 38: with the store's
+# buffers in the PAL (section 24), 38 KiB would take the client over
+# MEM-1's 48 KiB (owner, 2026-12-15; api-design.md, 25.11).
 option(IOTC_FW_MEASURE "The reference firmware reports its memory (7e)" OFF)
-set(IOTC_FW_TLS_POOL "" CACHE STRING "Mbed TLS's pool in bytes; empty: iotc_config.h's")
+set(IOTC_FW_TLS_POOL "" CACHE STRING "Mbed TLS's pool in bytes; empty: the firmware's 36 KiB")
 if(IOTC_FW_TLS_POOL)
     add_compile_definitions(IOTC_TLS_POOL=${IOTC_FW_TLS_POOL})
+else()
+    add_compile_definitions(IOTC_TLS_POOL=36864)
 endif()
 set(IOTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 if(IOTC_FW_MEASURE)

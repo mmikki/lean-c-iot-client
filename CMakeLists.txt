@@ -4,7 +4,7 @@
 #   scripts/podman.sh cmake --build --preset gcc
 #   scripts/podman.sh ctest --preset gcc
 cmake_minimum_required(VERSION 3.20)
-project(lean_c_iot_client VERSION 0.1.0 LANGUAGES C)
+project(lean_c_iot_client VERSION 0.2.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)

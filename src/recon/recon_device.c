@@ -67,8 +67,14 @@ static void insert(recon_device_t *dev, const recon_head_t *h)
 static bool acceptable(const recon_device_t *dev, const char *name, uint32_t schema, const uint8_t *content,
                        size_t len)
 {
-    return len <= RECON_DOMAIN_BYTES && recon_cbor_check(content, len)
-           && dev->hooks->valid(dev->hooks->ctx, name, schema, content, len);
+    bool too_large = len > RECON_DOMAIN_BYTES;
+    if (too_large || !recon_cbor_check(content, len)) {
+        if (dev->hooks->rejected != NULL) {
+            dev->hooks->rejected(dev->hooks->ctx, name, schema, len, too_large);
+        }
+        return false;
+    }
+    return dev->hooks->valid(dev->hooks->ctx, name, schema, content, len);
 }
 
 /* --- Storage ---------------------------------------------------------------------------- */
@@ -137,9 +143,16 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
     dev->hooks = hooks;
     dev->serial = serial;
     long got = hooks->read(hooks->ctx, RECON_ID_COUNTS, 0, (uint8_t *)&dev->counts, sizeof dev->counts);
-    if (got != (long)sizeof dev->counts || dev->counts.format != FORMAT) {
-        memset(&dev->counts, 0, sizeof dev->counts);   /* a new device */
+    if (got != (long)sizeof dev->counts || dev->counts.format != FORMAT || dev->counts.life == 0) {
+        /* A new life: the storage is new, or lost its counters. Its
+         * numbers start again, under a random life the cloud hasn't seen
+         * (2.3); the domains keep what storage has of them. */
+        memset(&dev->counts, 0, sizeof dev->counts);
         dev->counts.format = FORMAT;
+        hooks->random(hooks->ctx, (uint8_t *)&dev->counts.life, sizeof dev->counts.life);
+        if (dev->counts.life == 0) {
+            dev->counts.life = 1;   /* 0 is no life; a random source that gave nothing gives one */
+        }
     }
     /* A new block of report numbers: the start's one write of the counters,
      * so numbers rise across restarts without a write for each report. */
@@ -329,7 +342,7 @@ static bool report(recon_device_t *dev, const bool *want, bool full, uint64_t re
     }
     recon_writer_t w;
     recon_w_init(&w, dev->buf, sizeof dev->buf);
-    recon_w_head(&w, 5, 3 + full + (rejected != NONE));   /* v, seq, full, domains, rejected */
+    recon_w_head(&w, 5, 4 + full + (rejected != NONE));   /* v, seq, full, life, domains, rejected */
     recon_w_text(&w, "v");
     recon_w_uint(&w, V);
     recon_w_text(&w, "seq");
@@ -338,6 +351,8 @@ static bool report(recon_device_t *dev, const bool *want, bool full, uint64_t re
         recon_w_text(&w, "full");
         recon_w_bool(&w, true);
     }
+    recon_w_text(&w, "life");
+    recon_w_uint(&w, dev->counts.life);
     recon_w_text(&w, "domains");
     recon_w_head(&w, 5, (uint64_t)count);
     for (int i = 0; i < dev->count; i++) {
@@ -412,12 +427,14 @@ static void event(recon_writer_t *w, const recon_device_t *dev, const recon_even
     recon_w_bytes(w, RECON_CBOR_TSTR, ev->licence, ev->licence_len);
 }
 
-/* The audit's head: v, lost, events, with an array of count. */
+/* The audit's head: v, life, lost, events, with an array of count. */
 static void audit_head(recon_writer_t *w, const recon_device_t *dev, uint32_t count)
 {
-    recon_w_head(w, 5, 3);
+    recon_w_head(w, 5, 4);
     recon_w_text(w, "v");
     recon_w_uint(w, V);
+    recon_w_text(w, "life");
+    recon_w_uint(w, dev->counts.life);
     recon_w_text(w, "lost");
     recon_w_uint(w, dev->counts.lost);
     recon_w_text(w, "events");
@@ -730,6 +747,10 @@ void recon_receive(recon_device_t *dev, recon_type_t type, const uint8_t *payloa
     if (!recon_cbor_check(payload, len) || !get_uint(msg, "v", &v) || v != V) {
         return;   /* not a message, or a protocol this firmware doesn't know */
     }
+    /* An acknowledgement of another life is of numbers this life hasn't
+     * sent: a late copy from before the storage was lost (2.3). */
+    uint64_t life;
+    bool this_life = get_uint(msg, "life", &life) && life == dev->counts.life;
     switch (type) {
     case RECON_FETCH:
         fetch(dev, msg);
@@ -738,7 +759,7 @@ void recon_receive(recon_device_t *dev, recon_type_t type, const uint8_t *payloa
         change(dev, msg);
         break;
     case RECON_STATE_ACK:
-        if (get_uint(msg, "seq", &seq)) {
+        if (this_life && get_uint(msg, "seq", &seq)) {
             for (int i = 0; i < dev->count; i++) {
                 if (dev->domains[i].sent == seq) {
                     dev->domains[i].sent = 0;
@@ -751,7 +772,7 @@ void recon_receive(recon_device_t *dev, recon_type_t type, const uint8_t *payloa
         break;
 #if RECON_AUDIT_EVENTS
     case RECON_AUDIT_ACK:
-        if (get_uint(msg, "seq", &seq)) {
+        if (this_life && get_uint(msg, "seq", &seq)) {
             audit_ack(dev, seq);
         }
         break;
@@ -762,6 +783,19 @@ void recon_receive(recon_device_t *dev, recon_type_t type, const uint8_t *payloa
 }
 
 /* --- Local edits (2.8) ---------------------------------------------------------------------- */
+
+#if RECON_LOCAL_EDITS
+/* Is a licence ID UTF-8 text, as the audit sends it? The checker's
+ * answer, on the ID written as a text string. */
+static bool is_text(const uint8_t *s, size_t len)
+{
+    uint8_t buf[2 + RECON_LICENCE_ID_BYTES];
+    recon_writer_t w;
+    recon_w_init(&w, buf, sizeof buf);
+    recon_w_bytes(&w, RECON_CBOR_TSTR, s, len);
+    return w.ok && recon_cbor_check(buf, w.len);
+}
+#endif
 
 recon_result_t recon_local_edit(recon_device_t *dev, const char *domain, const uint8_t *content, size_t len,
                                 const uint8_t *licence, size_t licence_len, uint64_t now, int32_t reason)
@@ -784,8 +818,8 @@ recon_result_t recon_local_edit(recon_device_t *dev, const char *domain, const u
     if (why != RECON_OK) {
         return why;
     }
-    if (id_len > sizeof id) {
-        return RECON_E_LICENCE_ID;
+    if (id_len > sizeof id || !is_text(id, id_len)) {
+        return RECON_E_LICENCE_ID;   /* the audit couldn't send it: the cloud would refuse the batch for good */
     }
     recon_head_t h = dev->domains[i].head;
     if (!acceptable(dev, h.name, h.schema, content, len)) {

@@ -9,6 +9,114 @@ the public API.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+Configuration reconciliation becomes the client's configuration model,
+the first model is kept apart for teaching, and FreeRTOS keeps
+configuration on flash.
+
+### Breaking
+
+- **Registration no longer holds configuration.** `iotc_reg_config_t`
+  takes a configuration model (`iotc_reg_model_t`: `iotc_recon_model()`
+  or `iotc_cfg_simple_model()`) instead of domains. The model's init comes
+  between `iotc_init()` and `iotc_reg_init()`. `IOTC_REG_EV_CONFIG` is
+  gone: each model reports what it handled itself.
+- **The first configuration model is its own module**
+  (`iotc_cfg_simple.h`, `src/cfg_simple/`): `iotc_cfg_domain_t` and its
+  events moved there, and the settings `IOTC_REG_DOMAINS_MAX`,
+  `IOTC_REG_ACK_QUEUE` and `IOTC_REG_VERSION_MAX` became
+  `IOTC_CFG_SIMPLE_DOMAINS_MAX`, `IOTC_CFG_SIMPLE_ACK_QUEUE` and
+  `IOTC_CFG_SIMPLE_VERSION_MAX`.
+- **The forwarder is reconciled only:** `iotc_fwd_domain()` is replaced
+  by `iotc_fwd_recon_domain()`, and its rule set's version is the
+  content's hash.
+- **The contract is three documents:** [api/asyncapi.yaml](api/asyncapi.yaml)
+  keeps what every device shares, registration;
+  [api/asyncapi-recon.yaml](api/asyncapi-recon.yaml) has the reconciled
+  model, and [api/asyncapi-simple.yaml](api/asyncapi-simple.yaml) the
+  simple one. The simple model's schemas moved to `api/schemas/simple/`,
+  and the forwarder's rules to `api/schemas/fwd-rules.schema.json`. The
+  registration's `config` section names its model.
+- **`iotc-ref` and the reference firmware use the reconciled model.**
+  `iotc-ref-simple` runs the simple one; the firmware has only the
+  reconciled one.
+
+### Added
+
+- **Configuration reconciliation** (`iotc_recon.h`, `src/recon/`): each
+  domain's content in deterministic CBOR, named by its hash. The device
+  reports its state and the cloud judges by it: a change names the state
+  and schema it expects, so conflicts and drift are found and resolved,
+  and a technician's local edits, allowed by a licence the integrator's
+  verifier checks, are reported in an audit. The client's own `debug` and `mqtt`
+  domains and the forwarder's `fwd` are reconciled domains. The design is
+  [docs/config-reconciliation.md](docs/config-reconciliation.md), proven
+  first in a Python simulation and a C spike
+  ([poc/config-reconciliation/](poc/config-reconciliation/)); the cloud's
+  side is in [docs/cloud-guide.md](docs/cloud-guide.md).
+- **Storage on FreeRTOS:** the PAL's store on LittleFS on the board's
+  flash (`iotc_store_lfs.h`), each write whole or not at all, tested
+  with power cuts on a simulated flash and in QEMU.
+- **The device's life** in every reconciled report and audit message,
+  and in their acknowledgements: a random number the device takes when
+  it starts without its counters, so a device whose storage was wiped or
+  reset is configured again. The cloud keeps each device's factory base,
+  so a domain back at `n = 0` is in step at once. Both found by the new
+  system tests before the release.
+- **The reconciled model's system tests:** registration's gate on every
+  connection, lost reports and resent changes, changes for another
+  state, schema or domain, contents over the limits, the empty content as
+  off, and storage damaged or wiped, all against the PoC's cloud.
+- **The two models compared:**
+  [docs/configuration-models.md](docs/configuration-models.md), with the
+  simple one described in [docs/config-simple.md](docs/config-simple.md).
+- **The tour** runs the reconciled model; `scripts/tour.sh --simple`
+  runs the simple one.
+- `pal_store_read_at()` in the PAL, and `iotc_module_gate_open()` in the
+  module interface.
+- `recon.refused` says why (`recon_why`: `too_large`, `invalid`, `app`
+  or `no_domain`), so a change rejected for its size or encoding is
+  logged too.
+- `scripts/size.sh` measures registration with each model, as its own
+  line (REG-1).
+- **A licence ID must be UTF-8 text:** the device refuses a local edit
+  whose ID, from the integrator's verifier, isn't
+  (`RECON_E_LICENCE_ID`), as the audit sends it as text. The new fuzz
+  target found it.
+- **Tests of the reconciled model on their own:** unit tests of the
+  device (`test_recon_device.c`), of its CBOR and the example licence
+  verifier (`test_recon_cbor.c`), and of the module's connection,
+  subscription and send queue; a fuzz target, `fuzz_recon`, for what
+  the cloud and a technician's tool give the device. The PoC's suite
+  runs in `scripts/check.sh` and CI as the `poc` step, on the Python and
+  the C device. The coverage floors of both models are raised.
+- **The release checklist**, in
+  [docs/maintaining.md](docs/maintaining.md), section 2.
+
+### Changed
+
+- **The reference firmware's TLS pool is 36 KiB** (`IOTC_TLS_POOL`), not
+  38: with the store's buffers in the PAL, 38 KiB would take the client
+  over MEM-1's 48 KiB. The library's default stays 38 KiB, which Linux
+  needs.
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 48 KiB): 48,965 B with the
+  36 KiB pool as built, within 48 KiB; at most 43,677 B at the pool's
+  peak (TLS 1.3, an intermediate CA). The network stack beside it,
+  13,220 B.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 90,303 B for the whole
+  client with TLS 1.2, within 96 KiB; 101,970 B with TLS 1.3 too. The
+  core and coreMQTT are 28,647 B, over their 24 KiB (R-11, accepted).
+- **Registration and its model**, beside MEM-2 (REG-1): 17,446 B of
+  flash and 4,940 B of RAM with the reconciled model, 11,709 B and
+  2,904 B with the simple one.
+- The rest of 0.1.0's limits stand: PSA's buffer copies are off, the
+  client is not yet tested on hardware nor against a cloud service, and
+  the receive buffer holds a full 16 KiB TLS record.
+
 ## [0.1.0] - 2026-12-12
 
 The first release: the client, its registration and forwarding modules,
@@ -78,5 +186,6 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mmikki/lean-c-iot-client/releases/tag/v0.1.0

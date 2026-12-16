@@ -28,7 +28,9 @@ def test_adopting_sends_a_rebase_without_the_content():
     w.check()
     d = w.devices["SN-1"].flash["domains"]["mqtt"]
     assert (d["n"], d["e"]) == (1, 0)
-    assert w.cloud.devices["SN-1"].bases["mqtt"] == {1: (1, h(d["content"]))}
+    bases = w.cloud.devices["SN-1"].bases["mqtt"]
+    assert sorted(bases) == [0, 1]   # the factory's kept: a device that loses its storage is back at it
+    assert bases[1] == (1, h(d["content"]))
 
 
 def test_a_rebase_for_another_content_is_rejected():

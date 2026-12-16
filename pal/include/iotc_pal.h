@@ -138,10 +138,10 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);
 /* --- Storage (CFG-6), optional ------------------------------------------------------- */
 
 /* Records the modules keep across a restart, named [a-z][a-z0-9_]{0,31}:
- * the registration module's, one for each configuration domain, named by
- * the domain; configuration reconciliation's (src/recon), named recon_*.
- * The registration module checks each record it reads, so for it a PAL
- * needn't make writes atomic; configuration reconciliation needs them
+ * the simple configuration model's (src/cfg_simple), one for each
+ * domain, named by the domain; configuration reconciliation's
+ * (src/recon), named recon_*. The simple model checks each record it
+ * reads, so for it a PAL needn't make writes atomic; configuration reconciliation needs them
  * atomic: after a power loss, a record is the old one or the new one,
  * never a mix. A PAL without storage gives IOTC_E_NOT_FOUND from each.
  * The Linux PAL keeps them as files (pal/linux/store.c); a PAL on a flash

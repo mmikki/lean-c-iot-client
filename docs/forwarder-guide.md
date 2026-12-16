@@ -287,28 +287,33 @@ The client already links most of them.
 ## 6. Rules from the cloud
 
 With the registration module, the cloud sends rule sets as the
-configuration domain `fwd`
-([`fwd-rules.schema.json`](../api/schemas/fwd-rules.schema.json)), each with
-a version.
+reconciled domain `fwd`
+([`recon/domains/fwd.schema.json`](../api/schemas/recon/domains/fwd.schema.json)):
+its content is the rules in CBOR, each rule as in the local file
+([`fwd-rules.schema.json`](../api/schemas/fwd-rules.schema.json)). A set is
+named by its content's hash, as the cloud has it (FWD-30). The forwarder
+works only with the reconciled model (api-design.md, 25.7).
 
 - **A set is checked whole.** If any part is wrong, the device refuses
-  the set, the acknowledgement says why, and the old set stays in use.
+  the set: its report names the change as rejected (RCN-8), the `fwd.rules`
+  event says why, and the old set stays in use.
 - **Sets change between messages.** A message is forwarded by one set,
   never half by each.
 - **Counters follow the rules' names.** A rule that keeps its name in the
   next set keeps its counts.
-- **With registration, nothing until the cloud's set.** The device
-  reports `"fwd": "0"` until it has one, and forwards nothing. After a
-  restart, it applies the cloud's set it kept, if the PAL keeps
-  configuration (on Linux, `iotc-ref --state-dir`, CFG-6); otherwise it
-  forwards nothing again until the cloud sends the set.
+- **With registration, nothing until the cloud's set.** A new device's
+  `fwd` is the empty map, no rules, and it forwards nothing (FWD-31).
+  After a restart, it applies the set it kept, if the PAL keeps the
+  reconciled state (on Linux, `iotc-ref --state-dir`); otherwise it starts
+  empty again, and its report tells the cloud to send the set again.
 
-The cloud must keep a domain within the size the device reports, in its
-registration's `client.max_packet`. In the `fwd` build that is about
-17 KiB. A rule takes some 100 bytes with short topics, so 64 rules fit,
-but with long ones (topics and templates may each be 256 characters) a
-rule takes up to some 560 bytes, and only about 30 fit. Keep rules short,
-or build with a larger `IOTC_MQTT_BUFFER` (FWD-32). What the cloud must
+The cloud must keep a content within the size the device announces in
+its registration, `config.domain_bytes`: in the `fwd` build 16 KiB
+(`RECON_DOMAIN_BYTES`, FWD-32), which a change carries within the 17 KiB
+MQTT buffer. A rule takes some 100 bytes with short topics, so the
+schema's 64 rules fit, but with long ones (topics and templates may each
+be 256 characters) a rule takes over 500 bytes, and only about 30 fit.
+Keep rules short, or build with larger sizes. What the cloud must
 do with domains in general is in [cloud-guide.md](cloud-guide.md).
 
 ## 7. Diagnostics

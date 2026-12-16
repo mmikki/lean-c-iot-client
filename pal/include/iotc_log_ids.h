@@ -308,6 +308,8 @@
     X(IOTC_VOCAB_RECON_WHY, 4, "not_online") \
     X(IOTC_VOCAB_RECON_WHY, 5, "type") \
     X(IOTC_VOCAB_RECON_WHY, 6, "invalid") \
+    X(IOTC_VOCAB_RECON_WHY, 7, "app") \
+    X(IOTC_VOCAB_RECON_WHY, 8, "no_domain") \
     X(IOTC_VOCAB_RECON_RESULT, 0, "ok") \
     X(IOTC_VOCAB_RECON_RESULT, 1, "not_allowed") \
     X(IOTC_VOCAB_RECON_RESULT, 2, "clock") \
@@ -390,7 +392,9 @@ typedef enum {
     IOTC_RECON_WHY_INITIAL,     /* an initial content the application finds invalid */
     IOTC_RECON_WHY_NOT_ONLINE,  /* a message before the full report: the cloud sends again */
     IOTC_RECON_WHY_TYPE,        /* a message type this firmware doesn't know */
-    IOTC_RECON_WHY_INVALID      /* not deterministic CBOR of the subset (RCN-3) */
+    IOTC_RECON_WHY_INVALID,     /* not deterministic CBOR of the subset (RCN-3) */
+    IOTC_RECON_WHY_APP,         /* a content the application finds invalid */
+    IOTC_RECON_WHY_NO_DOMAIN    /* a domain the firmware no longer has (RCN-13) */
 } iotc_recon_why_t;
 
 #endif /* IOTC_LOG_IDS_H */

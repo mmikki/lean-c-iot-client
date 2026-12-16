@@ -33,6 +33,13 @@ DEFAULTS = {
 RESEND_S = 10   # the resend timers' period, device and cloud
 
 
+def life(world: "World", serial: str) -> dict:
+    """The device's life as its reports carry it, for a test's own copy
+    of one: the C device has one (the draft, 2.3), device.py none."""
+    known = world.cloud.devices[serial].life
+    return {"life": known} if known is not None else {}
+
+
 @dataclass
 class Faults:
     """The transport's faults, as probabilities. Every message is QoS 0,

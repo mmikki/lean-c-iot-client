@@ -258,6 +258,7 @@ components:
             v: 1
             seq: 65537
             full: true
+            life: 2731499201
             domains:
               debug: { schema: 1, content: 6875cb03321d95b26888223eca168e39, n: 0, e: 0 }
               telemetry: { schema: 1, content: c19a797fa1fd590cd2e5b42d1cf5f246, n: 0, e: 0 }
@@ -266,6 +267,7 @@ components:
           payload:
             v: 1
             seq: 65538
+            life: 2731499201
             rejected: 1
             domains:
               debug: { schema: 1, content: 6875cb03321d95b26888223eca168e39, n: 0, e: 0 }
@@ -279,7 +281,7 @@ components:
           $ref: './schemas/recon/state-ack.schema.json'
       examples:
         - name: stored
-          payload: { v: 1, seq: 65537 }
+          payload: { v: 1, seq: 65537, life: 2731499201 }
 
     audit:
       name: audit
@@ -293,6 +295,7 @@ components:
           summary: A technician's recalibration, with the tool's reason code 3.
           payload:
             v: 1
+            life: 2731499201
             lost: 0
             events:
               - { seq: 12, domain: calibration, schema: 1, n: 2, e: 1, before: 37d743658ce947d10472af681040fc23,
@@ -307,7 +310,7 @@ components:
           $ref: './schemas/recon/audit-ack.schema.json'
       examples:
         - name: stored
-          payload: { v: 1, seq: 12 }
+          payload: { v: 1, seq: 12, life: 2731499201 }
 
     change:
       name: change

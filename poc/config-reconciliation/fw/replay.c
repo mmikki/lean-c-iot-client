@@ -41,7 +41,7 @@ __asm__(".section .rodata.recon_trace,\"a\"\n"
 
 enum { OP_NEW, OP_INIT, OP_ADD, OP_UPDATE, OP_CONNECT = 5, OP_DISCONNECT, OP_RESEND, OP_RECEIVE, OP_EDIT,
        OP_SET_COUNT, OP_KEY };
-enum { EV_SEND, EV_VALID, EV_WRITE };
+enum { EV_SEND, EV_VALID, EV_WRITE, EV_RANDOM };
 
 /* --- Storage: records by number, each replaced whole ------------------------------------ */
 
@@ -146,6 +146,22 @@ static bool valid(void *ctx, const char *domain, uint32_t schema, const uint8_t 
     (void)ctx, (void)domain, (void)schema, (void)content, (void)len;
     valids++;
     return expect(EV_VALID, &f) && take_uint(&f) != 0;
+}
+
+/* The life the simulation's device took (the draft, 2.3): its bytes. */
+static void random_bytes(void *ctx, uint8_t *out, size_t len)
+{
+    recon_span_t f;
+    (void)ctx;
+    memset(out, 0, len);
+    if (expect(EV_RANDOM, &f)) {
+        recon_span_t got = take_bytes(&f, RECON_CBOR_BSTR);
+        if (got.len != len) {
+            fail("the trace: random bytes of another length");
+            return;
+        }
+        memcpy(out, got.p, len);
+    }
 }
 
 static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t len)
@@ -350,7 +366,8 @@ static void replay_task(void *arg)
         say("recon replay: PSA Crypto didn't start\n");
         board_exit(1);
     }
-    hooks = (recon_hooks_t){&lic, recon_psa_hash, valid, recon_psa_verify, send, apply, read_record, write_record};
+    hooks = (recon_hooks_t){&lic, recon_psa_hash, valid, recon_psa_verify, send, apply, read_record, write_record,
+                            random_bytes, NULL};
     size_t len = (size_t)(recon_trace_end - recon_trace);
     if (!recon_cbor_check(recon_trace, len)) {
         say("recon replay: the trace isn't deterministic CBOR\n");

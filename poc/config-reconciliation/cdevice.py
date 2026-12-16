@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import itertools
 import os
 import random
 import subprocess
@@ -46,6 +47,12 @@ READ = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32, ctypes.
                         ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
 WRITE = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8),
                          ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+RANDOM = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
+REJECTED = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_bool)
+
+# The devices' lives (the draft, 2.3): each new storage's its own, as a
+# random source would give, but the same in every run of a seeded test.
+LIVES = itertools.count(0x5EED0001)
 
 E_AT = 16   # a domain header's e: after format, name_len, slot, has_from, len, reserved, schema, n
 
@@ -64,7 +71,7 @@ DEFERRED = os.environ.get("RECON_FLUSH") == "random"
 OPS = {"new": 0, "recon_init": 1, "recon_add_domain": 2, "recon_update_schema": 3, "recon_connect": 5,
        "recon_disconnect": 6, "recon_resend": 7, "recon_receive": 8, "recon_local_edit": 9, "set_count": 10,
        "key": 11}
-EV_SEND, EV_VALID, EV_WRITE = 0, 1, 2
+EV_SEND, EV_VALID, EV_WRITE, EV_RANDOM = 0, 1, 2, 3
 
 
 def fnv(data: bytes) -> int:
@@ -77,7 +84,8 @@ def fnv(data: bytes) -> int:
 
 class Hooks(ctypes.Structure):
     _fields_ = [("ctx", ctypes.c_void_p), ("hash", HASH), ("valid", VALID), ("verify", VERIFY),
-                ("send", SEND), ("apply", APPLY), ("read", READ), ("write", WRITE)]
+                ("send", SEND), ("apply", APPLY), ("read", READ), ("write", WRITE), ("random", RANDOM),
+                ("rejected", REJECTED)]
 
 
 class Storage:
@@ -191,7 +199,8 @@ class CDevice:
         self._view: dict | None = None
         self.storage = Storage(limits.domains)
         self._hooks = Hooks(None, HASH(self._hash), VALID(self._valid), VERIFY(self._verify), SEND(self._send),
-                            APPLY(self._apply), READ(self._read), WRITE(self._write))
+                            APPLY(self._apply), READ(self._read), WRITE(self._write), RANDOM(self._random),
+                            REJECTED())
         self.trace: list | None = None
         self._events: list = []
         if RECORDING is not None and (verifier is None or hasattr(verifier, "point")):
@@ -217,6 +226,12 @@ class CDevice:
     def _hash(self, _ctx, data, length, out):
         digest = hashlib.sha256(ctypes.string_at(data, length)).digest()[:HASH_LEN]
         ctypes.memmove(out, digest, HASH_LEN)
+
+    @_guard
+    def _random(self, _ctx, out, length):
+        data = next(LIVES).to_bytes(8, "little")[:length].ljust(length, b"\0")
+        ctypes.memmove(out, data, length)
+        self._events.append([EV_RANDOM, data])
 
     @_guard
     def _valid(self, _ctx, domain, schema, content, length):

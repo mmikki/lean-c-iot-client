@@ -160,7 +160,8 @@ static void test_the_reconciliations_names_are_its_enums(void)
         { IOTC_RECON_WHY_CONFIG, "config" }, { IOTC_RECON_WHY_TOO_LARGE, "too_large" },
         { IOTC_RECON_WHY_STORAGE, "storage" }, { IOTC_RECON_WHY_INITIAL, "initial" },
         { IOTC_RECON_WHY_NOT_ONLINE, "not_online" }, { IOTC_RECON_WHY_TYPE, "type" },
-        { IOTC_RECON_WHY_INVALID, "invalid" },
+        { IOTC_RECON_WHY_INVALID, "invalid" }, { IOTC_RECON_WHY_APP, "app" },
+        { IOTC_RECON_WHY_NO_DOMAIN, "no_domain" },
     };
     static const named_t results[] = {
         { RECON_OK, "ok" }, { RECON_E_NOT_ALLOWED, "not_allowed" }, { RECON_E_CLOCK, "clock" },

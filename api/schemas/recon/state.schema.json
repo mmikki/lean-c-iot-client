@@ -7,6 +7,7 @@
   "required": [
     "v",
     "seq",
+    "life",
     "domains"
   ],
   "additionalProperties": false,
@@ -20,6 +21,9 @@
     "full": {
       "description": "Present, and true, in a full report: every domain the device keeps.",
       "const": true
+    },
+    "life": {
+      "$ref": "common.schema.json#/definitions/life"
     },
     "domains": {
       "type": "object",
@@ -80,6 +84,7 @@
       "v": 1,
       "seq": 65537,
       "full": true,
+      "life": 2731499201,
       "domains": {
         "debug": {
           "schema": 1,
@@ -99,6 +104,7 @@
       "v": 1,
       "seq": 196649,
       "full": true,
+      "life": 2731499201,
       "domains": {
         "calibration": {
           "schema": 3,
@@ -115,6 +121,7 @@
     {
       "v": 1,
       "seq": 65538,
+      "life": 2731499201,
       "domains": {
         "debug": {
           "schema": 1,
