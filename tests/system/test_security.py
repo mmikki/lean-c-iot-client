@@ -1,6 +1,6 @@
 """Authentication and authorization end to end: what the device offers in
 its handshake (TLS-2, TLS-6), a server certificate that isn't for a server
-(TLS-4), and Mosquitto's access rules refusing what the device may not do
+(TLS-4), and the broker's access rules refusing what the device may not do
 or what another device tries (REG-2, CLOUD-6); the simple model's in
 simple/test_simple_security.py. The unit tests cover the chain, names and
 dates (tests/unit/test_tls.c), the token (ID-3, ID-4) and each refusal
@@ -49,6 +49,7 @@ def test_refuses_a_server_certificate_not_for_a_tls_server(device, link, broker)
     device.expect_no_log("mqtt.connect_sent", duration=0.5)
 
 
+@pytest.mark.emqx
 def test_another_device_can_neither_answer_for_the_cloud_nor_reconcile_this_one(device, link, handler, cloud,
                                                                                   other_device, tmp_path):  # fmt: skip
     """SN-0002, with a valid IDevID of its own, tries to register SN-0001

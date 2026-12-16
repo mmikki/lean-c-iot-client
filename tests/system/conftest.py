@@ -1,9 +1,9 @@
 """Fixtures for the system tests (docs/api-design.md, section 14, 5c): the
 reference application, iotc-ref, as the device under test, with its IDevID
-in a SoftHSM2 token, or a TPM's, as a factory leaves it, against Mosquitto,
-through tiny-test-harness 0.8.0.
+in a SoftHSM2 token, or a TPM's, as a factory leaves it, against Mosquitto
+or EMQX, through tiny-test-harness 0.8.0.
 
-    device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto)
+    device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto or EMQX)
                                                                ^
                                                     cloud (MqttClient)
 

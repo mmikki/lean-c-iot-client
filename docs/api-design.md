@@ -4271,3 +4271,44 @@ the starts take about 2 minutes, in a CI job of its own (27.3).
     the filter itself (`other_device`, `test_security.py`).
   - Whether a session outlives a restart of EMQX: its sessions are kept
     in memory unless durable sessions are enabled.
+
+### 27.9 27c: the subset against EMQX
+
+Done on 2026-12-16. Thirteen system tests are marked `emqx`, and pass
+against EMQX and against Mosquitto, with MQTT 5 and with the 3.1.1
+build:
+
+| Suite | Tests |
+|---|---|
+| `test_connection.py` | the IDevID from a factory token; a server it doesn't trust; the backoff while the broker is gone, and the reconnect when it is back |
+| `test_messages.py` | telemetry and commands, QoS 0 and 1 both ways; a publish and a subscription to another device's topic (new); commands after the server restarts (new); a lost PUBACK, which is resent with DUP on the session kept; the will, and none after a clean stop |
+| `test_security.py` | another device can neither answer for the cloud nor reconcile this one |
+| `test_reconciliation.py` | registration, the full report and a change applied; a restart that applies what storage kept |
+
+The run against EMQX takes about 90 s for each MQTT version, mostly
+its starts.
+
+**The CN as the user name**, which `test_connection.py` read from
+Mosquitto's log, is now checked by its effect on both brokers:
+- The device's telemetry arrives. The rules allow only SN-0001 to
+  publish it.
+- The new tests show that the rules keep the device from another
+  device's topics.
+
+**What the tests found:** no fault in the client. Where the two
+servers differ, the client is right with both, as
+[cloud-interop.md](cloud-interop.md), section 3, records:
+- **A subscription the rules don't allow.** Mosquitto grants it and
+  delivers nothing on it. EMQX refuses it in its SUBACK, and the client
+  reports the refusal. The new subscription test therefore checks the
+  effect, that nothing arrives, and checks the refusal only on EMQX.
+- **A restart of the server.** Mosquitto keeps the session across it,
+  and EMQX loses it. The device then subscribes again by itself.
+- **The time before the new subscription is in place.** A command the
+  cloud sends between the device's CONNACK and its new SUBACK is lost.
+  The first version of the restart test failed on this about once in
+  three runs. That is MQTT's behaviour, not the client's fault: the
+  test now waits for the SUBACK, through the MQTT proxy. Neither the
+  application nor the cloud can tell when commands reach the device
+  again, as the client reports a subscription made again only if the
+  server refuses it. That is open question 10 in cloud-interop.md.

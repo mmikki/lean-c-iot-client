@@ -10,7 +10,7 @@ import ssl
 
 import pytest
 from conftest import (
-    BACKOFF_BASE_MS, BACKOFF_MAX_MS, BROKER, REFUSED_MS, SERIAL, TELEMETRY, V311,
+    BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS, SERIAL, TELEMETRY, V311,
 )  # fmt: skip
 from connect_proxy import ConnectProxy  # pytest puts this directory on sys.path
 from tiny_test_harness.mqtt_codec import Packet
@@ -27,9 +27,9 @@ def test_connects_with_the_idevid_from_a_factory_token(device, link, broker, clo
     assert link.wait_for_server_hello().attributes["version"] == "TLS 1.3"
     device.wait_for_log("identity.opened", key_bits=256, certs=2)
     device.wait_connected()
-    if BROKER == "mosquitto":
-        broker.wait_for_log(f"u'{SERIAL}'")  # the IDevID's common name as the user name
-    # On either broker, the rules let only SN-0001 publish its telemetry.
+    # The IDevID's common name is the user name: the broker's rules let only
+    # SN-0001 publish this, and refuse it another device's topics
+    # (test_messages.py).
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 0}
     token.expect_protected_key("idevid")
 
@@ -54,6 +54,7 @@ def test_presents_its_idevid_over_each_tls_version(device, link, mqtt_proxy, clo
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 0}
 
 
+@pytest.mark.emqx
 @pytest.mark.parametrize("broker_cert", ["untrusted"], indirect=True)
 def test_refuses_a_server_it_doesnt_trust(device, link, broker):
     device.start()
@@ -93,6 +94,7 @@ def test_a_refused_connack_waits_the_refused_delay(device, link, mqtt_proxy):
     device.wait_connected()  # the next CONNACK goes through
 
 
+@pytest.mark.emqx
 def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker):
     device.start()
     device.wait_connected()

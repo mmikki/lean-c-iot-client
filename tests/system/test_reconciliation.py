@@ -1,7 +1,7 @@
 """Configuration reconciliation (docs/config-reconciliation.md): iotc-ref
 --register, whose telemetry domain is the reconciliation module's,
 against the PoC's cloud (poc/config-reconciliation/cloud.py), through
-Mosquitto with the test-broker's access rules. The registration announces
+the broker with the test-broker's access rules. The registration announces
 the module and its limits; the domains travel in deterministic CBOR on
 d2c/{serial}/cfg/<type> and c2d/{serial}/cfg/<type>, at QoS 0."""
 
@@ -39,6 +39,7 @@ def raw_change(cloud, fields: dict) -> None:
     cloud.publish(f"c2d/{SERIAL}/cfg/change", dcbor.encode(msg), qos=0)
 
 
+@pytest.mark.emqx
 def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, link, handler, cloud, tmp_path):
     bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
@@ -114,6 +115,7 @@ def test_a_content_invalid_for_the_device_is_rejected_and_not_applied(device, li
     device.expect_no_log("app.recon_applied", duration=0.5)
 
 
+@pytest.mark.emqx
 def test_a_restart_applies_what_storage_kept_and_numbers_its_reports_higher(device, link, handler, cloud, tmp_path):
     bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)

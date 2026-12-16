@@ -4,10 +4,13 @@ CONN-2, CONN-6, CONN-9, API-5)."""
 
 from __future__ import annotations
 
-from conftest import COMMAND, REPLY, TELEMETRY, V311
+import pytest
+
+from conftest import BROKER, COMMAND, REPLY, TELEMETRY, V311
 from tiny_test_harness.mqtt_codec import Packet
 
 
+@pytest.mark.emqx
 def test_publishes_telemetry_and_answers_commands(device, link, broker, cloud):
     device.start("--publish-every", 200)
     device.wait_for_log("app.subscribed", ok=True, granted_qos=1)
@@ -32,6 +35,60 @@ def test_a_refused_subscription_is_reported(device, link, mqtt_proxy):
     device.expect_no_log("conn.failed", duration=0.5)  # a refusal, not a broken connection
 
 
+@pytest.mark.emqx
+@pytest.mark.emqx
+def test_a_publish_to_another_devices_topic_is_refused_by_the_rules(device, link, broker, cloud):
+    """MQTT 5's PUBACK says so, and the client reports the refusal (CONN-9);
+    MQTT 3.1.1's has no reason code, so there the server drops it unseen."""
+    device.start("--publish-every", 60000, "--qos", 1, "--telemetry-serial", "SN-9999")
+    if not V311:
+        device.wait_for_log("app.published", result=2, reason_code=0x87)
+        device.wait_for_log("mqtt.refused", operation="publish", reason_code=0x87)
+    cloud.expect_no_publish("d2c/SN-9999/telemetry", duration=1)
+    device.expect_no_log("conn.failed", duration=0.1)  # a refusal, not a broken connection
+
+
+@pytest.mark.emqx
+def test_a_subscription_to_another_devices_topic_gets_nothing(device, link, broker, cloud):
+    """EMQX refuses the filter itself, and the client reports the refusal
+    (CONN-9); Mosquitto grants it, and its rule ("pattern read") keeps
+    every message on it from the device."""
+    refused = 0x80 if V311 else 0x87  # failure; not authorised
+    device.start("--command-serial", "SN-9999")
+    subscribed = device.wait_for_log("app.subscribed", filter="c2d/SN-9999/cmd")
+    if BROKER == "emqx":
+        assert (subscribed.get("ok"), subscribed.get("reason_code")) == (False, refused)
+        device.wait_for_log("mqtt.refused", operation="subscribe", reason_code=refused)
+    else:
+        assert subscribed.get("ok") is True
+    cloud.publish("c2d/SN-9999/cmd", {"do": "ping"}, qos=1)
+    device.expect_no_log("app.command", duration=1)
+    device.expect_no_log("conn.failed", duration=0.1)
+
+
+@pytest.mark.emqx
+def test_commands_arrive_again_after_the_server_restarts(device, link, broker, mqtt_proxy, cloud, journal):
+    """Mosquitto keeps the device's session across its restart; EMQX keeps
+    sessions in memory, so there the device finds none and subscribes
+    again by itself (MQTT-6), which it says only if the server refuses.
+    Either way, commands arrive. A command sent before the server has the
+    subscription again would be lost, so the test waits for its SUBACK."""
+    device.start()
+    device.wait_for_log("app.subscribed", ok=True)
+    mqtt_proxy.wait_for_packet("SUBACK", sender="server")
+    restarted = broker.restart().seq
+    session = device.wait_for_log("mqtt.session", timeout=10)
+    if BROKER == "emqx":
+        assert session.get("session_present") is False
+        mqtt_proxy.wait_for_packet("SUBACK", sender="server")
+    else:
+        assert session.get("session_present") is True
+    assert journal.wait(lambda r: r.channel == "cloud" and r.type == "mqtt.subscribed", after=restarted, timeout=10)
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+
+
+@pytest.mark.emqx
 def test_resends_with_dup_after_a_lost_puback(device, link, mqtt_proxy, cloud):
     rule = mqtt_proxy.intercept("PUBACK", sender="server")
     device.start("--publish-every", 60000)  # one message, at once
@@ -81,6 +138,7 @@ def test_sigterm_disconnects_and_exits_cleanly(device, link, mqtt_proxy):
 STATUS = TELEMETRY.rsplit("/", 1)[0] + "/status"
 
 
+@pytest.mark.emqx
 def test_the_will_is_published_when_the_device_is_killed(device, link, cloud):
     device.start("--will", STATUS, "--publish-every", 60000)
     device.wait_connected()
@@ -89,6 +147,7 @@ def test_the_will_is_published_when_the_device_is_killed(device, link, cloud):
     assert message.payload == b"offline" and message.qos == 1 and not message.retain
 
 
+@pytest.mark.emqx
 def test_a_clean_stop_sends_no_will(device, link, cloud):
     device.start("--will", STATUS, "--publish-every", 60000)
     device.wait_connected()

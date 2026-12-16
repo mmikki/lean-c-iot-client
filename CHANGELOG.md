@@ -47,8 +47,10 @@ the public API.
   still open.
 - EMQX 6.3.3 in the dev image, and `IOTC_BROKER=emqx`, which runs the
   system tests marked `emqx` against it instead of Mosquitto
-  (`tests/system/emqx.py`). For now that is one test, the connection
-  with the IDevID (api-design.md, section 27).
+  (`tests/system/emqx.py`): 13 tests of connecting, messages, the
+  access rules and reconciliation (api-design.md, section 27).
+- System tests of a publish and a subscription to another device's
+  topic, and of commands after the server restarts.
 
 ## [0.2.1] - 2026-12-16
 

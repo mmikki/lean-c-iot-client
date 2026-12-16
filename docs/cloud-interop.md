@@ -8,9 +8,9 @@ when made, go to the requirements and api-design.md; this page keeps
 the questions and the reasons.
 
 CLOUD-1 says the client works with any MQTT server that supports MQTT 5,
-or 3.1.1 with the 3.1.1 build. Its tests run Mosquitto and the fake
-broker; EMQX comes next (api-design.md, section 27), AWS IoT Core with
-milestone 3.
+or 3.1.1 with the 3.1.1 build. Its tests run Mosquitto, the fake broker
+and, for a subset, EMQX (api-design.md, section 27); AWS IoT Core comes
+with milestone 3.
 
 ## 1. What a server tells the client, and what the client does
 
@@ -59,8 +59,23 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
   27a, 2026-12-16. Fixed: the core sets the server's limits back to
   MQTT's defaults before each CONNACK is read (UP-11 in
   [upstream-issues.md](upstream-issues.md), to report).
+- **Against EMQX** (27c), the same system tests pass as against
+  Mosquitto, on both MQTT versions. Where the servers differ, the
+  client is right with both (section 3).
 
-## 3. Open questions
+## 3. Where Mosquitto and EMQX differ
+
+As the system tests see them, both run with the same rules (devices
+publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
+
+| What | Mosquitto | EMQX | The client |
+|---|---|---|---|
+| A subscription the rules don't allow, such as another device's topic or `#` | Granted. Its rule decides what is delivered, and nothing is delivered. | Refused: SUBACK 0x87 (0x80 with 3.1.1). | Reports a refusal (`app.subscribed` ok false, `mqtt.refused`). Either way, nothing arrives. |
+| A publish the rules don't allow | PUBACK 0x87 with MQTT 5; dropped unseen with 3.1.1 | The same | Reports the refusal with MQTT 5 (CONN-9). |
+| A session across a restart of the server | Kept (persistence) | Lost: sessions are kept in memory unless durable sessions are enabled | Finds `session_present` false and subscribes again by itself (MQTT-6). |
+| Its log | Logs each connection with its user name | Doesn't log connections at the info level | — |
+
+## 4. Open questions
 
 1. **A failure doesn't say why.** `IOTC_PUB_FAILED` and a failed
    subscription mean "not sent": gated, disconnected, the session lost,
@@ -104,3 +119,14 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
    twins), which the client's layout (`d2c/{serial}/...`) doesn't
    match: a profile would have to map topics, not only limits. To check
    before planning it, as with its MQTT 5 support.
+10. **The time between a reconnect and a subscription made again.** On
+    a server that lost the session, a command sent to the device after
+    it has connected but before its new SUBACK is lost: MQTT delivers
+    only to a subscription the server has. The client makes the
+    subscription again by itself and tells the application only if the
+    server refuses it. So neither the application nor the cloud knows
+    when commands can reach the device again. EMQX's system test hit
+    this. Should the client say when every subscription is back, for
+    example as an event, a log event, or a message to the cloud? Or
+    should the cloud send commands at QoS 1 to a session that outlives
+    the connection, and rely on that?
