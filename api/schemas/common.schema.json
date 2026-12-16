@@ -25,7 +25,7 @@
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
     },
     "domainVersion": {
-      "description": "A configuration domain's version, opaque to the device (CFG-4): a counter today, perhaps a hash of the content later (CFG-7). \"0\" means the device has none and runs on its built-in defaults (CFG-5).",
+      "description": "A configuration domain's version, opaque to the device (CFG-4): a counter, say. The simple model keeps versions; the reconciled model reports content hashes instead (CFG-7, RCN-6). \"0\" means the device has none and runs on its built-in defaults (CFG-5).",
       "type": "string",
       "pattern": "^[A-Za-z0-9._:+=-]{1,64}$"
     },
