@@ -1,0 +1,1 @@
+{"rules":[{"name":"lps","dir":"up","from":"sensobsensors/./nmr","to":"t"},{"name":"ss","dir":"up","from":"sensobsensors/lem","to":"t/{2}"},{"name":"s","dir":"up","from":"sensobsensors/+/d`","to":"t/{2}"},{"name":"wtats","dir":"up","from":"sensobsensors/+/r","to":"{1}"},{"name":"ts","dir":"up","from":"+/dir","to":"te"}]}

@@ -1,0 +1,4 @@
+{"rules":[{"name":"r","dir":"up","from":"a/b/c","to":"A"}]}
+a/b/
+a/b/c
+a/b/c

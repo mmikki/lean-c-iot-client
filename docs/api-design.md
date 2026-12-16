@@ -4043,3 +4043,23 @@ time passing. Decided by the owner on 2026-12-16: they wait their retry
 time, 100 ms, as for a full queue. Each has a test, a server that takes
 20-byte packets, which fails without the fix ("the client never
 settles"). The reconciled module already waited its resend time.
+
+### 26.7 Release 0.2.1
+
+Released on 2026-12-16 at the owner's request, checked against the
+list in [maintaining.md](maintaining.md), section 2:
+
+- **System tests:** the damaged-record test of the default model also
+  flips one bit, which leaves valid CBOR that only the CRC catches, and
+  checks `recon.started` reports it at warn.
+- **Coverage:** every source file changed since 0.2.0 is at least 90%
+  and 80%; `cfg_simple.c`'s name checks gained the cases at each edge
+  of their character classes (83% of branches).
+- **Fuzzing:** every target ran 5 minutes, then `fuzz_recon`,
+  `fuzz_licence` and `fuzz_reg`, still finding, 15 more. `fuzz_licence`
+  stopped finding; the other two found a handful of edges late. No
+  crash. The merged corpora are 4,100 files, 1.4 MB.
+- **Budgets:** MEM-1 as in 0.2.0, 48,965 B with the pool as built. The
+  code grows by the records' CRC, 730 B with the reconciled model, and
+  2 B with the simple one, for the retry wait.
+- **Breaking:** records written by 0.2.0 read as damaged once.

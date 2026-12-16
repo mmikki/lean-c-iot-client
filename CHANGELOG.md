@@ -9,6 +9,23 @@ the public API.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-16
+
+The reconciled device checksums what it stores, the client no longer
+loops on a subscription it can't send, and the tests reach further:
+storage damaged under the fuzzer, the cloud's JSON fuzzed, and a build
+beyond its limits.
+
+### Breaking
+
+- **Records written by 0.2.0 read as damaged** (record format 2). No
+  code changes; a device updated from 0.2.0 starts its reconciled
+  domains from their initial content once, logs `recon.started` with
+  `damaged` at warn, and the cloud configures it again. Its audit
+  starts a new life, and each local edit 0.2.0 stored in the audit
+  counts in its `lost`, acknowledged or not: the new life can't tell.
+  0.2.0 has no deployed devices that this would reach.
+
 ### Changed
 
 - **The reconciled device's records carry a CRC-32** (record format 2),
@@ -46,6 +63,23 @@ the public API.
 - The release checklist keeps the fuzz corpora.
 - Tests of a build beyond its limits (RCN-5, `test_recon_limits.c`)
   and of the simple model's subscription asked for again.
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 48 KiB): 48,965 B with the
+  36 KiB pool as built, within 48 KiB; at most 43,677 B at the pool's
+  peak (TLS 1.3, an intermediate CA), as in 0.2.0. The network stack
+  beside it, 13,220 B.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 90,303 B for the whole
+  client with TLS 1.2, within 96 KiB; 101,970 B with TLS 1.3 too. The
+  core and coreMQTT are 28,647 B, over their 24 KiB (R-11, accepted).
+- **Registration and its model**, beside MEM-2 (REG-1): 18,176 B of
+  flash and 4,948 B of RAM with the reconciled model, 730 B and 8 B
+  more than 0.2.0 for the records' CRC; 11,711 B and 2,904 B with the
+  simple one.
+- The rest of 0.1.0's limits stand: PSA's buffer copies are off, the
+  client is not yet tested on hardware nor against a cloud service, and
+  the receive buffer holds a full 16 KiB TLS record.
 
 ## [0.2.0] - 2026-12-15
 
@@ -224,6 +258,7 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mmikki/lean-c-iot-client/releases/tag/v0.1.0

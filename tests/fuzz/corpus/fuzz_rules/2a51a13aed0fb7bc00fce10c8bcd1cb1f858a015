@@ -1,0 +1,1 @@
+{"rules":[{"name":"etr","dir":"up","from":"sen","to":"y/{1}"},{"name":"upu","dir":"up","from":"sdir","to":"temet"},{"name":"as","dir":"up","from":"s/#","to":"as/{#}","retain":true},{"name":"o","dir":"up","from":"ses/#","to":"stats/{#}","retain":true},{"name":"ds","dir":"down","from":"c","to":"a","retain":true},{"name":"s","dir":"down","from":"se/#","to":"sa"}]}

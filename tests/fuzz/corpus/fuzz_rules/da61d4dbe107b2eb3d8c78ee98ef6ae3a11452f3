@@ -1,0 +1,1 @@
+{"rules":[{"name":"le","dir":"up","from":"sensob3s/+","to":"t/{1}"},{"name":"us","dir":"up","from":"sensobsensors/dr","to":"t{2}"},{"name":"t","dir":"up","from":"stsobsbs/+","to":"t{2}"},{"name":"s","dir":"up","from":"sensobsessonr/dir","to":"{2}"},{"":"s"}]}

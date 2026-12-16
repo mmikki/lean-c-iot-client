@@ -1,0 +1,1 @@
+{"rules":[{"name":"t","dir":"up","from":"b3s/+","to":"tele"},{"name":"upup","dir":"up","from":"sen/diq","to":"t/{2}"},{"name":"stats","dir":"up","from":"s/#","to":"xt{#}","retain":true},{"name":"coy","dir":"up","from":"se/+","to":"ltr/{2}"},{"name":"s","dir":"up","from":"s`dir","to":"tel"},{"name":"s"}]}

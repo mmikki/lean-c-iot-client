@@ -1,0 +1,1 @@
+{"rules":[{"name":"y","dir":"up","from":"ses/+","to":"{1}"},{"name":"us","dir":"up","from":"s/+/ddr","to":"{2}"},{"name":"ks","dir":"up","from":"tats/#","to":"stats"},{"name":"sor","dir":"up","from":"sb/+","to":"ry/{2}"},{"name":"s","dir":"up","from":"sbse","to":"tt","retain":true},{"name":"cy","dir":"up","from":"s/ddir","to":"tr/{2}"},{"name":"s"}]}

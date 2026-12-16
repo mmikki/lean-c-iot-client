@@ -1,0 +1,3 @@
+{"rules":[{"name":"ey","dir":"up","from":"sensors/+/data","to":"{1}"},{"name":"s","dir":"up","from":"s/#","to":"{#}"}]}
+
+sensors//data

@@ -1,0 +1,1 @@
+{"rules":[{"name":"telp","dir":"up","from":"sensobsentahn","to":"t"},{"name":"sts","dir":"up","from":"sensobsensors/r2","to":"{2}"},{"name":"s","dir":"up","from":"sensnbsensors/+/ir","to":"t"},{"name":"ts","dir":"up","from":"sensobnamerir","to":"ts"}]}

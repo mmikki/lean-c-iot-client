@@ -1,0 +1,1 @@
+{"rules":[{"name":"s","dir":"up","from":"sensobsensors/.","to":"{2}"},{"name":"ts","dir":"up","from":"sensobse=sors/dl","to":"t/{2}"},{"name":"wts","dir":"up","from":"sensobsensors/r","to":"t"}]}

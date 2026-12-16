@@ -1,0 +1,1 @@
+{"rules":[{"name":"tele","dir":"up","from":"+","to":"t"},{"name":"us","dir":"up","from":"s/+/i","to":"{2}"},{"name":"ats","dir":"up","from":"sensobsensors/cd","to":"e"},{"name":"s","dir":"up","from":"sensobsensors/+/dr","to":"s"}]}

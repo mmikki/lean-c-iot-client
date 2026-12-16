@@ -350,8 +350,15 @@ def test_registration_without_a_state_directory_is_refused_at_start(device, link
 # --- Storage lost or damaged (RCN-14) --------------------------------------------------------
 
 
+def flip_last_bit(data: bytes) -> bytes:
+    """The content's last byte, interval_s 1 read as 3: still valid CBOR,
+    which only the record's CRC tells from what was stored."""
+    return data[:-1] + bytes([data[-1] ^ 0x02])
+
+
+@pytest.mark.parametrize("damage", [lambda data: data[:7], flip_last_bit], ids=["cut_short", "bit_flipped"])
 def test_a_damaged_domain_record_starts_the_domain_empty_and_the_cloud_sends_it_again(device, link, handler,
-                                                                                       cloud, tmp_path):  # fmt: skip
+                                                                                       cloud, tmp_path, damage):  # fmt: skip
     bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
     bridge.registered(handler)
@@ -362,9 +369,10 @@ def test_a_damaged_domain_record_starts_the_domain_empty_and_the_cloud_sends_it_
 
     records = [p for p in tmp_path.glob("recon_d*.cfg") if b"telemetry" in p.read_bytes()]
     assert len(records) == 1
-    records[0].write_bytes(records[0].read_bytes()[:7])  # cut short
+    records[0].write_bytes(damage(records[0].read_bytes()))
     device.start(*RECONCILING, "--state-dir", tmp_path)
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)  # empty: off
+    device.wait_for_log("recon.started", damaged=1, level="warn")
     bridge.registered(handler)
     report = bridge.take("state")
     assert report["domains"]["telemetry"]["n"] == 0

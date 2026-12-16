@@ -1,0 +1,2 @@
+{"rules":[{"name":"r","dir":"up","from":"+/+/+","to":"{1}"},{"name":"ps","dir":"up","from":"pss/d","to":"t"},{"name":"ss","dir":"up","from":"st/+","to":"te"},{"name":"s","dir":"up","from":"pss","to":"te"}]}
+b

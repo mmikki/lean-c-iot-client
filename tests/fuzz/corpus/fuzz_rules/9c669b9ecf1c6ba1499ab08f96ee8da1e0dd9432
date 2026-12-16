@@ -1,0 +1,1 @@
+{"rules":[{"name":"tele","dir":"up","from":"+","to":"ly"},{"name":"pups","dir":"up","from":"ors/r","to":"t/{2}"},{"name":"s","dir":"up","from":"s/r","to":"er"},{"name":"s","dir":"up","from":"r/+/dir","to":"m"}]}

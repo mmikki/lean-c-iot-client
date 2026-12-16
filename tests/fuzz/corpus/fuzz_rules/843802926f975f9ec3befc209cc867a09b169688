@@ -1,0 +1,1 @@
+{"rules":[{"name":"et","dir":"up","from":"a","to":"st","retain":true},{"name":"otr","dir":"up","from":"se/#","to":"d{#}","retain":true},{"name":"comm","dir":"up","from":"s/#","to":"{#}","retain":true},{"name":"ucp","retain":true}]}

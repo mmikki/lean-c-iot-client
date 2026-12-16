@@ -1,0 +1,2 @@
+{"rules":[{"name":"r","dir":"up","from":"nb/a","to":"el"},{"name":"ts","dir":"up","from":"ss/#","to":"ts","retain":true},{"name":"tsds","dir":"down","from":"c","to":"a","retain":true},{"name":"s","dir":"down","from":"dcm/#","to":"{#}"}]}
+sa

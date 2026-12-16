@@ -1,0 +1,1 @@
+{"rules":[{"name":"te","dir":"up","from":"sensobsensors/r","to":"t/{2}"},{"name":"ts","dir":"up","from":"sensobsensors/+/mr","to":"tl"},{"name":"s","dir":"up","from":"sensobsensors/+/2`d","to":"t/{2}"},{"name":"ts","dir":"up","from":"sensobsensors/+/tr","to":"t"}]}

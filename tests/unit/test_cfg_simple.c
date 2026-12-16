@@ -122,6 +122,12 @@ static void test_init_refuses_domains_the_contract_wont_take(void)
         { "telemetry_of_the_whole_device_123", check_ok, apply_nothing, NULL, false },   /* 33: too long */
         { "mqtt", check_ok, apply_nothing, NULL, false },          /* the client's */
         { "Telemetry", check_ok, apply_nothing, NULL, false },
+        { "{telemetry", check_ok, apply_nothing, NULL, false },                  /* past 'z' */
+        { "tele`metry", check_ok, apply_nothing, NULL, false },                  /* before 'a' */
+        { "telemetry{", check_ok, apply_nothing, NULL, false },
+        { "tele/metry", check_ok, apply_nothing, NULL, false },                  /* before '0' */
+        { "tele:metry", check_ok, apply_nothing, NULL, false },                  /* past '9' */
+        { NULL, check_ok, apply_nothing, NULL, false },
         { "telemetry", NULL, apply_nothing, NULL, false },
         { "telemetry", check_ok, NULL, NULL, false },
     };

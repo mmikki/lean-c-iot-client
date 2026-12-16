@@ -1,0 +1,7 @@
+{"rules":[{"name":"r","dir":"up","from":"a/b/c/#","to":"{1}"}]}
+a/b/c
+a/b/c
+a/b/c
+a/b
+a/b/ÿÿ
+a/b/c

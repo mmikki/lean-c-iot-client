@@ -1,0 +1,4 @@
+{"rules":[{"name":"y","dir":"up","from":"sensors/+/data","to":"y"},{"name":"r","dir":"up","from":"+/+","to":"{2}"}]}
+
+sensors/7/data
+/7/

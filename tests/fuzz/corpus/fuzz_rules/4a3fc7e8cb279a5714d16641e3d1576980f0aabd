@@ -1,0 +1,1 @@
+{"rules":[{"name":"e","dir":"up","from":"sensobs/+","to":"t"},{"name":"s","dir":"up","from":"sensobs/+/at","to":"e"}]}

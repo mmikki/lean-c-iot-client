@@ -1,0 +1,1 @@
+{"rules":[{"name":"t","dir":"up","from":"+","to":"te/{1}"},{"name":"uups","dir":"up","from":"s/+","to":"{1}"},{"name":"s","dir":"up","from":"sen/+","to":"t/{2}"},{"name":"ss","dir":"up","from":"ns/r","to":"t/{1}"},{"name":"s","dir":"up","from":"b/i","to":"s"}]}

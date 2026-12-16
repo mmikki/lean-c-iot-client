@@ -14,7 +14,7 @@ pal/linux/iotc_pal_linux.c      80  60
 pal/linux/proxy.c                8   1   # the HTTP CONNECT proxy: the system tests (test_connection.py)
 pal/linux/resolver.c            56  33   # c-ares: the system tests (test_connection.py)
 pal/linux/store.c               85  64
-src/cfg_simple/cfg_simple.c     99  79
+src/cfg_simple/cfg_simple.c     99  83
 src/cfg_simple/config.c         94  79
 src/cfg_simple/domains.c        97  87
 src/cfg_simple/store.c          98  88

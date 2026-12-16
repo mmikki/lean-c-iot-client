@@ -83,7 +83,7 @@ on 2026-12-16:
 | | Simple | Reconciled |
 |---|---|---|
 | The model's code | 4,762 B | 11,620 B |
-| With registration, the JSON code they use, and the application's domain | 11,709 B | 18,176 B |
+| With registration, the JSON code they use, and the application's domain | 11,711 B | 18,176 B |
 | Their state in RAM, registration's included | 2,904 B | 4,948 B |
 | What it keeps in storage | each domain's JSON and version, but `debug` | each domain's content and counts, the report's numbers and the storage's life, and the local edits' audit events |
 

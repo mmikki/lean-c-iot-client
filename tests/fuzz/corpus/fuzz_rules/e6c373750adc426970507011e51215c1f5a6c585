@@ -1,0 +1,2 @@
+{"rules":[{"name":"tery","dir":"up","from":"sensors/+/data","to":"t"},{"name":"ss","dir":"up","from":"tts/#","to":"s/{#}","retain":true},{"name":"d","dir":"down","from":"md/#","to":"{#}"}]}
+sensors//data

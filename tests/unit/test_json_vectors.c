@@ -55,7 +55,7 @@ static void registration_before_config(void)
     iotc_json_str(&w, "req", "9c1f2a07");
     iotc_json_str(&w, "serial", "SX100-000300");
     iotc_json_obj(&w, "client");
-    iotc_json_str(&w, "version", "0.2.0");
+    iotc_json_str(&w, "version", "0.2.1");
     iotc_json_str(&w, "mqtt", "5");
     iotc_json_str(&w, "tls", "1.3");
     iotc_json_u32(&w, "max_packet", 1024);

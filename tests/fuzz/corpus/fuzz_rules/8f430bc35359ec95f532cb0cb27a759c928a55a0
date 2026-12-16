@@ -1,0 +1,3 @@
+{"rules":[{"name":"e","dir":"up","from":"sensors","to":"t"},{"name":"t","dir":"up","from":"stotat2","to":"u"}]}
+sensors/8
+sensors
