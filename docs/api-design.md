@@ -4335,3 +4335,37 @@ Done on 2026-12-16. Step 16 is complete.
     broker: `scripts/check.sh emqx` passes on the release commit. A new
     test about the server's behaviour is marked `emqx`, or says why
     not.
+
+### 27.11 Release 0.3.0
+
+Released on 2026-12-16 at the owner's request, and checked against the
+list in [maintaining.md](maintaining.md), section 2:
+
+- **The documents:** they match the code changed since 0.2.1, and every
+  relative link and heading anchor resolves.
+- **System tests:** the 13 tests marked `emqx` pass against EMQX and
+  Mosquitto, for both MQTT versions, as `scripts/check.sh emqx`.
+- **Coverage:**
+  - Every floor is raised to its file's figure, rounded down.
+  - `mqtt_conn.c` stays at 77% of branches, below the checklist's 80%.
+    The branches its tests miss are guards: a CONNECT that coreMQTT
+    can't size or that differs from the client's, a CONNACK cut short,
+    and a send queue too full to read. None is new in this release, and
+    the floors file now says so.
+- **Fuzzing:**
+  - Every target ran 5 minutes, then 3 more, with no crash.
+  - A last minute on each found no new code edge, only new features.
+  - The merge kept 161 files, 4 of them with a new edge. The corpora
+    are now 4,309 files, 1.6 MB.
+- **Budgets:**
+  - MEM-1 is as in 0.2.1: 48,965 B with the pool as built.
+  - The core and coreMQTT grow by 48 B, for the server's limits set
+    back to MQTT's defaults.
+  - The configuration models grow by 34 B (reconciled) and 52 B
+    (simple), for a server without wildcard subscriptions.
+  - MEM-2's figures in the requirements had been taken in 27a from the
+    TLS 1.2 build with registration. They now come from MEM-2's own
+    configuration, TLS 1.2 without registration.
+- **Breaking:** `IOTC_FWD_STALLS` is 5, and `iotc_conn_info_t` is
+  larger. Code that uses either needs a rebuild, and a `switch` over the
+  stall causes needs one more case.

@@ -9,12 +9,21 @@ the public API.
 
 ## [Unreleased]
 
-### Changed
+## [0.3.0] - 2026-12-16
 
-- **`IOTC_FWD_STALLS` is 5:** a stall cause `qos`
+The client keeps to each server's limits, and only for its connection,
+and is tested against EMQX as well as Mosquitto.
+
+### Breaking
+
+- **`IOTC_FWD_STALLS` is 5:** the forwarder has a new stall cause, `qos`
   (`IOTC_FWD_STALL_QOS`), so `iotc_fwd_stats_t`'s `stalls` and
-  `stalled_ms` have one more entry. Code that sizes its own arrays by
-  `IOTC_FWD_STALLS` needs only a rebuild.
+  `stalled_ms` have one more entry. Rebuild code that uses
+  `iotc_fwd_stats_t`. Code that sizes its own arrays by
+  `IOTC_FWD_STALLS` needs only that rebuild. A `switch` over
+  `iotc_fwd_stall_cause_t` needs a case for `IOTC_FWD_STALL_QOS`.
+- **`iotc_conn_info_t` is larger:** it has three new fields (under
+  Added). Rebuild modules that call `iotc_module_conn_info()`.
 
 ### Fixed
 
@@ -54,6 +63,27 @@ the public API.
 - CI runs the EMQX tests as a job of its own, `emqx`, beside `check`;
   `scripts/check.sh emqx` runs them locally, and the release checklist
   asks for them. CLOUD-1's tests now use Mosquitto and EMQX.
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 48 KiB): 48,965 B with the
+  36 KiB pool as built, within 48 KiB, as in 0.2.1. At the pool's peak
+  (TLS 1.3, an intermediate CA) it is at most 43,673 B. The network
+  stack beside it is 13,220 B.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 90,351 B for the whole
+  client with TLS 1.2, within 96 KiB, and 102,018 B with TLS 1.3 too.
+  The core and coreMQTT are 28,695 B, 48 B more than 0.2.1 for setting
+  each server's limits back to MQTT's defaults. That is over their
+  24 KiB (R-11, accepted).
+- **Registration and its model**, beside MEM-2 (REG-1): 18,210 B of
+  flash and 4,948 B of RAM with the reconciled model, 34 B more than
+  0.2.1. With the simple model they are 11,763 B and 2,904 B, 52 B
+  more. Both added code for a server without wildcard subscriptions.
+- The rest of 0.1.0's limits stand:
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers.
+  - The receive buffer holds a full 16 KiB TLS record.
 
 ## [0.2.1] - 2026-12-16
 
@@ -304,7 +334,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mmikki/lean-c-iot-client/releases/tag/v0.1.0
