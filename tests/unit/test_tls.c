@@ -17,7 +17,7 @@ static iotc_blob_t anchors[2];
 
 static tls_server_opts_t opts(const char *cert, int max_version)
 {
-    tls_server_opts_t o = { cert, "root", max_version, NULL, false };
+    tls_server_opts_t o = { cert, "root", max_version, NULL, false, 0 };
 
     return o;
 }
@@ -330,7 +330,21 @@ static void test_no_alpn_on_8883(void)
 
 /* --- The server refuses the IDevID ------------------------------------------------------ */
 
-static void test_a_refused_idevid_with_tls_1_3_is_an_alert_while_connecting(void)
+/* A refusal: the alert's number, and the refused delay, not the backoff's
+ * (CONN-10). */
+static void assert_refused(int32_t alert, iotc_conn_state_t state)
+{
+    int failed = fake_pal_find_log(&pal, "conn.failed");
+
+    assert_failed(IOTC_REASON_TLS_REFUSED, alert);
+    TEST_ASSERT_EQUAL_UINT32(client.cfg.backoff.refused_ms, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.retry_in_ms);
+    TEST_ASSERT_TRUE(failed >= 0);
+    TEST_ASSERT_EQUAL_INT(state, fake_pal_log_field(&pal, failed, "state")->v.u32);
+    TEST_ASSERT_EQUAL_INT32(alert, fake_pal_log_field(&pal, failed, "error")->v.i32);
+    TEST_ASSERT_EQUAL_UINT32(client.cfg.backoff.refused_ms, fake_pal_log_field(&pal, failed, "delay_ms")->v.u32);
+}
+
+static void test_a_refused_idevid_with_tls_1_3_is_a_refusal_while_connecting(void)
 {
     tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
 
@@ -338,20 +352,55 @@ static void test_a_refused_idevid_with_tls_1_3_is_an_alert_while_connecting(void
     o.verify_after = true;
     connect_to(&o);
     TEST_ASSERT_TRUE(server.result != 0);
-    assert_failed(IOTC_REASON_TLS_ALERT, MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE);
-    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING,
-                          fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "state")->v.u32);
+    assert_refused(MBEDTLS_SSL_ALERT_MSG_BAD_CERT, IOTC_MQTT_CONNECTING);
 }
 
-static void test_a_refused_idevid_with_tls_1_2_is_an_alert_in_the_handshake(void)
+static void test_a_refused_idevid_with_tls_1_2_is_a_refusal_in_the_handshake(void)
 {
     tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_2);
 
     o.client_root = "server/other-root";
     connect_to(&o);
-    assert_failed(IOTC_REASON_TLS_ALERT, MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE);
-    TEST_ASSERT_EQUAL_INT(IOTC_TLS_HANDSHAKE,
-                          fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "state")->v.u32);
+    assert_refused(MBEDTLS_SSL_ALERT_MSG_UNKNOWN_CA, IOTC_TLS_HANDSHAKE);
+}
+
+static void test_access_denied_after_the_handshake_is_a_refusal(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    o.alert_after = MBEDTLS_SSL_ALERT_MSG_ACCESS_DENIED;
+    connect_to(&o);
+    assert_refused(MBEDTLS_SSL_ALERT_MSG_ACCESS_DENIED, IOTC_MQTT_CONNECTING);
+}
+
+/* The server's own trouble passes: the normal backoff (CONN-3). */
+static void test_an_internal_error_is_an_alert_with_the_normal_backoff(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    o.alert_after = MBEDTLS_SSL_ALERT_MSG_INTERNAL_ERROR;
+    connect_to(&o);
+    assert_failed(IOTC_REASON_TLS_ALERT, MBEDTLS_SSL_ALERT_MSG_INTERNAL_ERROR);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(client.cfg.backoff.base_ms,
+                                     last_event(IOTC_EV_DISCONNECTED)->u.disconnected.retry_in_ms);
+}
+
+/* The nine of api-design.md, section 28.2, and no other. */
+static void test_the_alerts_that_refuse_the_client(void)
+{
+    static const int refuse[] = { 40, 42, 43, 44, 45, 46, 48, 49, 116 };
+    unsigned int n = 0;
+
+    for (int alert = 0; alert < 256; alert++) {
+        bool listed = false;
+
+        for (size_t i = 0; i < sizeof(refuse) / sizeof(refuse[0]); i++) {
+            listed = listed || refuse[i] == alert;
+        }
+        TEST_ASSERT_EQUAL_MESSAGE(listed, iotc_transport_alert_refuses(alert), "alert");
+        n += listed ? 1U : 0U;
+    }
+    TEST_ASSERT_EQUAL_UINT(9, n);
 }
 
 /* --- The token (ID-3, ID-4) ---------------------------------------------------------------- */
@@ -459,8 +508,11 @@ int main(void)
     RUN_TEST(test_a_time_before_the_build_counts_as_none);
     RUN_TEST(test_the_profiles_alpn_goes_on_port_443);
     RUN_TEST(test_no_alpn_on_8883);
-    RUN_TEST(test_a_refused_idevid_with_tls_1_3_is_an_alert_while_connecting);
-    RUN_TEST(test_a_refused_idevid_with_tls_1_2_is_an_alert_in_the_handshake);
+    RUN_TEST(test_a_refused_idevid_with_tls_1_3_is_a_refusal_while_connecting);
+    RUN_TEST(test_a_refused_idevid_with_tls_1_2_is_a_refusal_in_the_handshake);
+    RUN_TEST(test_access_denied_after_the_handshake_is_a_refusal);
+    RUN_TEST(test_an_internal_error_is_an_alert_with_the_normal_backoff);
+    RUN_TEST(test_the_alerts_that_refuse_the_client);
     RUN_TEST(test_the_key_signs_in_a_read_only_token_with_tls_1_3);
     RUN_TEST(test_the_key_signs_in_a_read_only_token_with_tls_1_2);
     RUN_TEST(test_a_publish_reaches_the_server);

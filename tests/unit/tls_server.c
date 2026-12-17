@@ -117,6 +117,7 @@ void tls_server_init(tls_server_t *s, iotc_pal_t *pal, const tls_server_opts_t *
     TEST_ASSERT_EQUAL_INT(0, mbedtls_ssl_config_defaults(&s->conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
                                                          MBEDTLS_SSL_PRESET_DEFAULT));
     s->verify_after = o->verify_after;
+    s->alert_after = o->alert_after;
     /* The IDevID, as AWS IoT Core asks. */
     mbedtls_ssl_conf_authmode(&s->conf, o->verify_after ? MBEDTLS_SSL_VERIFY_OPTIONAL : MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&s->conf, &s->client_root, NULL);
@@ -145,6 +146,11 @@ void tls_server_step(tls_server_t *s)
         if (s->verify_after && mbedtls_ssl_get_verify_result(&s->ssl) != 0U) {
             s->result = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
             tls_server_alert(s, MBEDTLS_SSL_ALERT_MSG_BAD_CERT);
+            return;
+        }
+        if (s->alert_after != 0U) {
+            s->result = MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE;
+            tls_server_alert(s, s->alert_after);
             return;
         }
     }

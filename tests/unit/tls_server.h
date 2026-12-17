@@ -25,6 +25,9 @@ typedef struct {
      * 4.1.2's own server sends that alert under the handshake's keys,
      * which the client, already past its Finished, can't read. */
     bool verify_after;
+    /* Once the handshake is over, send this fatal alert, as a server that
+     * refuses the client then, or one in trouble; 0: none. */
+    unsigned char alert_after;
 } tls_server_opts_t;
 
 typedef struct {
@@ -38,6 +41,7 @@ typedef struct {
     int result;                 /* the handshake's: 0 when done, else Mbed TLS's error */
     bool done;                  /* the handshake is over */
     bool verify_after;          /* tls_server_opts_t's */
+    unsigned char alert_after;  /* tls_server_opts_t's */
     char sni[64];               /* the server name the client sent */
     uint8_t plain[4096];        /* what the client sent, decrypted */
     size_t plain_len;

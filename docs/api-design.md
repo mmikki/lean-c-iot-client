@@ -4559,3 +4559,35 @@ Each finding stops the step and is shown to the owner, as before.
    **registration refusals stay out of step 17,** with their flat delay
    as today. Option A defines what `refused` means, and what the device
    does with its connection after it.
+
+### 28.9 28a: the TLS refusals
+
+- **The transport keeps the alert.** On a fatal alert, `fail()` asks
+  Mbed TLS which one (`mbedtls_ssl_get_fatal_alert()`), keeps its
+  number as the error, and marks it as an alert. Mbed TLS's own code
+  said only that there was one.
+- **`iotc_transport_alert_refuses()`** names the nine alerts of 28.2.
+  `iotc_transport_reason()` gives `IOTC_REASON_TLS_REFUSED` for them and
+  `IOTC_REASON_TLS_ALERT` for any other; an alert whose number Mbed TLS
+  can't give stays `tls_alert`.
+- **The connection takes `tls_refused` as a refusal:** `end()` marks it
+  as `iotc_conn_refused()` does for a refused CONNACK, so the device
+  waits the refused delay, in the handshake (TLS 1.2) and while waiting
+  for CONNACK (TLS 1.3) alike. The delay is still flat; 28b makes it
+  grow.
+- **The reason is new, at the end:** 14, `tls_refused`, so that the
+  numbers logs already carry keep their names.
+- **Tests:**
+  - `test_tls.c`, against Mbed TLS's server: an IDevID refused with TLS
+    1.3 (`bad_certificate`, after the handshake) and with TLS 1.2
+    (`unknown_ca`, in it), `access_denied` after the handshake, each
+    a refusal with the refused delay and the alert's number in the
+    event and the log; `internal_error`, an alert with the normal
+    backoff; the list of alerts, all 256 numbers checked.
+  - The test server gains `alert_after`: a fatal alert of the test's
+    choosing once the handshake is over.
+  - `test_connection.py` and the firmware's `test_ref.py`: a broker that
+    doesn't trust the device is `tls_refused`, with a listed alert, and
+    the refused delay.
+- **Breaking:** the new reason, and `tls_error` as the alert's number
+  (CHANGELOG).

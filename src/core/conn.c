@@ -153,6 +153,9 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
     uint32_t delay;
     iotc_event_t e;
 
+    if (why == IOTC_REASON_TLS_REFUSED) {
+        iotc_conn_refused(c);   /* the server's word on the device's certificate (CONN-10) */
+    }
 #if IOTC_MQTT_V311
     count_early_close(c, why, was_connected, &detail);
 #endif
@@ -221,7 +224,9 @@ void iotc_conn_fail_mqtt(iotc_t *c, MQTTStatus_t status)
      * 1.3 a server checks the client's certificate after the handshake, so
      * a refused IDevID shows here, while waiting for CONNACK (spike,
      * finding 2). */
-    end(c, iotc_transport_reason(&c->net) == IOTC_REASON_TLS_ALERT ? IOTC_REASON_TLS_ALERT : IOTC_REASON_LOST,
+    iotc_reason_t why = iotc_transport_reason(&c->net);
+
+    end(c, why == IOTC_REASON_TLS_ALERT || why == IOTC_REASON_TLS_REFUSED ? why : IOTC_REASON_LOST,
         IOTC_DETAIL_MQTT, status);
 }
 

@@ -46,10 +46,17 @@ typedef enum {
 iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n);
 
 /* After a failure, what kind it was: IOTC_REASON_TLS_VERIFY for the
- * server's certificate, IOTC_REASON_TLS_ALERT for a fatal alert from the
- * server, IOTC_REASON_TLS for any other TLS failure, or IOTC_REASON_NONE
- * if it wasn't TLS's: the socket's. n->error has the code. */
+ * server's certificate, IOTC_REASON_TLS_REFUSED for a fatal alert from the
+ * server that refuses the client (CONN-10), IOTC_REASON_TLS_ALERT for any
+ * other, IOTC_REASON_TLS for any other TLS failure, or IOTC_REASON_NONE
+ * if it wasn't TLS's: the socket's. n->error has the code, or the alert's
+ * number. */
 iotc_reason_t iotc_transport_reason(const NetworkContext_t *n);
+/* Whether a fatal alert refuses the client's certificate or access, so
+ * that retrying won't help (CONN-10): handshake_failure, bad_certificate,
+ * unsupported_certificate, certificate_revoked, certificate_expired,
+ * certificate_unknown, unknown_ca, access_denied, certificate_required. */
+bool iotc_transport_alert_refuses(int alert);
 /* The TLS version agreed, 0x0303 (1.2) or 0x0304 (1.3), once the handshake
  * is over on an open connection; else 0 (REG-10). */
 uint16_t iotc_transport_tls_version(const NetworkContext_t *n);

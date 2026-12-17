@@ -93,10 +93,13 @@ it, a device could connect with another's client ID and push it off. The
 system tests leave that line out; a real server needs it.
 
 **What a refusal does to the device.** A refused subscription (SUBACK
-0x87 or 0x80), a refused QoS 1 publish (PUBACK), a refused connection, or
-a DISCONNECT with a reason code that retrying won't fix makes the device
+0x87 or 0x80), a refused QoS 1 publish (PUBACK), a refused connection, a
+DISCONNECT with a reason code that retrying won't fix, or a fatal TLS
+alert that refuses the device's certificate or access (such as
+`unknown_ca`, `certificate_revoked` or `access_denied`) makes the device
 wait a long delay before it connects again: 10 minutes by default
-(CONN-9). So send a reason code when you refuse. A server that just closes
+(CONN-9, CONN-10). So send a reason code, or an alert, when you
+refuse. A server that just closes
 the connection, as AWS IoT Core is said to do on an unauthorized publish,
 looks like a lost connection, and the device reconnects at its normal
 backoff. Section 5 watches for that loop.
@@ -316,11 +319,9 @@ number. Don't revoke the certificate unless its key is known to be
 compromised: an IDevID lasts the device's life and the device can't
 replace it, so a revoked device is lost for good, while one that is
 shut out can be let in again when it is found (section 8). A device
-refused at CONNACK waits the refused delay before each try (CONN-9).
-One refused in the TLS handshake is, for now, retried at the normal
-backoff, up to every minute; CONN-10 will make both refusals, with a
-delay that grows to hours ([cloud-interop.md](cloud-interop.md),
-question 11).
+refused at CONNACK, or by a TLS alert, waits the refused delay before
+each try (CONN-9, CONN-10); CONN-10 will make that delay grow to hours
+([cloud-interop.md](cloud-interop.md), question 11).
 
 Data from a device the database doesn't know, or doesn't know yet, should
 be ignored by the back end, not trusted.

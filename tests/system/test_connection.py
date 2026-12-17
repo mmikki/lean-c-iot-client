@@ -66,10 +66,14 @@ def test_refuses_a_server_it_doesnt_trust(device, link, broker):
 
 
 @pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
-def test_reports_a_server_that_doesnt_trust_it(device, link, broker):
+def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
+    # The server's alert, by its number: a refusal waits the refused delay
+    # (CONN-10; api-design.md, section 28.2).
     device.start()
 
-    device.wait_for_log("conn.failed", reason="tls_alert", timeout=10)
+    failed = device.wait_for_log("conn.failed", reason="tls_refused", timeout=10)
+    assert failed.get("error") in (40, 42, 43, 44, 45, 46, 48, 49, 116)
+    assert failed.get("delay_ms") == REFUSED_MS
     device.expect_no_log("mqtt.connack", duration=0.5)
 
 

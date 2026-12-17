@@ -8,7 +8,7 @@ from __future__ import annotations
 import ssl
 
 import pytest
-from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REPLY, SERIAL, TELEMETRY
+from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REFUSED_MS, REPLY, SERIAL, TELEMETRY
 
 # How long the device may take to notice that this host closed its
 # connection. About 1 close in 100, QEMU's user network loses it, and the
@@ -61,10 +61,14 @@ def test_refuses_a_server_it_doesnt_trust(device, link, broker):
 
 
 @pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
-def test_reports_a_server_that_doesnt_trust_it(device, link, broker):
+def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
+    # The server's alert, by its number: a refusal waits the refused delay
+    # (CONN-10; api-design.md, section 28.2).
     device.start()
 
-    device.wait_for_log("conn.failed", reason="tls_alert", timeout=20)
+    failed = device.wait_for_log("conn.failed", reason="tls_refused", timeout=20)
+    assert failed.get("error") in (40, 42, 43, 44, 45, 46, 48, 49, 116)
+    assert failed.get("delay_ms") == REFUSED_MS
     device.expect_no_log("mqtt.connack", duration=0.5)
 
 

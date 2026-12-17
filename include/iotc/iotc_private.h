@@ -31,6 +31,7 @@ struct NetworkContext {
     bool open;                  /* a socket is open */
     bool failed;                /* every call fails until the next connect */
     int32_t error;              /* the last error, for the log */
+    bool alert;                 /* error is the number of a fatal alert from the server */
     uint8_t tx[IOTC_TX_QUEUE];  /* whole MQTT packets, waiting for the socket */
     size_t tx_len;
     iotc_replay_t *replay;      /* set only while MQTT_Connect() runs */

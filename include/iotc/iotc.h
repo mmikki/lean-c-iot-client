@@ -142,7 +142,7 @@ typedef enum {
     IOTC_REASON_TCP,                /* TCP connect failed or timed out */
     IOTC_REASON_TLS,                /* the handshake failed: see tls_error */
     IOTC_REASON_TLS_VERIFY,         /* the server's certificate failed verification, or isn't for a server */
-    IOTC_REASON_TLS_ALERT,          /* a fatal alert: from MQTT connecting, a refused certificate */
+    IOTC_REASON_TLS_ALERT,          /* a fatal alert that isn't a refusal: see tls_error */
     IOTC_REASON_IDENTITY,           /* the token or its key failed */
     IOTC_REASON_CONNACK_REFUSED,    /* see reason_code */
     IOTC_REASON_CONNACK_TIMEOUT,
@@ -150,7 +150,8 @@ typedef enum {
     IOTC_REASON_PING_TIMEOUT,       /* no PINGRESP (CONN-2) */
     IOTC_REASON_SERVER_DISCONNECT,  /* the server's DISCONNECT: see reason_code */
     IOTC_REASON_REFUSED,            /* a refused operation (CONN-9) */
-    IOTC_REASON_APP                 /* the application's iotc_disconnect() */
+    IOTC_REASON_APP,                /* the application's iotc_disconnect() */
+    IOTC_REASON_TLS_REFUSED         /* a fatal alert refusing the client's certificate or access (CONN-10) */
 } iotc_reason_t;
 
 /* Counters (LOG-5) and the loop's timing (EVT-8). */
@@ -285,7 +286,7 @@ struct iotc_event {
         struct {
             iotc_reason_t reason;
             iotc_server_reason_t server;
-            int32_t tls_error;          /* Mbed TLS's code, or its verify flags */
+            int32_t tls_error;          /* Mbed TLS's code; with TLS_ALERT and TLS_REFUSED, the alert's number */
             uint32_t retry_in_ms;
         } disconnected;
         struct { uint32_t id; iotc_pub_result_t result; iotc_server_reason_t server; } published;

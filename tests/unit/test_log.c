@@ -51,7 +51,7 @@ static void test_states_reasons_and_operations_are_named_as_their_enums(void)
         { IOTC_REASON_CONNACK_REFUSED, "connack_refused" }, { IOTC_REASON_CONNACK_TIMEOUT, "connack_timeout" },
         { IOTC_REASON_LOST, "lost" }, { IOTC_REASON_PING_TIMEOUT, "ping_timeout" },
         { IOTC_REASON_SERVER_DISCONNECT, "server_disconnect" }, { IOTC_REASON_REFUSED, "refused" },
-        { IOTC_REASON_APP, "app" },
+        { IOTC_REASON_APP, "app" }, { IOTC_REASON_TLS_REFUSED, "tls_refused" },
     };
     static const named_t operations[] = {
         { IOTC_OP_PUBLISH, "publish" }, { IOTC_OP_SUBSCRIBE, "subscribe" }, { IOTC_OP_UNSUBSCRIBE, "unsubscribe" },

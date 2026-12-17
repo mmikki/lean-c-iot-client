@@ -115,6 +115,15 @@ static int fail(NetworkContext_t *n, int ret)
 {
     n->failed = true;
     n->error = ret;
+    n->alert = false;
+    if (ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
+        int alert = mbedtls_ssl_get_fatal_alert(&tls.ssl);
+
+        if (alert >= 0) {
+            n->error = alert;   /* which alert says more than that there was one */
+            n->alert = true;
+        }
+    }
     return -1;
 }
 
@@ -198,6 +207,7 @@ int iotc_transport_connect(NetworkContext_t *n, const iotc_addr_t *a, uint16_t p
 {
     n->failed = false;
     n->error = 0;
+    n->alert = false;
     n->tx_len = 0;
     tls.want_write = false;
     if (!tls.ready) {
@@ -242,8 +252,29 @@ iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n)
     return IOTC_HS_FAILED;
 }
 
+bool iotc_transport_alert_refuses(int alert)
+{
+    switch (alert) {
+    case MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE:   /* also a missing certificate, with TLS 1.2 */
+    case MBEDTLS_SSL_ALERT_MSG_BAD_CERT:
+    case MBEDTLS_SSL_ALERT_MSG_UNSUPPORTED_CERT:
+    case MBEDTLS_SSL_ALERT_MSG_CERT_REVOKED:
+    case MBEDTLS_SSL_ALERT_MSG_CERT_EXPIRED:
+    case MBEDTLS_SSL_ALERT_MSG_CERT_UNKNOWN:
+    case MBEDTLS_SSL_ALERT_MSG_UNKNOWN_CA:
+    case MBEDTLS_SSL_ALERT_MSG_ACCESS_DENIED:
+    case MBEDTLS_SSL_ALERT_MSG_CERT_REQUIRED:
+        return true;
+    default:
+        return false;
+    }
+}
+
 iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
 {
+    if (n->alert) {
+        return iotc_transport_alert_refuses(n->error) ? IOTC_REASON_TLS_REFUSED : IOTC_REASON_TLS_ALERT;
+    }
     switch (n->error) {
     case 0:
     case IOTC_PAL_ERROR:
@@ -252,7 +283,7 @@ iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
     case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED:
     case MBEDTLS_ERR_SSL_BAD_CERTIFICATE:   /* not for a TLS server's use, or unreadable */
         return IOTC_REASON_TLS_VERIFY;
-    case MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE:
+    case MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE:   /* which, unknown */
         return IOTC_REASON_TLS_ALERT;
     default:
         return IOTC_REASON_TLS;

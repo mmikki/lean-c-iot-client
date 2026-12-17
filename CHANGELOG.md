@@ -9,6 +9,15 @@ the public API.
 
 ## [Unreleased]
 
+### Breaking
+
+- **A refused certificate is now `IOTC_REASON_TLS_REFUSED`,** not
+  `IOTC_REASON_TLS_ALERT`, and `iotc_reason_t` has that one more value:
+  a `switch` over the reasons needs one more case.
+- **A fatal TLS alert's `tls_error`** (and the log's `error`) is now the
+  alert's number, for `tls_alert` and `tls_refused` alike, rather than
+  Mbed TLS's `MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE`.
+
 ### Added
 
 - **`mqtt.resubscribed`** (0x010D), an info log event. After a lost
@@ -19,8 +28,18 @@ the public API.
   `subs` (cloud-interop.md, question 10).
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 7: messages to
   the device after a reconnect. A command expects a reply and is sent
-  again without one; state goes as configuration, or retained. The
-  guide's testing section is now 8.
+  again without one; state goes as configuration, or retained.
+- [docs/cloud-guide.md](docs/cloud-guide.md), section 8: nothing done
+  remotely may be irreversible, or end remote access for good. Section 5
+  now says to deauthorize a device at the first component that meets its
+  identity, rather than revoke its certificate. The guide's testing
+  section is now 9.
+- **`IOTC_REASON_TLS_REFUSED`** (`tls_refused`, 14): a fatal TLS alert
+  from the server that refuses the device's certificate or access, such
+  as `unknown_ca`, `certificate_revoked` or `access_denied`. It is a
+  refusal: the device waits the refused delay, as after a refused
+  CONNACK, rather than retrying up to every minute (CONN-10).
+
 
 ## [0.3.0] - 2026-12-16
 
