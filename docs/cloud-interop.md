@@ -292,6 +292,18 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
       a wrong `mqtt` domain, may keep the device from ever reaching the
       checkpoint. A fallback to the last configuration that connected,
       after so many failed connections, would cover it.
+    - **The principle behind it (the owner, 2026-12-17): no remote
+      operation may be irreversible, or end remote access for good.**
+      Well-financed attackers have turned vendors' own management
+      channels against their fleets; whatever the defences, one may get
+      through, so the capabilities they find must be ones whose damage
+      can be undone. Integrators are told so in
+      [cloud-guide.md](cloud-guide.md), section 8; the client applies it
+      to itself (the `mqtt` domain's limits, CONN-10's cap of a day).
+
+    **C comes first,** as step 17: planned in api-design.md, section 28,
+    and approved by the owner on 2026-12-17. A server's silent close
+    isn't a refusal; registration refusals wait for A.
     - **B, which expiry.** MQTT 5's Message Expiry is the broker's and
       needs no clock on the device, but the 3.1.1 build lacks it. A
       deadline in the payload works on both, but needs a trusted time on

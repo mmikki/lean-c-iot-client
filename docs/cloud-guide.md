@@ -9,7 +9,8 @@ It is for whoever builds the cloud's side: the MQTT server's access
 policy, and the back end that handles registrations and sends
 configuration. It covers authorization, the registration handler,
 configuration, monitoring, the forwarder's traffic, messages to the
-device after a reconnect, and testing. The
+device after a reconnect, why nothing done remotely may be
+irreversible, and testing. The
 messages and their schemas are in [asyncapi.yaml](../api/asyncapi.yaml),
 what every device shares, and
 [asyncapi-recon.yaml](../api/asyncapi-recon.yaml), the configuration.
@@ -43,6 +44,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | One policy lets any device with a valid IDevID publish in its own namespace. |
 | Expect a reply to each command, send it again if none comes, and make commands idempotent | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. |
+| Never do anything remotely that can't be undone, or that ends remote access for good | 8 | An attacker who takes over the cloud's operations will use every such capability against the fleet. |
 
 ## 2. Identity and authorization
 
@@ -307,10 +309,18 @@ this monitoring.** Watch for:
 - **Drift and conflicts:** domains with local edits, and how long they
   stay unresolved.
 
-**Shut such a device out automatically:** detach its policy, deactivate or
-revoke its certificate, or block its serial number. An IDevID lasts the
-device's life and the device can't replace it, so a shut-out device stays
-out until someone lets it in again.
+**Shut such a device out automatically,** at the first component that
+meets its identity: the TLS terminator or the server's authentication.
+Detach its policy, deactivate its certificate, or block its serial
+number. Don't revoke the certificate unless its key is known to be
+compromised: an IDevID lasts the device's life and the device can't
+replace it, so a revoked device is lost for good, while one that is
+shut out can be let in again when it is found (section 8). A device
+refused at CONNACK waits the refused delay before each try (CONN-9).
+One refused in the TLS handshake is, for now, retried at the normal
+backoff, up to every minute; CONN-10 will make both refusals, with a
+delay that grows to hours ([cloud-interop.md](cloud-interop.md),
+question 11).
 
 Data from a device the database doesn't know, or doesn't know yet, should
 be ignored by the back end, not trusted.
@@ -369,7 +379,42 @@ Registration and configuration need none of this. The device subscribes,
 and waits for the server's SUBACK, before it sends its registration or
 its report, and the cloud only answers what it has received.
 
-## 8. Testing the cloud against the device
+## 8. Nothing done remotely may be irreversible
+
+**The rule: no remote operation may be irreversible, and none may end
+remote access to the device for good.** Assume that one day someone
+else will run the cloud's operations: an attacker with an operator's
+stolen credentials, or with the back end itself. Well-financed attackers
+have done exactly this, turning a vendor's own management channel
+against its fleet and leaving devices unusable in their tens of
+thousands until replaced by hand. Whatever the defences, a determined
+attacker may get through them, so the damage they can do must be the
+damage that can be undone.
+
+So the cloud must not have, or build, capabilities such as:
+
+- **Configuration that can cut the device off:** a server address,
+  keep-alive or reconnect delay that keeps the device away, or rules
+  that stop it from reporting. The client's own `mqtt` domain has
+  limits for this reason; keep the application's domains to the same
+  standard.
+- **Revoking a device's identity** to shut it out, when deauthorizing
+  it would do (section 5).
+- **Wiping or disabling a device,** or erasing what it needs to boot and
+  connect.
+- **Firmware without a way back:** an update the device can't roll back
+  from when the new firmware fails to connect.
+
+What the client does on its side: the `mqtt` domain's limits keep a
+mistake, or an attacker, from making the device unreachable or flooding
+it; a refused device tries again at least once a day (CONN-9, and
+CONN-10 when built); and
+the device keeps the configuration and firmware it was given until the
+cloud sends others. Planned with the registration's hold
+([cloud-interop.md](cloud-interop.md), question 11, option A): a
+fallback to the last configuration that connected.
+
+## 9. Testing the cloud against the device
 
 - **iotc-ref,** the client's reference application, runs on Linux with a
   SoftHSM2 token and registers, takes configuration (with

@@ -4369,3 +4369,193 @@ list in [maintaining.md](maintaining.md), section 2:
 - **Breaking:** `IOTC_FWD_STALLS` is 5, and `iotc_conn_info_t` is
   larger. Code that uses either needs a rebuild, and a `switch` over the
   stall causes needs one more case.
+
+## 28. Step 17: a refusal backs off for longer (cloud-interop, question 11, option C)
+
+Drafted on 2026-12-17, at the owner's request: the contract first, and
+the scenarios it must cover (28.6), before any code. Approved by the
+owner on 2026-12-17, with the decisions in 28.8.
+
+### 28.1 Why
+
+- **A device refused at the TLS layer retries every minute, for good**
+  ([cloud-interop.md](cloud-interop.md), question 11, G5). The client
+  counts a refused CONNACK as a refusal (CONN-9), but a certificate the
+  server refuses in the handshake, or by a fatal alert just after it
+  (TLS 1.3), is backed off as a lost connection: at most
+  `IOTC_BACKOFF_MAX_MS`, 60 s, with a full handshake each time.
+- **The owner's practice is to deauthorize at the first component that
+  meets the identity,** such as the TLS terminator or the broker's
+  authentication, rather than revoke the certificate. That is exactly
+  the refusal the client doesn't recognise today.
+- **A refusal waits a flat delay,** `refused_ms`, 10 minutes, without
+  jitter and without growth. Tens of devices deauthorized together, as
+  devices lost in the field are, retry in step, six times an hour each,
+  for good.
+
+The device–cloud messages don't change: this is the client's own
+behaviour, and the cloud guide's rules about it.
+
+### 28.2 What counts as a refusal
+
+A refusal is the server saying no to this device, so that trying again
+soon won't help. Today (CONN-9): a CONNACK with a reason code of 0x80 or
+more that retrying doesn't help (`iotc_retry_helps()`); a refused
+subscription or publish, and the disconnect that follows; with MQTT
+3.1.1, `IOTC_EARLY_CLOSES` connections in a row closed soon after
+CONNACK (R-17). Added:
+
+- **A fatal TLS alert about the client's certificate or access,** in the
+  handshake or before CONNACK: `handshake_failure` (40),
+  `bad_certificate` (42), `unsupported_certificate` (43),
+  `certificate_revoked` (44), `certificate_expired` (45),
+  `certificate_unknown` (46), `unknown_ca` (48), `access_denied` (49)
+  and `certificate_required` (116). mbedTLS 4 gives the alert received
+  (`mbedtls_ssl_get_fatal_alert()`). `handshake_failure` is counted as
+  well: servers send it for a missing certificate with TLS 1.2, and
+  otherwise it means no common cipher suite, which retrying doesn't fix
+  either.
+
+Not refusals, and backed off as now:
+
+- **A handshake the server ends without an alert:** a slow network or
+  an overloaded server causes it too (question 2 in 28.8).
+- **Other alerts,** such as `internal_error` (80): the server's own
+  trouble, which passes.
+- **The device refusing the server's certificate** (`tls_verify`): a
+  clock not yet set, a captive portal, or an attacker in the path. It
+  costs the server nothing, and it may pass.
+- **Anything before TCP is up:** DNS, routes, the network itself.
+
+### 28.3 How long a refused device waits
+
+- **The delay grows.** The first refusal waits up to `refused_ms`, as
+  now. Each refusal in a row doubles the limit, up to `refused_max_ms`.
+- **With jitter:** a delay drawn between half the limit and the limit.
+  The half keeps a refused device from retrying soon; the spread breaks
+  up a batch refused together, and a fleet coming back after a mistake
+  at the server is fixed.
+- **Set back by an accepted connection:** one that stays up `stable_ms`
+  with no refusal, the backoff's own rule (CONN-3). Registration
+  refusals stay out of the series for now (question 4 in 28.8).
+- **Not kept across a restart.** A power cycle starts the series again:
+  a technician who has found the device gets it back at once.
+- **Never longer than a day.** `refused_max_ms` is the integrator's, at
+  build time (`IOTC_REFUSED_MAX_MS`) or in `iotc_config_t`, and the
+  cloud's in the `mqtt` domain, always within `refused_ms` and 24 hours.
+  Its default is 6 hours. The cap is the never-irreversible principle
+  (cloud-guide.md, section 8) applied to the client: whatever the cloud
+  or an attacker sets, a refused device tries again within a day, so a
+  device let in again is never lost for good.
+
+A lost device's day, with the defaults: attempts after about 10, 20,
+40 and 80 minutes, then 2.7 and 5.3 hours, then every 3 to 6 hours.
+
+### 28.4 What changes in the contract
+
+- **CONN-10,** a new requirement (in requirements.md, as planned): the
+  refusals of 28.2, the growth of 28.3, the cap, and the integrator's
+  maximum.
+- **CONN-9's** text points to CONN-10 for how long the device waits.
+- **`iotc_backoff_t`** gains `refused_max_ms`; 0 takes
+  `IOTC_REFUSED_MAX_MS`. `iotc_init()` and `iotc_module_set_mqtt()`
+  refuse a value under `refused_ms` or over 24 hours.
+- **The `mqtt` domain** gains `backoff.refused_max_ms`, within 60,000 ms
+  and 24 hours (`api/schemas/recon/domains/mqtt.schema.json`), and the
+  simple model's `mqtt` domain the same.
+- **`conn.failed`** gains `refusals`: the refusals in a row, 0 for a
+  failure that isn't one. A new reason, `tls_refused`, says a TLS
+  refusal apart from other TLS failures; its `error` is the alert's
+  number.
+- **The cloud guide:** what each kind of refusal does to the device,
+  and how long a deauthorized device takes to come back once let in
+  again: up to `refused_max_ms`, or a power cycle.
+
+### 28.5 Tests
+
+- **`test_connect.c`:** each alert of 28.2 a refusal, `internal_error`
+  and `tls_verify` not, nor a handshake closed without an alert; the limits'
+  growth and the jitter's bounds over a run of refusals; the cap; set
+  back after a stable connection, not after a short one.
+- **`test_tls.c`:** the alert received reaches the reason, with TLS 1.2
+  and 1.3.
+- **`test_modules.c`:** `refused_max_ms` checked as the other settings.
+- **System, Mosquitto and EMQX:** a device whose certificate the server
+  refuses (an unknown CA, and a revoked certificate by CRL) waits the
+  refused delay, with growing limits, shortened by the test's settings;
+  let in again, it connects at its next attempt and the series starts
+  again.
+
+### 28.6 The scenarios it must cover
+
+| Scenario | What the device does | Covered |
+|---|---|---|
+| A lost device, deauthorized at the TLS terminator | Refused by alert; attempts thin out to every 3 to 6 hours | Yes |
+| Tens of lost devices, deauthorized together | As above, each at its own moments | Yes, by the jitter |
+| Deauthorized at the broker (CONNACK 0x86, 0x87, 0x8A) | As above | Yes, as today, now growing |
+| Refused at registration only | Stays connected and quiet; registers again after the refused delay | Partly: an idle connection stays open; with option A (question 4) |
+| A refused device let in again | Back at its next attempt: within `refused_max_ms`, at once after a power cycle | Yes |
+| A server mistake refuses the fleet (an expired CA, a broken trust list) | Every device backs off; once fixed, the fleet returns spread over `refused_max_ms` | Yes; the integrator chooses the maximum knowing this is the cost |
+| An attacker or an error sets a huge delay through the `mqtt` domain | At most a day | Yes, by the cap |
+| A server in trouble (`internal_error`, busy, unavailable) | The normal backoff | Yes |
+| A clock not set, a captive portal, a man in the middle | The normal backoff (`tls_verify`) | Yes |
+| A server that drops refused certificates silently | The normal backoff, up to every minute | No: the cloud guide asks for an alert (question 2) |
+| A clone, two devices with one identity | Refused by the server's takeover; now growing | Yes, as today |
+
+### 28.7 Sub-steps
+
+- **28a:** the TLS refusals: the alert received, the reason
+  `tls_refused`; unit tests.
+- **28b:** the growing delay, its jitter, the cap, `refused_max_ms`
+  in the configuration and both `mqtt` domains, the `refusals` field;
+  unit tests.
+- **28c:** the system tests on both brokers; CONN-9 and CONN-10, the
+  cloud guide, cloud-interop question 11, log-events.md, the
+  CHANGELOG.
+
+Each finding stops the step and is shown to the owner, as before.
+
+### 28.8 Decisions
+
+**Decided by the owner on 2026-12-17:**
+1. **The nine alerts of 28.2 are refusals,** `handshake_failure`
+   among them. Not every server lets the integrator choose which alert
+   it sends, and counting them does no real harm. `handshake_failure`
+   means the sender couldn't agree security parameters: no common
+   cipher suite, group or signature algorithm; with TLS 1.2, OpenSSL
+   servers also send it for a client certificate that is missing or
+   fails their checks. The one cost: a server misconfigured for the
+   whole fleet, such as a cipher suite turned off, sends the fleet into
+   the growing delay, and it returns spread over `refused_max_ms` once
+   fixed (28.6).
+3. **The defaults:** the first limit 10 minutes, the maximum 6 hours,
+   the cap 24 hours.
+5. **The series isn't kept across a restart:** a power cycle is the
+   technician's way to make the device try at once.
+
+**Decided by the owner on 2026-12-17, from the proposals:**
+2. **Silent handshake closes aren't refusals.** A slow network can
+   cause them: servers end a handshake that takes too long (EMQX's `handshake_timeout`,
+   15 s by default; load balancers likewise), and a long certificate
+   chain over a slow or congested link may not make it. A server
+   overloaded by a fleet reconnecting after an outage resets
+   handshakes too. Counting these as refusals would turn a slow link or
+   an outage into hours without service, the opposite of what the
+   backoff is for. A close and a refusal can't be told apart reliably
+   on the wire. So **they aren't counted:** the normal backoff stays,
+   and the cloud guide gains a rule that a server refuses with an alert
+   or a reason code, never by just closing (28c). AWS IoT Core is
+   checked with milestone 3. MQTT 3.1.1's early closes (R-17) stay:
+   they come after the server accepted TLS and CONNECT, a stronger
+   sign.
+4. **Registration refusals wait for option A.** Today `refused` puts the
+   device in a state, quiet on the connection and away from registering
+   for the refused delay, without the contract saying what the cloud
+   means by it. It could mean "not yet known" (a device not yet
+   onboarded), "invalid" (a serial mismatch, a broken registration: a
+   firmware fault that retrying won't fix) or "shut out" (better done at
+   the first component, cloud-guide.md, section 5). Option A redefines
+   the registration's answers anyway (`stored`, `hold`, `refused`), so
+   **registration refusals stay out of step 17,** with their flat delay
+   as today. Option A defines what `refused` means, and what the device
+   does with its connection after it.
