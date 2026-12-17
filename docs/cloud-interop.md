@@ -162,3 +162,138 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
     - **A and C** stay possible, if a product must know the moment it
       can receive, for example to report itself online only then. A
       changes the public API, and C the device–cloud contract.
+11. **Trust on reconnect, a device the cloud no longer trusts, and a
+    lost device.** Raised by the owner on 2026-12-17; **the owner's
+    views on the options are below, the plan still to make.**
+
+    The owner's first idea: every device with a valid certificate may
+    connect; a revoked one is refused; with `session_present` false the
+    device enters a limited mode and reports its state in full, for the
+    cloud to accept or reconfigure it; with `session_present` true it
+    takes the reconnect as routine.
+    - **What the client does today:** on every connection, whatever
+      `session_present` says, registration closes the gate (REG-8), the
+      cloud must acknowledge a new registration, and the reconciled
+      model then sends its full report. `refused` (REG-6) keeps the
+      device quiet on the connection, and away from registering for the
+      refused delay. Skipping this on a kept session would weaken it.
+    - **Why `session_present` can't say the cloud trusts the device:** it
+      is the broker's fact, not the cloud's. Persistence, session
+      expiry, failover and restarts decide it; the device service may
+      have changed its mind meanwhile. It fails open: to check a device
+      again, the cloud must remember to discard its session too. A
+      safety signal must fail closed, as a check on every connection
+      does. What it would save is small: the full report carries hashes,
+      and the cloud fetches only the domains that differ.
+    - **The device's gate is no security boundary.** A compromised
+      device won't keep its own limited mode. The gate protects against
+      an honest device that is out of date; a hostile one is stopped by
+      the broker's ACLs and by refusing its identity. The cloud guide
+      should say so.
+
+    **Gaps found:**
+    - **G1. The gate opens before the cloud has seen the state.** The
+      registration announces the model and limits only (RCN-4); the
+      gate opens at `stored`, and the full report goes at the same
+      moment as the application's first publishes. The cloud
+      acknowledges a device whose configuration it hasn't seen.
+    - **G2. Queued messages arrive before the registration.** On a kept
+      session, the broker delivers queued QoS 1 messages, old commands
+      among them, right after CONNACK. The gate holds publishes, not
+      what is received: a command queued for days can act on a device
+      the cloud now wants held.
+    - **G3. The device acts offline on its kept configuration** (RCN-14,
+      RCN-21), by design. Neither a hold nor a quarantine reaches a
+      device with no connection.
+    - **G4. A device is deauthorized while connected.** Its next
+      registration can be answered; the live connection needs the
+      cloud to disconnect it, or to hold it on a topic it already has.
+    - **G5. A device refused at the TLS layer retries every minute,
+      for good.** A refused CONNACK (not authorized, banned) is a
+      refusal: the device waits the refused delay (CONN-9;
+      `IOTC_REFUSED_DELAY_MS`, 10 minutes), flat, without jitter or
+      growth. But a certificate refused in the handshake, or by a fatal
+      alert after it (TLS 1.3), is backed off as a lost connection:
+      the normal backoff, at most `IOTC_BACKOFF_MAX_MS` (60 s), and a
+      full handshake each time. Deauthorization at the first component
+      that meets the identity, as the owner proposes below, shows the
+      device exactly this.
+
+    **The owner's points (2026-12-17):**
+    - **Deauthorize, don't revoke.** Revocation is permanent and leaves
+      no way back. The identity should rather be deauthorized by the
+      component that first meets it, such as the TLS terminator or the
+      broker's authentication, so a stolen device reaches as little of
+      the cloud as possible, and can be authorized again when found.
+      Revocation stays for keys known to be compromised. Revocation
+      lists are also late: brokers often load them at start or on a
+      timer, and a connection already up isn't checked again.
+    - **A lost device must back off gracefully.** A technician may lose
+      a device that stays connected to the network; operations, unable
+      to account for it, treat it as possibly compromised and
+      deauthorize it. With field processes that leave tens of such
+      devices at a time, each must cost the cloud, and itself (battery,
+      data plan), next to nothing: a delay that grows to hours, with
+      jitter so a batch deauthorized together doesn't retry in step,
+      and back to normal at the first connection that is accepted. G5
+      is where the client falls short of this today.
+
+    **The options:**
+    - **A.** The registration carries each domain's hash, and the cloud
+      may answer `hold`: registered, with the gate kept shut until the
+      cloud has reconciled and released it. Fails closed, needs no
+      `session_present`. Changes the registration schema, REG-6 and
+      REG-8.
+    - **B.** Commands carry an expiry: MQTT 5 Message Expiry, or a
+      deadline in the payload that the cloud guide requires; or the
+      client holds received messages from the application until the
+      device is registered. Closes G2.
+    - **C.** A refusal that retrying won't fix, at the TLS layer too
+      (a fatal alert such as `certificate_revoked`, `access_denied` or
+      `bad_certificate`, or a handshake refused for the client's
+      certificate), is a refusal (CONN-9); and the refused delay grows,
+      with jitter, up to a long maximum, set back by an accepted
+      connection. Closes G5 and meets the second point.
+    - **D.** Rules for the cloud in cloud-guide.md: deauthorize at the
+      first component rather than revoke; quarantine with the broker's
+      ACLs (only `register` and `cfg` topics), so a suspect device can
+      still be inspected and reconfigured; disconnect a device when it
+      is deauthorized; the gate is no access control.
+    - **E.** A product policy for G3, not the client's: capabilities off
+      after so long without an accepted registration. Possible through
+      the application today.
+
+    **The owner's views (2026-12-17):**
+    - **A: yes.** Registration becomes the critical checkpoint. If a
+      device has taken a bad configuration, by accident or from an
+      attacker with an operator's stolen credentials, the integrator can
+      hold it there, stop the damage, and let the real operator send the
+      right configuration or firmware again.
+    - **B: likely.** Sending commands only at QoS 0 would also close G2,
+      but is probably too restrictive.
+    - **C: yes,** with the long maximum the integrator's to set, as
+      fleets differ.
+    - **D: yes,** as good security and safety practice.
+    - **E: out of scope.** An integrator who needs a specific offline
+      behaviour is best served by a separate monitoring application,
+      which can act on the device's availability.
+
+    **To think through when planning:**
+    - **A, the checkpoint's own authority.** An attacker with an
+      operator's credentials may also be able to release a hold. A hold
+      stops the damage only if releasing it takes more than changing a
+      configuration: another role, a second person, or a signed
+      configuration the device checks. That is the cloud's to decide;
+      the guide should name it.
+    - **A, a device already connected.** A hold is answered at the next
+      registration. A device misbehaving now must be disconnected by the
+      cloud (G4), or held by a message on a topic it already has.
+    - **A, a configuration that breaks the connection itself,** such as
+      a wrong `mqtt` domain, may keep the device from ever reaching the
+      checkpoint. A fallback to the last configuration that connected,
+      after so many failed connections, would cover it.
+    - **B, which expiry.** MQTT 5's Message Expiry is the broker's and
+      needs no clock on the device, but the 3.1.1 build lacks it. A
+      deadline in the payload works on both, but needs a trusted time on
+      the device at connection. QoS 0 loses a command at any disconnect,
+      which is why it is too restrictive.
