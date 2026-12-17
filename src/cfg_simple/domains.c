@@ -152,7 +152,7 @@ static iotc_status_t mqtt_read(const iotc_cfg_simple_t *r, const iotc_json_t *se
                                const char **reason)
 {
     static const char *top[] = { "keep_alive_s", "backoff", NULL };
-    static const char *backoff[] = { "base_ms", "max_ms", "refused_ms", NULL };
+    static const char *backoff[] = { "base_ms", "max_ms", "refused_ms", "refused_max_ms", NULL };
     iotc_json_t b;
     uint32_t keep_alive;
     iotc_status_t status;
@@ -172,13 +172,18 @@ static iotc_status_t mqtt_read(const iotc_cfg_simple_t *r, const iotc_json_t *se
     if (!within(settings, "keep_alive_s", 30U, 1200U, &keep_alive) ||
         !within(settings, "backoff.base_ms", 100U, 60000U, &s->backoff.base_ms) ||
         !within(settings, "backoff.max_ms", 1000U, 3600000U, &s->backoff.max_ms) ||
-        !within(settings, "backoff.refused_ms", 60000U, 86400000U, &s->backoff.refused_ms)) {
+        !within(settings, "backoff.refused_ms", 60000U, 86400000U, &s->backoff.refused_ms) ||
+        !within(settings, "backoff.refused_max_ms", 60000U, IOTC_REFUSED_CAP_MS, &s->backoff.refused_max_ms)) {
         *reason = "out of range";
         return IOTC_E_FORMAT;
     }
     s->keep_alive_s = (uint16_t)keep_alive;
     if (s->backoff.base_ms > s->backoff.max_ms) {
         *reason = "base_ms over max_ms";
+        return IOTC_E_FORMAT;
+    }
+    if (s->backoff.refused_ms > s->backoff.refused_max_ms) {
+        *reason = "refused_ms over refused_max_ms";
         return IOTC_E_FORMAT;
     }
     if (iotc_module_check_mqtt(r->c, s) != IOTC_OK) {

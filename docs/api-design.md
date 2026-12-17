@@ -164,7 +164,7 @@ typedef struct {
     uint16_t    keep_alive_s;           /* CONN-2; the mqtt domain can change it (CFG-8) */
     bool        clean_session;          /* MQTT-7 */
     uint32_t    session_expiry_s;       /* MQTT 5 */
-    iotc_backoff_t backoff;             /* base, max, stable and refused delays (CONN-3, CONN-9) */
+    iotc_backoff_t backoff;             /* base, max, stable and refused delays (CONN-3, CONN-9, CONN-10) */
     const iotc_will_t *will;            /* MQTT-9, or NULL */
     iotc_event_fn on_event;             /* section 4.4 */
     void       *event_ctx;
@@ -4590,4 +4590,47 @@ Each finding stops the step and is shown to the owner, as before.
     doesn't trust the device is `tls_refused`, with a listed alert, and
     the refused delay.
 - **Breaking:** the new reason, and `tls_error` as the alert's number
+  (CHANGELOG).
+
+### 28.10 28b: the growing delay
+
+- **`refused_delay()`** in `conn.c`: the limit starts at `refused_ms`
+  and doubles for each refusal in a row before this one, up to
+  `refused_max_ms`; the delay is the limit less a random part of up to
+  half of it. Without a random number, the limit, as the normal backoff
+  then takes its maximum.
+- **The count,** `refusals` in the client, goes up with each refusal and
+  back to 0 when a connection ends that had stayed up `stable_ms`; a
+  restart zeroes it with the rest of the client. It stops at 255, long
+  after the limit has reached its largest.
+- **`refused_max_ms`** in `iotc_backoff_t`: 0 takes `IOTC_REFUSED_MAX_MS`,
+  6 hours, or `refused_ms` if that is longer. `iotc_init()` and
+  `iotc_module_check_mqtt()` refuse it under `refused_ms` or over
+  `IOTC_REFUSED_CAP_MS`, a day, which is not a setting; `refused_ms` over
+  a day is refused too. The build refuses defaults over a day.
+- **Both `mqtt` domains** take `backoff.refused_max_ms`, from a minute to
+  a day; a content whose `refused_ms` would be over its
+  `refused_max_ms` is refused whole, in the simple model with the reason
+  `refused_ms over refused_max_ms`.
+- **`conn.failed`** gains `refusals` (key 55): the refusals in a row,
+  this one counted, or 0.
+- **Registration refusals** keep their flat delay, as decided (28.8,
+  question 4).
+- **Tests:**
+  - `test_resume.c`: the limits over six refusals in a row (60 s to a
+    5-minute maximum), each delay within its jitter and the log's
+    `refusals`; the limit itself without a random number; a stable
+    connection ends a run and a short one doesn't; `iotc_init()`'s
+    checks and defaults. The refusal tests that expected exactly
+    `refused_ms` now take the jitter's range, through the fixture's
+    `assert_refused_delay()`.
+  - `test_modules.c`: the default maximum, and the checks.
+  - `test_recon.c` and `test_cfg_simple.c`: the domain's new setting,
+    and the two ways to get it wrong.
+  - The system and firmware tests of a refusal take the jitter's range
+    and `refusals` 1.
+  - The fake PAL keeps up to 12 fields of a log record, as `conn.failed`
+    now has 9.
+- **Breaking:** `iotc_backoff_t` is larger; a `refused_ms` over a day is
+  refused; the first refused delay is 5 to 10 minutes rather than 10
   (CHANGELOG).

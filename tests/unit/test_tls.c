@@ -337,11 +337,13 @@ static void assert_refused(int32_t alert, iotc_conn_state_t state)
     int failed = fake_pal_find_log(&pal, "conn.failed");
 
     assert_failed(IOTC_REASON_TLS_REFUSED, alert);
-    TEST_ASSERT_EQUAL_UINT32(client.cfg.backoff.refused_ms, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.retry_in_ms);
+    assert_refused_delay(last_event(IOTC_EV_DISCONNECTED)->u.disconnected.retry_in_ms, 1);
     TEST_ASSERT_TRUE(failed >= 0);
     TEST_ASSERT_EQUAL_INT(state, fake_pal_log_field(&pal, failed, "state")->v.u32);
     TEST_ASSERT_EQUAL_INT32(alert, fake_pal_log_field(&pal, failed, "error")->v.i32);
-    TEST_ASSERT_EQUAL_UINT32(client.cfg.backoff.refused_ms, fake_pal_log_field(&pal, failed, "delay_ms")->v.u32);
+    TEST_ASSERT_EQUAL_UINT32(last_event(IOTC_EV_DISCONNECTED)->u.disconnected.retry_in_ms,
+                             fake_pal_log_field(&pal, failed, "delay_ms")->v.u32);
+    TEST_ASSERT_EQUAL_UINT32(1, fake_pal_log_field(&pal, failed, "refusals")->v.u32);
 }
 
 static void test_a_refused_idevid_with_tls_1_3_is_a_refusal_while_connecting(void)

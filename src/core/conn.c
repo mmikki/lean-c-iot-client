@@ -88,22 +88,48 @@ static void count_connected(iotc_t *c)
     c->connected_ms %= 1000U;
 }
 
-/* The delay before the next attempt. */
-static uint32_t next_delay(iotc_t *c, bool stable)
+/* After a refusal (CONN-10): a limit from refused_ms, doubled for each
+ * refusal in a row before this one, up to refused_max_ms; the delay drawn
+ * between half the limit and the limit. The half keeps the device from
+ * trying again soon; the spread breaks up devices refused together.
+ * Without a random number, the limit. */
+static uint32_t refused_delay(iotc_t *c)
+{
+    const iotc_backoff_t *b = &c->cfg.backoff;
+    uint32_t limit = b->refused_ms;
+    uint32_t random = 0;
+
+    for (unsigned int i = 1U; i < c->refusals && limit < b->refused_max_ms; i++) {
+        limit = limit > b->refused_max_ms / 2U ? b->refused_max_ms : limit * 2U;
+    }
+    if (pal_random(c->pal, (uint8_t *)&random, sizeof(random)) == IOTC_OK) {
+        limit -= random % (limit / 2U + 1U);
+    }
+    return limit;
+}
+
+/* The delay before the next attempt; *refusal, whether it is a refusal's. */
+static uint32_t next_delay(iotc_t *c, bool stable, bool *refusal)
 {
     uint32_t random = 0;
     uint32_t delay = c->cfg.backoff.max_ms;
 
+    *refusal = false;
+    if (stable) {
+        c->backoff_limit = c->cfg.backoff.base_ms;
+        c->refusals = 0;   /* an accepted connection ends a run of refusals */
+    }
     /* A refusal counts while the connection after it isn't yet stable: a
      * disconnect that follows one (CONN-9). */
     if (c->refused) {
         c->refused = false;
         if (!iotc_time_reached(c->now_ms, c->refused_at_ms + c->cfg.backoff.stable_ms)) {
-            return c->cfg.backoff.refused_ms;
+            if (c->refusals < UINT8_MAX) {
+                c->refusals++;
+            }
+            *refusal = true;
+            return refused_delay(c);
         }
-    }
-    if (stable) {
-        c->backoff_limit = c->cfg.backoff.base_ms;
     }
     /* Full jitter (CONN-3): a random delay from 0 to a limit that starts at
      * the base and doubles, up to the maximum; backoffAlgorithm's rule, in
@@ -151,6 +177,7 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
     bool was_connected = c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING;
     bool stable = was_connected && c->now_ms - c->up_ms >= c->cfg.backoff.stable_ms;
     uint32_t delay;
+    bool refusal = false;
     iotc_event_t e;
 
     if (why == IOTC_REASON_TLS_REFUSED) {
@@ -159,7 +186,7 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
 #if IOTC_MQTT_V311
     count_early_close(c, why, was_connected, &detail);
 #endif
-    delay = why == IOTC_REASON_APP ? 0U : next_delay(c, stable);
+    delay = why == IOTC_REASON_APP ? 0U : next_delay(c, stable, &refusal);
 
     if (was_connected) {
         count_connected(c);
@@ -167,7 +194,7 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
         c->stats.connect_failures++;
     }
     if (IOTC_LOG_ON(why == IOTC_REASON_APP ? IOTC_LOG_INFO : IOTC_LOG_WARN)) {
-        const iotc_log_field_t f[8] = {
+        const iotc_log_field_t f[9] = {
             IOTC_F_NAME(IOTC_KEY_STATE, (uint32_t)c->state),
             IOTC_F_NAME(IOTC_KEY_REASON, (uint32_t)why),
             IOTC_F_NAME(IOTC_KEY_DETAIL, (uint32_t)detail),
@@ -176,10 +203,11 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
             IOTC_F_U32(IOTC_KEY_DELAY_MS, delay),
             IOTC_F_U32(IOTC_KEY_REASON_CODE, c->server.code),
             IOTC_F_BOOL(IOTC_KEY_STABLE, stable),
+            IOTC_F_U32(IOTC_KEY_REFUSALS, refusal ? c->refusals : 0U),
         };
 
         iotc_log(c, why == IOTC_REASON_APP ? IOTC_LOG_INFO : IOTC_LOG_WARN,
-                 why == IOTC_REASON_APP ? IOTC_LOG_CONN_CLOSED : IOTC_LOG_CONN_FAILED, f, 8);
+                 why == IOTC_REASON_APP ? IOTC_LOG_CONN_CLOSED : IOTC_LOG_CONN_FAILED, f, 9);
     }
 
     iotc_mqtt_conn_reset(&c->mqtt, &c->net);

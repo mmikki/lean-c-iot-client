@@ -85,6 +85,13 @@
 #define IOTC_REFUSED_DELAY_MS 600000
 #endif
 
+/* The refused delay's largest limit, when iotc_config_t's backoff leaves
+ * refused_max_ms 0 (CONN-10): 6 hours, or refused_ms if that is longer.
+ * At most IOTC_REFUSED_CAP_MS, a day. */
+#ifndef IOTC_REFUSED_MAX_MS
+#define IOTC_REFUSED_MAX_MS 21600000
+#endif
+
 /* MQTT 3.1.1 only (R-17): a connection the server closes within
  * IOTC_EARLY_CLOSE_MS of CONNACK, IOTC_EARLY_CLOSES times in a row, counts
  * as refused, and the device waits the refused delay. 3.1.1 has no reason

@@ -17,6 +17,12 @@ the public API.
 - **A fatal TLS alert's `tls_error`** (and the log's `error`) is now the
   alert's number, for `tls_alert` and `tls_refused` alike, rather than
   Mbed TLS's `MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE`.
+- **`iotc_backoff_t` gains `refused_max_ms`,** so it is larger: code
+  that uses it needs a rebuild. `iotc_init()` and the `mqtt` domains now
+  refuse a `refused_ms` over a day (`IOTC_REFUSED_CAP_MS`), and a
+  `refused_max_ms` under `refused_ms` or over a day.
+- **The refused delay is drawn** between half its limit and its limit,
+  so the first refusal waits 5 to 10 minutes by default, not exactly 10.
 
 ### Added
 
@@ -39,6 +45,15 @@ the public API.
   as `unknown_ca`, `certificate_revoked` or `access_denied`. It is a
   refusal: the device waits the refused delay, as after a refused
   CONNACK, rather than retrying up to every minute (CONN-10).
+- **The refused delay grows** (CONN-10): its limit doubles with each
+  refusal in a row, from `refused_ms` (10 minutes) up to
+  `refused_max_ms` (`IOTC_REFUSED_MAX_MS`, 6 hours), and never past a
+  day, whatever the integrator or the cloud sets. The delay is drawn
+  between half the limit and the limit, so devices refused together
+  don't retry together. A connection that stays up `stable_ms`, or a
+  restart, starts the run again. Both `mqtt` domains take
+  `backoff.refused_max_ms`. `conn.failed` gains `refusals`, the
+  refusals in a row (log key 55).
 
 
 ## [0.3.0] - 2026-12-16

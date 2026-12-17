@@ -92,7 +92,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 |---|---|---|---|---|
 | 0x0101 | `log.contract` | info | `version` | `iotc_init()`: the contract the device was built with. |
 | 0x0102 | `conn.state` | info | `state`, `reason` | The connection enters a state (CONN-5). `reason` is why: `none` on the way to connected. |
-| 0x0103 | `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`; `status`: coreMQTT's, when `detail` is `mqtt`, else `MQTTSuccess`; `error`: the transport's last error, 0 if none; `delay_ms`: the delay before the next attempt, the backoff's or the refused delay; `reason_code`: the server's, from CONNACK or DISCONNECT, 0 if none; `stable`: the connection had lasted the backoff's `stable_ms`, so the backoff started again | A connection attempt, or a connection, failed (CONN-3, CONN-4, CONN-9). `conn.state` with `backoff` follows. |
+| 0x0103 | `conn.failed` | warn | `state`: the state that failed; `reason`; `detail`; `status`: coreMQTT's, when `detail` is `mqtt`, else `MQTTSuccess`; `error`: the transport's last error, 0 if none; `delay_ms`: the delay before the next attempt, the backoff's or the refused delay; `reason_code`: the server's, from CONNACK or DISCONNECT, 0 if none; `stable`: the connection had lasted the backoff's `stable_ms`, so the backoff started again; `refusals`: the refusals in a row, this one counted, whose number set the refused delay's limit; 0 if this wasn't a refusal | A connection attempt, or a connection, failed (CONN-3, CONN-4, CONN-9, CONN-10). `conn.state` with `backoff` follows. |
 | 0x0104 | `conn.closed` | info | as `conn.failed`; `detail` is `disconnect` when DISCONNECT went out, `timeout` when it couldn't within `IOTC_DISCONNECT_TIMEOUT_MS`, or `app` when there was no connection yet | The application's `iotc_disconnect()` ended the connection or the attempt (CONN-6). `conn.state` with `idle` follows. |
 | 0x0105 | `dns.resolved` | info | `host`, `ms` | The host name resolved. |
 | 0x0106 | `tcp.connected` | info | `ms` | The TCP connection is up. |
@@ -240,6 +240,7 @@ doesn't see the core's level, and its events are rare.
 | 52 | `max_qos` | number |
 | 53 | `retain` | boolean |
 | 54 | `subs` | number |
+| 55 | `refusals` | number |
 
 ## Vocabularies
 

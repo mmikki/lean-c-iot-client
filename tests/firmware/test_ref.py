@@ -68,7 +68,8 @@ def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
 
     failed = device.wait_for_log("conn.failed", reason="tls_refused", timeout=20)
     assert failed.get("error") in (40, 42, 43, 44, 45, 46, 48, 49, 116)
-    assert failed.get("delay_ms") == REFUSED_MS
+    assert REFUSED_MS / 2 <= failed.get("delay_ms") <= REFUSED_MS  # the first refusal, with jitter (CONN-10)
+    assert failed.get("refusals") == 1
     device.expect_no_log("mqtt.connack", duration=0.5)
 
 

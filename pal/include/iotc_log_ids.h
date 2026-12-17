@@ -152,7 +152,8 @@
     X(IOTC_KEY_DAMAGED, 51, "damaged", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_MAX_QOS, 52, "max_qos", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_RETAIN, 53, "retain", IOTC_VOCAB_NONE) \
-    X(IOTC_KEY_SUBS, 54, "subs", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_SUBS, 54, "subs", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_REFUSALS, 55, "refusals", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;

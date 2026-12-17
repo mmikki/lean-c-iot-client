@@ -73,7 +73,8 @@ def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
 
     failed = device.wait_for_log("conn.failed", reason="tls_refused", timeout=10)
     assert failed.get("error") in (40, 42, 43, 44, 45, 46, 48, 49, 116)
-    assert failed.get("delay_ms") == REFUSED_MS
+    assert REFUSED_MS / 2 <= failed.get("delay_ms") <= REFUSED_MS  # the first refusal, with jitter (CONN-10)
+    assert failed.get("refusals") == 1
     device.expect_no_log("mqtt.connack", duration=0.5)
 
 
@@ -94,7 +95,8 @@ def test_a_refused_connack_waits_the_refused_delay(device, link, mqtt_proxy):
     rule.wait().replace(Packet("CONNACK", {"session_present": False, "reason_code": 5 if V311 else 0x87}))
     failed = device.wait_for_log("conn.failed", reason="connack_refused")
     assert failed.get("reason_code") == 0x87
-    assert failed.get("delay_ms") == REFUSED_MS
+    assert REFUSED_MS / 2 <= failed.get("delay_ms") <= REFUSED_MS  # the first refusal, with jitter (CONN-10)
+    assert failed.get("refusals") == 1
     device.wait_connected()  # the next CONNACK goes through
 
 

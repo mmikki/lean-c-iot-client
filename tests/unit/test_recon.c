@@ -650,11 +650,15 @@ static const uint8_t mqtt_set[] = {   /* {"backoff": {"base_ms": 2000}, "keep_al
     0xa2, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x67, 'b', 'a', 's', 'e', '_', 'm', 's', 0x19, 0x07, 0xd0,
     0x6c, 'k', 'e', 'e', 'p', '_', 'a', 'l', 'i', 'v', 'e', '_', 's', 0x19, 0x01, 0x2c,
 };
+static const uint8_t mqtt_refused_max[] = {   /* {"backoff": {"refused_max_ms": 7200000}} */
+    0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x6e, 'r', 'e', 'f', 'u', 's', 'e', 'd', '_', 'm', 'a',
+    'x', '_', 'm', 's', 0x1a, 0x00, 0x6d, 0xdd, 0x00,
+};
 static const uint8_t empty_map[] = { 0xa0 };
 
 typedef struct {
     const char *what;
-    uint8_t content[40];
+    uint8_t content[48];
     size_t len;
 } bad_t;
 #define BAD(what, ...) { what, { __VA_ARGS__ }, sizeof((const uint8_t[]){ __VA_ARGS__ }) }
@@ -711,6 +715,12 @@ static void test_the_client_s_mqtt_domain_sets_the_next_connection_s_settings(vo
     TEST_ASSERT_EQUAL_UINT32(2000, s.backoff.base_ms);
     TEST_ASSERT_EQUAL_UINT32(builtin.backoff.max_ms, s.backoff.max_ms);   /* left out: the built-in */
     TEST_ASSERT_EQUAL_UINT32(builtin.backoff.refused_ms, s.backoff.refused_ms);
+    TEST_ASSERT_EQUAL_UINT32(builtin.backoff.refused_max_ms, s.backoff.refused_max_ms);
+
+    /* The refused delay's largest limit (CONN-10). */
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("mqtt", mqtt_refused_max, sizeof(mqtt_refused_max)));
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT32(7200000, s.backoff.refused_max_ms);
 
     /* The whole of the settings: the empty map is the built-in ones. */
     TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("mqtt", empty_map, sizeof(empty_map)));
@@ -732,6 +742,11 @@ static void test_an_mqtt_content_with_any_part_wrong_is_refused_whole(void)
             0x19, 0x03, 0xe8, 0x67, 'b', 'a', 's', 'e', '_', 'm', 's', 0x19, 0xea, 0x60),
         BAD("refused under a minute", 0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x6a, 'r', 'e', 'f', 'u',
             's', 'e', 'd', '_', 'm', 's', 0x19, 0xea, 0x5f),
+        BAD("refused over refused_max", 0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa2, 0x6a, 'r', 'e', 'f',
+            'u', 's', 'e', 'd', '_', 'm', 's', 0x1a, 0x00, 0x6d, 0xdd, 0x00, 0x6e, 'r', 'e', 'f', 'u', 's', 'e', 'd',
+            '_', 'm', 'a', 'x', '_', 'm', 's', 0x1a, 0x00, 0x36, 0xee, 0x80),
+        BAD("refused_max over a day", 0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x6e, 'r', 'e', 'f', 'u',
+            's', 'e', 'd', '_', 'm', 'a', 'x', '_', 'm', 's', 0x1a, 0x05, 0x26, 0x5c, 0x01),
         BAD("unknown setting", 0xa1, 0x64, 'w', 'i', 'l', 'l', 0xf5),
         BAD("unknown backoff setting", 0xa1, 0x67, 'b', 'a', 'c', 'k', 'o', 'f', 'f', 0xa1, 0x66, 'j', 'i', 't', 't',
             'e', 'r', 0x01),

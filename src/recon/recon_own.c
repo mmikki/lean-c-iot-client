@@ -164,12 +164,12 @@ static bool within(recon_span_t map, const char *key, uint32_t min, uint32_t max
     return true;
 }
 
-/* {} or {"keep_alive_s": 300, "backoff": {"base_ms", "max_ms", "refused_ms"}}:
+/* {} or {"keep_alive_s": 300, "backoff": {"base_ms", "max_ms", "refused_ms", "refused_max_ms"}}:
  * the simple model's limits (api/schemas/simple/domains/mqtt.schema.json). */
 static bool mqtt_read(const iotc_recon_t *r, const uint8_t *content, size_t len, iotc_mqtt_settings_t *s)
 {
     static const char *const top[] = { "keep_alive_s", "backoff", NULL };
-    static const char *const backoff[] = { "base_ms", "max_ms", "refused_ms", NULL };
+    static const char *const backoff[] = { "base_ms", "max_ms", "refused_ms", "refused_max_ms", NULL };
     recon_span_t map = { content, len };
     recon_span_t b = { (const uint8_t *)"\xa0", 1 };   /* none: the empty map */
     uint32_t keep_alive;
@@ -182,10 +182,12 @@ static bool mqtt_read(const iotc_recon_t *r, const uint8_t *content, size_t len,
     if (!within(map, "keep_alive_s", 30U, 1200U, &keep_alive) ||
         !within(b, "base_ms", 100U, 60000U, &s->backoff.base_ms) ||
         !within(b, "max_ms", 1000U, 3600000U, &s->backoff.max_ms) ||
-        !within(b, "refused_ms", 60000U, 86400000U, &s->backoff.refused_ms)) {
+        !within(b, "refused_ms", 60000U, 86400000U, &s->backoff.refused_ms) ||
+        !within(b, "refused_max_ms", 60000U, IOTC_REFUSED_CAP_MS, &s->backoff.refused_max_ms)) {
         return false;
     }
     s->keep_alive_s = (uint16_t)keep_alive;
+    /* iotc_module_check_mqtt() also refuses refused_ms over refused_max_ms. */
     return s->backoff.base_ms <= s->backoff.max_ms && iotc_module_check_mqtt(r->c, s) == IOTC_OK;
 }
 

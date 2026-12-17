@@ -47,13 +47,22 @@ typedef struct {
     size_t n_anchors;
 } iotc_trust_t;
 
-/* Reconnect delays (CONN-3, CONN-9). */
+/* Reconnect delays (CONN-3, CONN-9, CONN-10). After a refusal the limit
+ * starts at refused_ms and doubles with each refusal in a row, up to
+ * refused_max_ms; the delay is drawn between half the limit and the limit.
+ * A connection that stays up stable_ms, or a restart, starts it again. */
 typedef struct {
     uint32_t base_ms;           /* the first delay */
     uint32_t max_ms;            /* the longest normal delay */
     uint32_t stable_ms;         /* connected this long: the delay resets */
-    uint32_t refused_ms;        /* after a refusal that retrying won't fix */
+    uint32_t refused_ms;        /* after a refusal that retrying won't fix: the first limit */
+    uint32_t refused_max_ms;    /* the refused delay's largest limit, at most IOTC_REFUSED_CAP_MS */
 } iotc_backoff_t;
+
+/* However the integrator or the cloud sets it, a refused device tries
+ * again within a day: shutting a device out is never irreversible
+ * (CONN-10; docs/cloud-guide.md, section 8). Not a setting. */
+#define IOTC_REFUSED_CAP_MS 86400000U
 
 /* The will message (MQTT-9): what the server publishes for the device
  * when its connection ends without a DISCONNECT, such as a lost link. Sent

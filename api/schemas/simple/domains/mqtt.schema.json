@@ -14,6 +14,10 @@
         "refused_ms": {
           "description": "The delay after a refusal that retrying won't fix (CONN-9, REG-6).",
           "type": "integer", "minimum": 60000, "maximum": 86400000
+        },
+        "refused_max_ms": {
+          "description": "The refused delay's largest limit: it doubles from refused_ms with each refusal in a row, up to this (CONN-10). Never over a day, so a refused device always tries again within one.",
+          "type": "integer", "minimum": 60000, "maximum": 86400000
         }
       },
       "additionalProperties": false

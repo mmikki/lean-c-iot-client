@@ -10,7 +10,7 @@
 
 #define FAKE_PAL_BUF 4096
 #define FAKE_PAL_LOG 64
-#define FAKE_PAL_LOG_FIELDS 8
+#define FAKE_PAL_LOG_FIELDS 12
 #define FAKE_PAL_LOG_STR 48
 #define FAKE_PAL_RECORDS 64   /* configuration reconciliation keeps many: counters, domains, events */
 #define FAKE_PAL_RECORD 1100

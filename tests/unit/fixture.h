@@ -60,6 +60,11 @@ uint16_t sent_sub(uint8_t type, const char *filter);
 const iotc_event_t *last_event(iotc_event_type_t type);
 unsigned int count_events(iotc_event_type_t type);
 
+/* The refused delay's limit after n refusals in a row (CONN-10), and
+ * whether a delay is within its jitter: from half the limit to the limit. */
+uint32_t refused_limit(unsigned int n);
+void assert_refused_delay(uint32_t delay, unsigned int n);
+
 /* The server closes the connection: the client backs off. */
 void lose(void);
 /* After the backoff, connect again: CONNACK with session_present, and the

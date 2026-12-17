@@ -480,6 +480,12 @@ static void test_the_mqtt_domain_applies_from_the_next_connection(void)
     TEST_ASSERT_EQUAL_UINT32(2000, s.backoff.base_ms);
     TEST_ASSERT_EQUAL_UINT32(600000, s.backoff.max_ms);
 
+    /* The refused delay's largest limit (CONN-10). */
+    handle("mqtt", "{\"v\":1,\"version\":\"5\",\"settings\":{\"backoff\":{\"max_ms\":600000,\"refused_max_ms\":7200000}}}");
+    acked("mqtt", "{\"v\":1,\"version\":\"5\",\"result\":\"applied_next_connection\"}");
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT32(7200000, s.backoff.refused_max_ms);
+
     lose();
     reconnect(false);
     TEST_ASSERT_EQUAL_UINT32(600000, client.cfg.backoff.max_ms);
@@ -492,6 +498,8 @@ static void test_an_mqtt_domain_out_of_its_limits_is_refused_whole(void)
         { "{\"keep_alive_s\":300,\"backoff\":{\"base_ms\":50}}", "out of range" },
         { "{\"keep_alive_s\":\"300\"}", "out of range" },
         { "{\"backoff\":{\"base_ms\":60000,\"max_ms\":1000}}", "base_ms over max_ms" },
+        { "{\"backoff\":{\"refused_ms\":7200000,\"refused_max_ms\":3600000}}", "refused_ms over refused_max_ms" },
+        { "{\"backoff\":{\"refused_max_ms\":86400001}}", "out of range" },
         { "{\"backoff\":{\"stable_ms\":1000}}", "unknown setting" },
         { "{\"will\":true}", "unknown setting" },
     };
@@ -513,6 +521,7 @@ static void test_an_mqtt_domain_out_of_its_limits_is_refused_whole(void)
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.backoff.base_ms, after.backoff.base_ms, json);
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.backoff.max_ms, after.backoff.max_ms, json);
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.backoff.refused_ms, after.backoff.refused_ms, json);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.backoff.refused_max_ms, after.backoff.refused_max_ms, json);
     }
 }
 

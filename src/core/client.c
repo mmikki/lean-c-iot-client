@@ -54,11 +54,21 @@ static iotc_status_t check_config(const iotc_config_t *cfg, const iotc_profile_t
         }
     }
     /* Deadlines must stay within 2^31 ms of now (iotc_time.h). */
-    if (cfg->backoff.max_ms > INT32_MAX || cfg->backoff.refused_ms > INT32_MAX || cfg->backoff.stable_ms > INT32_MAX) {
+    if (cfg->backoff.max_ms > INT32_MAX || cfg->backoff.stable_ms > INT32_MAX) {
+        return IOTC_E_ARG;
+    }
+    /* Within a day, and the largest limit not under the first (CONN-10). */
+    if (cfg->backoff.refused_ms > IOTC_REFUSED_CAP_MS || cfg->backoff.refused_max_ms > IOTC_REFUSED_CAP_MS ||
+        (cfg->backoff.refused_max_ms != 0U &&
+         cfg->backoff.refused_max_ms < (cfg->backoff.refused_ms != 0U ? cfg->backoff.refused_ms : IOTC_REFUSED_DELAY_MS))) {
         return IOTC_E_ARG;
     }
     return IOTC_OK;
 }
+
+#if IOTC_REFUSED_DELAY_MS > 86400000 || IOTC_REFUSED_MAX_MS > 86400000
+#error "the refused delay's defaults are at most IOTC_REFUSED_CAP_MS, a day (CONN-10)"
+#endif
 
 /* The will in CONNECT (MQTT-9). The CONNECT with it must fit the buffer
  * it is built in and the send queue, or no connection could start: that
@@ -158,6 +168,10 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
     }
     if (c->cfg.backoff.refused_ms == 0U) {
         c->cfg.backoff.refused_ms = IOTC_REFUSED_DELAY_MS;
+    }
+    if (c->cfg.backoff.refused_max_ms == 0U) {
+        c->cfg.backoff.refused_max_ms = c->cfg.backoff.refused_ms > IOTC_REFUSED_MAX_MS ? c->cfg.backoff.refused_ms
+                                                                                        : IOTC_REFUSED_MAX_MS;
     }
     c->backoff_limit = c->cfg.backoff.base_ms;
     for (size_t i = 0; i < IOTC_LOG_MODULE_SLOTS; i++) {

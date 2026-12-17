@@ -133,8 +133,8 @@ static void test_a_refused_connect_waits_the_refused_delay(void)
     e = last_event(IOTC_EV_DISCONNECTED);
     TEST_ASSERT_EQUAL_INT(IOTC_REASON_CONNACK_REFUSED, e->u.disconnected.reason);
     TEST_ASSERT_EQUAL_UINT8(FAKE_RC_NOT_AUTHORIZED, e->u.disconnected.server.code);
-    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, e->u.disconnected.retry_in_ms);
-    TEST_ASSERT_EQUAL_UINT32(pal.now_ms + IOTC_REFUSED_DELAY_MS, client.deadline_ms);
+    assert_refused_delay(e->u.disconnected.retry_in_ms, 1);
+    TEST_ASSERT_EQUAL_UINT32(pal.now_ms + e->u.disconnected.retry_in_ms, client.deadline_ms);
 }
 
 static void test_a_busy_server_is_retried_with_the_normal_backoff(void)
@@ -163,7 +163,7 @@ static void assert_waits(const code_case_t *k, const char *what)
 
     (void)snprintf(label, sizeof(label), "%s 0x%02X", what, k->code);
     if (k->refused) {
-        TEST_ASSERT_EQUAL_UINT32_MESSAGE(IOTC_REFUSED_DELAY_MS, retry_in(), label);
+        TEST_ASSERT_TRUE_MESSAGE(retry_in() >= IOTC_REFUSED_DELAY_MS / 2U && retry_in() <= IOTC_REFUSED_DELAY_MS, label);
     } else {
         TEST_ASSERT_TRUE_MESSAGE(retry_in() <= cfg.backoff.base_ms, label);
     }
@@ -295,7 +295,7 @@ static void test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits(v
 
     pal.now_ms += 100U;
     lose();   /* as AWS IoT Core does after a refused publish */
-    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+    assert_refused_delay(retry_in(), 1);
 }
 
 static void test_a_refusal_long_ago_doesnt_slow_a_later_reconnect(void)
@@ -331,7 +331,7 @@ static void test_a_refused_subscription_is_reported_as_refused(void)
     TEST_ASSERT_EQUAL_INT(IOTC_OP_SUBSCRIBE, last_event(IOTC_EV_REFUSED)->u.refused.operation);
     TEST_ASSERT_EQUAL_STRING("subscribe", fake_pal_log_str(&pal, fake_pal_find_log(&pal, "mqtt.refused"), "operation"));
     lose();
-    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+    assert_refused_delay(retry_in(), 1);
 }
 
 #if !IOTC_MQTT_V311   /* MQTT 5 only */
@@ -350,7 +350,7 @@ static void test_the_servers_disconnect_reports_its_reason(void)
     TEST_ASSERT_EQUAL_UINT8(0x87, e->u.disconnected.server.code);
     TEST_ASSERT_EQUAL_UINT16(11, e->u.disconnected.server.string_len);
     TEST_ASSERT_EQUAL_MEMORY("not allowed", e->u.disconnected.server.string, 11);
-    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, e->u.disconnected.retry_in_ms);
+    assert_refused_delay(e->u.disconnected.retry_in_ms, 1);
     TEST_ASSERT_EQUAL_UINT32(0x87, fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "reason_code")->v.u32);
 }
 
@@ -363,6 +363,144 @@ static void test_a_server_going_down_is_retried_with_the_normal_backoff(void)
     TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
 }
 #endif
+
+/* --- Refusals in a row (CONN-10) --------------------------------------------- */
+
+/* The last conn.failed's refusals. */
+static uint32_t last_refusals(void)
+{
+    int i = -1;
+    int at;
+
+    while ((at = fake_pal_find_log_from(&pal, "conn.failed", i + 1)) >= 0) {
+        i = at;
+    }
+    TEST_ASSERT_TRUE(i >= 0);
+    return fake_pal_log_field(&pal, i, "refusals")->v.u32;
+}
+
+/* The first attempt, refused at CONNACK: not authorized. */
+static void refused_first(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    (void)settle();
+    fake_broker_connack(&pal, false, FAKE_RC_NOT_AUTHORIZED, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+}
+
+/* After the delay, the next attempt, answered with this CONNACK code. */
+static void next_attempt(uint8_t code)
+{
+    pal.rx_closed = false;
+    pal.now_ms = client.deadline_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
+    fake_broker_connack(&pal, false, code, 0);
+    (void)settle();
+}
+
+static void test_refusals_in_a_row_double_the_limit_up_to_the_largest(void)
+{
+    static const uint32_t limits[] = { 60000, 120000, 240000, 300000, 300000, 300000 };
+
+    cfg.backoff.refused_ms = 60000;
+    cfg.backoff.refused_max_ms = 300000;
+    refused_first();
+    for (unsigned int n = 1; n <= sizeof(limits) / sizeof(limits[0]); n++) {
+        if (n > 1U) {
+            next_attempt(FAKE_RC_NOT_AUTHORIZED);
+        }
+        TEST_ASSERT_EQUAL_UINT32(limits[n - 1U], refused_limit(n));
+        assert_refused_delay(retry_in(), n);
+        TEST_ASSERT_EQUAL_UINT32(n, last_refusals());
+    }
+}
+
+static void test_without_a_random_number_the_refused_delay_is_its_limit(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    pal.random_fails = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    (void)settle();
+    fake_broker_connack(&pal, false, FAKE_RC_NOT_AUTHORIZED, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+    next_attempt(FAKE_RC_NOT_AUTHORIZED);
+    TEST_ASSERT_EQUAL_UINT32(2U * IOTC_REFUSED_DELAY_MS, retry_in());
+}
+
+/* A connection that stays up stable_ms was accepted: the next refusal is
+ * a first one again. */
+static void test_a_stable_connection_ends_a_run_of_refusals(void)
+{
+    refused_first();
+    next_attempt(FAKE_RC_NOT_AUTHORIZED);
+    TEST_ASSERT_EQUAL_UINT32(2, last_refusals());
+
+    next_attempt(FAKE_RC_SUCCESS);
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    pal.now_ms += client.cfg.backoff.stable_ms;
+    lose();
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+    TEST_ASSERT_EQUAL_UINT32(0, last_refusals());
+
+    next_attempt(FAKE_RC_NOT_AUTHORIZED);
+    assert_refused_delay(retry_in(), 1);
+    TEST_ASSERT_EQUAL_UINT32(1, last_refusals());
+}
+
+/* One that doesn't last proves nothing: the run goes on. */
+static void test_a_short_connection_keeps_the_run_of_refusals(void)
+{
+    refused_first();
+    next_attempt(FAKE_RC_SUCCESS);
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    lose();
+    TEST_ASSERT_EQUAL_UINT32(0, last_refusals());
+
+    next_attempt(FAKE_RC_NOT_AUTHORIZED);
+    assert_refused_delay(retry_in(), 2);
+    TEST_ASSERT_EQUAL_UINT32(2, last_refusals());
+}
+
+/* Within a day, the largest limit not under the first; left out, 6 hours,
+ * or the first limit if that is longer. */
+static void test_iotc_init_checks_the_refused_delays(void)
+{
+    static const struct {
+        uint32_t refused_ms, refused_max_ms;
+        iotc_status_t status;
+        uint32_t want_max_ms;
+    } cases[] = {
+        { 0, 0, IOTC_OK, IOTC_REFUSED_MAX_MS },
+        { 8U * 3600000U, 0, IOTC_OK, 8U * 3600000U },
+        { 60000, 60000, IOTC_OK, 60000 },
+        { 0, IOTC_REFUSED_CAP_MS, IOTC_OK, IOTC_REFUSED_CAP_MS },
+        { 60000, 59999, IOTC_E_ARG, 0 },
+        { 0, IOTC_REFUSED_DELAY_MS - 1U, IOTC_E_ARG, 0 },
+        { 0, IOTC_REFUSED_CAP_MS + 1U, IOTC_E_ARG, 0 },
+        { IOTC_REFUSED_CAP_MS + 1U, 0, IOTC_E_ARG, 0 },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char label[32];
+
+        setUp();
+        (void)snprintf(label, sizeof(label), "case %u", (unsigned int)i);
+        cfg.backoff.refused_ms = cases[i].refused_ms;
+        cfg.backoff.refused_max_ms = cases[i].refused_max_ms;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].status, iotc_init(&client, &cfg, &pal), label);
+        if (cases[i].status == IOTC_OK) {
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(cases[i].want_max_ms, client.cfg.backoff.refused_max_ms, label);
+        }
+    }
+}
 
 /* --- Early closes (R-17) ---------------------------------------------------- */
 
@@ -389,13 +527,13 @@ static void test_closed_soon_after_connack_again_and_again_waits_the_refused_del
         reconnect(false);
     }
     lose();   /* the last in a row: a refusal 3.1.1 can't name */
-    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+    assert_refused_delay(retry_in(), 1);
     TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
     TEST_ASSERT_EQUAL_STRING("early_close", failed_detail());
 
-    reconnect(false);   /* still closing early: the long delay again */
+    reconnect(false);   /* still closing early: the long delay again, a second refusal */
     lose();
-    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, retry_in());
+    assert_refused_delay(retry_in(), 2);
 }
 
 static void test_a_connection_that_lasts_starts_the_count_again(void)
@@ -965,6 +1103,11 @@ int main(void)
     RUN_TEST(test_the_backoff_keeps_growing_without_a_stable_connection);
     RUN_TEST(test_a_refused_connect_waits_the_refused_delay);
     RUN_TEST(test_a_busy_server_is_retried_with_the_normal_backoff);
+    RUN_TEST(test_refusals_in_a_row_double_the_limit_up_to_the_largest);
+    RUN_TEST(test_without_a_random_number_the_refused_delay_is_its_limit);
+    RUN_TEST(test_a_stable_connection_ends_a_run_of_refusals);
+    RUN_TEST(test_a_short_connection_keeps_the_run_of_refusals);
+    RUN_TEST(test_iotc_init_checks_the_refused_delays);
     RUN_TEST(test_each_connack_code_waits_as_its_cause_needs);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_each_disconnect_code_waits_as_its_cause_needs);

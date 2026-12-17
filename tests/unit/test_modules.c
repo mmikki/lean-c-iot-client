@@ -340,6 +340,7 @@ static void test_mqtt_settings_take_effect_at_the_next_connection(void)
     TEST_ASSERT_EQUAL_UINT32(8000, s.backoff.max_ms);
     TEST_ASSERT_EQUAL_UINT32(IOTC_BACKOFF_STABLE_MS, s.backoff.stable_ms);
     TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_DELAY_MS, s.backoff.refused_ms);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REFUSED_MAX_MS, s.backoff.refused_max_ms);
 
     s.keep_alive_s = 300;
     s.backoff.base_ms = 2000;
@@ -388,6 +389,12 @@ static void test_mqtt_settings_are_checked_whole(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
     s = good;
     s.backoff.refused_ms = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s = good;   /* CONN-10: the largest limit not under the first, nor over a day */
+    s.backoff.refused_max_ms = s.backoff.refused_ms - 1U;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
+    s = good;
+    s.backoff.refused_max_ms = IOTC_REFUSED_CAP_MS + 1U;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, &s));
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_module_set_mqtt(&client, NULL));
 

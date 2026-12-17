@@ -97,9 +97,10 @@ system tests leave that line out; a real server needs it.
 DISCONNECT with a reason code that retrying won't fix, or a fatal TLS
 alert that refuses the device's certificate or access (such as
 `unknown_ca`, `certificate_revoked` or `access_denied`) makes the device
-wait a long delay before it connects again: 10 minutes by default
-(CONN-9, CONN-10). So send a reason code, or an alert, when you
-refuse. A server that just closes
+wait a long delay before it connects again: up to 10 minutes by
+default, doubling with each refusal in a row up to 6 hours, and never
+more than a day (CONN-9, CONN-10). So send a reason code, or an alert,
+when you refuse. A server that just closes
 the connection, as AWS IoT Core is said to do on an unauthorized publish,
 looks like a lost connection, and the device reconnects at its normal
 backoff. Section 5 watches for that loop.
@@ -219,7 +220,7 @@ their content leaves out is the client's built-in value:
 
 | Domain | Built-in values |
 |---|---|
-| `mqtt` | The keep-alive the application sets (the reference application: 60 s); reconnect backoff from 1 s to 60 s; 10 minutes after a refusal (CONN-9). A product may change them at build time, and documents its own. |
+| `mqtt` | The keep-alive the application sets (the reference application: 60 s); reconnect backoff from 1 s to 60 s; after a refusal, from 10 minutes, doubling with each refusal in a row up to 6 hours (CONN-9, CONN-10). A product may change them at build time, and documents its own. |
 | `debug` | Every module at the most detailed level the device was built with (`IOTC_LOG_LEVEL`: `debug` by default; LOG-3). A product may build with less, and documents its own. |
 
 **Changing a domain.** Compare each reported state with what you want.
@@ -320,8 +321,10 @@ compromised: an IDevID lasts the device's life and the device can't
 replace it, so a revoked device is lost for good, while one that is
 shut out can be let in again when it is found (section 8). A device
 refused at CONNACK, or by a TLS alert, waits the refused delay before
-each try (CONN-9, CONN-10); CONN-10 will make that delay grow to hours
-([cloud-interop.md](cloud-interop.md), question 11).
+each try, and tries less and less often: with the defaults, after about
+10, 20, 40 and 80 minutes, then every 3 to 6 hours (CONN-9, CONN-10;
+[cloud-interop.md](cloud-interop.md), question 11). Let in again, it
+connects at its next try, or at once after a power cycle.
 
 Data from a device the database doesn't know, or doesn't know yet, should
 be ignored by the back end, not trusted.

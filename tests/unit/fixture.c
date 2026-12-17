@@ -3,6 +3,7 @@
  * messages it delivers, and helpers to read what it sent. */
 #include "fixture.h"
 
+#include <stdio.h>
 #include <string.h>
 
 uint32_t start_ms = 1000U;   /* the wrap tests move it */
@@ -239,6 +240,26 @@ void subscribed(iotc_sub_t *s)
 }
 
 /* The connection breaks: the server closes it. */
+uint32_t refused_limit(unsigned int n)
+{
+    const iotc_backoff_t *b = &client.cfg.backoff;
+    uint64_t limit = b->refused_ms;
+
+    for (unsigned int i = 1U; i < n; i++) {
+        limit = limit * 2U > b->refused_max_ms ? b->refused_max_ms : limit * 2U;
+    }
+    return (uint32_t)limit;
+}
+
+void assert_refused_delay(uint32_t delay, unsigned int n)
+{
+    uint32_t limit = refused_limit(n);
+    char what[64];
+
+    (void)snprintf(what, sizeof(what), "refusal %u: %u ms, limit %u ms", n, (unsigned int)delay, (unsigned int)limit);
+    TEST_ASSERT_TRUE_MESSAGE(delay <= limit && delay >= limit - limit / 2U, what);
+}
+
 void lose(void)
 {
     pal.rx_closed = true;

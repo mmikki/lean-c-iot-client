@@ -154,7 +154,8 @@ domains.
   ([mqtt.schema.json](../api/schemas/simple/domains/mqtt.schema.json)),
   from the next connection. It starts at the application's keep-alive
   (the reference application: 60 s), reconnect backoff from 1 s to 60 s,
-  and 10 minutes after a refusal (CONN-9).
+  and after a refusal a delay from 10 minutes, doubling with each
+  refusal in a row up to 6 hours (CONN-9, CONN-10).
 
 ## 5. Where it stops
 

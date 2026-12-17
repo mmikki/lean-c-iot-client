@@ -227,7 +227,8 @@ iotc_status_t iotc_module_check_mqtt(const iotc_t *c, const iotc_mqtt_settings_t
         return IOTC_E_ARG;
     }
     if (b->base_ms == 0U || b->base_ms > b->max_ms || b->max_ms > INT32_MAX || b->stable_ms == 0U ||
-        b->stable_ms > INT32_MAX || b->refused_ms == 0U || b->refused_ms > INT32_MAX) {
+        b->stable_ms > INT32_MAX || b->refused_ms == 0U || b->refused_max_ms < b->refused_ms ||
+        b->refused_max_ms > IOTC_REFUSED_CAP_MS) {
         return IOTC_E_ARG;
     }
     return IOTC_OK;
