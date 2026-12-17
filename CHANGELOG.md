@@ -54,6 +54,11 @@ the public API.
   restart, starts the run again. Both `mqtt` domains take
   `backoff.refused_max_ms`. `conn.failed` gains `refusals`, the
   refusals in a row (log key 55).
+- **`iotc-ref --backoff-refused-max MS`,** the refused delay's largest
+  limit.
+- [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a
+  reason code or a TLS alert, never by just closing the connection, as a
+  rule in the cloud's must-do table.
 
 
 ## [0.3.0] - 2026-12-16

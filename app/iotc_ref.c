@@ -10,6 +10,7 @@
  *            [--client-id ID] [--profile generic|aws] [--keep-alive S, 60]
  *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
+ *            [--backoff-refused-max MS]
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
@@ -524,7 +525,8 @@ int main(int argc, char **argv)
         { "clean", no_argument, NULL, 'c' }, { "session-expiry", required_argument, NULL, 'x' },
         { "publish-every", required_argument, NULL, 'e' }, { "qos", required_argument, NULL, 'q' },
         { "backoff-base", required_argument, NULL, 'b' }, { "backoff-max", required_argument, NULL, 'B' },
-        { "backoff-refused", required_argument, NULL, 'R' }, { "dns-server", required_argument, NULL, 'd' },
+        { "backoff-refused", required_argument, NULL, 'R' }, { "backoff-refused-max", required_argument, NULL, 'N' },
+        { "dns-server", required_argument, NULL, 'd' },
         { "dns-timeout", required_argument, NULL, 'o' }, { "dns-tries", required_argument, NULL, 'T' },
         { "model", required_argument, NULL, 'M' }, { "register", no_argument, NULL, 'r' },
         { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
@@ -590,6 +592,7 @@ int main(int argc, char **argv)
         case 'b': cfg.backoff.base_ms = number(optarg); break;
         case 'B': cfg.backoff.max_ms = number(optarg); break;
         case 'R': cfg.backoff.refused_ms = number(optarg); break;
+        case 'N': cfg.backoff.refused_max_ms = number(optarg); break;
         case 'd': pc.dns_servers = optarg; break;
         case 'o': pc.dns_timeout_ms = number(optarg); break;
         case 'T': pc.dns_tries = number(optarg); break;

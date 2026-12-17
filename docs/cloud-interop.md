@@ -301,11 +301,16 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
       [cloud-guide.md](cloud-guide.md), section 8; the client applies it
       to itself (the `mqtt` domain's limits, CONN-10's cap of a day).
 
-    **C comes first,** as step 17: planned in api-design.md, section 28,
-    and approved by the owner on 2026-12-17. A server's silent close
-    isn't a refusal; registration refusals wait for A.
     - **B, which expiry.** MQTT 5's Message Expiry is the broker's and
       needs no clock on the device, but the 3.1.1 build lacks it. A
       deadline in the payload works on both, but needs a trusted time on
       the device at connection. QoS 0 loses a command at any disconnect,
       which is why it is too restrictive.
+
+    **C is done,** as step 17 (api-design.md, section 28; CONN-10),
+    which closes G5. A fatal alert that refuses the device's certificate
+    or access is a refusal, and the refused delay grows with jitter from
+    10 minutes to 6 hours, never past a day. Both Mosquitto and EMQX
+    refuse a device from an unknown CA with `unknown_ca` (48), after the
+    handshake with TLS 1.3. A server's silent close isn't a refusal, and
+    registration refusals wait for A.

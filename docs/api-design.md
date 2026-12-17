@@ -4634,3 +4634,30 @@ Each finding stops the step and is shown to the owner, as before.
 - **Breaking:** `iotc_backoff_t` is larger; a `refused_ms` over a day is
   refused; the first refused delay is 5 to 10 minutes rather than 10
   (CHANGELOG).
+
+### 28.11 28c: the system tests and the documents
+
+- **`test_connection.py`,** on Mosquitto and EMQX, with both MQTT
+  versions: a broker that doesn't trust the device's root refuses it
+  four times in a row, each a `tls_refused` with a listed alert, its
+  `refusals` count, and a delay within its limit's jitter (limits 1, 2,
+  3 and 3 times the first, with `--backoff-refused-max`). Then the
+  broker trusts the root again from a restart, and the device connects
+  at its next attempt.
+- **Both brokers send `unknown_ca` (48),** after the handshake with TLS
+  1.3: the device fails while waiting for CONNACK. They don't differ
+  here.
+- **`iotc-ref --backoff-refused-max MS`** sets the largest limit, for
+  the test.
+- **The cloud guide** gains the rule of 28.8, question 2: refuse with a
+  reason code or a TLS alert, never by just closing; in section 2 and
+  the must-do table.
+- **CONN-10 is done;** cloud-interop.md, question 11, records C as done
+  and G5 as closed.
+- **Not done: a certificate revoked by a CRL** (28.5). The test
+  harness's certificate authority has no CRL, and keeps its key to
+  itself; a test would need a CRL from tiny-test-harness, a change and
+  a release of that project. A revoked certificate takes the same path
+  as an unknown CA, `certificate_revoked` (44) being one of the nine
+  alerts that `test_tls.c` checks; what a CRL test would add is the
+  brokers' own word for it. Left for the owner to decide.

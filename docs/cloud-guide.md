@@ -43,6 +43,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | One policy lets any device with a valid IDevID publish in its own namespace. |
+| Refuse with a reason code or a TLS alert, never by just closing the connection | 2 | A silent close looks like a lost connection, and the device tries again up to every minute. |
 | Expect a reply to each command, send it again if none comes, and make commands idempotent | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. |
 | Never do anything remotely that can't be undone, or that ends remote access for good | 8 | An attacker who takes over the cloud's operations will use every such capability against the fleet. |
 
@@ -99,11 +100,18 @@ alert that refuses the device's certificate or access (such as
 `unknown_ca`, `certificate_revoked` or `access_denied`) makes the device
 wait a long delay before it connects again: up to 10 minutes by
 default, doubling with each refusal in a row up to 6 hours, and never
-more than a day (CONN-9, CONN-10). So send a reason code, or an alert,
-when you refuse. A server that just closes
-the connection, as AWS IoT Core is said to do on an unauthorized publish,
-looks like a lost connection, and the device reconnects at its normal
-backoff. Section 5 watches for that loop.
+more than a day (CONN-9, CONN-10).
+
+**So refuse with a reason code or a TLS alert, never by just closing
+the connection.** A server that just closes it, as AWS IoT Core is said
+to do on an unauthorized publish, or that drops a handshake without an
+alert, looks like a lost connection or a slow network, and the device
+tries again at its normal backoff, up to every minute. It can't treat
+such closes as refusals: a slow link or an overloaded server causes
+them too ([cloud-interop.md](cloud-interop.md), question 11). Mosquitto
+and EMQX both send an alert, `unknown_ca`, for a device whose
+certificate they don't trust. Section 5 watches for the loop a silent
+close causes.
 
 ## 3. The registration handler
 

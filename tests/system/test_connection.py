@@ -1,7 +1,7 @@
 """Connecting: TLS with the IDevID from a factory token, trust both ways,
 the device's own DNS server, a refused CONNACK, the backoff while the
-broker is gone, and an HTTP CONNECT proxy (CONN-1 to CONN-5, CONN-8, CONN-9,
-TLS-1 to TLS-5, ID-1, EVT-5)."""
+broker is gone, a device refused again and again, and an HTTP CONNECT
+proxy (CONN-1 to CONN-5, CONN-8 to CONN-10, TLS-1 to TLS-5, ID-1, EVT-5)."""
 
 from __future__ import annotations
 
@@ -76,6 +76,30 @@ def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
     assert REFUSED_MS / 2 <= failed.get("delay_ms") <= REFUSED_MS  # the first refusal, with jitter (CONN-10)
     assert failed.get("refusals") == 1
     device.expect_no_log("mqtt.connack", duration=0.5)
+
+
+@pytest.mark.emqx
+@pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
+def test_a_refused_device_waits_longer_each_time_and_comes_back_when_let_in(
+    device, link, broker, tmp_path, manufacturer, server_ca,
+):  # fmt: skip
+    """A device the broker has shut out, as a lost one would be (cloud-interop
+    question 11): each refusal in a row doubles the delay's limit, up to
+    the largest, with jitter below it (CONN-10). Once the broker trusts it
+    again, it connects at its next attempt."""
+    refused_max = 3 * REFUSED_MS  # limits: 1, 2, then 3 times the first
+    device.start("--backoff-refused-max", refused_max)
+
+    for n, limit in enumerate([REFUSED_MS, 2 * REFUSED_MS, refused_max, refused_max], start=1):
+        failed = device.wait_for_log("conn.failed", reason="tls_refused", refusals=n, timeout=10)
+        assert failed.get("error") in (40, 42, 43, 44, 45, 46, 48, 49, 116)
+        assert limit / 2 <= failed.get("delay_ms") <= limit, f"refusal {n}"
+
+    # Let in again: the broker trusts the manufacturer's root from its restart.
+    cafile = tmp_path / "broker" / "clients-ca.pem"
+    cafile.write_bytes(server_ca.cert_pem.bytes() + manufacturer.root.cert_pem)
+    broker.restart()
+    device.wait_connected(timeout=10)
 
 
 def test_looks_the_broker_up_at_its_own_dns_server(device, link, broker, dns):
