@@ -8,7 +8,8 @@ is safe only if the cloud does its part. This guide says what that is
 It is for whoever builds the cloud's side: the MQTT server's access
 policy, and the back end that handles registrations and sends
 configuration. It covers authorization, the registration handler,
-configuration, monitoring, the forwarder's traffic, and testing. The
+configuration, monitoring, the forwarder's traffic, messages to the
+device after a reconnect, and testing. The
 messages and their schemas are in [asyncapi.yaml](../api/asyncapi.yaml),
 what every device shares, and
 [asyncapi-recon.yaml](../api/asyncapi-recon.yaml), the configuration.
@@ -41,6 +42,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | One policy lets any device with a valid IDevID publish in its own namespace. |
+| Expect a reply to each command, send it again if none comes, and make commands idempotent | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. |
 
 ## 2. Identity and authorization
 
@@ -337,7 +339,37 @@ programs on the device ([forwarder-guide.md](forwarder-guide.md)):
   `domain_bytes` of 16 KiB, which fits 64 short rules but fewer with
   very long topics.
 
-## 7. Testing the cloud against the device
+## 7. Messages to the device after a reconnect
+
+A device may reconnect to a server that has lost its session. That
+happens when the server restarted without persistent sessions, or when
+the device was away longer than its session expiry. The device then
+subscribes again by itself. Until the server has those subscriptions
+back, a message to the device is lost, even at QoS 1: MQTT delivers
+only to a subscription the server has. The device's log says when they
+are back (`mqtt.resubscribed`, with the time since its CONNACK), but the
+cloud isn't told ([cloud-interop.md](cloud-interop.md), question 10).
+
+So, for the application's own messages to the device, such as commands:
+
+- **Expect a reply, and send again if none comes** within a timeout.
+  Give each command an ID, so that the device can recognise one that
+  arrives twice and do it only once.
+- **Send state as configuration, not as a command** (section 4). The
+  device reports its state on every connection, once its subscription
+  is in place, and the cloud answers what differs. For state the device
+  takes as it is, a retained message also works: the server sends it
+  with the subscription.
+- **A connection isn't a sign that the device can receive.** A notice
+  that it connected, such as the server's lifecycle event, comes before
+  its subscriptions are back.
+- **Forwarded traffic down** (section 6) is the same as commands.
+
+Registration and configuration need none of this. The device subscribes,
+and waits for the server's SUBACK, before it sends its registration or
+its report, and the cloud only answers what it has received.
+
+## 8. Testing the cloud against the device
 
 - **iotc-ref,** the client's reference application, runs on Linux with a
   SoftHSM2 token and registers, takes configuration (with

@@ -25,7 +25,7 @@ src/core/events.c              100  83
 src/core/modules.c              97  89
 src/core/mqtt_conn.c            93  77   # guards: a CONNECT coreMQTT can't size or that differs from ours, a CONNACK cut short, a send queue too full to read
 src/core/queue.c                98  89
-src/core/session.c              95  84
+src/core/session.c              95  85
 src/core/status.c               92  90
 src/fwd/fwd.c                   98  88
 src/fwd/fwd_linux.c             94  80

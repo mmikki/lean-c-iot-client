@@ -67,22 +67,23 @@ def test_a_subscription_to_another_devices_topic_gets_nothing(device, link, brok
 
 
 @pytest.mark.emqx
-def test_commands_arrive_again_after_the_server_restarts(device, link, broker, mqtt_proxy, cloud, journal):
+def test_commands_arrive_again_after_the_server_restarts(device, link, broker, cloud, journal):
     """Mosquitto keeps the device's session across its restart; EMQX keeps
     sessions in memory, so there the device finds none and subscribes
-    again by itself (MQTT-6), which it says only if the server refuses.
-    Either way, commands arrive. A command sent before the server has the
-    subscription again would be lost, so the test waits for its SUBACK."""
+    again by itself (MQTT-6). A command sent before the server has the
+    subscription again would be lost: the device says when it has it,
+    `mqtt.resubscribed` (cloud-interop.md, question 10). Either way,
+    commands arrive."""
     device.start()
     device.wait_for_log("app.subscribed", ok=True)
-    mqtt_proxy.wait_for_packet("SUBACK", sender="server")
     restarted = broker.restart().seq
     session = device.wait_for_log("mqtt.session", timeout=10)
     if BROKER == "emqx":
         assert session.get("session_present") is False
-        mqtt_proxy.wait_for_packet("SUBACK", sender="server")
+        device.wait_for_log("mqtt.resubscribed", subs=1)
     else:
         assert session.get("session_present") is True
+        device.expect_no_log("mqtt.resubscribed", duration=0.1)
     assert journal.wait(lambda r: r.channel == "cloud" and r.type == "mqtt.subscribed", after=restarted, timeout=10)
     cloud.publish(COMMAND, {"do": "ping"}, qos=1)
     assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}

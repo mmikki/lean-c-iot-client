@@ -42,6 +42,7 @@ static bool expiry_left(const iotc_t *c, const iotc_msg_t *m, uint32_t taken_ms,
 static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd);
 static void resend(iotc_t *c);
 static void resubscribe(iotc_t *c);
+static void resubscribed_if_done(iotc_t *c);
 
 /* The client around coreMQTT's context. */
 static iotc_t *client_of(MQTTContext_t *ctx)
@@ -271,6 +272,9 @@ static void on_sub_ack(iotc_t *c, bool unsub, uint16_t packet_id, const iotc_ser
             iotc_cmd_type_t type = p->type;
             bool ok = server->code < 0x80U;
             p->sub = NULL;
+            if (type == IOTC_CMD_RESUBSCRIBE && ok) {
+                c->resub_ok++;
+            }
             if (!ok || unsub) {
                 iotc_subs_remove(c, s);
             }
@@ -281,6 +285,9 @@ static void on_sub_ack(iotc_t *c, bool unsub, uint16_t packet_id, const iotc_ser
             }
             if (!ok) {
                 refused(c, unsub ? IOTC_OP_UNSUBSCRIBE : IOTC_OP_SUBSCRIBE, server);
+            }
+            if (type == IOTC_CMD_RESUBSCRIBE) {
+                resubscribed_if_done(c);
             }
             return;
         }
@@ -574,6 +581,7 @@ void iotc_session_lost(iotc_t *c)
         }
     }
     c->resub_next = NULL;
+    c->resub_active = false;
 }
 
 void iotc_session_resume(iotc_t *c, bool session_present)
@@ -607,6 +615,9 @@ void iotc_session_resume(iotc_t *c, bool session_present)
     }
     /* The server forgot the subscriptions with the session. */
     c->resub_next = session_present ? NULL : c->subs;
+    c->resub_active = c->resub_next != NULL;
+    c->resub_ok = 0;
+    c->resub_from_ms = c->now_ms;
 
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
         const iotc_log_field_t f[3] = {
@@ -687,6 +698,31 @@ static void resubscribe(iotc_t *c)
         if (cmd.u.sub == c->resub_next) {
             c->resub_next = c->resub_next->next_;
         }
+    }
+    resubscribed_if_done(c);   /* the last ones may have been removed unsent */
+}
+
+/* Every subscription made again has its answer: said once, as until then a
+ * message to it was lost (docs/cloud-interop.md, question 10). Refusals
+ * are said apart. */
+static void resubscribed_if_done(iotc_t *c)
+{
+    if (!c->resub_active || c->resub_next != NULL) {
+        return;
+    }
+    for (size_t i = 0; i < IOTC_SUB_IN_FLIGHT; i++) {
+        if (c->sub_pending[i].sub != NULL && c->sub_pending[i].type == IOTC_CMD_RESUBSCRIBE) {
+            return;
+        }
+    }
+    c->resub_active = false;
+    if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[2] = {
+            IOTC_F_U32(IOTC_KEY_SUBS, c->resub_ok),
+            IOTC_F_U32(IOTC_KEY_MS, c->now_ms - c->resub_from_ms),
+        };
+
+        iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_MQTT_RESUBSCRIBED, f, 2);
     }
 }
 

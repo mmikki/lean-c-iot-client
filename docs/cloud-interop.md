@@ -72,7 +72,7 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
 |---|---|---|---|
 | A subscription the rules don't allow, such as another device's topic or `#` | Granted. Its rule decides what is delivered, and nothing is delivered. | Refused: SUBACK 0x87 (0x80 with 3.1.1). | Reports a refusal (`app.subscribed` ok false, `mqtt.refused`). Either way, nothing arrives. |
 | A publish the rules don't allow | PUBACK 0x87 with MQTT 5; dropped unseen with 3.1.1 | The same | Reports the refusal with MQTT 5 (CONN-9). |
-| A session across a restart of the server | Kept (persistence) | Lost: sessions are kept in memory unless durable sessions are enabled | Finds `session_present` false and subscribes again by itself (MQTT-6). |
+| A session across a restart of the server | Kept (persistence) | Lost: sessions are kept in memory unless durable sessions are enabled | Finds `session_present` false and subscribes again by itself (MQTT-6), and logs `mqtt.resubscribed` when they are all answered. |
 | Its log | Logs each connection with its user name | Doesn't log connections at the info level | — |
 
 ## 4. Open questions
@@ -119,14 +119,46 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
    twins), which the client's layout (`d2c/{serial}/...`) doesn't
    match: a profile would have to map topics, not only limits. To check
    before planning it, as with its MQTT 5 support.
-10. **The time between a reconnect and a subscription made again.** On
-    a server that lost the session, a command sent to the device after
-    it has connected but before its new SUBACK is lost: MQTT delivers
-    only to a subscription the server has. The client makes the
-    subscription again by itself and tells the application only if the
-    server refuses it. So neither the application nor the cloud knows
-    when commands can reach the device again. EMQX's system test hit
-    this. Should the client say when every subscription is back, for
-    example as an event, a log event, or a message to the cloud? Or
-    should the cloud send commands at QoS 1 to a session that outlives
-    the connection, and rely on that?
+10. **The time between a reconnect and a subscription made again.**
+    **Decided by the owner on 2026-12-16** (B and D below).
+
+    On a server that lost the session, a message to the device after
+    it has connected but before its new SUBACK is lost, even at QoS 1:
+    MQTT delivers only to a subscription the server has. EMQX's system
+    test hit this.
+    - **When it happens:** the server restarted without persistent
+      sessions, or the device was away longer than its session expiry,
+      or the server dropped the session for its own reasons.
+    - **What the client did:** it makes the subscriptions again by
+      itself, a few at a time as its queue allows. It tells the
+      application only of a refusal. Neither the application nor the
+      cloud could know when messages reach the device again.
+    - **Who is affected:** only subscriptions the core keeps and makes
+      again by itself: the application's, such as commands, and the
+      forwarder's down subscription. Registration and the configuration
+      models subscribe on every connection, and wait for the SUBACK
+      before they send. The cloud answers only what they sent, so its
+      answer always finds the subscription.
+
+    The options were:
+    - **A.** An event to the application when every subscription is
+      back.
+    - **B.** A log event.
+    - **C.** A "ready" message to the cloud, in the contract.
+    - **D.** A rule for the cloud: a command expects a reply and is
+      sent again without one, and state goes as configuration or
+      retained.
+
+    **Decided: B and D.**
+    - **B:** the core logs `mqtt.resubscribed` once, when every
+      subscription made again has its answer. It gives `subs`, the
+      number the server granted, and `ms`, the time since the CONNACK:
+      how long the gap lasted. A refusal is said apart, as before. The
+      tests are in `test_resume.c`; the EMQX restart test
+      (`test_messages.py`) waits for it.
+    - **D:** the rule is in [cloud-guide.md](cloud-guide.md), section 7.
+      A cloud that waits for replies already copes with the gap by
+      sending again, and a command can be lost for other reasons too.
+    - **A and C** stay possible, if a product must know the moment it
+      can receive, for example to report itself online only then. A
+      changes the public API, and C the device–cloud contract.

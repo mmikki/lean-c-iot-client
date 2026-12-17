@@ -102,6 +102,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x010A | `mqtt.refused` | warn | `operation`; `reason_code` | The server refused an operation with a reason code of 0x80 or more (CONN-9). The reason string isn't logged: it may name the device's data. |
 | 0x010B | `mqtt.dropped` | warn | `bytes`: the packet's whole length | A packet larger than the receive buffer was dropped (MQTT-8). |
 | 0x010C | `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |
+| 0x010D | `mqtt.resubscribed` | info | `subs`: the subscriptions the server granted again; `ms`: the time since the CONNACK | Once a connection that found the session lost, when every subscription made again has its answer (MQTT-6). Until then a message to one of them is lost: it is when commands can reach the device again (cloud-interop.md, question 10). A refusal is said apart, as `mqtt.refused` and the application's event. |
 
 `ms` is the time spent in the state the event ends.
 
@@ -238,6 +239,7 @@ doesn't see the core's level, and its events are rare.
 | 51 | `damaged` | number |
 | 52 | `max_qos` | number |
 | 53 | `retain` | boolean |
+| 54 | `subs` | number |
 
 ## Vocabularies
 

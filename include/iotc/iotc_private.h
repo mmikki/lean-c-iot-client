@@ -132,6 +132,9 @@ struct iotc {
     iotc_slot_t slots[IOTC_QOS1_SLOTS];
     iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
     iotc_sub_t *resub_next;     /* the next subscription to subscribe again */
+    bool resub_active;          /* subscribing again after a lost session */
+    uint16_t resub_ok;          /* of those, granted so far */
+    uint32_t resub_from_ms;     /* the CONNACK that found the session lost */
     iotc_addr_t address;
     uint32_t backoff_limit;     /* the next reconnect delay's limit (conn.c) */
     /* The module interface's settings (iotc_module.h, CFG-8). */

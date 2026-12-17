@@ -9,6 +9,19 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- **`mqtt.resubscribed`** (0x010D), an info log event. After a lost
+  session, the client subscribes again by itself, and until the server
+  has the subscriptions back a message to the device is lost. The event
+  says when every subscription made again has its answer: `subs`, the
+  number granted, and `ms`, the time since the CONNACK. New log key 54,
+  `subs` (cloud-interop.md, question 10).
+- [docs/cloud-guide.md](docs/cloud-guide.md), section 7: messages to
+  the device after a reconnect. A command expects a reply and is sent
+  again without one; state goes as configuration, or retained. The
+  guide's testing section is now 8.
+
 ## [0.3.0] - 2026-12-16
 
 The client keeps to each server's limits, and only for its connection,

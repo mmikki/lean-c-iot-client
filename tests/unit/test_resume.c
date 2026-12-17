@@ -28,6 +28,28 @@ static bool logged_stable(const char *event)
     return fake_pal_log_field(&pal, i, "stable")->v.b;
 }
 
+/* mqtt.resubscribed: how often it was logged, and the last one's subs and ms. */
+static unsigned int resubscribed(uint32_t *subs, uint32_t *ms)
+{
+    unsigned int n = 0;
+    int i = -1;
+    int at;
+
+    if (subs != NULL) {
+        *subs = UINT32_MAX;   /* none logged */
+        *ms = UINT32_MAX;
+    }
+    while ((at = fake_pal_find_log_from(&pal, "mqtt.resubscribed", i + 1)) >= 0) {
+        i = at;
+        n++;
+    }
+    if (n > 0U && subs != NULL) {
+        *subs = fake_pal_log_field(&pal, i, "subs")->v.u32;
+        *ms = fake_pal_log_field(&pal, i, "ms")->v.u32;
+    }
+    return n;
+}
+
 /* The random value the fake PAL gives next, as the core reads it. */
 static uint32_t next_random(void)
 {
@@ -486,9 +508,19 @@ static void test_a_lost_session_publishes_again_and_subscribes_again(void)
     again = sent_publish();
     TEST_ASSERT_FALSE(again.dup);   /* a new publish: at least once */
     packet_id = sent_sub(0x80, "c2d/SX100-000300/#");
+    TEST_ASSERT_EQUAL_UINT(0, resubscribed(NULL, NULL));   /* not yet: a message to it would be lost */
+    pal.now_ms += 40U;
     fake_broker_suback(&pal, packet_id, 1, NULL);
     (void)settle();
     TEST_ASSERT_EQUAL_UINT(subscribed_events, count_events(IOTC_EV_SUBSCRIBED));   /* the client's own business */
+    {
+        uint32_t subs;
+        uint32_t ms;
+
+        TEST_ASSERT_EQUAL_UINT(1, resubscribed(&subs, &ms));   /* but said once, in the log */
+        TEST_ASSERT_EQUAL_UINT32(1, subs);
+        TEST_ASSERT_EQUAL_UINT32(40, ms);   /* the time since the CONNACK */
+    }
 
     fake_broker_publish(&pal, "c2d/SX100-000300/x", "{}", 2, 0, 0);
     (void)settle();
@@ -505,6 +537,37 @@ static void test_a_resumed_session_keeps_its_subscriptions(void)
     lose();
     reconnect(true);
     TEST_ASSERT_TRUE(nothing_more_sent());   /* nothing to subscribe again */
+    TEST_ASSERT_EQUAL_UINT(0, resubscribed(NULL, NULL));
+}
+
+static void test_a_lost_session_without_subscriptions_says_nothing_of_them(void)
+{
+    connected();
+    lose();
+    reconnect(false);
+    TEST_ASSERT_EQUAL_UINT(0, resubscribed(NULL, NULL));
+}
+
+static void test_lost_again_while_subscribing_again_says_it_only_when_done(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+    uint16_t packet_id;
+    uint32_t subs;
+    uint32_t ms;
+
+    connected();
+    subscribed(&s);
+    lose();
+    reconnect(false);
+    (void)sent_sub(0x80, "c2d/#");
+    lose();   /* before its SUBACK */
+    TEST_ASSERT_EQUAL_UINT(0, resubscribed(NULL, NULL));
+    reconnect(false);
+    packet_id = sent_sub(0x80, "c2d/#");
+    fake_broker_suback(&pal, packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(1, resubscribed(&subs, &ms));
+    TEST_ASSERT_EQUAL_UINT32(1, subs);
 }
 
 /* --- Clean sessions ----------------------------------------------------------- */
@@ -537,6 +600,7 @@ static void test_subscribing_again_goes_as_places_allow(void)
     iotc_sub_t b = sub_on("c2d/b", 0);
     iotc_sub_t c = sub_on("c2d/c", 0);
     uint16_t first;
+    uint16_t second;
 
     connected();
     subscribed(&a);
@@ -545,11 +609,23 @@ static void test_subscribing_again_goes_as_places_allow(void)
     lose();
     reconnect(false);
     first = sent_sub(0x80, "c2d/a");
-    (void)sent_sub(0x80, "c2d/b");
+    second = sent_sub(0x80, "c2d/b");
     TEST_ASSERT_TRUE(nothing_more_sent());   /* IOTC_SUB_IN_FLIGHT is 2 */
     fake_broker_suback(&pal, first, 0, NULL);
     (void)settle();
-    (void)sent_sub(0x80, "c2d/c");
+    {
+        uint16_t third = sent_sub(0x80, "c2d/c");
+        uint32_t subs;
+        uint32_t ms;
+
+        fake_broker_suback(&pal, third, 0, NULL);
+        (void)settle();
+        TEST_ASSERT_EQUAL_UINT(0, resubscribed(NULL, NULL));   /* b still unanswered */
+        fake_broker_suback(&pal, second, 0, NULL);
+        (void)settle();
+        TEST_ASSERT_EQUAL_UINT(1, resubscribed(&subs, &ms));
+        TEST_ASSERT_EQUAL_UINT32(3, subs);
+    }
 }
 
 static void test_a_subscription_refused_when_made_again_is_reported(void)
@@ -569,6 +645,13 @@ static void test_a_subscription_refused_when_made_again_is_reported(void)
     TEST_ASSERT_EQUAL_PTR(&s, e->u.subscription.sub);
     TEST_ASSERT_FALSE(e->u.subscription.ok);
     TEST_ASSERT_EQUAL_INT(IOTC_OP_SUBSCRIBE, last_event(IOTC_EV_REFUSED)->u.refused.operation);
+    {
+        uint32_t subs;
+        uint32_t ms;
+
+        TEST_ASSERT_EQUAL_UINT(1, resubscribed(&subs, &ms));   /* done, none granted */
+        TEST_ASSERT_EQUAL_UINT32(0, subs);
+    }
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));   /* forgotten: may try again */
 }
 
@@ -591,7 +674,16 @@ static void test_unsubscribing_while_subscribing_again_goes_on_with_the_rest(voi
     fake_broker_suback(&pal, pa, 0x87, NULL);   /* a is refused and forgotten */
     fake_broker_suback(&pal, pb, 0, NULL);
     (void)settle();
-    (void)sent_sub(0x80, "c2d/c");
+    {
+        uint16_t pc = sent_sub(0x80, "c2d/c");
+        uint32_t subs;
+        uint32_t ms;
+
+        fake_broker_suback(&pal, pc, 0, NULL);
+        (void)settle();
+        TEST_ASSERT_EQUAL_UINT(1, resubscribed(&subs, &ms));
+        TEST_ASSERT_EQUAL_UINT32(2, subs);
+    }
 }
 
 #if !IOTC_MQTT_V311   /* MQTT 5 only */
@@ -614,6 +706,21 @@ static void test_a_subscription_too_large_for_the_new_server_is_dropped(void)
     TEST_ASSERT_EQUAL_PTR(&b, e->u.subscription.sub);
     TEST_ASSERT_FALSE(e->u.subscription.ok);
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &b));   /* forgotten: not subscribed */
+}
+
+static void test_a_subscription_dropped_unsent_ends_subscribing_again(void)
+{
+    iotc_sub_t b = sub_on("c2d/a-filter-longer-than-the-new-servers-limit/#", 0);
+    uint32_t subs;
+    uint32_t ms;
+
+    connected();
+    subscribed(&b);
+    lose();
+    reconnect_max(false, 32);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT(1, resubscribed(&subs, &ms));   /* with nothing left to answer */
+    TEST_ASSERT_EQUAL_UINT32(0, subs);
 }
 #endif
 
@@ -887,11 +994,14 @@ int main(void)
     RUN_TEST(test_unsubscribing_while_subscribing_again_goes_on_with_the_rest);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_subscription_too_large_for_the_new_server_is_dropped);
+    RUN_TEST(test_a_subscription_dropped_unsent_ends_subscribing_again);
 #endif
     RUN_TEST(test_a_subscribe_unanswered_when_lost_fails);
     RUN_TEST(test_an_unanswered_unsubscribe_is_done_when_a_clean_session_is_lost);
     RUN_TEST(test_an_unanswered_unsubscribe_isnt_done_when_a_persistent_session_is_lost);
     RUN_TEST(test_a_missing_suback_when_subscribing_again_is_a_suback_timeout);
+    RUN_TEST(test_a_lost_session_without_subscriptions_says_nothing_of_them);
+    RUN_TEST(test_lost_again_while_subscribing_again_says_it_only_when_done);
     RUN_TEST(test_a_missing_unsuback_is_an_unsuback_timeout);
     RUN_TEST(test_a_coremqtt_failure_logs_its_status);
     RUN_TEST(test_disconnect_sends_disconnect_and_stays_idle);

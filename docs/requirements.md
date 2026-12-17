@@ -173,7 +173,7 @@ milestone 3, or the hardware reference devices).
 | MQTT-3 | M | P | Publish with QoS 0 and 1. QoS 2 is not needed: AWS IoT Core does not support it. | Done | `test_session.c`, `test_messages.py` |
 | MQTT-4 | M | P | Subscribe and unsubscribe with QoS 0 and 1, and deliver received messages to a handler for each topic filter, wildcards included. | Done | `test_session.c` |
 | MQTT-5 | M | P | Keep a fixed, configured number of unacknowledged QoS 1 messages. When the limit is reached, a publish fails at once with a clear error. It never blocks and never drops a message silently. | Done | `test_resume.c`, `test_session.c` |
-| MQTT-6 | M | P | After reconnecting to a persistent session, resend unacknowledged QoS 1 messages, with the DUP flag set. If the service has lost the session, the client subscribes again by itself. | Done | `test_reg.c`, `test_resume.c`, `test_session.c` |
+| MQTT-6 | M | P | After reconnecting to a persistent session, resend unacknowledged QoS 1 messages, with the DUP flag set. If the service has lost the session, the client subscribes again by itself, and logs when every subscription has its answer (`mqtt.resubscribed`; cloud-interop.md, question 10). | Done | `test_reg.c`, `test_resume.c`, `test_session.c` |
 | MQTT-7 | M | P | The application chooses a clean or a persistent session. | Done | `test_connect.c`, `test_resume.c` |
 | MQTT-8 | M | P | A received message larger than the receive buffer is discarded and reported, and the connection stays up where the protocol allows. | Done | `test_connect.c`, `test_session.c`, `test_registration.py` |
 | MQTT-9 | S | P | Support the will message and retained messages. | Done | `test_connect.c`, `test_session.c`, `test_messages.py` |
