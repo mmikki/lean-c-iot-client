@@ -190,6 +190,11 @@ recon_result_t recon_update_schema(recon_device_t *dev, const char *name, uint32
  * nothing can be sent, as inside the client's read. */
 void recon_connect(recon_device_t *dev);
 void recon_disconnect(recon_device_t *dev);
+/* The state's digest, for the registration (RCN-4): the hash of the
+ * deterministic CBOR map of each domain's name to [schema, content hash].
+ * false if it doesn't fit the message buffer, which a full report would
+ * not either. */
+bool recon_state_digest(recon_device_t *dev, uint8_t out[RECON_HASH_BYTES]);
 /* The resend timer: true if something is owed again. */
 bool recon_resend(recon_device_t *dev);
 /* A message from the cloud, on c2d/{serial}/cfg/<type>. */

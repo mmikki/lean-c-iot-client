@@ -96,6 +96,7 @@ typedef struct iotc_recon {
     bool subscribe;                     /* subscribe at subscribe_ms */
     uint32_t subscribe_ms;
     uint32_t resend_ms;                 /* ONLINE: when the resend timer fires */
+    bool answered;                      /* the registration answered stored or hold, on this connection */
     bool owed;                          /* something couldn't be sent: again at retry_ms */
     uint32_t retry_ms;
     iotc_mqtt_settings_t builtin;       /* the client's, before the mqtt domain */
@@ -109,8 +110,10 @@ typedef struct iotc_recon {
  * itself as a module. */
 iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_config_t *cfg);
 
-/* The registration's config section (REG-10): the device's limits, as
- * the cloud checks a change against them (2.11), with the module as ctx. */
+/* The registration's config section (REG-10, RCN-4): the device's
+ * limits, as the cloud checks a change against them (2.11), and `state`,
+ * the digest of its domains, with the module as ctx, started before
+ * registration; with ctx NULL, the limits alone. */
 iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx);
 
 /* For iotc_reg_config_t's model: the announcement. Registration need not

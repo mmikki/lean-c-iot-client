@@ -323,6 +323,7 @@ static void on_disconnected(iotc_module_t *m)
 
     recon_disconnect(&r->dev);
     set_state(r, IOTC_RECON_OFFLINE);
+    r->answered = false;
     r->subscribe = false;
     r->owed = false;
 }
@@ -359,10 +360,12 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
             deadline = earlier(deadline, r->subscribe_ms);
         }
     }
-    /* Once the cloud's answers can come, and it has the registration with
-     * the device's limits: the full report. */
+    /* Once the cloud's answers can come, and it has answered the
+     * registration, with the device's limits and state's digest, stored or
+     * hold; or, without registration, once the gate is open: the full
+     * report. */
     if (r->state == IOTC_RECON_SUBSCRIBING && iotc_module_subscribed(r->c, &r->sub) &&
-        iotc_module_gate_open(r->c)) {
+        (r->answered || iotc_module_gate_open(r->c))) {
         set_state(r, IOTC_RECON_ONLINE);
         recon_connect(&r->dev);
         r->resend_ms = now + r->cfg.resend_ms;
@@ -580,22 +583,48 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
 
 /* --- The application's ------------------------------------------------------------------ */
 
+static void answered(void *ctx)
+{
+    iotc_recon_t *r = ctx;
+
+    if (r->state != IOTC_RECON_OFFLINE) {
+        r->answered = true;   /* the next step sends the full report */
+    }
+}
+
 iotc_reg_model_t iotc_recon_model(iotc_recon_t *r)
 {
-    iotc_reg_model_t model = { iotc_recon_announce, NULL, r };
+    iotc_reg_model_t model = { iotc_recon_announce, NULL, r, answered };
 
     return model;
 }
 
 iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx)
 {
-    (void)ctx;   /* the limits are the build's */
+    static const char hex[] = "0123456789abcdef";
+    iotc_recon_t *r = ctx;
+    uint8_t digest[RECON_HASH_BYTES];
+    char state[(2 * RECON_HASH_BYTES) + 1];
+
     iotc_json_str(w, "model", "recon");
     iotc_json_u32(w, "domains", RECON_MAX_DOMAINS);
     iotc_json_u32(w, "domain_bytes", RECON_DOMAIN_BYTES);
     iotc_json_bool(w, "local_edits", RECON_LOCAL_EDITS != 0);
     iotc_json_u32(w, "audit_events", RECON_AUDIT_EVENTS);
     iotc_json_u32(w, "max_packet", RECON_MAX_PACKET);
+    if (r == NULL || r->c == NULL) {
+        return IOTC_OK;   /* the limits alone: no module, or not started */
+    }
+    if (!recon_state_digest(&r->dev, digest)) {
+        return IOTC_E_TOO_LARGE;
+    }
+    size_t at = 0;
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        state[at++] = hex[digest[i] >> 4];
+        state[at++] = hex[digest[i] & 0x0FU];
+    }
+    state[at] = '\0';
+    iotc_json_str(w, "state", state);   /* RCN-4: for the cloud to compare */
     return IOTC_OK;
 }
 

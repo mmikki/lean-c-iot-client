@@ -283,6 +283,9 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
 
         iotc_log(r->c, result_id == 0U ? IOTC_LOG_INFO : IOTC_LOG_WARN, IOTC_LOG_REG_ACK, f, 3);
     }
+    if (word != IOTC_REG_REFUSED && r->cfg.model.answered != NULL) {
+        r->cfg.model.answered(r->cfg.model.ctx);   /* before the gate: the model is ready for what follows */
+    }
     if (word == IOTC_REG_REGISTERED) {
         enter(r, IOTC_REG_REGISTERED);
         iotc_module_gate(r->c, &r->m, true);

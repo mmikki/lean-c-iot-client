@@ -11,6 +11,15 @@ the public API.
 
 ### Breaking
 
+- **`iotc_reg_model_t` gains `answered`,** last: registration tells the
+  configuration model that the cloud answered `stored` or `hold`. Both
+  models now report and take configuration once answered, held too,
+  rather than once the gate is open (REG-13, RCN-4). A model of the
+  application's own may leave it NULL.
+- **The reconciled model's announcement gains `state`,** 43 bytes more
+  in the registration: a build near `IOTC_REG_PAYLOAD_MAX` fails at
+  start, as REG-3 asks. `iotc_recon_announce()` needs the module started
+  before registration, as documented.
 - **The registration's `hold`** (REG-13): `iotc_reg_state_t` gains
   `IOTC_REG_HELD` and `iotc_reg_event_type_t` gains `IOTC_REG_EV_HELD`,
   each last: a `switch` over either needs one more case. Held, the gate
@@ -74,9 +83,8 @@ the public API.
   held device stays connected and configurable with its gate shut. The
   reconciled model's announcement gains `state`, a digest of the
   domains, for the cloud to compare. `refused` no longer sends a device
-  away: only the broker or TLS does. The registration module takes
-  them (see Breaking); the reconciled model's `state` and its reporting
-  while held follow (api-design.md, section 29).
+  away: only the broker or TLS does. Built in step 18 (api-design.md,
+  section 29; see Breaking).
 - **`reg.state` `held`** (5) and **`reg.ack` `result` `hold`** (2), at
   warn; the reference applications log `app.registration_held`.
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a

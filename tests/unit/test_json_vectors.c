@@ -84,6 +84,7 @@ static void test_the_registration_is_written_as_in_the_contract(void)
     iotc_json_bool(&w, "local_edits", true);
     iotc_json_u32(&w, "audit_events", 32);
     iotc_json_u32(&w, "max_packet", 1920);
+    iotc_json_str(&w, "state", "a1a061e3e9e25c1f9ffc19c037de3299");
     iotc_json_end(&w);
     assert_written(&vectors_registration[0]);
 

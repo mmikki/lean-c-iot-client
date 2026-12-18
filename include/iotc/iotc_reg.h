@@ -38,6 +38,11 @@ typedef struct {
      * sends once registered waits for its subscription. NULL: ready. */
     iotc_reg_model_state_t (*ready)(void *ctx);
     void *ctx;
+    /* The cloud has answered `stored` or `hold` on this connection: the
+     * model may report and take what the cloud sends, the gate open or
+     * not (REG-13, RCN-4). Called at each such answer; the model's own
+     * on_disconnected ends it. NULL: none. */
+    void (*answered)(void *ctx);
 } iotc_reg_model_t;
 
 /* The gate is open in REGISTERED only (REG-8). Until the cloud answers

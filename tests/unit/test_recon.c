@@ -907,11 +907,11 @@ static void attach_both(void)
 {
     static iotc_reg_config_t gcfg;
 
+    attach();   /* the model first: registration writes its announcement at start */
     memset(&gcfg, 0, sizeof(gcfg));
     gcfg.model = iotc_recon_model(&recon);
     memset(&reg, 0, sizeof(reg));
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_reg_init(&reg, &client, &gcfg));
-    attach();
 }
 
 static void test_it_reports_once_registered_and_the_registration_announces_its_limits(void)
@@ -926,9 +926,9 @@ static void test_it_reports_once_registered_and_the_registration_announces_its_l
     defaults();
     after_init = attach_both;
     connected();
-    /* The registration's subscription, the module's: no config/{domain}. */
-    fake_broker_suback(&pal, sent_sub(0x80, "c2d/" SERIAL "/register/ack"), 0, NULL);
+    /* The module's subscription, the registration's: no config/{domain}. */
     fake_broker_suback(&pal, sent_sub(0x80, FILTER), 0, NULL);
+    fake_broker_suback(&pal, sent_sub(0x80, "c2d/" SERIAL "/register/ack"), 0, NULL);
     (void)settle();
     fake_publish_t p = sent_publish();
     TEST_ASSERT_EQUAL_STRING("d2c/" SERIAL "/register", p.topic);
@@ -946,6 +946,115 @@ static void test_it_reports_once_registered_and_the_registration_announces_its_l
     fake_broker_publish(&pal, "c2d/" SERIAL "/register/ack", reply, strlen(reply), 0, 0);
     (void)settle();
     (void)sent_cbor(OUT("state"));   /* registered: the full report */
+}
+
+/* The registration, answered with result: the request ID from the
+ * registration p. */
+static void answer(fake_publish_t p, const char *result)
+{
+    char reply[160];
+    iotc_json_t j;
+    const char *req;
+    size_t len;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_parse(&j, (const char *)p.payload, p.payload_len));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&j, "req", &req, &len));
+    (void)snprintf(reply, sizeof(reply), "{\"v\":1,\"req\":\"%.*s\",\"result\":\"%s\",\"reason\":\"r\"}", (int)len,
+                   req, result);
+    fake_broker_publish(&pal, "c2d/" SERIAL "/register/ack", reply, strlen(reply), 0, 0);
+    (void)settle();
+}
+
+/* Connected with registration, both subscribed: the registration sent. */
+static fake_publish_t registering(void)
+{
+    defaults();
+    after_init = attach_both;
+    connected();
+    fake_broker_suback(&pal, sent_sub(0x80, FILTER), 0, NULL);
+    fake_broker_suback(&pal, sent_sub(0x80, "c2d/" SERIAL "/register/ack"), 0, NULL);
+    (void)settle();
+    fake_publish_t p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING("d2c/" SERIAL "/register", p.topic);
+    return p;
+}
+
+/* The announcement's state, into out. */
+static void announced_state(char *out, size_t cap)
+{
+    char json[256];
+    iotc_json_writer_t w;
+    iotc_json_t j;
+    const char *s;
+    size_t len;
+
+    iotc_json_begin(&w, json, sizeof(json));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_announce(&w, &recon));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_finish(&w, &len));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_parse(&j, json, len));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_get_str(&j, "state", &s, &len));
+    TEST_ASSERT_TRUE(len < cap);
+    memcpy(out, s, len);
+    out[len] = '\0';
+}
+
+/* The cloud guide's worked example (section 3): the client's two domains,
+ * debug and mqtt, at schema 1 and empty. */
+static void test_the_state_digest_is_the_contracts_example(void)
+{
+    char state[40];
+    char json[256];
+    iotc_json_writer_t w;
+    size_t len;
+
+    defaults();
+    rcfg.n_domains = 0;   /* the client's own only */
+    after_init = attach;
+    connected();
+    announced_state(state, sizeof(state));
+    TEST_ASSERT_EQUAL_STRING("a1a061e3e9e25c1f9ffc19c037de3299", state);
+
+    iotc_json_begin(&w, json, sizeof(json));   /* without the module: the limits alone */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_announce(&w, NULL));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_finish(&w, &len));
+    TEST_ASSERT_NULL(strstr(json, "state"));
+}
+
+static void test_the_state_digest_follows_the_content(void)
+{
+    char before[40];
+    char after[40];
+
+    (void)online();
+    announced_state(before, sizeof(before));
+    TEST_ASSERT_EQUAL_INT(RECON_OK, licensed_edit("debug", debug_set, sizeof(debug_set)));
+    announced_state(after, sizeof(after));
+    TEST_ASSERT_TRUE(strcmp(before, after) != 0);
+}
+
+/* REG-13: held, the gate shut, configuration goes on. */
+static void test_held_it_reports_in_full_and_takes_changes(void)
+{
+    answer(registering(), "hold");
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_HELD, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_ONLINE, iotc_recon_state(&recon));
+    recon_span_t report = sent_cbor(OUT("state"));
+    recon_span_t full = get(report, "full");
+    TEST_ASSERT_EQUAL_UINT8(0xf5, full.p[0]);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_GATED, iotc_publish(&client, &msg, NULL));
+
+    ack(IN("state/ack"), get_uint(report, "seq"));
+    change(1, 0, 0, level5, sizeof(level5));   /* the cloud puts it right */
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(sent_cbor(OUT("state")), "display"), "n"));
+}
+
+static void test_refused_it_doesnt_report(void)
+{
+    answer(registering(), "refused");
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_SUBSCRIBING, iotc_recon_state(&recon));
+    TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
 int main(void)
@@ -986,5 +1095,9 @@ int main(void)
     RUN_TEST(test_a_content_rejected_before_the_application_sees_it_is_logged_with_why);
     RUN_TEST(test_a_firmware_with_a_later_schema_converts_the_content);
     RUN_TEST(test_it_reports_once_registered_and_the_registration_announces_its_limits);
+    RUN_TEST(test_the_state_digest_is_the_contracts_example);
+    RUN_TEST(test_the_state_digest_follows_the_content);
+    RUN_TEST(test_held_it_reports_in_full_and_takes_changes);
+    RUN_TEST(test_refused_it_doesnt_report);
     return UNITY_END();
 }

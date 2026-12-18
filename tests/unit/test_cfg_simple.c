@@ -556,6 +556,29 @@ static void test_the_applications_domain_and_its_version_in_the_next_registratio
     TEST_ASSERT_NOT_NULL(strstr((const char *)p.payload, "\"config\":{\"debug\":\"0\",\"mqtt\":\"0\",\"telemetry\":\"12\"}"));
 }
 
+/* REG-13: held, the gate shut, the cloud still configures the device;
+ * refused, it doesn't. */
+static void test_held_it_takes_domains_and_refused_it_doesnt(void)
+{
+    connected_with_reg();
+    subacks();
+    (void)registration();
+    ack(req, "hold", NULL);
+    handle("telemetry", vectors_configDomain[0].json);   /* version 12, interval_s 60 */
+    acked("telemetry", "{\"v\":1,\"version\":\"12\",\"result\":\"applied\"}");
+    TEST_ASSERT_EQUAL_UINT32(60, interval_s);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_GATED, iotc_publish(&client, &msg, NULL));
+
+    lose();
+    reconnect(false);
+    subacks();
+    (void)registration();
+    ack(req, "refused", "not served");
+    handle("telemetry", "{\"v\":1,\"version\":\"13\",\"settings\":{\"interval_s\":30}}");
+    TEST_ASSERT_EQUAL_STRING("not_registered", fake_pal_log_str(&pal, last_log("reg.ignored"), "why"));
+    TEST_ASSERT_EQUAL_UINT32(60, interval_s);
+}
+
 static void test_a_message_that_isnt_a_domain_is_ignored_or_refused(void)
 {
     registered();
@@ -834,6 +857,7 @@ int main(void)
     RUN_TEST(test_an_mqtt_domain_out_of_its_limits_is_refused_whole);
     RUN_TEST(test_a_domain_no_handler_owns_is_refused_as_unknown);
     RUN_TEST(test_the_applications_domain_and_its_version_in_the_next_registration);
+    RUN_TEST(test_held_it_takes_domains_and_refused_it_doesnt);
     RUN_TEST(test_a_message_that_isnt_a_domain_is_ignored_or_refused);
     RUN_TEST(test_acknowledgements_wait_for_room_and_their_queue_has_a_limit);
     RUN_TEST(test_a_domain_applied_is_kept_and_applied_again_after_a_restart);

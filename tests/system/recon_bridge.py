@@ -7,6 +7,7 @@ allow."""
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -17,6 +18,13 @@ import dcbor  # noqa: E402  the PoC's deterministic CBOR
 from cloud import Cloud  # noqa: E402
 
 VALIDATORS = {}
+
+
+def digest(domains: dict) -> str:
+    """The state's digest a registration carries (RCN-4; cloud guide,
+    section 3), from a report's domains, as the cloud computes it."""
+    entries = {name: [d["schema"], d["content"]] for name, d in domains.items()}
+    return hashlib.sha256(dcbor.encode(entries)).digest()[:16].hex()
 
 
 def check(kind: str, msg: dict) -> None:

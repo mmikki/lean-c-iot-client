@@ -108,6 +108,7 @@ typedef struct iotc_cfg_simple {
     iotc_sub_t sub;                 /* c2d/{serial}/config/+ */
     char topic[IOTC_CFG_SIMPLE_TOPIC_LEN];
     bool connected;
+    bool answered;                  /* the registration answered stored or hold, on this connection */
     bool subscribe;                 /* subscribe at subscribe_ms */
     uint32_t subscribe_ms;
     bool sub_refused;               /* the server won't let it read: registration refuses */

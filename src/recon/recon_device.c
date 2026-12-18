@@ -425,6 +425,26 @@ static void entry(recon_writer_t *w, const recon_head_t *h)
     recon_w_bytes(w, RECON_CBOR_BSTR, h->hash, RECON_HASH_BYTES);
 }
 
+bool recon_state_digest(recon_device_t *dev, uint8_t out[RECON_HASH_BYTES])
+{
+    recon_writer_t w;
+
+    recon_w_init(&w, dev->buf, sizeof dev->buf);
+    recon_w_head(&w, 5, (uint64_t)dev->count);
+    for (int i = 0; i < dev->count; i++) {   /* in CBOR's key order already */
+        const recon_head_t *h = &dev->domains[i].head;
+        recon_w_bytes(&w, RECON_CBOR_TSTR, (const uint8_t *)h->name, h->name_len);
+        recon_w_head(&w, 4, 2);
+        recon_w_uint(&w, h->schema);
+        recon_w_bytes(&w, RECON_CBOR_BSTR, h->hash, RECON_HASH_BYTES);
+    }
+    if (!w.ok) {
+        return false;
+    }
+    dev->hooks->hash(dev->hooks->ctx, w.buf, w.len, out);
+    return true;
+}
+
 /* false if the message couldn't go now: what it carries stays owed. One
  * that doesn't fit the buffer is never sent, and isn't owed again. */
 static bool send(recon_device_t *dev, recon_type_t type, const recon_writer_t *w)

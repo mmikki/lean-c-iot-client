@@ -126,8 +126,8 @@ void cfg_simple_on_config(iotc_cfg_simple_t *r, const iotc_rx_msg_t *m)
     size_t name_len = m->topic_len - prefix;
     cfg_simple_taken_t t;
 
-    if (!iotc_module_gate_open(r->c)) {
-        cfg_simple_ignored(r, IOTC_REG_WHY_NOT_REGISTERED);   /* before the registration is stored: section 5.2 */
+    if (!cfg_simple_open(r)) {
+        cfg_simple_ignored(r, IOTC_REG_WHY_NOT_REGISTERED);   /* before the registration is answered: section 5.2 */
         return;
     }
     /* The domain's name, which the acknowledgement's topic repeats. */

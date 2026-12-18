@@ -383,6 +383,7 @@ typedef struct {
     iotc_reg_section_fn config;                  /* the config section (CFG-4, RCN-4) */
     iotc_reg_model_state_t (*ready)(void *ctx);  /* NULL: ready */
     void *ctx;
+    void (*answered)(void *ctx);                 /* stored or hold on this connection; NULL: none */
 } iotc_reg_model_t;
 
 typedef struct {
@@ -453,10 +454,14 @@ stateDiagram-v2
 The model says when it is ready. The simple model waits for its own
 subscription, `c2d/{serial}/config/+`, as a domain the cloud sends once
 it has the registration must not be lost; a domain that comes before the
-acknowledgement is dropped and logged, and the cloud sends it again. The
+answer is dropped and logged, and the cloud sends it again. The
 reconciled model is ready at once: it subscribes to `c2d/{serial}/cfg/#`,
-and sends its full report once the gate is open, so the cloud has the
-registration, with the device's limits, before the report (RCN-4).
+and sends its full report once the registration is answered, so the
+cloud has the registration, with the device's limits and state's digest,
+before the report (RCN-4). Registration tells the model through
+`answered`, at `stored` or `hold`: held, the gate shut, the model still
+reports and takes what the cloud sends (REG-13). Without registration,
+the model goes on once the gate is open.
 
 ### 5.3 Its memory
 
@@ -4958,4 +4963,29 @@ The fallback, as step 19, after this one:
 - **The simple model's system tests** now show a refused device asking
   again and let in by a later `stored`, and a held one released, then
   held again. The reconciled model's, with the digest, are 29c's.
+
+### 29.13 29c: reconciliation (2026-12-18)
+
+- **`iotc_reg_model_t` gains `answered`,** last, so an initializer that
+  lists the first three still builds: registration calls it at `stored`
+  or `hold`, before the gate opens, and the model's own
+  `on_disconnected` ends it. Both models use it; without registration,
+  each goes on once the gate is open, as before.
+- **Once answered on a connection, a model stays open until it ends:**
+  a `refused` after `hold` stops the application, not configuration. A
+  connection whose first answer is `refused` gets no full report and
+  takes nothing.
+- **The digest** is the reconciled model's (`recon_state_digest()`),
+  over its domains in CBOR's key order, in its message buffer: a build
+  whose full report fits has room for it. `iotc_recon_announce()`
+  writes it after the limits, and with ctx NULL, or before the model has
+  started, the limits alone. The model must start before registration,
+  as the API already said; the unit test that started them the other
+  way round now follows it.
+- **asyncapi.yaml's `first-boot` example** has `state` now, the cloud
+  guide's two empty domains, and the unit tests write it byte for byte.
+- **System tests:** the digest equals one computed from the device's
+  full report; a held device reports in full, takes a change with its
+  gate shut, asks again with the new digest, and is released; on both
+  brokers.
 

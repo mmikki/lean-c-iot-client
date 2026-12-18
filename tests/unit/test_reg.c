@@ -23,6 +23,7 @@ static iotc_status_t stub_config(iotc_json_writer_t *w, void *ctx)
     iotc_json_bool(w, "local_edits", true);
     iotc_json_u32(w, "audit_events", 32);
     iotc_json_u32(w, "max_packet", 1920);
+    iotc_json_str(w, "state", "a1a061e3e9e25c1f9ffc19c037de3299");
     return model_status;
 }
 

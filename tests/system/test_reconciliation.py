@@ -11,7 +11,7 @@ import sys
 
 import pytest
 from conftest import COMMAND, REPLY, ROOT, SERIAL, TELEMETRY, V311
-from recon_bridge import Bridge, check
+from recon_bridge import Bridge, check, digest
 
 sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
 import dcbor  # noqa: E402  the PoC's deterministic CBOR
@@ -44,7 +44,9 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
     bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)  # a new device: the empty map
-    assert bridge.registered(handler) == {
+    announced = bridge.registered(handler)
+    state = announced.pop("state")
+    assert announced == {
         "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": True, "audit_events": 32,
         "max_packet": 1920,
     }  # fmt: skip
@@ -53,6 +55,7 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
     assert report["full"] is True
     new = {"schema": 1, "n": 0, "e": 0, "content": h(EMPTY)}
     assert report["domains"] == {"debug": new, "mqtt": new, "telemetry": new}  # the client's own and the app's
+    assert state == digest(report["domains"])  # what the cloud computes, to compare with what it intends
     device.wait_for_log("recon.state", recon_state="online")
     device.wait_for_log("recon.sent", msg="state", queued=True)
     assert bridge.record.status["telemetry"] == OK
@@ -196,6 +199,37 @@ def test_nothing_goes_before_the_registration_is_stored_on_every_connection(devi
     assert report["full"] is True  # each connection's first report is whole
     assert report["domains"]["telemetry"]["n"] == 1
     assert bridge.record.status["telemetry"] == OK
+    cloud.wait_for_publish(TELEMETRY)
+
+
+@pytest.mark.emqx
+def test_a_held_device_is_put_right_then_released(device, link, handler, cloud, tmp_path):
+    """The cloud holds a device whose state isn't what it intends (REG-13):
+    the device reports in full and takes the change with its gate shut, asks
+    again with the new state's digest, and is released with stored."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    registration = handler.registration()
+    bridge.cloud.registered(SERIAL, registration["config"])
+    handler.ack(registration["req"], "hold", "configuration differs")
+    device.wait_for_log("app.registration_held", reason="configuration differs")
+
+    report = bridge.take("state")  # reconciled while held
+    assert report["full"] is True
+    domains = report["domains"]
+    assert registration["config"]["state"] == digest(domains)
+    bridge.desire({"enabled": True, "interval_s": 1})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    domains.update(bridge.take("state")["domains"])
+    device.wait_for_log("app.not_published", topic=TELEMETRY, why="IOTC_E_GATED")  # enabled, but held
+    cloud.expect_no_publish(TELEMETRY, duration=0.1)
+
+    again = handler.registration()
+    while again["config"]["state"] != digest(domains):  # resends from before the change
+        assert again["req"] == registration["req"]
+        again = handler.registration()
+    handler.ack(again["req"])  # the state is what the cloud intends: released
+    device.wait_for_log("app.registered")
     cloud.wait_for_publish(TELEMETRY)
 
 

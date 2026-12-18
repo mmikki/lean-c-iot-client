@@ -45,4 +45,8 @@ void cfg_simple_restore(iotc_cfg_simple_t *r);
  * reg.ignored, as before the models parted (the log contract). */
 void cfg_simple_ignored(iotc_cfg_simple_t *r, iotc_reg_why_t why);
 
+/* Whether the cloud may configure the device: the registration answered
+ * stored or hold on this connection (REG-13), or the gate open. */
+bool cfg_simple_open(const iotc_cfg_simple_t *r);
+
 #endif /* CFG_SIMPLE_PRIVATE_H */

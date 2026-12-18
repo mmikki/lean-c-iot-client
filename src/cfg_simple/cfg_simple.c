@@ -110,6 +110,7 @@ static void on_disconnected(iotc_module_t *m)
     iotc_cfg_simple_t *r = simple_of(m);
 
     r->connected = false;
+    r->answered = false;
     r->subscribe = false;
     r->n_acks = 0;   /* for a connection that is gone: the cloud sends the domains again */
 }
@@ -149,7 +150,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
             deadline = r->subscribe_ms;
         }
     }
-    if (r->n_acks != 0U && iotc_module_gate_open(r->c)) {
+    if (r->n_acks != 0U && cfg_simple_open(r)) {
         if ((int32_t)(now - r->ack_ms) >= 0) {
             cfg_simple_send_acks(r, now);
         }
@@ -184,9 +185,21 @@ static iotc_reg_model_state_t ready(void *ctx)
     return iotc_module_subscribed(r->c, &r->sub) ? IOTC_REG_MODEL_READY : IOTC_REG_MODEL_WAIT;
 }
 
+bool cfg_simple_open(const iotc_cfg_simple_t *r)
+{
+    return r->answered || iotc_module_gate_open(r->c);
+}
+
+static void answered(void *ctx)
+{
+    iotc_cfg_simple_t *r = ctx;
+
+    r->answered = r->connected;
+}
+
 iotc_reg_model_t iotc_cfg_simple_model(iotc_cfg_simple_t *s)
 {
-    iotc_reg_model_t model = { write_config, ready, s };
+    iotc_reg_model_t model = { write_config, ready, s, answered };
 
     return model;
 }

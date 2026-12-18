@@ -99,8 +99,10 @@ iotc_reg_init(&reg, &client, &rc);
   written to the PAL's store, and `iotc_cfg_simple_init()` checks and
   applies it again at the next start. A damaged record is erased, and
   its domain starts at `"0"`.
-- **Before registration's acknowledgement**, a domain is ignored, without
-  an answer; the acknowledgements wait until the gate is open.
+- **Before registration's answer**, `stored` or `hold`, a domain is
+  ignored, without an answer, and the acknowledgements wait. Held, the
+  gate shut, the device still takes domains and acknowledges them
+  (REG-13); once answered, until the connection ends.
 
 ## 4. For the cloud
 
