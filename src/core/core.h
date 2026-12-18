@@ -114,6 +114,7 @@ bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m);
 void iotc_modules_connected(iotc_t *c, bool session_present);
 void iotc_modules_disconnected(iotc_t *c);
 void iotc_modules_event(iotc_t *c, const iotc_event_t *e);
+bool iotc_modules_let_in(const iotc_t *c, const iotc_sub_t *s);
 /* Step the modules; false if none has a deadline, else the earliest. */
 bool iotc_modules_step(iotc_t *c, uint32_t *deadline);
 

@@ -294,14 +294,28 @@ static iotc_status_t queue_sub(iotc_t *c, iotc_sub_t *s, iotc_cmd_type_t type)
     return status;
 }
 
-iotc_status_t iotc_subscribe(iotc_t *c, iotc_sub_t *s)
+/* A subscription, the application's or a module's: a module's passes
+ * the gate (REG-15). Set before it is queued, so it holds from its first
+ * message. */
+static iotc_status_t subscribe_as(iotc_t *c, iotc_sub_t *s, bool module)
 {
     if (c == NULL || s == NULL || s->filter == NULL || !iotc_topic_filter_ok(c->cfg.profile, s->filter, strlen(s->filter)) ||
         s->qos > 1U || s->on_message == NULL || s->retain_handling > (uint8_t)IOTC_RETAIN_DONT_SEND ||
         (IOTC_MQTT_V311 && (s->retain_handling != 0U || s->retain_as_published))) {
         return IOTC_E_ARG;
     }
+    s->module_ = module;
     return queue_sub(c, s, IOTC_CMD_SUBSCRIBE);
+}
+
+iotc_status_t iotc_subscribe(iotc_t *c, iotc_sub_t *s)
+{
+    return subscribe_as(c, s, false);
+}
+
+iotc_status_t iotc_module_subscribe(iotc_t *c, iotc_sub_t *s)
+{
+    return subscribe_as(c, s, true);
 }
 
 iotc_status_t iotc_unsubscribe(iotc_t *c, iotc_sub_t *s)

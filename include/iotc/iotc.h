@@ -170,6 +170,7 @@ typedef struct {
     uint32_t published;
     uint32_t received;
     uint32_t dropped;               /* too large to receive (MQTT-8) */
+    uint32_t gated;                 /* received while the gate was shut, and dropped (REG-15) */
     uint32_t connected_s;           /* total time connected, the connection now included */
     uint32_t steps;
     uint32_t last_step_us;          /* iotc_step()'s time, to the PAL clock's ms */
@@ -241,6 +242,13 @@ typedef struct iotc_sub {
     void *ctx;
     uint8_t retain_handling;            /* iotc_retain_handling_t: 0 is IOTC_RETAIN_SEND */
     bool retain_as_published;           /* m->retain as published, not only for messages sent at SUBSCRIBE */
+    /* With registration, a message that arrives while the gate is shut,
+     * before the cloud has answered `stored` or while it holds or refuses
+     * the device, is dropped (REG-15). Marked for maintenance, a
+     * subscription's messages pass once the connection is held: a software
+     * update or a restart for a device the cloud holds. */
+    bool while_held;
+    bool module_;                       /* the client's: a module's, which passes the gate */
     struct iotc_sub *next_;             /* the client's */
 } iotc_sub_t;
 

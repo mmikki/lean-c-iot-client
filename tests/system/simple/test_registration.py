@@ -78,13 +78,13 @@ def test_publishes_wait_for_the_acknowledgement_on_every_connection(device, link
     # on the new connection before the registration (see api-design.md,
     # section 15, 6d).
     # Telemetry is off until the cloud enables it (CFG-10), so on the first
-    # connection a command's reply meets the gate: the device subscribes to
-    # commands before it.
+    # connection a command meets the gate: dropped as it arrives (REG-15).
     device.start(*REGISTERING, "--qos", 0)
     first = handler.registration()
     device.wait_for_log("app.subscribed", filter=COMMAND)
     cloud.publish(COMMAND, {"do": "ping"}, qos=1)
-    device.wait_for_log("app.not_published", topic=REPLY, why="IOTC_E_GATED")  # at once, not queued
+    device.wait_for_log("mqtt.gated", topic_len=len(COMMAND), qos=1)
+    device.expect_no_log("app.command", duration=0.5)
     cloud.expect_no_publish(REPLY, duration=0.5)
 
     handler.ack(first["req"])

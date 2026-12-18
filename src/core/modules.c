@@ -29,6 +29,7 @@ iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m)
     }
     m->next_ = NULL;
     m->gate_closed_ = false;
+    m->held_ = false;
     *at = m;
     return IOTC_OK;
 }
@@ -39,6 +40,9 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open)
         return;   /* as it is already */
     }
     m->gate_closed_ = !open;
+    if (open) {
+        m->held_ = false;
+    }
     pal_lock(c->pal);
     if (open) {
         c->gated--;
@@ -46,6 +50,31 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open)
         c->gated++;
     }
     pal_unlock(c->pal);
+}
+
+void iotc_module_hold(iotc_t *c, iotc_module_t *m, bool held)
+{
+    (void)c;
+    m->held_ = held && m->gate_closed_;
+}
+
+/* Whether a message on a subscription passes the gate (REG-15): it is
+ * open, the subscription is a module's, or it is marked while_held and
+ * every module that shut the gate holds it. */
+bool iotc_modules_let_in(const iotc_t *c, const iotc_sub_t *s)
+{
+    if (c->gated == 0U || s->module_) {
+        return true;
+    }
+    if (!s->while_held) {
+        return false;
+    }
+    for (const iotc_module_t *m = c->modules; m != NULL; m = m->next_) {
+        if (m->gate_closed_ && !m->held_) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool iotc_module_gate_open(const iotc_t *c)

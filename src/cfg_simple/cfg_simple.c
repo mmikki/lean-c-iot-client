@@ -74,7 +74,7 @@ bool cfg_simple_name_ok(const char *name)
 /* IOTC_E_STATE: held already, or on its way, after a lost session too. */
 static void subscribe(iotc_cfg_simple_t *r, uint32_t now)
 {
-    r->subscribe = iotc_subscribe(r->c, &r->sub) == IOTC_E_FULL;
+    r->subscribe = iotc_module_subscribe(r->c, &r->sub) == IOTC_E_FULL;
     r->subscribe_ms = now + CFG_RETRY_MS;
 }
 

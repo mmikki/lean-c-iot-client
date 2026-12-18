@@ -39,6 +39,7 @@
     X(IOTC_LOG_MQTT_DROPPED, 0x010B, "mqtt.dropped") \
     X(IOTC_LOG_MQTT_UNMATCHED, 0x010C, "mqtt.unmatched") \
     X(IOTC_LOG_MQTT_RESUBSCRIBED, 0x010D, "mqtt.resubscribed") \
+    X(IOTC_LOG_MQTT_GATED, 0x010E, "mqtt.gated") \
     X(IOTC_LOG_IDENTITY_OPENED, 0x0201, "identity.opened") \
     X(IOTC_LOG_IDENTITY_FAILED, 0x0202, "identity.failed") \
     X(IOTC_LOG_REG_STATE, 0x0301, "reg.state") \
@@ -157,7 +158,8 @@
     X(IOTC_KEY_SUBS, 54, "subs", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_REFUSALS, 55, "refusals", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_FALLBACK, 56, "fallback", IOTC_VOCAB_RECON_FALLBACK) \
-    X(IOTC_KEY_REJECTED, 57, "rejected", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_REJECTED, 57, "rejected", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_QOS, 58, "qos", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;

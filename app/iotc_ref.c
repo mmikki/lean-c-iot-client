@@ -23,6 +23,9 @@
  *   as the cloud's telemetry domain says;
  * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
  *   its payload on d2c/{serial}/reply, at QoS 1;
+ * - subscribes to c2d/{serial}/maint at QoS 1, marked for maintenance, and
+ *   logs each message, app.maintenance: with --register, they pass while
+ *   the cloud holds the device, and nothing else does (REG-15);
  * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
  *   exits 0, waiting at most 3 s.
  *
@@ -108,6 +111,8 @@ static char telemetry_topic[96];
 static char reply_topic[96];
 static char cmd_topic[96];
 static iotc_sub_t cmd_sub;
+static char maint_topic[96];
+static iotc_sub_t maint_sub;   /* while_held: a held device's maintenance (REG-15) */
 static uint8_t qos = 1;
 static uint32_t seq;
 uint32_t every;                 /* ms between telemetry publishes; 0: none */
@@ -262,6 +267,15 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
     publish(reply_topic, m->payload, m->payload_len, 1);
 }
 
+/* A product would update its software or restart here, having checked
+ * what it was sent; the reference application only says what came. */
+static void on_maintenance(void *ctx, const iotc_rx_msg_t *m)
+{
+    (void)ctx;
+    app_log("info", "maintenance", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u", escaped(m->topic, m->topic_len),
+            m->payload_len, m->qos);
+}
+
 static void on_event(void *ctx, const iotc_event_t *e)
 {
     (void)ctx;
@@ -270,11 +284,15 @@ static void on_event(void *ctx, const iotc_event_t *e)
         /* Subscribing is only for a connection. A subscription the client
          * already holds, from an earlier one, it makes again itself on a new
          * session (MQTT-6): then the call says IOTC_E_STATE. */
-        iotc_status_t status = iotc_subscribe(&client, &cmd_sub);
+        iotc_sub_t *const subs[2] = { &cmd_sub, &maint_sub };
 
-        if (status != IOTC_OK && status != IOTC_E_STATE) {
-            app_log("warn", "not_subscribed", "\"filter\":\"%s\",\"why\":\"%s\"", cmd_sub.filter,
-                    iotc_status_name(status));
+        for (size_t i = 0; i < 2U; i++) {
+            iotc_status_t status = iotc_subscribe(&client, subs[i]);
+
+            if (status != IOTC_OK && status != IOTC_E_STATE) {
+                app_log("warn", "not_subscribed", "\"filter\":\"%s\",\"why\":\"%s\"", subs[i]->filter,
+                        iotc_status_name(status));
+            }
         }
         break;
     }
@@ -698,6 +716,11 @@ int main(int argc, char **argv)
     cmd_sub.filter = cmd_topic;
     cmd_sub.qos = 1;
     cmd_sub.on_message = on_command;
+    (void)snprintf(maint_topic, sizeof(maint_topic), "c2d/%s/maint", iotc_serial(&client));
+    maint_sub.filter = maint_topic;
+    maint_sub.qos = 1;
+    maint_sub.on_message = on_maintenance;
+    maint_sub.while_held = true;
     app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%zu,\"model\":\"%s\"", iotc_serial(&client),
             sizeof(client), ref_model_name);
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */

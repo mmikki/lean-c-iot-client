@@ -85,7 +85,7 @@ static void emit(iotc_reg_t *r, iotc_reg_event_type_t type, const char *reason)
  * after a lost session too (MQTT-6). */
 static void subscribe(iotc_reg_t *r, uint32_t now)
 {
-    r->subscribe = iotc_subscribe(r->c, &r->sub_ack) == IOTC_E_FULL;
+    r->subscribe = iotc_module_subscribe(r->c, &r->sub_ack) == IOTC_E_FULL;
     r->subscribe_ms = now + REG_RETRY_MS;
 }
 
@@ -217,6 +217,7 @@ static void refuse(iotc_reg_t *r, const char *reason, size_t len)
     r->refused_here = true;
     r->refused_wait = true;
     r->refused_until = iotc_module_now(r->c) + s.backoff.refused_ms;
+    iotc_module_hold(r->c, &r->m, false);
     enter(r, IOTC_REG_REFUSED);
     emit(r, IOTC_REG_EV_REFUSED, keep_reason(r, reason, len));
 }
@@ -298,6 +299,7 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
         iotc_module_gate(r->c, &r->m, false);
         r->send_ms = iotc_module_now(r->c) + next_wait(r);
     }
+    iotc_module_hold(r->c, &r->m, word == IOTC_REG_HELD);   /* maintenance passes while held (REG-15) */
     enter(r, word);
     emit(r, word == IOTC_REG_HELD ? IOTC_REG_EV_HELD : IOTC_REG_EV_REFUSED,
          keep_reason(r, has_reason ? reason : NULL, reason_len));
@@ -324,6 +326,7 @@ static void on_disconnected(iotc_module_t *m)
     bool was_registered = r->state == IOTC_REG_REGISTERED;
 
     iotc_module_gate(r->c, m, false);   /* every connection starts unregistered (REG-8) */
+    iotc_module_hold(r->c, m, false);
     r->subscribe = false;
     r->req_known = false;
     enter(r, IOTC_REG_OFFLINE);

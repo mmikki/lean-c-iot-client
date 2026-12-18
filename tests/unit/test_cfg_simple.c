@@ -273,7 +273,7 @@ static void hog_connected(iotc_module_t *m, bool session_present)
     }
 }
 
-static iotc_module_t hog = { "hog", hog_connected, NULL, NULL, NULL, NULL, false };
+static iotc_module_t hog = { "hog", hog_connected, NULL, NULL, NULL, NULL, false, false };
 
 static void attach_hog_and_reg(void)
 {

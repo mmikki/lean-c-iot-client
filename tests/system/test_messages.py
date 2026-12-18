@@ -80,7 +80,7 @@ def test_commands_arrive_again_after_the_server_restarts(device, link, broker, c
     session = device.wait_for_log("mqtt.session", timeout=10)
     if BROKER == "emqx":
         assert session.get("session_present") is False
-        device.wait_for_log("mqtt.resubscribed", subs=1)
+        device.wait_for_log("mqtt.resubscribed", subs=2)  # commands and maintenance
     else:
         assert session.get("session_present") is True
         device.expect_no_log("mqtt.resubscribed", duration=0.1)

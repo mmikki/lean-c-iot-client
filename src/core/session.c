@@ -187,7 +187,25 @@ static bool rx_props(const MQTTPropBuilder_t *props, iotc_props_t *out)
 }
 #endif
 
-/* To the first subscription whose filter matches (api-design.md, 4.3). */
+/* A message the gate keeps out (REG-15): acknowledged, as coreMQTT does
+ * when this returns, and not delivered. The topic isn't logged, as it may
+ * name the device's data. */
+static void gated(iotc_t *c, const MQTTPublishInfo_t *p)
+{
+    c->stats.gated++;
+    if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        const iotc_log_field_t f[3] = {
+            IOTC_F_U32(IOTC_KEY_TOPIC_LEN, (uint32_t)p->topicNameLength),
+            IOTC_F_U32(IOTC_KEY_QOS, (uint32_t)p->qos),
+            IOTC_F_BOOL(IOTC_KEY_RETAIN, p->retain),
+        };
+
+        iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_GATED, f, 3);
+    }
+}
+
+/* To the first subscription whose filter matches (api-design.md, 4.3),
+ * if the gate lets it in. */
 static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p, const iotc_props_t *props)
 {
 
@@ -198,6 +216,11 @@ static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p, const iotc_props_t
                 MQTTSuccess &&
             match) {
             iotc_rx_msg_t m;
+
+            if (!iotc_modules_let_in(c, s)) {
+                gated(c, p);
+                return;
+            }
             m.topic = (const uint8_t *)p->pTopicName;
             m.topic_len = (uint16_t)p->topicNameLength;
             m.payload = (const uint8_t *)p->pPayload;

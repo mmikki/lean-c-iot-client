@@ -643,6 +643,118 @@ static void test_the_state_is_logged(void)
     TEST_ASSERT_EQUAL_STRING("registered", fake_pal_log_str(&pal, last_log("reg.state"), "reg_state"));
 }
 
+/* --- Nothing reaches the application before stored (REG-15) ------------------------------ */
+
+#define TOPIC_CMD "c2d/" SERIAL "/cmd"
+#define TOPIC_MAINT "c2d/" SERIAL "/maint"
+
+static uint32_t gated_count(void)
+{
+    iotc_stats_t s;
+
+    iotc_stats(&client, &s);
+    return s.gated;
+}
+
+static iotc_sub_t cmd_sub;
+static iotc_sub_t maint_sub;
+
+/* The application's two subscriptions, made on this connection: commands,
+ * and maintenance marked while_held. */
+static void app_subscribed(void)
+{
+    cmd_sub = sub_on(TOPIC_CMD, 1);
+    maint_sub = sub_on(TOPIC_MAINT, 1);
+    maint_sub.while_held = true;
+    subscribed(&cmd_sub);
+    subscribed(&maint_sub);
+}
+
+/* A QoS 1 message from the cloud on topic: whether the application got it.
+ * Acknowledged either way. */
+static bool delivered(const char *topic, uint16_t packet_id)
+{
+    unsigned int before = n_rx;
+
+    fake_broker_publish(&pal, topic, "x", 1, 1, packet_id);
+    (void)settle();
+    fake_packet_t k;
+    do {
+        TEST_ASSERT_TRUE(fake_broker_next(&pal, &sent_pos, &k));
+    } while (k.type != 0x40U);   /* to its PUBACK, past what else went */
+    return n_rx > before;
+}
+
+static void test_before_stored_a_message_is_acknowledged_logged_and_dropped(void)
+{
+    connected_with_reg();
+    subacks();
+    (void)registration();
+    app_subscribed();
+
+    TEST_ASSERT_FALSE(delivered(TOPIC_CMD, 1));
+    TEST_ASSERT_FALSE(delivered(TOPIC_MAINT, 2));   /* not before an answer: what the broker queued */
+    TEST_ASSERT_EQUAL_UINT32(2, gated_count());
+    int i = last_log("mqtt.gated");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(TOPIC_MAINT) - 1U, fake_pal_log_field(&pal, i, "topic_len")->v.u32);
+    TEST_ASSERT_EQUAL_UINT32(1, fake_pal_log_field(&pal, i, "qos")->v.u32);
+
+    ack(req, "stored", NULL);   /* the module's own message passed */
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERED, iotc_reg_state(&reg));
+    TEST_ASSERT_TRUE(delivered(TOPIC_CMD, 3));
+    TEST_ASSERT_TRUE(delivered(TOPIC_MAINT, 4));
+    TEST_ASSERT_EQUAL_UINT32(2, gated_count());
+}
+
+static void test_held_only_maintenance_passes_and_refused_nothing(void)
+{
+    connected_with_reg();
+    subacks();
+    (void)registration();
+    app_subscribed();
+
+    ack(req, "hold", NULL);
+    TEST_ASSERT_FALSE(delivered(TOPIC_CMD, 1));
+    TEST_ASSERT_TRUE(delivered(TOPIC_MAINT, 2));   /* a held device's maintenance */
+
+    ack(req, "refused", "not served");
+    TEST_ASSERT_FALSE(delivered(TOPIC_MAINT, 3));
+
+    ack(req, "hold", NULL);
+    TEST_ASSERT_TRUE(delivered(TOPIC_MAINT, 4));
+    ack(req, "stored", NULL);
+    TEST_ASSERT_TRUE(delivered(TOPIC_CMD, 5));
+    ack(req, "hold", NULL);   /* held again after stored */
+    TEST_ASSERT_FALSE(delivered(TOPIC_CMD, 6));
+    TEST_ASSERT_TRUE(delivered(TOPIC_MAINT, 7));
+}
+
+static void test_a_hold_ends_with_its_connection(void)
+{
+    connected_with_reg();
+    subacks();
+    (void)registration();
+    app_subscribed();
+    ack(req, "hold", NULL);
+
+    lose();
+    reconnect(false);   /* the client subscribes again by itself */
+    TEST_ASSERT_FALSE(delivered(TOPIC_MAINT, 1));   /* not yet answered on this connection */
+}
+
+static void test_without_registration_every_message_is_delivered(void)
+{
+    iotc_module_t other = { "other", NULL, NULL, NULL, NULL, NULL, false, false };
+
+    connected();
+    app_subscribed();
+    TEST_ASSERT_TRUE(delivered(TOPIC_CMD, 1));
+    TEST_ASSERT_EQUAL_UINT32(0, gated_count());
+    iotc_module_hold(&client, &other, true);   /* a hold with the gate open is none */
+    TEST_ASSERT_FALSE(other.held_);
+}
+
 int main(void)
 {
     after_reg_defaults = with_stub_model;
@@ -681,5 +793,9 @@ int main(void)
     RUN_TEST(test_after_a_refused_subscription_it_registers_again_only_after_the_delay);
     RUN_TEST(test_no_random_bytes_no_registration_until_there_are);
     RUN_TEST(test_the_state_is_logged);
+    RUN_TEST(test_before_stored_a_message_is_acknowledged_logged_and_dropped);
+    RUN_TEST(test_held_only_maintenance_passes_and_refused_nothing);
+    RUN_TEST(test_a_hold_ends_with_its_connection);
+    RUN_TEST(test_without_registration_every_message_is_delivered);
     return UNITY_END();
 }

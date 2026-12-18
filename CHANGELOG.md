@@ -11,6 +11,19 @@ the public API.
 
 ### Breaking
 
+- **With registration, nothing reaches the application before
+  `stored`** (REG-15): a message on its subscriptions, or the
+  forwarder's, that arrives before the registration is answered
+  `stored`, or while held or refused, is acknowledged and dropped,
+  logged as `mqtt.gated` and counted in `iotc_stats_t`'s new `gated`.
+  A retained message reaches the application only if it subscribes
+  after the device is registered. `iotc_sub_t` gains `while_held`, for
+  maintenance that passes while held, and a private field;
+  `iotc_module_t` a private field: an initializer that lists every
+  field needs them. A module's own subscription goes through the new
+  `iotc_module_subscribe()`, to pass the gate, and a module that holds
+  says so with `iotc_module_hold()`.
+
 - **Records written by an earlier build read as damaged** (record
   format 3): a domain's header keeps a trial and a change taken back,
   and a domain may have a trial record, `recon_t<slot>`, beside it. No

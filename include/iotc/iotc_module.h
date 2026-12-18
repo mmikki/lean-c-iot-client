@@ -23,6 +23,7 @@ typedef struct iotc_module {
     uint32_t (*on_step)(struct iotc_module *m, uint32_t now_ms);
     struct iotc_module *next_;  /* the client's */
     bool gate_closed_;          /* the client's */
+    bool held_;                 /* the client's */
 } iotc_module_t;
 
 /* Before the first step. Modules are called in the order attached. */
@@ -36,6 +37,16 @@ iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_
  * its turn comes. The gate is open only when every module that closed it
  * has opened it again. */
 void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open);
+
+/* The gate shut for a hold (REG-13): the subscriptions marked while_held
+ * then pass it (REG-15). Only while every module that shut the gate holds
+ * it so; a module that opens the gate is no longer holding. */
+void iotc_module_hold(iotc_t *c, iotc_module_t *m, bool held);
+
+/* A module's own subscription, as iotc_subscribe(): its messages pass the
+ * gate, as the registration's and the configuration models' must
+ * (REG-15). Any task, as iotc_subscribe(). */
+iotc_status_t iotc_module_subscribe(iotc_t *c, iotc_sub_t *s);
 
 /* Whether the gate is open: no module holds it closed, as once the
  * registration is stored (REG-8). A module that should wait for the

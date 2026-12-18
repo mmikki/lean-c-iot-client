@@ -10,7 +10,7 @@ from __future__ import annotations
 import sys
 
 import pytest
-from conftest import COMMAND, REPLY, ROOT, SERIAL, TELEMETRY, V311
+from conftest import COMMAND, ROOT, SERIAL, TELEMETRY, V311
 from recon_bridge import Bridge, check, digest
 from tiny_test_harness.mqtt_codec import Packet
 
@@ -174,7 +174,8 @@ def test_nothing_goes_before_the_registration_is_stored_on_every_connection(devi
     first = handler.registration()
     device.wait_for_log("app.subscribed", filter=COMMAND)
     cloud.publish(COMMAND, {"do": "ping"}, qos=1)
-    device.wait_for_log("app.not_published", topic=REPLY, why="IOTC_E_GATED")  # at once, not queued
+    device.wait_for_log("mqtt.gated", topic_len=len(COMMAND), qos=1)  # dropped as it arrives (REG-15)
+    device.expect_no_log("app.command", duration=0.1)
     cloud.expect_no_publish(STATE, duration=1.5)  # resent registrations, but no report
 
     handler.ack(first["req"])

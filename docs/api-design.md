@@ -5420,3 +5420,24 @@ whose messages pass only after `hold` on this connection, on a topic
   the guide recommends.
 - **REG-15,** partial until 31b and 31c. cloud-interop.md, question 11,
   says A and C are done and B is being built.
+
+### 31.10 31b: the client (2026-12-18)
+
+- **The core decides at delivery:** a message whose subscription matches
+  goes to it only if the gate is open, the subscription is a module's,
+  or it is marked `while_held` and every module that shut the gate
+  holds it. Otherwise it is counted (`gated`) and logged
+  (`mqtt.gated`), and coreMQTT acknowledges it as it returns, so a
+  broker doesn't send it again.
+- **A module's subscription is marked when it subscribes,**
+  `iotc_module_subscribe()`, before it is queued, so that its first
+  message passes. Registration and both configuration models use it;
+  the forwarder keeps `iotc_subscribe()`, so its downstream is gated.
+- **The hold is the module's word:** `iotc_module_hold()` marks a module
+  that shut the gate as holding; opening the gate clears it, as does
+  registration at a disconnect, a refusal, or any answer but `hold`. A
+  hold with the gate open is none.
+- **The reference application** subscribes to `c2d/{serial}/maint`,
+  marked `while_held`, and logs `app.maintenance`. It keeps subscribing
+  to commands at each connection: their retained messages are left to
+  configuration, as the guide says (31.9).

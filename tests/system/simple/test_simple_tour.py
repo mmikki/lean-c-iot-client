@@ -30,14 +30,16 @@ def test_tour(device, link, handler, cloud):
     device.wait_connected()
 
     # 1. The registration arrives. Until the cloud stores it, the gate holds
-    # back every publish: here, the reply to a command sent too early.
+    # back every publish, and drops what arrives on the application's
+    # topics (REG-15): here, a command sent too early.
     registration = handler.registration()
     assert registration["serial"] == SERIAL
     assert registration["config"]["telemetry"] == "0"  # none from the cloud: off (CFG-10)
     device.wait_for_log("app.subscribed", filter=COMMAND)
     cloud.publish(COMMAND, {"do": "early"}, qos=1)
-    device.wait_for_log("app.not_published", topic=REPLY, why="IOTC_E_GATED")
-    cloud.expect_no_publish(REPLY, duration=1)
+    device.wait_for_log("mqtt.gated", topic_len=len(COMMAND), qos=1)
+    device.expect_no_log("app.command", duration=0.5)
+    cloud.expect_no_publish(REPLY, duration=0.5)
 
     # 2. The cloud stores it; the gate opens, but telemetry is still off.
     handler.ack(registration["req"])

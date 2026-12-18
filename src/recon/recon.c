@@ -299,7 +299,7 @@ static void on_message(void *ctx, const iotc_rx_msg_t *m)
 
 static void subscribe(iotc_recon_t *r, uint32_t now)
 {
-    r->subscribe = iotc_subscribe(r->c, &r->sub) == IOTC_E_FULL;   /* IOTC_E_STATE: held, or on its way */
+    r->subscribe = iotc_module_subscribe(r->c, &r->sub) == IOTC_E_FULL;   /* IOTC_E_STATE: held, or on its way */
     r->subscribe_ms = now + RECON_RETRY_MS;
 }
 
