@@ -4661,3 +4661,242 @@ Each finding stops the step and is shown to the owner, as before.
   as an unknown CA, `certificate_revoked` (44) being one of the nine
   alerts that `test_tls.c` checks; what a CRL test would add is the
   brokers' own word for it. Left for the owner to decide.
+
+## 29. Step 18: the registration as checkpoint (cloud-interop, question 11, option A)
+
+Drafted on 2026-12-17, at the owner's request, for the owner's review:
+the contract first, and the scenarios it must cover (29.8), before any
+code. Approved by the owner on 2026-12-18, with the answers in 29.9.
+
+### 29.1 Why
+
+- **The gate opens before the cloud has seen the state** (question 11,
+  G1). The registration announces the model and its limits only
+  (RCN-4); `stored` opens the gate, and the reconciled model's full
+  report goes out at the same moment as the application's first
+  publishes.
+- **The cloud can only say yes or no.** `stored` serves the device;
+  `refused` (REG-6) sends it away. The owner wants a third answer: keep
+  the device connected and configurable, but stopped, until the cloud
+  has put it right. That is the checkpoint against a bad configuration,
+  sent by accident or by an attacker with an operator's credentials:
+  the real operator holds the fleet, sends the right configuration or
+  firmware, and releases it.
+- **`refused` means nothing defined** (28.8, question 4): the device
+  stays connected and quiet, and doesn't register again for the refused
+  delay.
+
+### 29.2 The answers: `stored`, `hold`, `refused`
+
+The acknowledgement on `c2d/{serial}/register/ack` becomes **the cloud's
+current word on this connection's registration.** Its `req` is the
+connection's, as now (REG-5).
+
+| Answer | The device | The gate | Configuration | The application |
+|---|---|---|---|---|
+| `stored` | Registered for the connection, as now | Open | Reconciles | `IOTC_REG_EV_REGISTERED` |
+| `hold` (new) | Registered but held: connected, configurable, stopped | Shut | Reconciles: reports, takes changes, answers fetches | `IOTC_REG_EV_HELD` (new) |
+| `refused` | Not served: connected, stopped, told why | Shut | Messages pass; no full report | `IOTC_REG_EV_REFUSED` |
+
+- **Neither `hold` nor `refused` is final.** The device sends its
+  registration again while held or refused, with the same `req`, at the
+  registration's own pace (29.4); the cloud answers its current word
+  each time. `stored` releases the device: the gate opens.
+- **A later word replaces an earlier one** on the same connection:
+  `hold` after `stored` shuts the gate again, `stored` after `hold`
+  opens it. A repeated word changes nothing (REG-7, as now).
+- **`refused` doesn't end the connection or start a long wait**
+  (29.9, question 3). A message on a topic is the weakest authority the
+  cloud has: anyone who can publish the acknowledgement could otherwise
+  send a fleet away for up to a day per refusal. Only the access layer,
+  the broker or TLS refusing the device (CONN-9, CONN-10), starts the
+  long, growing wait, because only whoever controls the broker or the
+  CA can do that, and then the device couldn't connect anyway. To send a
+  device away, the cloud deauthorizes it there (cloud guide, section 5);
+  `refused` only tells the device that it isn't served, and why.
+- **That changes today's `refused`.** Today the device sends nothing
+  more on the connection, however long it stays up, and doesn't register
+  on a later one until `refused_ms` is over: a delay the `mqtt` domain
+  can set to a day. That is the attack the owner describes, already
+  there. The registration no longer uses `refused_ms`.
+- **A held device must still be reachable for configuration,** or the
+  hold could never be lifted by a fix: both models' messages pass while
+  held, as module messages pass the gate today.
+
+### 29.3 The state in the registration
+
+So that the cloud can answer at once whether the device runs what it
+intends, rather than wait for the full report:
+
+- **The reconciled model's `config` section gains `state`:** a digest of
+  every domain the device has, 32 hex digits: the first 16 bytes of
+  SHA-256 over the deterministic CBOR map of each domain's name to its
+  schema and content hash, `{name: [schema, hash]}`. The cloud computes
+  the same over what it intends for the device, and compares.
+- **Equal:** the device runs what the cloud intends; `stored`, with no
+  round trip.
+- **Different:** the cloud answers `hold`, reads the full report, which
+  the device now sends while held, reconciles, and answers `stored`
+  when it is content.
+- **Only a digest,** not each domain's hash: the registration stays
+  small, and the full report already carries the hashes.
+- **The simple model** keeps its `config` section: it already lists each
+  domain's version, which the cloud can compare.
+
+A cloud that never holds sees no change but the new field.
+
+### 29.4 Held: what the device does
+
+- **The gate stays shut:** the application's publishes fail at once, as
+  before registration (REG-8), and the forwarder forwards nothing.
+- **The application is told** (`IOTC_REG_EV_HELD`) and decides what
+  stopping means for the product, such as a safe state for actuators.
+  The client can't know that (question 11, E).
+- **Configuration goes on:** the reconciled model reports in full once
+  the registration is answered, `stored` or `hold`, rather than once the
+  gate opens, and applies the changes the cloud sends.
+- **The device asks again until it is served,** sending its
+  registration with the same `req`, with the registration's own backoff
+  from `ack_timeout_ms` up to `IOTC_REG_RESEND_MAX_MS` (5 minutes, a
+  build-time value, not a remote setting). One pace for silence,
+  `hold` and `refused` alike (29.9, question 4): asking is cheap, and
+  it makes every lost message, either way, a delay rather than a dead
+  end. An answer doesn't restart the backoff, so a cloud that answers
+  every time still hears from each device every 5 minutes at most.
+- **The answers differ in what they mean, not in what the device
+  does:** silence means the cloud hasn't heard or can't answer; `hold`,
+  that it has the device and means to put it right; `refused`, that it
+  won't serve it. The application and the log get each one apart, so
+  that a person can tell them apart.
+- **A new connection starts unregistered** (REG-8, as now), and the
+  cloud answers the new registration with its current word.
+
+### 29.5 What else the checkpoint needs
+
+- **A device already connected** is held by the cloud disconnecting it
+  (29.9, question 6): its next registration is answered `hold`. That is
+  reliable, and needs nothing new on the device. A `hold` sent on a
+  registered device's connection also takes effect (29.2), but the cloud
+  can't tell that it arrived, so the guide says to disconnect.
+- **The checkpoint's own authority** is the cloud's: an attacker with an
+  operator's credentials may also release a hold. The cloud guide says
+  that releasing a hold must take more than changing a configuration,
+  such as another role, a second person, or a signed configuration.
+- **A configuration that cuts the device off** (question 11; cloud
+  guide, section 8): a `mqtt` domain that keeps the device from
+  connecting would keep it from ever reaching the checkpoint. 29.6
+  weighs what the domain can do, and proposes a fallback as a step of
+  its own.
+
+### 29.6 The `mqtt` domain: what it can break
+
+The owner asked (29.9, question 5) for the dangers of the `mqtt`
+domain to be weighed before deciding on a fallback. The domain holds
+only the keep-alive and the reconnect delays; the broker's address, the
+credentials, the CA and the topics are the application's, and the cloud
+can't change them.
+
+| Setting | The worst it can do | For good? |
+|---|---|---|
+| `backoff.base_ms`, `max_ms` | A try at most every hour after a failure | No: slow, bounded by the schema |
+| `backoff.refused_ms`, `refused_max_ms` | A day's wait after each refusal by the broker or TLS | No: bounded by `IOTC_REFUSED_CAP_MS`; but see below |
+| `keep_alive_s` | Over what the broker or the network allows: every connection refused, or dropped before it is stable | **Yes** |
+
+- **`keep_alive_s` can cut a device off for good.** The device checks it
+  against the broker's keep-alive limit it was built with (RCN-8), but
+  that limit can change after the check: a broker set to a lower
+  maximum, or a NAT or mobile network that drops an idle connection
+  sooner than the keep-alive. Each connection then fails or dies young,
+  and the setting can't be changed, because changing it needs a
+  connection. Nothing in the device puts it back.
+- **The refused delays lengthen what an attacker can do,** not decide
+  it: a day per refusal is the most, and only the broker or TLS refuses.
+- **The domain may grow.** A broker address, credentials or a CA in it
+  would each be a setting that can cut a device off. The rule for any
+  later setting: the fallback covers it, or it doesn't go in the domain.
+
+The fallback, as step 19, after this one:
+
+- **New `mqtt` content is on trial** until a connection with it is
+  stable (`stable_ms`) and its registration answered: the checkpoint is
+  the proof that the device can still be reached, not the TCP or TLS
+  handshake alone.
+- **After `IOTC_MQTT_FALLBACK_TRIES` failures** on trial, the device goes
+  back to the last content that passed; if that fails as often, to the
+  built-in values, the empty map. It logs the fallback and reports the
+  domain as it then is, so the cloud sees what happened.
+- **Content that passed and later fails,** the broker's limit changed,
+  also falls back to the built-in values after as many failures in a
+  row. A device can then always return to what it was built with.
+- **A refusal by the broker or TLS** doesn't count as a failure:
+  deauthorizing a device must not reset its settings.
+- **Only the client's own domain:** an application domain that cuts the
+  device off, such as a modem's settings, is the application's to guard,
+  with the same pattern, and the guide says so.
+
+### 29.7 What changes in the contract
+
+- **`register-ack.schema.json`:** `result` gains `hold`; the description
+  says the ack is the cloud's current word.
+- **`register.schema.json`:** the reconciled `config` section gains
+  `state`.
+- **asyncapi.yaml:** the exchange, with `hold`, and the resends until
+  `stored`.
+- **Requirements:** REG-6 (`refused`: stays connected, asks again, no
+  `refused_ms`), REG-7 (a later word), REG-8 (held), RCN-4 (`state`;
+  reporting once `stored` or `hold`); new REG-13 (`hold`) and REG-14
+  (asking again until served).
+- **API:** `IOTC_REG_HELD` and `IOTC_REG_EV_HELD`; breaking for a
+  `switch` over either.
+- **The cloud guide,** section 3: when to answer `hold` or `refused`,
+  comparing the digest, releasing, holding a connected device by
+  disconnecting it, the release's authority; section 5: sending a device
+  away is done at the broker, not with `refused`.
+
+### 29.8 The scenarios it must cover
+
+| Scenario | What happens | Covered |
+|---|---|---|
+| A device in sync, the usual case | Digest equal: `stored` at once, as today | Yes |
+| A device out of sync, such as after being offline through a change | `hold`; reconciled while held; `stored` | Yes |
+| An operator's mistake sends a bad configuration to the fleet | The operator holds the fleet (disconnect, then `hold`); sends the right one; releases | Yes, if the cloud keeps the old configuration to send back |
+| An attacker with operator credentials | As above, by the real operator, if releasing takes more than the attacker has | Partly: the cloud's authority, not the client's |
+| Bad firmware | Held; the cloud sends firmware through the application's update path | The update path is the application's |
+| A `mqtt` domain that cuts the device off | Back to the last content that passed, then to the built-in values | Step 19 (29.6) |
+| A device not yet onboarded | Not let in by the broker: CONN-10's growing wait. Let in but unknown to the cloud: `refused`, asking again every 5 minutes | Yes |
+| An attacker who can publish the acknowledgement | Can stop devices (`hold`, `refused`) but not send them away: they keep asking, and the cloud's next word undoes it | Yes |
+| A suspect device that should be looked at | `hold`: it stays reachable, reports, can be reconfigured | Yes |
+| An answer lost at QoS 0 | The device asks again until `stored` | Yes |
+| Many devices held at once | Each asks every 5 minutes at most | Yes, by `IOTC_REG_RESEND_MAX_MS` |
+| A held device's application keeps acting on its kept configuration | The event tells it; what it stops is the product's | Partly: the application's (E) |
+| Commands queued before the hold arrive after CONNACK | Delivered to the application before registration, as today | No: option B (question 2) |
+
+### 29.9 The owner's answers (2026-12-18)
+
+1. **A single digest.** Agreed.
+2. **Messages before `stored`:** left to option B. Agreed.
+3. **What `refused` means:** that the cloud won't or can't reconcile the
+   device. The owner asked whether letting a message put the device
+   into a long wait is an attack vector in itself. Proposed in answer
+   (29.2): it is, so `refused` neither ends the connection nor starts a
+   wait; only the broker or TLS does. Agreed.
+4. **Whether silence means asking again,** and what `hold` adds: asking
+   is cheap and makes the design robust. Proposed in answer (29.4): one
+   pace for all three, up to 5 minutes; the answers differ in meaning.
+   Agreed.
+5. **The `mqtt` domain:** its dangers to be weighed first, and a reset
+   to a known working configuration is needed if anything there can
+   keep the device from a good state. Weighed in 29.6: `keep_alive_s`
+   can. The fallback as step 19. Agreed.
+6. **Holding a connected device by disconnecting it.** Agreed.
+
+### 29.10 Sub-steps, once approved
+
+- **29a:** the contract: the schemas, asyncapi.yaml and its test
+  vectors, the requirements, the cloud guide.
+- **29b:** registration: `hold`, a later word, asking again until
+  `stored`, `refused` no longer waiting `refused_ms`; unit tests.
+- **29c:** reconciliation: the digest in the announcement, reporting
+  once answered; the system tests' cloud answers `hold` and releases;
+  system tests on both brokers.
+- **Step 19, planned after:** the `mqtt` fallback (29.6).
