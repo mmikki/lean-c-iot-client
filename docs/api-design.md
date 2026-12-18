@@ -5232,3 +5232,169 @@ All five as proposed:
   the simple model has none; config-simple.md lists it among what the
   simple model can't do. CONN-10 notes that a TLS refusal never counts.
   RCN-22 is done.
+
+## 31. Step 20: no message before the checkpoint (cloud-interop, question 11, option B)
+
+Drafted on 2026-12-18, at the owner's request, for the owner's review,
+before any code. The owner's view of option B (2026-12-17): likely;
+sending commands only at QoS 0 would close the gap too, but is
+probably too restrictive. The owner's answers (31.7) added maintenance
+while held (31.8), which the owner agreed to the same day: approved on
+2026-12-18.
+
+### 31.1 Why: G2
+
+On a kept session, the broker delivers the QoS 1 messages it queued
+while the device was away right after CONNACK, before the registration
+is answered: old commands among them, and retained messages at each
+subscription. The gate (REG-8) holds what the device publishes, not
+what it receives. So a command queued for days acts on a device that
+the cloud now holds (REG-13), or would refuse; and a command the
+operator meant for yesterday's state acts on today's. Step 18 made the
+registration the checkpoint; G2 is the way around it.
+
+### 31.2 What the client can do, and what it can't
+
+| Option | The device | Against |
+|---|---|---|
+| **B1, proposed: drop while the gate is shut** | A message on an application's subscription that arrives while a module holds the gate is acknowledged (QoS 1), logged and counted, and not delivered | A command sent on purpose before `stored` is lost: the cloud must send commands after it, and resend what isn't answered |
+| B2: hold until the gate opens | Kept in RAM, delivered after `stored`; dropped at a disconnect | A buffer as large as what may be queued, or a drop anyway when it is full; what the operator meant for yesterday still acts after the release |
+| B3: mark it | `iotc_rx_msg_t` says the gate was shut; the application decides | Fails open: every application must remember to look |
+| B4: hold the PUBACK | QoS 1 not acknowledged until the gate opens, so the broker keeps it | coreMQTT acknowledges as the callback returns; a broker resends only at a reconnect, so it would come back as a duplicate, still stale |
+
+**B1 fails closed and costs nothing:** no buffer, no clock. Its one
+cost is the rule it puts on the cloud, which is the checkpoint's point:
+the cloud acts on a device it has answered `stored` on this connection.
+A cloud that wants a command to survive the device's absence keeps it
+itself and sends it after `stored`; the application's reply (as the
+reference application's `reply`) tells it that the command arrived.
+
+**What passes the gate:** the registration's acknowledgement and the
+configuration models' messages, both models, as a held device must be
+reconfigurable (29.2). Everything else on the application's
+subscriptions is dropped, and so is the forwarder's downstream
+(`c2d/{serial}/fwd/...`): it carries the cloud's commands to local
+devices, the same risk one hop further.
+
+**Without the registration module** nothing holds the gate, so nothing
+changes: an application that registers by itself, or not at all, gets
+every message as today.
+
+### 31.3 Expiry, for what the cloud queues (the cloud guide)
+
+B1 stops a stale command before the checkpoint; after `stored` it
+passes. So the cloud guide asks the cloud to give every command an
+expiry, as cloud-interop's option B said:
+
+- **MQTT 5:** the Message Expiry Interval on each command, which the
+  broker applies while the message is queued: no clock on the device.
+  The client already passes it to the application
+  (`iotc_rx_msg_t.props`, FWD-13).
+- **MQTT 3.1.1** has none. A deadline in the payload needs a trusted
+  time on the device, which the client doesn't provide; the guide
+  leaves it to the application, and recommends sending commands only
+  after `stored`, which B1 enforces anyway.
+
+QoS 0 for commands, the owner's alternative, would also close G2, as a
+broker queues no QoS 0 message for an absent device, but loses a
+command at any disconnect: left to the application, as now.
+
+### 31.4 What changes
+
+- **Core:** a received message on a subscription that isn't a
+  module's, while the gate is shut, is acknowledged as coreMQTT does and
+  not delivered, unless the subscription is one for maintenance and
+  the device is held (31.8); logged as `mqtt.gated` (warn: `topic_len`, `qos`,
+  `retain`), counted in `iotc_stats_t`'s new `gated`. A module's
+  subscription is marked as such when it subscribes, through a new
+  `iotc_module_subscribe()`; `iotc_sub_t` gains a private field for it.
+- **Registration, both configuration models:** subscribe through
+  `iotc_module_subscribe()`. The forwarder keeps `iotc_subscribe()`.
+  Registration tells the core when this connection is held, for 31.8.
+- **Requirements:** a new REG-15 (nothing reaches the application, nor
+  the forwarder, before `stored`); MQTT-4 or a note on its delivery.
+- **Contract:** asyncapi.yaml says that a command arriving before
+  `stored` is dropped; the cloud guide, section 3 or 6: send commands
+  after `stored`, give each an expiry, resend what isn't answered.
+- **Breaking:** an application with registration no longer receives
+  what arrives before `stored`, or while held or refused; `iotc_sub_t`
+  and `iotc_stats_t` grow.
+
+### 31.5 Questions for the owner (answered in 31.7)
+
+1. **B1, dropping while the gate is shut,** rather than holding (B2) or
+   marking (B3)?
+2. **Held and refused too:** the gate is shut then, so commands are
+   dropped for as long as the device is held. Agreed? (A held device
+   is stopped; only configuration reaches it.)
+3. **The forwarder's downstream gated** as the application's
+   subscriptions are?
+4. **Expiry in the cloud guide only:** Message Expiry required for
+   commands with MQTT 5, and nothing in the client for a payload
+   deadline?
+5. **The simple model's subscriptions** pass the gate as the reconciled
+   model's do: a one-line change, so that a held device using it can
+   still be configured, with nothing else hardened in it. Agreed?
+
+### 31.6 Sub-steps
+
+- **31a:** the contract and the guide: asyncapi.yaml, the cloud guide
+  (sending commands after `stored`, expiry, the maintenance topic and
+  its place in a quarantine's ACL), REG-15.
+- **31b:** the core's receive gate, `iotc_module_subscribe()`, the log
+  event and the counter; the modules; unit tests.
+- **31c:** system tests on both brokers: a command queued on a kept
+  session is dropped before `stored` and while held, and one sent
+  after `stored` is delivered; a maintenance command reaches a held
+  device and not a refused one; with MQTT 5, an expired command never
+  arrives. The reference application subscribes to
+  `c2d/{serial}/maint` for maintenance, and logs what it would do.
+
+### 31.7 The owner's answers (2026-12-18)
+
+1. **B1: yes.** Regular messages are dropped while the gate is shut.
+2. **Held, the device may still need maintenance.** A device may be
+   held because it runs the wrong software, and the operator may then
+   want to update its software and restart it from the cloud. Dropping
+   everything while held would rule that out: 31.8.
+3. **The forwarder may be inoperable while held:** its regular work
+   isn't needed then. What a technician on site needs, such as starting
+   a software update or a restart, belongs on a local interface of the
+   application's, such as a FIFO or a Unix socket, not on the
+   forwarder.
+4. **Expiry in the cloud guide only,** as the current assumption.
+5. **The simple model's subscription passes the gate:** low effort, and
+   the contract doesn't change.
+
+### 31.8 Maintenance while held (from answer 2), agreed
+
+Firmware updates are the application's (requirements, out of scope), so
+the client can't do the update itself; it must let the application's
+maintenance commands through while held, and only then.
+
+- **An application's subscription may be marked for maintenance**
+  (`iotc_sub_t` gains `while_held`, public, false by default). Its
+  messages pass the gate **once this connection's registration has been
+  answered `hold`** (and, as every subscription's, after `stored`).
+- **Before any answer, they are dropped** as every other message: what
+  arrives then is what the broker queued, which is G2 itself. The
+  queued messages come right after CONNACK, before the registration has
+  even gone; the cloud's `hold` comes after, so what follows it is the
+  cloud's own, sent with the device held.
+- **Refused, they are dropped:** the cloud doesn't serve the device.
+- **A topic of its own, `c2d/{serial}/maint`,** named by the contract
+  for the reference application and recommended by the guide: so that
+  the broker's ACL can admit it in a quarantine beside `register` and
+  `cfg` (option D), and so that who may publish there can be narrower
+  than who may send commands. The client doesn't read it: the
+  application decides what a maintenance message means, and checks the
+  software it is sent as it would any update.
+- **The guide** says that a maintenance command is as powerful as the
+  operator who sends it: the hold stops the damage only if sending
+  maintenance takes more than sending a command (29.5's point, the
+  checkpoint's own authority), and every such command carries an
+  expiry.
+
+Agreed by the owner on 2026-12-18: a subscription marked `while_held`,
+whose messages pass only after `hold` on this connection, on a topic
+`c2d/{serial}/maint` that the contract names.
