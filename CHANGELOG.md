@@ -110,6 +110,14 @@ the public API.
   System tests refuse the keep-alive on Mosquitto and EMQX, with
   Mosquitto's own `max_keepalive` too (api-design.md, 30.13); the cloud
   guide, section 8, describes it.
+- **Nothing reaches the application before `stored`, in the contract**
+  (REG-15, api-design.md, section 31): until the registration is
+  answered `stored`, and while held or refused, the device drops what
+  arrives on the application's and the forwarder's topics, as a kept
+  session's queued commands. A new `maintenance` channel,
+  `c2d/{serial}/maint`, passes once held, for a software update or a
+  restart. The cloud guide, sections 3, 6, 7 and 8: send commands after
+  `stored`, each with an expiry. The device follows in the next steps.
 - **`reg.state` `held`** (5) and **`reg.ack` `result` `hold`** (2), at
   warn; the reference applications log `app.registration_held`.
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a

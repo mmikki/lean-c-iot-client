@@ -47,12 +47,33 @@ info:
     sends again until it has one, and the receiver handles a resend
     idempotently (client-plan.md, section 4.1).
 
-    **The device's states** (REG-8, REG-13). Until the registration is
-    answered `stored` on the current connection, the device's gate is
-    shut: it sends only its registration and its configuration model's
-    messages. The application's own messages, which this document doesn't
-    describe, come after that, on further topics under `d2c/{serial}/` and
-    `c2d/{serial}/`.
+    **The device's states** (REG-8, REG-13, REG-15). Until the
+    registration is answered `stored` on the current connection, the
+    device's gate is shut, both ways:
+    - it sends only its registration and its configuration model's
+      messages;
+    - it takes only the registration's acknowledgement and its
+      configuration model's messages. Anything else that arrives, on the
+      application's topics or the forwarder's, is acknowledged and
+      dropped: such as what the broker queued for a kept session while
+      the device was away, delivered right after CONNACK. The one
+      exception is maintenance once the device is held (below).
+    So the cloud sends commands only after it has answered `stored` on
+    the connection, resends what isn't answered, and gives each an
+    expiry (MQTT 5's Message Expiry Interval) for while it is queued
+    (cloud-guide.md, section 7). The application's own messages, which
+    this document doesn't describe, come after that, on further topics
+    under `d2c/{serial}/` and `c2d/{serial}/`.
+
+    **Maintenance while held** (REG-15). A device held (`hold`) may need
+    its software updated, or a restart, from the cloud: the application
+    may mark a subscription for maintenance, and its messages then pass
+    once this connection's registration has been answered `hold`, never
+    before an answer and never while refused. The reference application
+    uses `c2d/{serial}/maint` (the `maintenance` channel), a topic of its
+    own so that a quarantine's ACL can admit it beside `register` and the
+    configuration's topics, and so that who may publish there can be
+    narrower than who may send commands.
 
     **Payloads** are UTF-8 JSON, described by the JSON Schemas in `schemas/`.
     Every message must fit the device's receive buffer, which it reports as
@@ -142,6 +163,23 @@ channels:
       forwarded:
         $ref: '#/components/messages/forwarded'
 
+  maintenance:
+    address: 'c2d/{serial}/maint'
+    title: Maintenance
+    description: |
+      The application's maintenance commands, such as a software update or
+      a restart, for a device the cloud holds (REG-15). The client doesn't
+      read them; the application decides what each means, and checks any
+      software it is sent as it would any update. Delivered once this
+      connection's registration is answered `hold` or `stored`; dropped
+      before any answer and while refused.
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      maintenance:
+        $ref: '#/components/messages/maintenance'
+
 operations:
   sendRegistration:
     action: send
@@ -205,8 +243,27 @@ operations:
       The forwarder subscribes to `c2d/{serial}/fwd/#` with QoS 1 (FWD-29),
       and keeps a message in a bounded buffer until the local broker has
       it. A full buffer drops QoS 0 first, then the oldest QoS 1 (FWD-17).
+      What arrives before the registration is answered `stored`, or while
+      the device is held or refused, is dropped (REG-15): the forwarder
+      does nothing while the device is held.
     messages:
       - $ref: '#/channels/forwardDown/messages/forwarded'
+
+  receiveMaintenance:
+    action: receive
+    channel:
+      $ref: '#/channels/maintenance'
+    title: Maintenance
+    summary: The cloud's maintenance command for the application, which passes while held.
+    description: |
+      At QoS 1, with an expiry: a maintenance command is as powerful as
+      the operator who sends it, so the cloud allows it to fewer people
+      than a command, and a hold stops the damage only if sending
+      maintenance takes more than changing a configuration
+      (cloud-guide.md, section 8). The application answers on its own
+      topics once the gate is open, or on its local interface.
+    messages:
+      - $ref: '#/channels/maintenance/messages/maintenance'
 
 components:
   parameters:
@@ -282,6 +339,20 @@ components:
       examples:
         - name: telemetry
           payload: { temperature: 21.5 }
+
+    maintenance:
+      name: maintenance
+      title: A maintenance command
+      summary: The application's own format; the client doesn't read it.
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          description: The application's. The example is the reference application's, which only logs it.
+          type: object
+      examples:
+        - name: update
+          payload: { op: update, version: 1.2.1 }
 
   operationBindings:
     qos0:

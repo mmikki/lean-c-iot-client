@@ -47,6 +47,8 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | One policy lets any device with a valid IDevID publish in its own namespace. |
 | Refuse with a reason code or a TLS alert, never by just closing the connection | 2 | A silent close looks like a lost connection, and the device tries again up to every minute. |
 | Expect a reply to each command, send it again if none comes, and make commands idempotent | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. |
+| Send commands only after answering the connection's registration `stored`, each with an expiry | 7 | The device drops what arrives before, such as what the broker queued while it was away (REG-15). |
+| Send maintenance for a held device on its own topic, with more authority than a command takes | 7, 8 | Maintenance passes a hold; whoever may send it could otherwise undo what the hold stops. |
 | Never do anything remotely that can't be undone, or that ends remote access for good | 8 | An attacker who takes over the cloud's operations will use every such capability against the fleet. |
 
 ## 2. Identity and authorization
@@ -159,10 +161,12 @@ SHA-256, first 16 bytes:                   a1a061e3e9e25c1f9ffc19c037de3299
 A device built before `state` was added (api-design.md, section 29)
 leaves it out: compare its full report instead.
 
-Until the answer is `stored`, the device's gate is shut: no
+Until the answer is `stored`, the device's gate is shut, both ways: no
 telemetry, no application messages, no forwarded messages
-(REG-8). Only its configuration model's messages pass, and they wait
-for an answer, `stored` or `hold`. One exception: a QoS 1 message the device published on an
+(REG-8), and nothing it receives on those topics reaches the
+application or the forwarder (REG-15, section 7). Only its
+configuration model's messages pass, and they wait for an answer,
+`stored` or `hold`. One exception: a QoS 1 message the device published on an
 earlier connection, while registered, and that wasn't acknowledged, comes
 again as soon as the session resumes (architecture, R-16). Accept it.
 
@@ -224,7 +228,10 @@ person, or a signed configuration: otherwise whoever sent the bad
 configuration can release it too.
 
 The application decides what being held means for the product, such
-as a safe state for actuators; the client can't know.
+as a safe state for actuators; the client can't know. While held, a
+device takes only its configuration and, if its application asks for
+it, maintenance on `c2d/{serial}/maint` (section 7): a software update
+or a restart for a device held because it runs the wrong software.
 
 **Refusing.** `"result": "refused"`, with a `reason` for logs. The
 device tells its application, keeps its gate shut, stays connected,
@@ -417,7 +424,11 @@ programs on the device ([forwarder-guide.md](forwarder-guide.md)):
 - **Up:** `d2c/{serial}/fwd/...`, at the local publisher's QoS (QoS 2
   becomes 1). The payloads are the local programs', untouched.
 - **Down:** the device subscribes to `c2d/{serial}/fwd/#` with QoS 1. A
-  message there goes to the local broker by the rules.
+  message there goes to the local broker by the rules, once the
+  registration is answered `stored`: before that, and while held or
+  refused, it is dropped (section 7). A held device's forwarder does
+  nothing; what a technician on site needs is the application's local
+  interface.
 - **Duplicates up.** A QoS 1 message may arrive twice, after a crash or a
   restart of the forwarder: up to its window, 16 by default. Make the
   handlers of forwarded topics tolerate a resend, for example by an ID in
@@ -453,11 +464,40 @@ So, for the application's own messages to the device, such as commands:
   device reports its state on every connection, once its subscription
   is in place, and the cloud answers what differs. For state the device
   takes as it is, a retained message also works: the server sends it
-  with the subscription.
+  with the subscription, if that comes after the registration (below).
 - **A connection isn't a sign that the device can receive.** A notice
   that it connected, such as the server's lifecycle event, comes before
   its subscriptions are back.
 - **Forwarded traffic down** (section 6) is the same as commands.
+
+**Nothing reaches the application before `stored`** (REG-15). A device
+with a kept session gets what the broker queued for it while it was
+away right after its CONNACK, before it has even registered: old
+commands among them, and retained messages at each subscription. Until
+you answer the connection's registration `stored`, and while you hold
+or refuse it, the device acknowledges each such message and drops it.
+So:
+
+- **Send commands after `stored`.** Keep a command for an absent device
+  in the cloud, and send it once you have answered its registration;
+  your reply timeout (above) resends one that crossed the answer.
+- **Give each command an expiry:** with MQTT 5, the Message Expiry
+  Interval, which the broker applies while the message is queued, so a
+  command meant for yesterday's state doesn't act on today's. MQTT
+  3.1.1 has none: there, send commands only after `stored`.
+- **A retained message on the application's topics** reaches a device
+  only if its application subscribes after it is registered, as the
+  broker sends it with the subscription. For state, configuration
+  (section 4) is the better way.
+- **Maintenance while held.** An application may mark one subscription
+  for maintenance: its messages pass once you have answered the
+  connection's registration `hold`, never before an answer and never
+  while refused. The reference application uses `c2d/{serial}/maint`.
+  Keep it a topic of its own, so that a quarantine's ACL can admit it
+  beside `register` and the configuration's topics, and so that fewer
+  people may publish there than may send commands. A maintenance
+  command is as powerful as whoever sends it (section 8): give it an
+  expiry, and check what software it names as any update.
 
 Registration and configuration need none of this. The device subscribes,
 and waits for the server's SUBACK, before it sends its registration or
@@ -496,7 +536,9 @@ day (CONN-9, CONN-10); a refused registration only stops it, never
 sends it away (REG-6); and the device keeps the configuration and
 firmware it was given until the cloud sends others. The registration's
 hold (section 3) is the checkpoint to put a fleet right after a bad
-configuration. And the `mqtt` domain falls back by itself (RCN-22;
+configuration: nothing but configuration reaches a held device, and
+maintenance if its application asks for it (section 7), so whoever may
+send maintenance needs more authority than a command takes. And the `mqtt` domain falls back by itself (RCN-22;
 [api-design.md](api-design.md), section 30), as its keep-alive can cut
 a device off for good: your new `mqtt` content is on trial until a
 connection with it has its registration answered, `stored` or `hold`.

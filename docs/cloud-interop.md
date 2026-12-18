@@ -164,7 +164,8 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
       changes the public API, and C the device–cloud contract.
 11. **Trust on reconnect, a device the cloud no longer trusts, and a
     lost device.** Raised by the owner on 2026-12-17; **the owner's
-    views on the options are below, the plan still to make.**
+    views on the options are below; A and C are done, B is being built,
+    D is still to do** (the notes at its end).
 
     The owner's first idea: every device with a valid certificate may
     connect; a revoked one is refused; with `session_present` false the
@@ -314,3 +315,17 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
     refuse a device from an unknown CA with `unknown_ca` (48), after the
     handshake with TLS 1.3. A server's silent close isn't a refusal, and
     registration refusals wait for A.
+
+    **A is done,** as step 18 (api-design.md, section 29; REG-13,
+    REG-14), which closes G1: the registration carries the state's
+    digest, and the cloud may answer `hold`. Its third point, a
+    configuration that breaks the connection, is step 19 (section 30;
+    RCN-22): the `mqtt` domain falls back by itself.
+
+    **B is being built** as step 20 (api-design.md, section 31; REG-15),
+    which closes G2: until `stored`, and while held or refused, the
+    device drops what arrives on the application's and the forwarder's
+    topics. A subscription the application marks for maintenance passes
+    once held, so a held device can still be updated or restarted
+    (`c2d/{serial}/maint`). The expiry is the cloud guide's: MQTT 5's
+    Message Expiry for commands, and commands only after `stored`.

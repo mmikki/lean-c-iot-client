@@ -5398,3 +5398,25 @@ maintenance commands through while held, and only then.
 Agreed by the owner on 2026-12-18: a subscription marked `while_held`,
 whose messages pass only after `hold` on this connection, on a topic
 `c2d/{serial}/maint` that the contract names.
+
+### 31.9 31a: the contract and the guide (2026-12-18)
+
+- **asyncapi.yaml:** the device's gate is shut both ways until
+  `stored`; the new `maintenance` channel, `c2d/{serial}/maint`, with
+  `receiveMaintenance` and a `maintenance` message whose payload is the
+  application's (the reference application's example: an update); the
+  forwarder's downstream dropped until `stored` and while held.
+- **The cloud guide:** two rows in section 1's table (commands after
+  `stored` with an expiry; maintenance on its own topic, with more
+  authority); section 3, what a held device takes; section 6, the
+  forwarder does nothing while held; section 7, the rules for commands,
+  retained messages and maintenance; section 8, maintenance and the
+  checkpoint's authority.
+- **A retained message on the application's topics** now reaches the
+  application only if it subscribes after it is registered: found while
+  writing section 7, which said a retained message works for state.
+  The reference application subscribes at start, so 31b decides whether
+  it subscribes after `stored`, or leaves state to configuration, as
+  the guide recommends.
+- **REG-15,** partial until 31b and 31c. cloud-interop.md, question 11,
+  says A and C are done and B is being built.
