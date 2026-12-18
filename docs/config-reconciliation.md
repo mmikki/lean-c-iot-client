@@ -223,6 +223,17 @@ new content with `expect`: the counts `[n, e]` it believes the device has.
   state can't show it, and without it the cloud would resend the change
   forever. The cloud stops, drops it as its desired version, and the
   domain waits for the agent: the cloud's tooling sent a bad change.
+- **The change can't be kept:** the client's `mqtt` content keeps the
+  device from being answered (api-design.md, section 30). New content
+  from the cloud is on trial until a connection with it has its
+  registration answered; after so many failures the device takes the
+  change back, to the state before it, or, from content that had passed,
+  to the domain's initial content at `n` 0. The domain's entry names the
+  change as `rejected` in every report until the next change is applied,
+  as the device was offline when it fell back. The cloud treats it as a
+  change rejected for itself, whatever it had recorded since. The
+  device's own content, at `n` 0 or with local edits, is never taken
+  back: the factory's, or a technician's on site.
 
 **The cloud judges by the state, not by the device's answer**, which may
 be lost, as may the change itself. What the device reports decides:

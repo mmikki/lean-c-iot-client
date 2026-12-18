@@ -152,7 +152,9 @@ operations:
       Until acknowledged, the device sends again every resend interval
       (10 s by default) with what the domains have then, under a new
       `seq`. A report names a change the device rejected for itself
-      (RCN-8).
+      (RCN-8). A domain's entry names a change the device applied and
+      took back, its `mqtt` content having kept it from being answered,
+      until the next change is applied (RCN-20).
 
       The cloud acknowledges a report only once it has stored it, and
       acknowledges one already stored, or older than one, too. It judges
@@ -263,6 +265,15 @@ components:
             domains:
               debug: { schema: 1, content: 6875cb03321d95b26888223eca168e39, n: 0, e: 0 }
               telemetry: { schema: 1, content: c19a797fa1fd590cd2e5b42d1cf5f246, n: 0, e: 0 }
+        - name: taken-back
+          summary: Change 3 to mqtt had passed, then kept the device from being answered; it went back to the initial content.
+          payload:
+            v: 1
+            seq: 196700
+            full: true
+            life: 2731499201
+            domains:
+              mqtt: { schema: 1, content: c19a797fa1fd590cd2e5b42d1cf5f246, n: 0, e: 0, rejected: 3 }
         - name: rejected
           summary: The answer to change 1, which the application found invalid.
           payload:

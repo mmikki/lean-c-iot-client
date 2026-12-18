@@ -5133,7 +5133,9 @@ All five as proposed:
 4. **The simple model is left out.** The owner's view: the simple model
    is fit for learning rather than for serious deployment. The work to
    harden the reconciled model's security has shown that today's
-   security risks don't allow a naive IoT model to be deployed safely.
+   security risks don't allow a naive IoT model to be deployed safely:
+   the simple model can't meet the security standard set here, being
+   inherently too simple for it.
 5. **3 failures,** `IOTC_MQTT_FALLBACK_TRIES`, a build-time setting.
 
 ### 30.10 Sub-steps
@@ -5144,3 +5146,30 @@ All five as proposed:
   both levels, the log event; unit tests.
 - **30c:** system tests: a broker that refuses the keep-alive, on both
   brokers; the guide and the requirements.
+
+### 30.11 30a: the contract and the PoC (2026-12-18)
+
+- **`rejected` goes in the domain's entry,** not beside the report's
+  domains, where RCN-8's is. Change numbers count per domain, so a
+  number alone can't say which domain took its change back; and the
+  device falls back while offline, so it says so in every report of the
+  domain until the next change is applied, not once.
+- **The cloud takes it once** (the PoC's `taken_back`): the domain is
+  `REJECTED`, its desired content and any pending change dropped, until
+  the agent decides.
+- **Two rules the plan left open,** agreed by the owner the same day:
+  - **A technician's local edit of `mqtt` ends its trial.** The
+    technician is on site, and a fallback takes back only a change from
+    the cloud.
+  - **The second level is for the cloud's content only,** `n` above 0
+    and no local edits: it goes back to the domain's initial content at
+    `n` 0, as a new device has it. The device's own content, the
+    factory's at `n` 0 or a technician's, is never taken back.
+- **A firmware update that changes `mqtt`'s schema ends its trial:** the
+  content before is in the old schema.
+- **The PoC's device.py** keeps the trial in the domain's record, beside
+  the content, so it survives a restart. The simulation's registration
+  passes it, as it is taken as answered. `test_fallback.py` runs with
+  device.py; with the C device it is skipped until 30b, whose
+  `cdevice.py` has `answered()` as a no-op until then.
+

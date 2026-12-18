@@ -231,6 +231,7 @@ class World:
         if kind != "register":
             return False
         self.cloud.registered(serial, msg["config"])
+        self.devices[serial].answered()   # stored: the content on trial passes (step 19)
         return True
 
     def _to_cloud(self, serial: str, kind: str, wire: bytes) -> None:

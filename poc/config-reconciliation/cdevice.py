@@ -362,6 +362,10 @@ class CDevice:
         if self.trace is not None:
             self.trace.append([OPS["set_count"], n, 0, []])
 
+    def answered(self) -> None:
+        """The fallback's trial (step 19) is device.py's only, until the C
+        device has it (api-design.md, 30b): nothing is on trial here."""
+
     def entry(self, domain: str) -> dict:
         d = self.flash["domains"][domain]
         e = {"schema": d["schema"], "content": h(d["content"]), "n": d["n"], "e": d["e"]}

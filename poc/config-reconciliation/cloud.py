@@ -40,6 +40,7 @@ class Record:
     # its storage is back at it (the draft, 2.1).
     bases: dict = field(default_factory=dict)
     contradicted: dict = field(default_factory=dict)   # domain -> the n whose record the audit contradicted
+    taken_back: dict = field(default_factory=dict)  # domain -> the change the device took back, once seen
     audit: dict = field(default_factory=dict)      # seq -> event
     lost: int = 0
     limits: dict | None = None   # the registration's config section (the draft, 2.11), once connected
@@ -209,6 +210,16 @@ class Cloud:
             rec.bases[domain] = {k: v for k, v in rec.bases[domain].items() if k >= entry["n"] or k == 0}
         if rec.contradicted.get(domain, entry["n"]) != entry["n"]:
             del rec.contradicted[domain]   # a newer change applied: a base the cloud sent
+        back = entry.get("rejected")
+        if back is not None and rec.taken_back.get(domain) != back:
+            # A change the device applied, couldn't keep, and took back (step
+            # 19): rejected as one refused for itself. Never sent again by
+            # itself, or the device would fall back again; the agent decides.
+            rec.taken_back[domain] = back
+            rec.pending.pop(domain, None)
+            rec.desired.pop(domain, None)
+            rec.status[domain] = REJECTED
+            return
         sent = rec.pending.get(domain)
         if sent is not None:
             if rejected == sent["n"]:

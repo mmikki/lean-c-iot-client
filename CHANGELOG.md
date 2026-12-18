@@ -85,6 +85,12 @@ the public API.
   domains, for the cloud to compare. `refused` no longer sends a device
   away: only the broker or TLS does. Built in step 18 (api-design.md,
   section 29; see Breaking).
+- **The `mqtt` domain's fallback, in the contract and the PoC** (RCN-20,
+  api-design.md, section 30): a domain's entry in a state report may
+  name a change the device took back, `rejected`, after its `mqtt`
+  content kept it from being answered. The cloud holds the domain and
+  never sends that change again by itself. The device follows in the
+  next steps.
 - **`reg.state` `held`** (5) and **`reg.ack` `result` `hold`** (2), at
   warn; the reference applications log `app.registration_held`.
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a

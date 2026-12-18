@@ -11,6 +11,11 @@ from recon import BLOCK, EMPTY, SCHEMAS, V, Limits, convert, h
 
 
 class Device:
+    # Domains whose content from the cloud is on trial until a connection
+    # with it is answered (step 19, api-design.md, section 30): the client's
+    # mqtt, whose keep-alive can keep the device from being answered.
+    TRIAL = ("mqtt",)
+
     def __init__(self, serial: str, firmware: dict[str, int], verifier=None, limits: Limits = Limits()):
         """verifier: the integrator's licence verifier (the draft, 2.8),
         none for a device without local edits; limits: the integrator's
@@ -56,6 +61,8 @@ class Device:
         e = {"schema": d["schema"], "content": h(d["content"]), "n": d["n"], "e": d["e"]}
         if "from" in d:
             e["from"] = d["from"]
+        if "rejected" in d:
+            e["rejected"] = d["rejected"]   # a change taken back: until the next one is applied
         return e
 
     def connect(self) -> None:
@@ -217,11 +224,48 @@ class Device:
             # Local edits overwritten: allowed only by an agent's decision,
             # which the invariants look for.
             self.flash["overwrote"].append((domain, h(d["content"])))
+        if domain in self.TRIAL and "trial" not in d and "rebase" not in msg:
+            # On trial: what it had, kept beside it, in the same record. A
+            # second change on trial keeps the first's: the content that passed.
+            d["trial"] = {"content": d["content"], "n": d["n"], "e": d["e"]}
         d["content"] = new
         d["n"] = msg["n"]   # the newest change applied: the cloud knows its content
         d["e"] = 0
         d.pop("from", None)
+        d.pop("rejected", None)   # a newer change: the cloud has decided again
         self._report(domain)
+
+    # --- The fallback (step 19) ------------------------------------------------
+
+    def answered(self) -> None:
+        """A connection's registration answered, stored or hold: the device
+        can be reached, so the content on trial passes."""
+        for d in self.flash["domains"].values():
+            d.pop("trial", None)
+
+    def fall_back(self, domain: str) -> str:
+        """After so many attempts with this domain's content that the
+        registration didn't answer: back to what passed, or, from content
+        that had passed, to the initial content at n 0, as a new device has
+        it. Either way a change from the cloud is taken back, and every
+        report of the domain says which, until the next change is applied.
+        Content of the device's own (n 0, or local edits) isn't the cloud's
+        to take back: "none"."""
+        d = self.flash["domains"][domain]
+        if "trial" in d:
+            rejected, before = d["n"], d.pop("trial")
+            d.update(before)
+            level = "before"
+        elif d["n"] > 0 and d["e"] == 0:
+            rejected = d["n"]
+            d.update({"content": EMPTY, "n": 0, "e": 0})
+            level = "initial"
+        else:
+            return "none"
+        d["rejected"] = rejected
+        d.pop("from", None)
+        self._report(domain)   # offline, the next full report says it
+        return level
 
     # --- Local edits (the draft, 2.8) ------------------------------------------
 
@@ -245,6 +289,7 @@ class Device:
         except ValueError:
             return "invalid"
         self.flash["trusted_time"] = now
+        d.pop("trial", None)   # the technician's content: on site, not the cloud's to take back
         before = h(d["content"])
         d["content"] = content
         d["e"] += 1   # drift, even if back at the base's bytes
@@ -288,6 +333,7 @@ class Device:
             d["content"] = convert(domain, d["content"], old, new)
             d["schema"] = new
             d["from"] = prior
+            d.pop("trial", None)   # what it had is in the old schema: the new firmware's content stands
         self.firmware = dict(firmware)
 
     # --- Helpers ------------------------------------------------------------------

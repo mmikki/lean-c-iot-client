@@ -312,6 +312,14 @@ content valid. Either way it answers with a report of the domain.
   isn't its content. Don't send it again. Drop it as the domain's desired
   content, raise an alarm, and let someone decide: your tooling sent a
   bad change.
+- **`rejected` in a domain's entry** is the number of a change the
+  device applied and then took back: its `mqtt` content kept it from
+  being answered, so it went back to the content before, or to its
+  initial content at `n` 0 (design, 2.5). Treat it as above, even for a
+  change you saw applied: hold the domain, alarm, let someone decide.
+  **Never send the same content again by itself:** the device would
+  fall back again. The entry carries it until your next change is
+  applied, so take it once.
 - **Any other state** means the device has moved: if `e > 0`, a
   technician edited it locally, and your change met theirs. That is a
   **conflict**; decide again from the state, through your configuration
@@ -488,10 +496,10 @@ day (CONN-9, CONN-10); a refused registration only stops it, never
 sends it away (REG-6); and the device keeps the configuration and
 firmware it was given until the cloud sends others. The registration's
 hold (section 3) is the checkpoint to put a fleet right after a bad
-configuration. Planned ([api-design.md](api-design.md), 29.6): a
-fallback of the `mqtt` domain to the last content that connected, then
-to the built-in values, as its keep-alive can cut a device off for
-good.
+configuration. Being built ([api-design.md](api-design.md), section
+30): new `mqtt` content is on trial until the registration is answered,
+and falls back, reported as a change taken back (section 4), as its
+keep-alive can cut a device off for good.
 
 ## 9. Testing the cloud against the device
 
