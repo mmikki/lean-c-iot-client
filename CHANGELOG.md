@@ -107,6 +107,9 @@ the public API.
   content that had passed, to the initial content at `n` 0. Logged as
   `recon.fallback`, with the keys `fallback` and `rejected`. The device's
   API gains `recon_trial()`, `recon_answered()` and `recon_fall_back()`.
+  System tests refuse the keep-alive on Mosquitto and EMQX, with
+  Mosquitto's own `max_keepalive` too (api-design.md, 30.13); the cloud
+  guide, section 8, describes it.
 - **`reg.state` `held`** (5) and **`reg.ack` `result` `hold`** (2), at
   warn; the reference applications log `app.registration_held`.
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a

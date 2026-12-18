@@ -12,6 +12,7 @@ import sys
 import pytest
 from conftest import COMMAND, REPLY, ROOT, SERIAL, TELEMETRY, V311
 from recon_bridge import Bridge, check, digest
+from tiny_test_harness.mqtt_codec import Packet
 
 sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
 import dcbor  # noqa: E402  the PoC's deterministic CBOR
@@ -351,6 +352,77 @@ def test_a_content_larger_than_the_device_announced_is_never_applied(device, lin
     bridge.desire({"enabled": True, "interval_s": 1})
     assert bridge.take("state")["domains"]["telemetry"]["n"] == 1
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+
+
+# --- The mqtt domain falls back (RCN-22) ----------------------------------------------------
+
+
+@pytest.mark.emqx
+def test_mqtt_content_the_broker_refuses_is_taken_back(device, link, mqtt_proxy, handler, cloud, tmp_path):
+    """A keep-alive the broker won't take: each CONNECT with it refused, as
+    an MQTT 3.1.1 broker with a lower maximum does (Mosquitto's
+    max_keepalive), played by the proxy so that either build and either
+    broker sees it. After IOTC_MQTT_FALLBACK_TRIES refusals, the device goes
+    back to the content that worked and reports the change as taken back;
+    the cloud holds the domain and doesn't send it again."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+
+    bridge.desire({"keep_alive_s": 300}, domain="mqtt")
+    device.wait_for_log("recon.applied", domain="mqtt", schema=1)
+    assert bridge.take("state")["domains"]["mqtt"]["n"] == 1  # on trial: this connection was answered before
+
+    refuse = mqtt_proxy.intercept("CONNECT", sender="client", where={"keep_alive": 300}, count=3)
+    mqtt_proxy.drop_connections()  # lost after its answer: not counted
+    for _ in range(3):
+        refuse.wait(timeout=20).answer(Packet("CONNACK", {"session_present": False,
+                                                          "reason_code": 2 if V311 else 0x83}))  # fmt: skip
+        device.wait_for_log("conn.failed", reason="connack_refused")
+    device.wait_for_log("recon.fallback", domain="mqtt", fallback="before", rejected=1)
+
+    registration = handler.registration(timeout=20)  # the built-in keep-alive: answered
+    bridge.cloud.registered(SERIAL, registration["config"])
+    handler.ack(registration["req"])
+    report = bridge.take("state")
+    assert report["full"] is True
+    assert report["domains"]["mqtt"] == {"schema": 1, "n": 0, "e": 0, "content": h(EMPTY), "rejected": 1}
+    assert registration["config"]["state"] == digest(report["domains"])
+    assert bridge.record.status["mqtt"] == REJECTED  # held for the agent: never sent again by itself
+    assert not bridge.cloud.out
+    assert [p.fields["keep_alive"] for p in mqtt_proxy.packets("CONNECT", sender="client")][-1] == 60
+
+
+def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler, cloud, tmp_path):
+    """Mosquitto's own max_keepalive, below the content's: it refuses an
+    MQTT 3.1.1 CONNECT with more, so that build falls back; with MQTT 5 it
+    answers with its Server Keep Alive instead, the connection is answered,
+    and the content passes."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    bridge.desire({"keep_alive_s": 300}, domain="mqtt")
+    device.wait_for_log("recon.applied", domain="mqtt", schema=1)
+    assert bridge.take("state")["domains"]["mqtt"]["n"] == 1
+
+    with open(broker.config_file, "a") as conf:
+        conf.write("max_keepalive 120\n")
+    broker.restart()  # the connection lost after its answer: not counted
+    registration = handler.registration(timeout=30)
+    bridge.cloud.registered(SERIAL, registration["config"])
+    handler.ack(registration["req"])
+    report = bridge.take("state")
+    if V311:
+        assert len(device.log_events("conn.failed")) >= 3
+        device.wait_for_log("recon.fallback", domain="mqtt", fallback="before", rejected=1)
+        assert report["domains"]["mqtt"]["rejected"] == 1
+        assert bridge.record.status["mqtt"] == REJECTED
+    else:
+        assert report["domains"]["mqtt"]["n"] == 1 and "rejected" not in report["domains"]["mqtt"]
+        device.expect_no_log("recon.fallback", duration=0.5)
+        assert bridge.record.status["mqtt"] == OK
 
 
 # --- The cloud is authoritative (RCN-21) -----------------------------------------------------

@@ -496,10 +496,18 @@ day (CONN-9, CONN-10); a refused registration only stops it, never
 sends it away (REG-6); and the device keeps the configuration and
 firmware it was given until the cloud sends others. The registration's
 hold (section 3) is the checkpoint to put a fleet right after a bad
-configuration. Being built ([api-design.md](api-design.md), section
-30): new `mqtt` content is on trial until the registration is answered,
-and falls back, reported as a change taken back (section 4), as its
-keep-alive can cut a device off for good.
+configuration. And the `mqtt` domain falls back by itself (RCN-22;
+[api-design.md](api-design.md), section 30), as its keep-alive can cut
+a device off for good: your new `mqtt` content is on trial until a
+connection with it has its registration answered, `stored` or `hold`.
+After three attempts with it that got through TLS but weren't answered,
+such as CONNECTs a broker refuses for their keep-alive, the device goes
+back to the content before, or from content that had passed to its
+initial content, and reports the change as taken back (section 4).
+Network and TLS failures never count, so an outage or a TLS refusal
+never resets a device's settings; nor is the device's own content, the
+factory's or a technician's, ever taken back. With the reconciled model
+only: the simple model, kept for learning, has no fallback.
 
 ## 9. Testing the cloud against the device
 

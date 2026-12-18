@@ -5212,3 +5212,23 @@ All five as proposed:
   the three operations.
 - **The requirement is RCN-22:** 30a named it RCN-20, which the
   client's own domains already had.
+
+### 30.13 30c: system tests and the guide (2026-12-18)
+
+- **A broker that refuses the keep-alive, on both brokers:** the MQTT
+  proxy answers each CONNECT with the new keep-alive with a refusing
+  CONNACK (identifier rejected in MQTT 3.1.1, implementation specific in
+  MQTT 5), so either build meets it on Mosquitto and on EMQX. The
+  connection answered before is lost first and doesn't count; after
+  three refusals the device logs `recon.fallback`, connects with its
+  built-in keep-alive, and its full report carries the change as
+  `rejected`; the PoC's cloud holds the domain and sends nothing.
+- **Mosquitto's own `max_keepalive`** below the content's: the MQTT
+  3.1.1 build is refused and falls back, as above; the MQTT 5 build is
+  answered with the broker's Server Keep Alive, so the content passes.
+  This is the case 30.2 found, on a real broker. EMQX has no such
+  refusal, so that test is Mosquitto's only.
+- **The cloud guide,** section 8, says what the client does and that
+  the simple model has none; config-simple.md lists it among what the
+  simple model can't do. CONN-10 notes that a TLS refusal never counts.
+  RCN-22 is done.

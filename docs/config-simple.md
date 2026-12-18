@@ -170,6 +170,11 @@ can't do is why it isn't the default:
   matches; two clouds, or a restored backup, can disagree unseen.
 - **A domain is sent whole each time,** and acknowledged as applied, not
   reported as a state; there is no audit of what changed when.
+- **No fallback.** `mqtt` content whose keep-alive the broker refuses
+  can cut the device off until the cloud reaches it some other way. The
+  reconciled model takes such a change back by itself (RCN-22); the
+  simple model has no way to report a change taken back after it was
+  acknowledged, and is left as it is (api-design.md, 30.7).
 
 [configuration-models.md](configuration-models.md) has the comparison,
 with what each costs on a device.
