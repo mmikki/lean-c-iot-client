@@ -130,7 +130,8 @@ the public API.
   session's queued commands. A new `maintenance` channel,
   `c2d/{serial}/maint`, passes once held, for a software update or a
   restart. The cloud guide, sections 3, 6, 7 and 8: send commands after
-  `stored`, each with an expiry. The device follows in the next steps.
+  `stored`, each with an expiry. Built in the client (see Breaking), with
+  system tests on Mosquitto and EMQX (api-design.md, 31.11).
 - **`reg.state` `held`** (5) and **`reg.ack` `result` `hold`** (2), at
   warn; the reference applications log `app.registration_held`.
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a

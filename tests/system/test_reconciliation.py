@@ -8,10 +8,12 @@ d2c/{serial}/cfg/<type> and c2d/{serial}/cfg/<type>, at QoS 0."""
 from __future__ import annotations
 
 import sys
+import time
 
 import pytest
-from conftest import COMMAND, ROOT, SERIAL, TELEMETRY, V311
+from conftest import COMMAND, REPLY, ROOT, SERIAL, TELEMETRY, V311
 from recon_bridge import Bridge, check, digest
+from tiny_test_harness.journal import ExpectationFailed
 from tiny_test_harness.mqtt_codec import Packet
 
 sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
@@ -20,8 +22,22 @@ from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
 RECONCILING = ("--register", "--reg-ack-timeout", 1000)
+MAINT = f"c2d/{SERIAL}/maint"
 STATE = f"d2c/{SERIAL}/cfg/state"
 RESEND_S = 10  # IOTC_RECON_RESEND_MS
+IOTC_MQTT_FALLBACK_TRIES = 3
+
+
+def logged(journal, event: str, after: int, timeout: float = 5, **fields):
+    """The device's first log event with these fields after journal
+    record `after`."""
+    record = journal.wait(
+        lambda r: r.channel == "device" and r.type == "log.event" and r.attributes.get("event") == event
+        and all(r.attributes.get(k) == v for k, v in fields.items()),
+        after=after, timeout=timeout,
+    )  # fmt: skip
+    assert record is not None, f"no {event} {fields} after #{after}"
+    return record
 
 
 def unanswered(cloud) -> dict:
@@ -235,6 +251,106 @@ def test_a_held_device_is_put_right_then_released(device, link, handler, cloud, 
     cloud.wait_for_publish(TELEMETRY)
 
 
+# --- Nothing reaches the application before stored (REG-15) --------------------------------
+
+
+def away(link, device) -> None:
+    """The device's connection lost, and no other let through until
+    link.accept_connections(): its session stays with the broker."""
+    link.refuse_connections()
+    link.drop_connections()
+    device.wait_for_log("app.unregistered")
+
+
+@pytest.mark.emqx
+def test_a_command_queued_while_away_is_dropped_before_stored(device, link, handler, cloud, journal, tmp_path):
+    """A command the broker queued for the device's kept session, while the
+    device was away, arrives right after CONNACK, before the registration:
+    dropped, and so is one sent while held. One sent after stored is
+    answered."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
+    away(link, device)
+
+    cloud.publish(COMMAND, {"do": "stale"}, qos=1)  # queued: the session outlives the connection
+    mark = journal.last_seq
+    link.accept_connections()
+    session = logged(journal, "mqtt.session", mark, timeout=10)
+    assert session.attributes.get("session_present") is True
+    logged(journal, "mqtt.gated", mark, topic_len=len(COMMAND), qos=1)
+    registration = handler.registration()
+    bridge.cloud.registered(SERIAL, registration["config"])
+
+    handler.ack(registration["req"], "hold", "checking")
+    device.wait_for_log("app.registration_held", reason="checking")
+    mark = journal.last_seq
+    cloud.publish(COMMAND, {"do": "while held"}, qos=1)
+    logged(journal, "mqtt.gated", mark, topic_len=len(COMMAND), qos=1)
+
+    handler.ack(registration["req"])  # released
+    device.wait_for_log("app.registered")
+    cloud.publish(COMMAND, {"do": "now"}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "now"}
+    assert len(device.log_events("app.command")) == 1
+
+
+@pytest.mark.emqx
+def test_maintenance_reaches_a_held_device_and_not_a_refused_one(device, link, handler, cloud, journal, tmp_path):
+    """A device held for its software (REG-15): its application's
+    maintenance subscription passes the hold, and nothing else does;
+    refused, not even maintenance."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    registration = handler.registration()
+    bridge.cloud.registered(SERIAL, registration["config"])
+    device.wait_for_log("app.subscribed", filter=MAINT, ok=True)
+
+    handler.ack(registration["req"], "hold", "software 1.2.0 withdrawn")
+    device.wait_for_log("app.registration_held")
+    mark = journal.last_seq
+    cloud.publish(MAINT, {"op": "update", "version": "1.2.1"}, qos=1)
+    logged(journal, "app.maintenance", mark, topic=MAINT)
+    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    logged(journal, "mqtt.gated", mark, topic_len=len(COMMAND))
+
+    handler.ack(registration["req"], "refused", "not served")
+    device.wait_for_log("app.registration_refused", reason="not served")
+    mark = journal.last_seq
+    cloud.publish(MAINT, {"op": "restart"}, qos=1)
+    logged(journal, "mqtt.gated", mark, topic_len=len(MAINT))
+    assert len(device.log_events("app.maintenance")) == 1
+
+
+@pytest.mark.emqx
+@pytest.mark.skipif(V311, reason="MQTT 5's Message Expiry")
+def test_an_expired_command_never_arrives(device, link, handler, cloud, journal, tmp_path):
+    """The cloud guide's expiry (section 7): the broker discards a queued
+    command whose Message Expiry ran out, so the device never sees it;
+    one without is queued and dropped before stored, as above."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
+    device.wait_for_log("app.registered")  # the device's log is read in order
+    away(link, device)
+
+    cloud.publish(COMMAND, {"do": "expired"}, qos=1, message_expiry=1)
+    cloud.publish(COMMAND, {"do": "kept"}, qos=1)
+    time.sleep(2)  # past the first one's expiry, while it is queued
+    mark = journal.last_seq
+    link.accept_connections()
+    logged(journal, "mqtt.gated", mark, topic_len=len(COMMAND))
+    registration = handler.registration()  # the queue was delivered before it
+    handler.ack(registration["req"])
+    device.wait_for_log("app.registered")
+    device.expect_no_log("app.command", duration=0.5)
+    gated = journal.records(mark)
+    assert len([r for r in gated if r.channel == "device" and r.attributes.get("event") == "mqtt.gated"]) == 1
+
+
 # --- Lost messages: QoS 0, acknowledged by the application (RCN-7, RCN-10) -------------------
 
 
@@ -411,10 +527,20 @@ def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler,
     with open(broker.config_file, "a") as conf:
         conf.write("max_keepalive 120\n")
     broker.restart()  # the connection lost after its answer: not counted
-    registration = handler.registration(timeout=30)
-    bridge.cloud.registered(SERIAL, registration["config"])
-    handler.ack(registration["req"])
-    report = bridge.take("state")
+    # Mosquitto 2.0.21 may end an MQTT 5 connection with a keep-alive over
+    # its maximum at once ("exceeded timeout"), before its registration is
+    # answered: answer each connection's until one reports.
+    for _ in range(IOTC_MQTT_FALLBACK_TRIES + 2):
+        registration = handler.registration(timeout=30)
+        bridge.cloud.registered(SERIAL, registration["config"])
+        handler.ack(registration["req"])
+        try:
+            report = bridge.take("state", timeout=3)
+            break
+        except ExpectationFailed:
+            continue
+    else:
+        pytest.fail("no connection was answered")
     if V311:
         assert len(device.log_events("conn.failed")) >= 3
         device.wait_for_log("recon.fallback", domain="mqtt", fallback="before", rejected=1)

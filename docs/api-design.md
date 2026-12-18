@@ -5441,3 +5441,34 @@ whose messages pass only after `hold` on this connection, on a topic
   marked `while_held`, and logs `app.maintenance`. It keeps subscribing
   to commands at each connection: their retained messages are left to
   configuration, as the guide says (31.9).
+
+### 31.11 31c: system tests (2026-12-18)
+
+- **A command queued while the device was away:** the link refuses the
+  device's connections while the cloud publishes at QoS 1, so the
+  broker queues it for the kept session; let through again, the device
+  logs it `mqtt.gated` right after CONNACK, before its registration.
+  One sent while held is dropped too, and one sent after `stored` is
+  answered: the reference application logs a single `app.command`.
+- **Maintenance:** held, the application's `c2d/{serial}/maint` passes
+  and logs `app.maintenance`, while a command is dropped; refused, a
+  maintenance message is dropped too.
+- **Expiry,** MQTT 5 only: of two commands queued, the one whose
+  Message Expiry ran out never reaches the device, which drops only the
+  other.
+- **The tours and the gate tests** sent a command before `stored` and
+  expected its reply to meet the gate; they now expect the command
+  dropped. `test_messages.py` counts two subscriptions made again on
+  EMQX: commands and maintenance.
+- **Found: across a restart of the process,** a kept session's queued
+  messages arrive before the application has subscribed again, so the
+  client finds no subscription for them and drops them as
+  `mqtt.unmatched`, as before this step. Either way nothing reaches
+  the application; the tests keep the process running, so the gate is
+  what drops them.
+- **A flaky test from 30c fixed:** after its restart with
+  `max_keepalive 120`, Mosquitto 2.0.21 sometimes ends an MQTT 5
+  connection with a keep-alive of 300 at once ("exceeded timeout"),
+  before the registration is answered, so the test answered a
+  connection already gone (1 run in 6). It now answers each
+  connection's registration until one reports.

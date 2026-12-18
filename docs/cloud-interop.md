@@ -164,8 +164,8 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
       changes the public API, and C the device–cloud contract.
 11. **Trust on reconnect, a device the cloud no longer trusts, and a
     lost device.** Raised by the owner on 2026-12-17; **the owner's
-    views on the options are below; A and C are done, B is being built,
-    D is still to do** (the notes at its end).
+    views on the options are below; A, B and C are done, D is still to
+    do** (the notes at its end).
 
     The owner's first idea: every device with a valid certificate may
     connect; a revoked one is refused; with `session_present` false the
@@ -322,7 +322,7 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
     configuration that breaks the connection, is step 19 (section 30;
     RCN-22): the `mqtt` domain falls back by itself.
 
-    **B is being built** as step 20 (api-design.md, section 31; REG-15),
+    **B is done,** as step 20 (api-design.md, section 31; REG-15),
     which closes G2: until `stored`, and while held or refused, the
     device drops what arrives on the application's and the forwarder's
     topics. A subscription the application marks for maintenance passes
