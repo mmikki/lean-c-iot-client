@@ -46,6 +46,12 @@ typedef enum {
 #define RECON_ID_COUNTS 0u                                /* the counters */
 #define RECON_ID_DOMAIN(slot) (1u + (uint32_t)(slot))     /* a domain: its header, then its content */
 #define RECON_ID_EVENT(seq) (1u + RECON_MAX_DOMAINS + (uint32_t)((seq) % (RECON_AUDIT_EVENTS ? RECON_AUDIT_EVENTS : 1)))
+/* A domain's content before a change on trial (step 19): its trial's header,
+ * then the content. */
+#define RECON_ID_TRIAL(slot) \
+    (1u + RECON_MAX_DOMAINS + (RECON_AUDIT_EVENTS ? RECON_AUDIT_EVENTS : 1u) + (uint32_t)(slot))
+/* Every record's id is below it. */
+#define RECON_RECORDS RECON_ID_TRIAL(RECON_MAX_DOMAINS)
 
 /* What the device asks of its platform and its application. */
 typedef struct {
@@ -91,18 +97,41 @@ typedef struct {
     uint8_t slot;
     uint8_t has_from;           /* converted by a firmware update, not yet reported as applied */
     uint16_t len;               /* the content's */
-    uint16_t reserved;
+    uint8_t on_trial;           /* a change from the cloud on trial: what it had is in RECON_ID_TRIAL */
+    uint8_t has_back;           /* a change taken back: back, in every report until the next */
     uint32_t crc;               /* the record's, with its content */
     uint32_t schema;
     uint32_t n;                 /* the last change from the cloud applied */
     uint32_t e;                 /* local edits since */
     uint32_t from_schema;
     uint32_t edit_seq;          /* the audit event of the last local edit */
+    uint32_t trial_n;           /* on trial: the state before the change, n and e */
+    uint32_t trial_e;
+    uint32_t back;              /* the change taken back */
+    uint16_t trial_len;         /* on trial: the content before's length and hash */
+    uint16_t reserved;
     uint64_t edited_at;         /* its time: the last time trusted, after a restart */
     uint8_t hash[RECON_HASH_BYTES];
     uint8_t from_hash[RECON_HASH_BYTES];
+    uint8_t trial_hash[RECON_HASH_BYTES];
     char name[RECON_NAME_BYTES + 1];
 } recon_head_t;
+
+/* The record of a domain's content before a change on trial, its fixed
+ * part; the content follows it. */
+typedef struct {
+    uint8_t format;
+    uint8_t slot;
+    uint16_t len;
+    uint32_t crc;
+} recon_trial_t;
+
+/* What recon_fall_back() did. */
+typedef enum {
+    RECON_FALLBACK_NONE,        /* nothing the cloud's to take back: n 0, or local edits */
+    RECON_FALLBACK_BEFORE,      /* the change on trial taken back: the content before it */
+    RECON_FALLBACK_INITIAL,     /* content that had passed taken back: the initial content at n 0 */
+} recon_fallback_t;
 
 #if RECON_AUDIT_EVENTS
 /* An audit event's record. A void one marks an event whose edit never
@@ -144,6 +173,7 @@ typedef struct {
     bool has_rejected;
     bool owed;                  /* a report of it is owed */
     bool fetched;               /* its content is owed, as fetched */
+    bool trial;                 /* the cloud's changes to it go on trial (recon_trial) */
 } recon_domain_t;
 
 typedef struct {
@@ -202,6 +232,22 @@ void recon_receive(recon_device_t *dev, recon_type_t type, const uint8_t *payloa
 /* Send what is owed, each report with what its domains have now: false
  * if the send hook couldn't take a message, and the rest stays owed. */
 bool recon_flush(recon_device_t *dev);
+
+/* The fallback (step 19; docs/config-reconciliation.md, 2.5). At each
+ * start, the domains whose changes from the cloud go on trial: until a
+ * connection is answered, the content before is kept beside the new. */
+recon_result_t recon_trial(recon_device_t *dev, const char *name);
+/* A connection's registration answered: what is on trial passes. false if
+ * storage refused a write: it stays on trial, for the next answer. */
+bool recon_answered(recon_device_t *dev);
+/* After so many attempts with the domain's content that weren't
+ * answered: back to the content before the change on trial, or, from the
+ * cloud's content that had passed, to initial (NULL: the empty map) at n
+ * 0. Applied, and each report of the domain names the change taken back,
+ * *rejected, until the next change is applied. RECON_FALLBACK_NONE for the
+ * device's own content, or if storage refused the write. */
+recon_fallback_t recon_fall_back(recon_device_t *dev, const char *name, const uint8_t *initial, size_t len,
+                                 uint32_t *rejected);
 
 /* A technician's edit, with a licence; reason is the tool's, or -1. */
 recon_result_t recon_local_edit(recon_device_t *dev, const char *domain, const uint8_t *content, size_t len,

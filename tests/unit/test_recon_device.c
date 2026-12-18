@@ -13,7 +13,7 @@
 #include "unity.h"
 
 #define SERIAL "SN-0001"
-#define RECORDS (1u + RECON_MAX_DOMAINS + RECON_AUDIT_EVENTS)
+#define RECORDS RECON_RECORDS
 #define RECORD_MAX (sizeof(recon_head_t) + RECON_DOMAIN_BYTES)
 #define SENT_MAX 64
 
@@ -731,6 +731,238 @@ static void test_the_audit_goes_in_batches_counts_what_it_lost_and_survives_a_re
     TEST_ASSERT_EQUAL_UINT16(RECON_AUDIT_EVENTS - count, dev.queued);
 }
 
+/* A bit flipped in a record, as failing flash does. */
+static void flip(uint32_t id, size_t offset, uint8_t bits)
+{
+    TEST_ASSERT_TRUE(store[id].has && offset < store[id].len);
+    store[id].data[offset] ^= bits;
+}
+
+/* --- The fallback (step 19) ----------------------------------------------------------------- */
+
+static long content_of(const char *name, uint8_t *buf)
+{
+    return recon_read_content(&dev, name, buf, RECON_DOMAIN_BYTES);
+}
+
+static void test_only_a_domain_there_goes_on_trial(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_E_DOMAIN, recon_trial(&dev, "gamma"));
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_NONE, recon_fall_back(&dev, "gamma", NULL, 0, NULL));
+}
+
+static void test_a_change_on_trial_keeps_what_it_had_until_a_connection_is_answered(void)
+{
+    uint8_t buf[RECON_DOMAIN_BYTES];
+
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    change(2, 1, 0, empty, sizeof(empty));   /* a second while on trial: what it had is still the first's */
+    TEST_ASSERT_TRUE(head_of("alpha")->on_trial);
+    TEST_ASSERT_EQUAL_UINT32(0, head_of("alpha")->trial_n);
+    TEST_ASSERT_TRUE(store[RECON_ID_TRIAL(head_of("alpha")->slot)].has);
+    change_to("beta", 1, 0, 0, 1, level5, sizeof(level5), NULL);   /* not on trial */
+    TEST_ASSERT_FALSE(head_of("beta")->on_trial);
+
+    restart();   /* the trial survives it */
+    TEST_ASSERT_TRUE(head_of("alpha")->on_trial);
+    TEST_ASSERT_EQUAL_INT((long)sizeof(empty), content_of("alpha", buf));
+    TEST_ASSERT_TRUE(recon_answered(&dev));
+    TEST_ASSERT_FALSE(head_of("alpha")->on_trial);
+    restart();
+    TEST_ASSERT_FALSE(head_of("alpha")->on_trial);
+    TEST_ASSERT_EQUAL_UINT32(2, head_of("alpha")->n);
+}
+
+static void test_a_change_whose_content_before_cant_be_kept_isnt_applied(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    fail_only = writes + 1;   /* the trial's record */
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT(0, applied);
+    TEST_ASSERT_EQUAL_UINT32(0, head_of("alpha")->n);
+    TEST_ASSERT_FALSE(head_of("alpha")->on_trial);
+
+    change(1, 0, 0, level5, sizeof(level5));   /* the cloud's resend */
+    TEST_ASSERT_EQUAL_UINT(1, applied);
+    TEST_ASSERT_TRUE(head_of("alpha")->on_trial);
+
+    flip(RECON_ID_DOMAIN(head_of("alpha")->slot), sizeof(recon_head_t), 0x01);   /* now unreadable */
+    change(2, 1, 0, empty, sizeof(empty));
+    TEST_ASSERT_EQUAL_UINT32(2, head_of("alpha")->n);   /* on trial already: nothing to read */
+}
+
+static void test_a_change_taken_back_restores_what_it_had_and_is_reported_until_the_next(void)
+{
+    uint8_t buf[RECON_DOMAIN_BYTES];
+    uint32_t rejected_n = 0;
+
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_TRUE(recon_flush(&dev));
+    n_sent = 0;
+    applied = 0;
+
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_BEFORE, recon_fall_back(&dev, "alpha", NULL, 0, &rejected_n));
+    TEST_ASSERT_EQUAL_UINT32(1, rejected_n);
+    TEST_ASSERT_EQUAL_UINT(1, applied);
+    TEST_ASSERT_EQUAL_INT((long)sizeof(level3), content_of("alpha", buf));
+    TEST_ASSERT_EQUAL_MEMORY(level3, buf, sizeof(level3));
+    TEST_ASSERT_FALSE(head_of("alpha")->on_trial);
+    TEST_ASSERT_TRUE(recon_flush(&dev));
+    recon_span_t e = entry(msg(n_sent - 1), "alpha");
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(e, "n"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(e, "rejected"));
+
+    restart();   /* still said */
+    online();
+    TEST_ASSERT_EQUAL_UINT32(1, head_of("alpha")->back);
+    TEST_ASSERT_TRUE(head_of("alpha")->has_back);
+
+    change(2, 0, 0, level5, sizeof(level5));   /* the cloud's next: it has decided again */
+    TEST_ASSERT_FALSE(head_of("alpha")->has_back);
+    TEST_ASSERT_TRUE(recon_flush(&dev));
+    TEST_ASSERT_FALSE(has(entry(msg(n_sent - 1), "alpha"), "rejected"));
+}
+
+static void test_content_that_had_passed_falls_back_to_the_initial(void)
+{
+    uint8_t buf[RECON_DOMAIN_BYTES];
+    uint32_t rejected_n = 0;
+
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_TRUE(recon_answered(&dev));
+    TEST_ASSERT_TRUE(recon_answered(&dev));   /* nothing on trial: nothing written */
+
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_INITIAL, recon_fall_back(&dev, "alpha", NULL, 0, &rejected_n));
+    TEST_ASSERT_EQUAL_UINT32(1, rejected_n);
+    TEST_ASSERT_EQUAL_UINT32(0, head_of("alpha")->n);
+    TEST_ASSERT_EQUAL_INT((long)sizeof(empty), content_of("alpha", buf));   /* NULL: the empty map */
+    /* At n 0, the device's own: nothing more to take back. */
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_NONE, recon_fall_back(&dev, "alpha", NULL, 0, NULL));
+
+    change(2, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_TRUE(recon_answered(&dev));
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_INITIAL, recon_fall_back(&dev, "alpha", level3, sizeof(level3), NULL));
+    TEST_ASSERT_EQUAL_INT((long)sizeof(level3), content_of("alpha", buf));
+    TEST_ASSERT_EQUAL_MEMORY(level3, buf, sizeof(level3));
+}
+
+static void test_the_device_s_own_content_is_never_taken_back(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_NONE, recon_fall_back(&dev, "alpha", NULL, 0, NULL));   /* n 0 */
+
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_INT(RECON_OK, edit(level3, sizeof(level3), 100));   /* ends the trial */
+    TEST_ASSERT_FALSE(head_of("alpha")->on_trial);
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_NONE, recon_fall_back(&dev, "alpha", NULL, 0, NULL));   /* e 1 */
+}
+
+static void test_a_firmware_update_ends_a_trial(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_update_schema(&dev, "alpha", 2, level3, sizeof(level3)));
+    TEST_ASSERT_FALSE(head_of("alpha")->on_trial);
+}
+
+static void test_a_trial_record_lost_or_damaged_falls_back_to_the_initial(void)
+{
+    static const struct {
+        size_t offset;
+        uint8_t bits;
+    } faults[] = {
+        { offsetof(recon_trial_t, format), 0x01 },
+        { offsetof(recon_trial_t, slot), 0x01 },
+        { offsetof(recon_trial_t, len), 0x01 },
+        { offsetof(recon_trial_t, crc), 0x01 },
+        { sizeof(recon_trial_t) + 1U, 0x01 },   /* the content */
+    };
+
+    for (size_t k = 0; k <= sizeof(faults) / sizeof(faults[0]); k++) {
+        setUp();
+        start();
+        TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+        online();
+        change(1, 0, 0, level5, sizeof(level5));
+        uint32_t id = RECON_ID_TRIAL(head_of("alpha")->slot);
+        if (k < sizeof(faults) / sizeof(faults[0])) {
+            flip(id, faults[k].offset, faults[k].bits);
+        } else {
+            store[id].has = false;   /* lost */
+        }
+        TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_INITIAL, recon_fall_back(&dev, "alpha", NULL, 0, NULL));
+    }
+}
+
+/* alpha's header in RAM, to change. */
+static recon_head_t *alpha_in_ram(void)
+{
+    int i = 0;
+    while (i < dev.count - 1 && strcmp(dev.domains[i].head.name, "alpha") != 0) {
+        i++;
+    }
+    TEST_ASSERT_EQUAL_STRING("alpha", dev.domains[i].head.name);
+    return &dev.domains[i].head;
+}
+
+static void test_a_trial_record_whose_content_isnt_the_one_named_falls_back_to_the_initial(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    recon_head_t *h = alpha_in_ram();
+    h->trial_hash[0] ^= 1U;   /* the header names another */
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_INITIAL, recon_fall_back(&dev, "alpha", NULL, 0, NULL));
+
+    setUp();
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    alpha_in_ram()->trial_len = RECON_DOMAIN_BYTES + 1U;   /* can't be read whole */
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_INITIAL, recon_fall_back(&dev, "alpha", NULL, 0, NULL));
+}
+
+static void test_storage_refusing_the_fallback_or_the_pass_changes_nothing(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    applied = 0;
+
+    fail_only = writes + 1;
+    TEST_ASSERT_EQUAL_INT(RECON_FALLBACK_NONE, recon_fall_back(&dev, "alpha", NULL, 0, NULL));
+    TEST_ASSERT_EQUAL_UINT(0, applied);
+    TEST_ASSERT_EQUAL_UINT32(1, head_of("alpha")->n);
+
+    fail_only = writes + 1;
+    TEST_ASSERT_FALSE(recon_answered(&dev));
+    TEST_ASSERT_TRUE(head_of("alpha")->on_trial);   /* to pass at the next answer */
+
+    flip(RECON_ID_DOMAIN(head_of("alpha")->slot), sizeof(recon_head_t), 0x01);   /* its content unreadable */
+    TEST_ASSERT_FALSE(recon_answered(&dev));
+    TEST_ASSERT_TRUE(head_of("alpha")->on_trial);
+}
+
 /* --- Storage damaged (RCN-14) ---------------------------------------------------------------- */
 
 /* RAM gone, storage kept, and nothing added again: what the start makes
@@ -740,12 +972,6 @@ static void start_on_storage(void)
     memset(&dev, 0, sizeof(dev));
     n_sent = 0;
     TEST_ASSERT_EQUAL_INT(RECON_OK, recon_init(&dev, &hooks, SERIAL));
-}
-
-static void flip(uint32_t id, size_t offset, uint8_t bits)
-{
-    TEST_ASSERT_TRUE(store[id].has && offset < store[id].len);
-    store[id].data[offset] ^= bits;
 }
 
 static void test_a_domain_record_with_any_bit_flipped_is_dropped_and_counted(void)
@@ -767,6 +993,9 @@ static void test_a_domain_record_with_any_bit_flipped_is_dropped_and_counted(voi
         { offsetof(recon_head_t, name_len), 0x10 },              /* over RECON_NAME_BYTES */
         { offsetof(recon_head_t, name) + 5U, 0x41 },             /* no NUL after "alpha" */
         { offsetof(recon_head_t, len) + 1U, 0x02 },              /* over RECON_DOMAIN_BYTES */
+        { offsetof(recon_head_t, on_trial), 0x02 },              /* flags that aren't 0 or 1 */
+        { offsetof(recon_head_t, has_back), 0x02 },
+        { offsetof(recon_head_t, trial_len) + 1U, 0x04 },        /* over RECON_DOMAIN_BYTES */
     };
     uint8_t buf[RECON_DOMAIN_BYTES];
 
@@ -865,6 +1094,16 @@ int main(void)
     RUN_TEST(test_an_edit_power_cut_short_is_voided_at_the_next_start);
     RUN_TEST(test_a_start_that_cant_void_an_edit_cut_short_fails);
     RUN_TEST(test_the_audit_goes_in_batches_counts_what_it_lost_and_survives_a_restart);
+    RUN_TEST(test_only_a_domain_there_goes_on_trial);
+    RUN_TEST(test_a_change_on_trial_keeps_what_it_had_until_a_connection_is_answered);
+    RUN_TEST(test_a_change_whose_content_before_cant_be_kept_isnt_applied);
+    RUN_TEST(test_a_change_taken_back_restores_what_it_had_and_is_reported_until_the_next);
+    RUN_TEST(test_content_that_had_passed_falls_back_to_the_initial);
+    RUN_TEST(test_the_device_s_own_content_is_never_taken_back);
+    RUN_TEST(test_a_firmware_update_ends_a_trial);
+    RUN_TEST(test_a_trial_record_lost_or_damaged_falls_back_to_the_initial);
+    RUN_TEST(test_a_trial_record_whose_content_isnt_the_one_named_falls_back_to_the_initial);
+    RUN_TEST(test_storage_refusing_the_fallback_or_the_pass_changes_nothing);
     RUN_TEST(test_a_domain_record_with_any_bit_flipped_is_dropped_and_counted);
     RUN_TEST(test_a_content_damaged_after_the_start_isnt_read);
     RUN_TEST(test_damaged_counters_start_a_new_life);

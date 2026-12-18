@@ -176,8 +176,18 @@ static void ack(const char *topic, uint64_t seq)
     ack_of(topic, seq, recon.dev.counts.life);
 }
 
+static void change_of(const char *domain, uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content,
+                      size_t len);
+
 /* A change to display, for the counts (n, e) the cloud expects. */
 static void change(uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content, size_t len)
+{
+    change_of("display", n, en, ee, content, len);
+}
+
+/* A change to domain. */
+static void change_of(const char *domain, uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content,
+                      size_t len)
 {
     uint8_t buf[128];
     recon_writer_t w;
@@ -189,7 +199,7 @@ static void change(uint64_t n, uint64_t en, uint64_t ee, const uint8_t *content,
     recon_w_text(&w, "v");
     recon_w_uint(&w, 1);
     recon_w_text(&w, "domain");
-    recon_w_text(&w, "display");
+    recon_w_text(&w, domain);
     recon_w_text(&w, "expect");
     recon_w_head(&w, 4, 2);
     recon_w_uint(&w, en);
@@ -1057,6 +1067,156 @@ static void test_refused_it_doesnt_report(void)
     TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
+/* --- The mqtt domain falls back (RCN-22) -------------------------------------------------- */
+
+/* The next registration this connection sends, its subscriptions answered
+ * on the way. */
+static fake_publish_t next_registration(void)
+{
+    fake_packet_t k;
+    fake_publish_t p;
+    uint16_t id = 0;
+    char f[128];
+    uint8_t options;
+
+    for (;;) {
+        (void)settle();
+        TEST_ASSERT_TRUE_MESSAGE(fake_broker_next(&pal, &sent_pos, &k), "no registration");
+        if (fake_broker_parse_sub(&k, &id, f, sizeof(f), &options) && k.type == 0x80) {
+            fake_broker_suback(&pal, id, 0, NULL);
+        } else if (fake_broker_parse_publish(&k, &p) && strcmp(p.topic, "d2c/" SERIAL "/register") == 0) {
+            return p;
+        }
+    }
+}
+
+/* The mqtt domain's header, as the device has it. */
+static const recon_head_t *mqtt_head(void)
+{
+    for (int i = 0; i < recon.dev.count; i++) {
+        if (strcmp(recon.dev.domains[i].head.name, "mqtt") == 0) {
+            return &recon.dev.domains[i].head;
+        }
+    }
+    TEST_FAIL_MESSAGE("no mqtt domain");
+    return NULL;
+}
+
+/* Registered, online, and mqtt's content changed by the cloud: on trial. */
+static void mqtt_on_trial(void)
+{
+    answer(registering(), "stored");
+    ack(IN("state/ack"), get_uint(sent_cbor(OUT("state")), "seq"));
+    change_of("mqtt", 1, 0, 0, mqtt_set, sizeof(mqtt_set));
+    iotc_mqtt_settings_t s;
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(300, s.keep_alive_s);
+    TEST_ASSERT_TRUE(mqtt_head()->on_trial);
+}
+
+/* What this connection sent, read past: the next packet is the next's. */
+static void read_past(void)
+{
+    fake_packet_t k;
+
+    while (fake_broker_next(&pal, &sent_pos, &k)) {
+    }
+}
+
+/* Lost, and connected again. The log kept is the last connection's: the
+ * fake PAL's has room for a few. */
+static void again(void)
+{
+    read_past();
+    pal.n_log = 0;
+    lose();
+    reconnect(false);
+}
+
+/* So many connections, each lost before its registration is answered. */
+static void unanswered(unsigned int n)
+{
+    for (unsigned int i = 0; i < n; i++) {
+        again();
+        (void)next_registration();
+    }
+}
+
+static void test_mqtt_content_not_answered_three_times_goes_back_to_what_it_had(void)
+{
+    iotc_mqtt_settings_t builtin;
+    iotc_mqtt_settings_t s;
+
+    mqtt_on_trial();
+    builtin = recon.builtin;
+    unanswered(IOTC_MQTT_FALLBACK_TRIES - 1U);   /* the first lost was answered: one short */
+    read_past();
+    iotc_disconnect(&client);   /* the application's: not counted */
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    (void)settle();
+    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
+    (void)next_registration();
+    unanswered(1);
+    TEST_ASSERT_FALSE(mqtt_head()->has_back);
+
+    read_past();
+    pal.n_log = 0;
+    lose();
+    int i = last_log("recon.fallback");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_STRING("mqtt", fake_pal_log_str(&pal, i, "domain"));
+    TEST_ASSERT_EQUAL_UINT32(RECON_FALLBACK_BEFORE, log_u32(i, "fallback"));
+    TEST_ASSERT_EQUAL_UINT32(1, log_u32(i, "rejected"));
+    iotc_module_mqtt_settings(&client, &s);
+    TEST_ASSERT_EQUAL_UINT16(builtin.keep_alive_s, s.keep_alive_s);   /* the next attempt's */
+    TEST_ASSERT_EQUAL_UINT32(0, mqtt_head()->n);
+    TEST_ASSERT_EQUAL_UINT32(1, mqtt_head()->back);
+
+    /* The content before is the device's own: never taken back. */
+    reconnect(false);
+    (void)next_registration();
+    unanswered(IOTC_MQTT_FALLBACK_TRIES);
+    read_past();
+    lose();
+    TEST_ASSERT_EQUAL_INT(-1, last_log("recon.fallback"));
+    TEST_ASSERT_EQUAL_UINT32(0, mqtt_head()->n);
+}
+
+static void test_an_answer_passes_the_trial_and_starts_the_count_again(void)
+{
+    mqtt_on_trial();
+    unanswered(IOTC_MQTT_FALLBACK_TRIES - 1U);
+    again();
+    answer(next_registration(), "hold");   /* held is answered too */
+    TEST_ASSERT_FALSE(mqtt_head()->on_trial);
+    again();   /* after an answer: not counted */
+    (void)next_registration();
+    unanswered(IOTC_MQTT_FALLBACK_TRIES - 1U);
+    TEST_ASSERT_FALSE(mqtt_head()->has_back);
+
+    /* Content that passed, and fails now: the initial content, at n 0. */
+    read_past();
+    pal.n_log = 0;
+    lose();
+    int i = last_log("recon.fallback");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_UINT32(RECON_FALLBACK_INITIAL, log_u32(i, "fallback"));
+    TEST_ASSERT_EQUAL_UINT32(1, log_u32(i, "rejected"));
+    TEST_ASSERT_EQUAL_UINT32(0, mqtt_head()->n);
+}
+
+static void test_without_registration_a_connection_passes_the_trial(void)
+{
+    uint64_t seq = online();
+
+    ack(IN("state/ack"), seq);
+    change_of("mqtt", 1, 0, 0, mqtt_set, sizeof(mqtt_set));
+    TEST_ASSERT_TRUE(mqtt_head()->on_trial);
+    again();
+    TEST_ASSERT_FALSE(mqtt_head()->on_trial);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1099,5 +1259,8 @@ int main(void)
     RUN_TEST(test_the_state_digest_follows_the_content);
     RUN_TEST(test_held_it_reports_in_full_and_takes_changes);
     RUN_TEST(test_refused_it_doesnt_report);
+    RUN_TEST(test_mqtt_content_not_answered_three_times_goes_back_to_what_it_had);
+    RUN_TEST(test_an_answer_passes_the_trial_and_starts_the_count_again);
+    RUN_TEST(test_without_registration_a_connection_passes_the_trial);
     return UNITY_END();
 }

@@ -4,16 +4,10 @@ answered. The device takes the change back, and every report of the
 domain says which, until the next change is applied; the cloud holds the
 domain for the agent and never sends that change again by itself."""
 
-import os
-
 import dcbor
-import pytest
 from cloud import OK, REJECTED
 from recon import EMPTY, h
 from sim import World
-
-pytestmark = pytest.mark.skipif(os.environ.get("RECON_DEVICE") == "c",
-                                reason="device.py's for now: the C device's fallback is api-design.md, 30b")
 
 GOOD = {"keep_alive_s": 300, "backoff_min_ms": 1000, "backoff_max_ms": 60000, "refused_delay_s": 600}
 BAD = {**GOOD, "keep_alive_s": 1200}   # over what the broker allows now

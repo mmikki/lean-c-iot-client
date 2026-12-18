@@ -71,7 +71,7 @@
             }
           },
           "rejected": {
-            "description": "A change the device applied, couldn't keep, and took back (RCN-20): its number. The domain is back at the state before the change, or at its initial content at n 0. In every report of the domain until the next change is applied: the cloud holds the domain for its agent and never sends that change again by itself.",
+            "description": "A change the device applied, couldn't keep, and took back (RCN-22): its number. The domain is back at the state before the change, or at its initial content at n 0. In every report of the domain until the next change is applied: the cloud holds the domain for its agent and never sends that change again by itself.",
             "type": "integer",
             "minimum": 1
           }

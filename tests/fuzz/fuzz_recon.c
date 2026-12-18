@@ -41,7 +41,7 @@
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 #define SERIAL "SN-0001"
-#define RECORDS (1u + RECON_MAX_DOMAINS + RECON_AUDIT_EVENTS)
+#define RECORDS RECON_RECORDS
 #define RECORD_MAX (sizeof(recon_head_t) + RECON_DOMAIN_BYTES)
 
 /* A promise broken: which one, then a trap for libFuzzer. */

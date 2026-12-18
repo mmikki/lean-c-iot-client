@@ -214,15 +214,18 @@ static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t le
     return status != IOTC_E_FULL;
 }
 
-/* A record's name: recon_c, the counters; recon_d<slot>; recon_e<place>. */
+/* A record's name: recon_c, the counters; recon_d<slot>; recon_e<place>;
+ * recon_t<slot>, a trial's content before. */
 static void record_name(uint32_t id, char *name, size_t cap)
 {
     if (id == RECON_ID_COUNTS) {
         (void)snprintf(name, cap, "recon_c");
     } else if (id < RECON_ID_DOMAIN(RECON_MAX_DOMAINS)) {
         (void)snprintf(name, cap, "recon_d%u", (unsigned)(id - RECON_ID_DOMAIN(0)));
-    } else {
+    } else if (id < RECON_ID_TRIAL(0)) {
         (void)snprintf(name, cap, "recon_e%u", (unsigned)(id - RECON_ID_DOMAIN(RECON_MAX_DOMAINS)));
+    } else {
+        (void)snprintf(name, cap, "recon_t%u", (unsigned)(id - RECON_ID_TRIAL(0)));
     }
 }
 
@@ -300,12 +303,25 @@ static void subscribe(iotc_recon_t *r, uint32_t now)
     r->subscribe_ms = now + RECON_RETRY_MS;
 }
 
+/* The connection works with the mqtt domain's content: what is on trial
+ * passes (30.3). A write storage refused leaves it on trial, to pass at
+ * the next. */
+static void passed(iotc_recon_t *r)
+{
+    (void)recon_answered(&r->dev);
+    r->passed = true;
+    r->failures = 0;
+}
+
 static void on_connected(iotc_module_t *m, bool session_present)
 {
     iotc_recon_t *r = recon_of(m);
     iotc_conn_info_t info;
 
     (void)session_present;
+    if (!r->with_registration) {
+        passed(r);   /* nothing answers: the connection is the proof */
+    }
     iotc_module_conn_info(r->c, &info);
     if (!info.server_wildcards) {
         /* cfg/# can't be had: no configuration on this connection, said
@@ -328,9 +344,54 @@ static void on_disconnected(iotc_module_t *m)
     r->owed = false;
 }
 
+/* An attempt's end that the mqtt domain's content may be to blame for:
+ * past TLS, so not the network's nor the device's identity (30.4). */
+static bool counts(iotc_reason_t why)
+{
+    switch (why) {
+    case IOTC_REASON_CONNACK_REFUSED:
+    case IOTC_REASON_CONNACK_TIMEOUT:
+    case IOTC_REASON_LOST:
+    case IOTC_REASON_PING_TIMEOUT:
+    case IOTC_REASON_SERVER_DISCONNECT:
+    case IOTC_REASON_REFUSED:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* So many attempts not answered: the mqtt domain back to what worked,
+ * applied at once, for the next attempt (RCN-22). */
+static void fall_back(iotc_recon_t *r)
+{
+    uint32_t back = 0;
+    recon_fallback_t level = recon_fall_back(&r->dev, "mqtt", NULL, 0, &back);
+
+    r->failures = 0;   /* the content before gets its tries; none for the device's own */
+    if (level != RECON_FALLBACK_NONE && IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        const iotc_log_field_t f[3] = {
+            IOTC_F_STR(IOTC_KEY_DOMAIN, "mqtt"),
+            IOTC_F_NAME(IOTC_KEY_FALLBACK, (uint32_t)level),
+            IOTC_F_U32(IOTC_KEY_REJECTED, back),
+        };
+
+        iotc_log(r->c, IOTC_LOG_WARN, IOTC_LOG_RECON_FALLBACK, f, 3);
+    }
+}
+
 static void on_event(iotc_module_t *m, const iotc_event_t *e)
 {
     iotc_recon_t *r = recon_of(m);
+
+    if (e->type == IOTC_EV_DISCONNECTED) {
+        if (r->passed) {
+            r->failures = 0;
+        } else if (counts(e->u.disconnected.reason) && ++r->failures >= IOTC_MQTT_FALLBACK_TRIES) {
+            fall_back(r);
+        }
+        r->passed = false;
+    }
 
     if (e->type == IOTC_EV_SUBSCRIBED && !e->u.subscription.ok && e->u.subscription.sub == &r->sub &&
         r->state != IOTC_RECON_OFFLINE) {
@@ -558,6 +619,7 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     if (status != IOTC_OK) {
         return failed(r, status == IOTC_E_ARG ? IOTC_RECON_WHY_INITIAL : IOTC_RECON_WHY_STORAGE, status);
     }
+    (void)recon_trial(&r->dev, "mqtt");   /* the client's own: always there */
     /* A warning if storage had damaged records: flash that fails. */
     if (IOTC_LOG_ON(r->dev.damaged > 0U ? IOTC_LOG_WARN : IOTC_LOG_INFO)) {
         const iotc_log_field_t f[3] = {
@@ -590,11 +652,14 @@ static void answered(void *ctx)
     if (r->state != IOTC_RECON_OFFLINE) {
         r->answered = true;   /* the next step sends the full report */
     }
+    passed(r);
 }
 
 iotc_reg_model_t iotc_recon_model(iotc_recon_t *r)
 {
     iotc_reg_model_t model = { iotc_recon_announce, NULL, r, answered };
+
+    r->with_registration = true;
 
     return model;
 }

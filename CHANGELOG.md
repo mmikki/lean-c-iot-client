@@ -11,6 +11,14 @@ the public API.
 
 ### Breaking
 
+- **Records written by an earlier build read as damaged** (record
+  format 3): a domain's header keeps a trial and a change taken back,
+  and a domain may have a trial record, `recon_t<slot>`, beside it. No
+  code changes; as with format 2, a device updated starts its reconciled
+  domains from their initial content once, logs `recon.started` with
+  `damaged` at warn, starts a new life, and the cloud configures it
+  again (RCN-14).
+
 - **`iotc_reg_model_t` gains `answered`,** last: registration tells the
   configuration model that the cloud answered `stored` or `hold`. Both
   models now report and take configuration once answered, held too,
@@ -85,12 +93,20 @@ the public API.
   domains, for the cloud to compare. `refused` no longer sends a device
   away: only the broker or TLS does. Built in step 18 (api-design.md,
   section 29; see Breaking).
-- **The `mqtt` domain's fallback, in the contract and the PoC** (RCN-20,
+- **The `mqtt` domain's fallback, in the contract and the PoC** (RCN-22,
   api-design.md, section 30): a domain's entry in a state report may
   name a change the device took back, `rejected`, after its `mqtt`
   content kept it from being answered. The cloud holds the domain and
-  never sends that change again by itself. The device follows in the
-  next steps.
+  never sends that change again by itself.
+- **The `mqtt` domain falls back** (RCN-22, api-design.md, 30.12): the
+  cloud's new `mqtt` content is on trial until a connection with it is
+  answered, `stored` or `hold` (without the registration module, until
+  a connection is established). After `IOTC_MQTT_FALLBACK_TRIES` (3)
+  attempts in a row that got through the TLS handshake but weren't
+  answered, the device takes the change back, to the content before; from
+  content that had passed, to the initial content at `n` 0. Logged as
+  `recon.fallback`, with the keys `fallback` and `rejected`. The device's
+  API gains `recon_trial()`, `recon_answered()` and `recon_fall_back()`.
 - **`reg.state` `held`** (5) and **`reg.ack` `result` `hold`** (2), at
   warn; the reference applications log `app.registration_held`.
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a

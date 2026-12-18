@@ -5107,7 +5107,7 @@ connect, which no configuration caused or can fix.
 - **Contract:** `state.schema.json`'s `rejected` may name a change the
   device applied and took back; asyncapi-recon.yaml says when. The
   design (config-reconciliation.md, 2.5) gains the late rejection.
-- **Requirements:** new RCN-20 (on trial, failures, the fallback, its
+- **Requirements:** new RCN-22 (on trial, failures, the fallback, its
   two levels); CONN-10 notes that a TLS refusal doesn't count.
 - **Cloud guide,** section 4: a late rejection, and never sending the
   same content again by itself; section 8: what the client does.
@@ -5173,3 +5173,42 @@ All five as proposed:
   device.py; with the C device it is skipped until 30b, whose
   `cdevice.py` has `answered()` as a no-op until then.
 
+
+### 30.12 30b: the device (2026-12-18)
+
+- **The trial is in the domain's record:** its header gains `on_trial`,
+  the state before (`trial_n`, `trial_e`), and the content before's
+  length and hash. The content before is a record of its own,
+  `RECON_ID_TRIAL(slot)` (`recon_t<slot>`), with a CRC, written before
+  the domain's record, so power failing between leaves only a trial
+  record that no header names. If it can't be written, the change isn't
+  applied, and the cloud resends it. A second change while on trial
+  keeps the first one's content before: that is what worked. The record
+  format goes to 3.
+- **Taken back, the header keeps `has_back` and `back`,** and every
+  report of the domain carries `rejected` until a change is applied,
+  rebases included.
+- **The device's API** gains `recon_trial()`, the domains whose changes
+  go on trial, marked at each start; `recon_answered()`, which passes
+  what is on trial; and `recon_fall_back()`, which returns the level
+  taken: `before`, or `initial` from the cloud's content with no trial,
+  or with a trial record lost or damaged. Local edits and
+  `recon_update_schema()` end a trial, as 30.11 agreed.
+- **The module counts in RAM** the attempts in a row that ended, by
+  `IOTC_EV_DISCONNECTED`, with a reason after the handshake (CONNACK
+  refused or timed out, lost, PINGRESP missed, the server's DISCONNECT,
+  a refused operation) on a connection not answered. An answer, through
+  the registration's `answered` hook, passes the trial and starts the
+  count again. Without the registration module, a connection
+  established is the answer, as 30.3 says: the module knows by whether
+  `iotc_recon_model()` was taken.
+- **At `IOTC_MQTT_FALLBACK_TRIES`,** the module calls
+  `recon_fall_back()` and logs `recon.fallback`; the content is applied
+  at once, so the next attempt has its settings. From the device's own
+  content nothing happens, and the count starts again.
+- **The PoC's C device** runs the five tests of `test_fallback.py`, no
+  longer skipped: `cdevice.py` marks the trial at each start and calls
+  `recon_answered()` and `recon_fall_back()`; the firmware replay has
+  the three operations.
+- **The requirement is RCN-22:** 30a named it RCN-20, which the
+  client's own domains already had.

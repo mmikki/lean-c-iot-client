@@ -168,6 +168,7 @@ itself, which the cloud keeps.
 | 0x0607 | `recon.refused` | warn | `domain`; `schema`; `bytes`; `recon_why`: `too_large`, `invalid`, `app` or `no_domain` | A content was refused: larger than a domain may be (`too_large`, RCN-17), not deterministic CBOR (`invalid`, RCN-3), invalid for the application (`app`), or of a domain the firmware no longer has (`no_domain`, RCN-13). A change is answered as rejected, and a local edit refused. |
 | 0x0608 | `recon.ignored` | warn | `recon_why`: `not_online`, `type` or `invalid` | A message from the cloud was dropped: before the full report (`not_online`), which the cloud sends again; of a type this firmware doesn't know (`type`); or not deterministic CBOR of the subset (`invalid`, RCN-3). |
 | 0x0609 | `recon.edit` | info, or warn if refused | `domain`; `recon_result` | A local edit was taken, or refused with its reason (RCN-15). |
+| 0x060A | `recon.fallback` | warn | `domain`: `mqtt`; `fallback`: `before` or `initial`; `rejected`: the change taken back | `IOTC_MQTT_FALLBACK_TRIES` attempts in a row got through the TLS handshake but weren't answered, so the domain's content was taken back: to the content before the change on trial (`before`), or, from the cloud's content that had passed, to the initial content at `n` 0 (`initial`). Applied at once, for the next attempt, and named as `rejected` in each report of the domain until the next change (RCN-22). The device's own content is never taken back, so nothing is logged then. |
 
 ## Events of the platform layer (module `pal`)
 
@@ -241,6 +242,8 @@ doesn't see the core's level, and its events are rare.
 | 53 | `retain` | boolean |
 | 54 | `subs` | number |
 | 55 | `refusals` | number |
+| 56 | `fallback` | a fallback level |
+| 57 | `rejected` | number |
 
 ## Vocabularies
 
@@ -360,6 +363,9 @@ server's; 5 `device`: the licence is another device's; 6 `expired`;
 `invalid`: not deterministic CBOR, too large, or not valid in its
 schema; 9 `full`: no room for another domain; 10 `storage`: storage
 refused a write, and nothing changed.
+
+**Fallback levels**, as `recon_fallback_t`: 0 `none`, 1 `before`,
+2 `initial`, as `recon.fallback` describes them.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,

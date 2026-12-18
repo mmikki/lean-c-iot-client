@@ -10,7 +10,7 @@
 #define V 1                 /* the protocol's version, in every payload */
 #define NONE UINT64_MAX
 #define BLOCK 0x10000u      /* report numbers in a block */
-#define FORMAT 2            /* the records' format: 2 with their CRC */
+#define FORMAT 3            /* the records' format: 2 with their CRC, 3 with the fallback's trial */
 
 /* --- Domains in RAM ------------------------------------------------------------------ */
 
@@ -200,7 +200,7 @@ static bool domain_ok(recon_device_t *dev, unsigned slot, recon_head_t *h, long 
 {
     if (got != (long)sizeof *h || h->format != FORMAT || h->slot != slot || h->name_len == 0 ||
         h->name_len > RECON_NAME_BYTES || h->name[h->name_len] != '\0' || h->len > RECON_DOMAIN_BYTES ||
-        h->len > sizeof dev->buf) {
+        h->len > sizeof dev->buf || h->on_trial > 1U || h->has_back > 1U || h->trial_len > RECON_DOMAIN_BYTES) {
         return false;
     }
     uint8_t hash[RECON_HASH_BYTES];
@@ -391,6 +391,7 @@ recon_result_t recon_update_schema(recon_device_t *dev, const char *name, uint32
     h.from_schema = h.schema;
     memcpy(h.from_hash, h.hash, RECON_HASH_BYTES);
     h.has_from = 1;
+    h.on_trial = 0;   /* what it had is in the old schema: the new firmware's content stands */
     h.schema = schema;
     h.len = (uint16_t)len;
     dev->hooks->hash(dev->hooks->ctx, content, len, h.hash);
@@ -403,10 +404,11 @@ recon_result_t recon_update_schema(recon_device_t *dev, const char *name, uint32
 
 /* --- Reports ------------------------------------------------------------------------------ */
 
-/* One domain's entry: e, n, from, schema, content, in CBOR's key order. */
+/* One domain's entry: e, n, from, schema, content, rejected, in CBOR's key
+ * order. */
 static void entry(recon_writer_t *w, const recon_head_t *h)
 {
-    recon_w_head(w, 5, h->has_from ? 5 : 4);
+    recon_w_head(w, 5, 4U + (h->has_from ? 1U : 0U) + (h->has_back ? 1U : 0U));
     recon_w_text(w, "e");
     recon_w_uint(w, h->e);
     recon_w_text(w, "n");
@@ -423,6 +425,10 @@ static void entry(recon_writer_t *w, const recon_head_t *h)
     recon_w_uint(w, h->schema);
     recon_w_text(w, "content");
     recon_w_bytes(w, RECON_CBOR_BSTR, h->hash, RECON_HASH_BYTES);
+    if (h->has_back) {
+        recon_w_text(w, "rejected");   /* a change taken back (RCN-22) */
+        recon_w_uint(w, h->back);
+    }
 }
 
 bool recon_state_digest(recon_device_t *dev, uint8_t out[RECON_HASH_BYTES])
@@ -810,6 +816,131 @@ static void fetch(recon_device_t *dev, recon_span_t msg)
 
 /* A change, identified by its domain and n. The report that follows is
  * its answer; only a change refused for itself says so, with rejected. */
+/* --- The fallback (step 19) ------------------------------------------------------------- */
+
+/* Domain i's content as it is, into its trial record, and h on trial:
+ * written before the domain's record, so power failing between leaves a
+ * trial record no header names. */
+static bool keep_before(recon_device_t *dev, int i, recon_head_t *h)
+{
+    long got = read_content(dev, i, dev->buf, sizeof dev->buf);
+    if (got < 0) {
+        return false;
+    }
+    recon_trial_t t;
+    memset(&t, 0, sizeof t);
+    t.format = FORMAT;
+    t.slot = h->slot;
+    t.len = (uint16_t)got;
+    t.crc = record_crc(&t, sizeof t, &t.crc, dev->buf, (size_t)got);
+    if (!dev->hooks->write(dev->hooks->ctx, RECON_ID_TRIAL(h->slot), (const uint8_t *)&t, sizeof t, dev->buf,
+                           (size_t)got)) {
+        return false;
+    }
+    h->on_trial = 1;
+    h->trial_n = h->n;
+    h->trial_e = h->e;
+    h->trial_len = (uint16_t)got;
+    memcpy(h->trial_hash, h->hash, RECON_HASH_BYTES);
+    return true;
+}
+
+/* Domain i's content before its change on trial, into dev->buf: its
+ * length, or -1 if the record isn't whole or isn't the one the header
+ * names. */
+static long read_before(recon_device_t *dev, int i)
+{
+    const recon_head_t *h = &dev->domains[i].head;
+    recon_trial_t t;
+    uint8_t hash[RECON_HASH_BYTES];
+    if (h->trial_len > sizeof dev->buf ||
+        dev->hooks->read(dev->hooks->ctx, RECON_ID_TRIAL(h->slot), 0, (uint8_t *)&t, sizeof t) != (long)sizeof t ||
+        t.format != FORMAT || t.slot != h->slot || t.len != h->trial_len ||
+        dev->hooks->read(dev->hooks->ctx, RECON_ID_TRIAL(h->slot), sizeof t, dev->buf, t.len) != (long)t.len ||
+        t.crc != record_crc(&t, sizeof t, &t.crc, dev->buf, t.len)) {
+        return -1;
+    }
+    dev->hooks->hash(dev->hooks->ctx, dev->buf, t.len, hash);
+    return memcmp(hash, h->trial_hash, RECON_HASH_BYTES) == 0 ? (long)t.len : -1;
+}
+
+recon_result_t recon_trial(recon_device_t *dev, const char *name)
+{
+    int i = find(dev, (const uint8_t *)name, strlen(name));
+    if (i < 0) {
+        return RECON_E_DOMAIN;
+    }
+    dev->domains[i].trial = true;
+    return RECON_OK;
+}
+
+bool recon_answered(recon_device_t *dev)
+{
+    bool ok = true;
+    for (int i = 0; i < dev->count; i++) {
+        recon_head_t h = dev->domains[i].head;
+        if (!h.on_trial) {
+            continue;
+        }
+        h.on_trial = 0;   /* passed: its record without the trial */
+        long got = read_content(dev, i, dev->buf, sizeof dev->buf);
+        if (got < 0 || !write_domain(dev, &h, dev->buf, (size_t)got)) {
+            ok = false;
+            continue;
+        }
+        dev->domains[i].head = h;
+    }
+    return ok;
+}
+
+recon_fallback_t recon_fall_back(recon_device_t *dev, const char *name, const uint8_t *initial, size_t len,
+                                 uint32_t *rejected)
+{
+    static const uint8_t empty[] = { 0xa0 };
+    int i = find(dev, (const uint8_t *)name, strlen(name));
+    if (i < 0) {
+        return RECON_FALLBACK_NONE;
+    }
+    recon_head_t h = dev->domains[i].head;
+    recon_fallback_t level = RECON_FALLBACK_NONE;
+    const uint8_t *bytes = NULL;
+    long got = h.on_trial ? read_before(dev, i) : -1;
+    if (got >= 0) {
+        level = RECON_FALLBACK_BEFORE;
+        bytes = dev->buf;
+        len = (size_t)got;
+        h.n = h.trial_n;
+        h.e = h.trial_e;
+        memcpy(h.hash, h.trial_hash, RECON_HASH_BYTES);
+    } else if (h.n > 0 && h.e == 0) {
+        /* The cloud's content, passed or its trial record lost: the
+         * initial content, as a new device has it. */
+        level = RECON_FALLBACK_INITIAL;
+        bytes = initial != NULL ? initial : empty;
+        len = initial != NULL ? len : sizeof empty;
+        h.n = 0;
+        dev->hooks->hash(dev->hooks->ctx, bytes, len, h.hash);
+    } else {
+        return RECON_FALLBACK_NONE;   /* the device's own: the factory's or a technician's */
+    }
+    h.back = dev->domains[i].head.n;
+    h.has_back = 1;
+    h.on_trial = 0;
+    h.has_from = 0;
+    h.len = (uint16_t)len;
+    if (!write_domain(dev, &h, bytes, len)) {
+        return RECON_FALLBACK_NONE;
+    }
+    dev->domains[i].head = h;
+    dev->domains[i].fetched = false;
+    dev->hooks->apply(dev->hooks->ctx, h.name, h.schema, bytes, len);
+    report_one(dev, i, NONE);   /* offline: the next full report says it */
+    if (rejected != NULL) {
+        *rejected = h.back;
+    }
+    return level;
+}
+
 static void change(recon_device_t *dev, recon_span_t msg)
 {
     recon_span_t name, expect, content, rebase;
@@ -853,6 +984,9 @@ static void change(recon_device_t *dev, recon_span_t msg)
         len = (size_t)got;
     } else if (get_bytes(msg, "content", RECON_CBOR_BSTR, &content)
                && acceptable(dev, h.name, h.schema, content.p, content.len)) {
+        if (dev->domains[i].trial && !h.on_trial && !keep_before(dev, i, &h)) {
+            return;   /* not applied: the cloud resends it */
+        }
         bytes = content.p;
         len = content.len;
         h.len = (uint16_t)len;
@@ -864,6 +998,7 @@ static void change(recon_device_t *dev, recon_span_t msg)
     h.n = (uint32_t)n;   /* the newest change applied: the cloud knows its content */
     h.e = 0;
     h.has_from = 0;
+    h.has_back = 0;      /* a newer change: the cloud has decided again */
     if (!write_domain(dev, &h, bytes, len)) {
         return;   /* not applied: the cloud resends it */
     }
@@ -966,6 +1101,7 @@ recon_result_t recon_local_edit(recon_device_t *dev, const char *domain, const u
     dev->hooks->hash(dev->hooks->ctx, content, len, h.hash);
     h.e++;   /* drift, even if back at the base's bytes */
     h.has_from = 0;
+    h.on_trial = 0;   /* the technician's content: on site, not the cloud's to take back */
     h.edited_at = now;
 #if RECON_AUDIT_EVENTS
     /* The event first, then the domain: power cut between the two leaves

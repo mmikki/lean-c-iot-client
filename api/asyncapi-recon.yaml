@@ -154,7 +154,7 @@ operations:
       `seq`. A report names a change the device rejected for itself
       (RCN-8). A domain's entry names a change the device applied and
       took back, its `mqtt` content having kept it from being answered,
-      until the next change is applied (RCN-20).
+      until the next change is applied (RCN-22).
 
       The cloud acknowledges a report only once it has stored it, and
       acknowledges one already stored, or older than one, too. It judges

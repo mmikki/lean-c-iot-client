@@ -17,6 +17,7 @@ import random
 import subprocess
 
 import dcbor
+from device import Device
 from recon import EMPTY, HASH_LEN, SCHEMAS, Limits, convert, h
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -70,7 +71,8 @@ RECORDING: list | None = None
 DEFERRED = os.environ.get("RECON_FLUSH") == "random"
 OPS = {"new": 0, "recon_init": 1, "recon_add_domain": 2, "recon_update_schema": 3, "recon_connect": 5,
        "recon_disconnect": 6, "recon_resend": 7, "recon_receive": 8, "recon_local_edit": 9, "set_count": 10,
-       "key": 11}
+       "key": 11, "recon_trial": 12, "recon_answered": 13, "recon_fall_back": 14}
+FALLBACKS = ("none", "before", "initial")   # recon_fallback_t
 EV_SEND, EV_VALID, EV_WRITE, EV_RANDOM = 0, 1, 2, 3
 
 
@@ -172,6 +174,9 @@ def library(limits: Limits) -> ctypes.CDLL:
     lib.recon_flush.restype = ctypes.c_bool
     lib.recon_flush.argtypes = [p]
     lib.recon_receive.argtypes = [p, ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
+    lib.recon_trial.argtypes = [p, ctypes.c_char_p]
+    lib.recon_answered.restype = ctypes.c_bool
+    lib.recon_fall_back.argtypes = [p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, p]
     lib.recon_local_edit.argtypes = [p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p,
                                      ctypes.c_size_t, ctypes.c_uint64, ctypes.c_int32]
     _libs[limits] = lib
@@ -293,6 +298,13 @@ class CDevice:
         got = self._call(self._lib.recon_init, self._serial)
         if got != 0 and not self.storage.off:
             raise ValueError(RESULTS[got])
+        self._trial()
+
+    def _trial(self) -> None:
+        """device.py's TRIAL, marked at each start, once the domain is there."""
+        for domain in Device.TRIAL:
+            if domain in self.flash["domains"]:
+                self._call(self._lib.recon_trial, domain.encode())
 
     def _call(self, fn, *args):
         self._view = None
@@ -315,6 +327,10 @@ class CDevice:
             result = 0   # void: ctypes gives what a register held
         if name == "recon_init":
             args = ()
+        elif name == "recon_trial":
+            args = (args[0].decode(),)
+        elif name == "recon_fall_back":   # the initial content: the empty map
+            args = (args[0].decode(),)
         elif name in ("recon_add_domain", "recon_update_schema"):
             args = (args[0].decode(), args[1], bytes(args[2]))
         elif name == "recon_receive":
@@ -362,15 +378,22 @@ class CDevice:
         if self.trace is not None:
             self.trace.append([OPS["set_count"], n, 0, []])
 
+    # --- The fallback (step 19) ---------------------------------------------------------
+
     def answered(self) -> None:
-        """The fallback's trial (step 19) is device.py's only, until the C
-        device has it (api-design.md, 30b): nothing is on trial here."""
+        self._call(self._lib.recon_answered)
+
+    def fall_back(self, domain: str) -> str:
+        """The initial content is the empty map, as device.py's."""
+        return FALLBACKS[self._call(self._lib.recon_fall_back, domain.encode(), None, 0, None)]
 
     def entry(self, domain: str) -> dict:
         d = self.flash["domains"][domain]
         e = {"schema": d["schema"], "content": h(d["content"]), "n": d["n"], "e": d["e"]}
         if "from" in d:
             e["from"] = d["from"]
+        if "rejected" in d:
+            e["rejected"] = d["rejected"]
         return e
 
     def manufacture(self, profile: dict[str, bytes] | None) -> None:
@@ -381,6 +404,7 @@ class CDevice:
                              len(profile.get(domain, EMPTY)))
             if got != 0:
                 raise ValueError(RESULTS[got])
+        self._trial()
 
     def connect(self) -> None:
         self.online = True
@@ -449,3 +473,4 @@ class CDevice:
                 return   # power is gone: the next start converts
             if got != 0:
                 raise ValueError(RESULTS[got])
+        self._trial()

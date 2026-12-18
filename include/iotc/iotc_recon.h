@@ -68,6 +68,13 @@ typedef struct {
 /* What isn't acknowledged goes again after this long (2.3). */
 #ifndef IOTC_RECON_RESEND_MS
 #define IOTC_RECON_RESEND_MS 10000U
+
+/* The fallback (step 19; config-reconciliation.md, 2.5): after so many
+ * attempts in a row that got past TLS but weren't answered, the mqtt
+ * domain goes back to the content before. */
+#ifndef IOTC_MQTT_FALLBACK_TRIES
+#define IOTC_MQTT_FALLBACK_TRIES 3U
+#endif
 #endif
 
 /* The longest of the module's topics: c2d/{serial}/cfg/audit/ack. */
@@ -97,6 +104,9 @@ typedef struct iotc_recon {
     uint32_t subscribe_ms;
     uint32_t resend_ms;                 /* ONLINE: when the resend timer fires */
     bool answered;                      /* the registration answered stored or hold, on this connection */
+    bool passed;                        /* so was this attempt's: its end doesn't count */
+    bool with_registration;             /* the registration's model: answers pass the mqtt domain */
+    uint8_t failures;                   /* attempts in a row, past TLS, not answered: in RAM */
     bool owed;                          /* something couldn't be sent: again at retry_ms */
     uint32_t retry_ms;
     iotc_mqtt_settings_t builtin;       /* the client's, before the mqtt domain */
@@ -117,7 +127,9 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
 iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx);
 
 /* For iotc_reg_config_t's model: the announcement. Registration need not
- * wait for the module, which reports only once the gate is open. */
+ * wait for the module, which reports only once the gate is open. Taken,
+ * the mqtt domain's content passes its trial when the registration is
+ * answered; without it, when a connection is established (RCN-22). */
 iotc_reg_model_t iotc_recon_model(iotc_recon_t *r);
 
 /* A technician's edit of a domain, with a licence (2.8); now is the time,

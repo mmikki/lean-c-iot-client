@@ -71,7 +71,8 @@
     X(IOTC_LOG_RECON_APPLIED, 0x0606, "recon.applied") \
     X(IOTC_LOG_RECON_REFUSED, 0x0607, "recon.refused") \
     X(IOTC_LOG_RECON_IGNORED, 0x0608, "recon.ignored") \
-    X(IOTC_LOG_RECON_EDIT, 0x0609, "recon.edit")
+    X(IOTC_LOG_RECON_EDIT, 0x0609, "recon.edit") \
+    X(IOTC_LOG_RECON_FALLBACK, 0x060A, "recon.fallback")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -95,7 +96,8 @@
     X(IOTC_VOCAB_RECON_STATE, 17, "recon_state") \
     X(IOTC_VOCAB_RECON_MSG, 18, "recon_msg") \
     X(IOTC_VOCAB_RECON_WHY, 19, "recon_why") \
-    X(IOTC_VOCAB_RECON_RESULT, 20, "recon_result")
+    X(IOTC_VOCAB_RECON_RESULT, 20, "recon_result") \
+    X(IOTC_VOCAB_RECON_FALLBACK, 21, "recon_fallback")
 
 /* Field keys, shared by every module. */
 #define IOTC_LOG_KEYS(X) \
@@ -153,7 +155,9 @@
     X(IOTC_KEY_MAX_QOS, 52, "max_qos", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_RETAIN, 53, "retain", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_SUBS, 54, "subs", IOTC_VOCAB_NONE) \
-    X(IOTC_KEY_REFUSALS, 55, "refusals", IOTC_VOCAB_NONE)
+    X(IOTC_KEY_REFUSALS, 55, "refusals", IOTC_VOCAB_NONE) \
+    X(IOTC_KEY_FALLBACK, 56, "fallback", IOTC_VOCAB_RECON_FALLBACK) \
+    X(IOTC_KEY_REJECTED, 57, "rejected", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
@@ -333,7 +337,10 @@
     X(IOTC_VOCAB_RECON_RESULT, 7, "licence_id") \
     X(IOTC_VOCAB_RECON_RESULT, 8, "invalid") \
     X(IOTC_VOCAB_RECON_RESULT, 9, "full") \
-    X(IOTC_VOCAB_RECON_RESULT, 10, "storage")
+    X(IOTC_VOCAB_RECON_RESULT, 10, "storage") \
+    X(IOTC_VOCAB_RECON_FALLBACK, 0, "none") \
+    X(IOTC_VOCAB_RECON_FALLBACK, 1, "before") \
+    X(IOTC_VOCAB_RECON_FALLBACK, 2, "initial")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;

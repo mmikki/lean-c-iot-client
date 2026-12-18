@@ -40,12 +40,12 @@ __asm__(".section .rodata.recon_trace,\"a\"\n"
         ".previous\n");
 
 enum { OP_NEW, OP_INIT, OP_ADD, OP_UPDATE, OP_CONNECT = 5, OP_DISCONNECT, OP_RESEND, OP_RECEIVE, OP_EDIT,
-       OP_SET_COUNT, OP_KEY };
+       OP_SET_COUNT, OP_KEY, OP_TRIAL, OP_ANSWERED, OP_FALL_BACK };
 enum { EV_SEND, EV_VALID, EV_WRITE, EV_RANDOM };
 
 /* --- Storage: records by number, each replaced whole ------------------------------------ */
 
-#define RECORDS (1u + RECON_MAX_DOMAINS + (RECON_AUDIT_EVENTS ? RECON_AUDIT_EVENTS : 1u))
+#define RECORDS RECON_RECORDS
 #define RECORD_BYTES (sizeof(recon_head_t) + RECON_DOMAIN_BYTES)
 
 static uint8_t records[RECORDS][RECORD_BYTES];
@@ -316,6 +316,17 @@ static void operation(recon_span_t op)
     }
     case OP_SET_COUNT:
         dev.in_block = (uint32_t)take_uint(&a);
+        break;
+    case OP_TRIAL:
+        take_text(&a, name, sizeof name);
+        got = recon_trial(&dev, name);
+        break;
+    case OP_ANSWERED:
+        got = recon_answered(&dev);
+        break;
+    case OP_FALL_BACK:   /* the initial content: the empty map, as the simulation's */
+        take_text(&a, name, sizeof name);
+        got = recon_fall_back(&dev, name, NULL, 0, NULL);
         break;
     default:
         fail("the trace: an unknown operation");
