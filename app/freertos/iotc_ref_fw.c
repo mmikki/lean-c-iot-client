@@ -367,6 +367,10 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
     case IOTC_REG_EV_UNREGISTERED:
         app_log("info", "unregistered", "");
         break;
+    case IOTC_REG_EV_HELD:   /* a product would stop here; the reference has nothing to stop */
+        app_log("warn", "registration_held", "\"reason\":\"%s\"",
+                e->reason != NULL ? escaped((const uint8_t *)e->reason, strlen(e->reason)) : "");
+        break;
     }
 }
 

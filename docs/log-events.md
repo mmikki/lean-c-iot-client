@@ -119,8 +119,8 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 |---|---|---|---|---|
 | 0x0301 | `reg.state` | info | `reg_state` | The module enters a state (api-design.md, section 5.2). |
 | 0x0302 | `reg.sent` | info | `req`: the request ID; `attempt`: 1 for the first, then each resend; `bytes`: the registration's | A registration was handed to the transport (REG-4, REG-5). |
-| 0x0303 | `reg.ack` | info, or warn if refused | `result`; `attempt`: the registrations sent with the request ID; `ms`: since the first | The acknowledgement of this connection's request (REG-6). The cloud's reason isn't logged: the application has it, in `IOTC_REG_EV_REFUSED`. |
-| 0x0304 | `reg.ignored` | warn | `why`: `other_request`, `repeated`, `invalid`, `not_registered`, `acks_full` or `too_large` | An acknowledgement that changes nothing (REG-7); a configuration domain before the registration was stored, or without a name or a version to answer with (`invalid`); or a domain's acknowledgement that couldn't wait (`acks_full`) or go (`too_large`): the cloud sends the domain again. |
+| 0x0303 | `reg.ack` | info, or warn if `hold` or `refused` | `result`; `attempt`: the registrations sent with the request ID; `ms`: since the first | The cloud's answer to this connection's request, when it changes the word (REG-6, REG-7, REG-13). The cloud's reason isn't logged: the application has it, in `IOTC_REG_EV_HELD` or `IOTC_REG_EV_REFUSED`. |
+| 0x0304 | `reg.ignored` | warn | `why`: `other_request`, `repeated`, `invalid`, `not_registered`, `acks_full` or `too_large` | An acknowledgement that changes nothing: another request's, or the same word again (REG-7); a configuration domain before the registration was stored, or without a name or a version to answer with (`invalid`); or a domain's acknowledgement that couldn't wait (`acks_full`) or go (`too_large`): the cloud sends the domain again. |
 | 0x0305 | `reg.failed` | error | `why`; `section`, when one is to blame: a section's name, or `topic` | `iotc_reg_init()` or `iotc_cfg_simple_init()` refused its configuration (`config`), or a topic or the registration doesn't fit (`too_large`, REG-3); or, on a connection, the registration couldn't be written (`too_large`, `section`: REG-11), there were no random bytes for its request ID (`random`), or the server refused a subscription of the module's (`subscribe_refused`), which the module treats as a refusal. |
 
 | 0x0306 | `cfg.handled` | info, or warn if refused | `domain`; `cfg_result` | A configuration domain was handled (CFG-1, CFG-2): applied, applied from the next connection, or refused. Its acknowledgement follows. The settings and the reason aren't logged: the application has them, in the simple model's event (`iotc_cfg_event_t`). |
@@ -287,10 +287,10 @@ serialNumber, as the client ID, is longer than the profile allows
 (MQTT-10); 12 `crypto`: PSA didn't start.
 
 **Registration states**, as `iotc_reg_state_t`: 0 `offline`,
-1 `subscribing`, 2 `registering`, 3 `registered`, 4 `refused`.
+1 `subscribing`, 2 `registering`, 3 `registered`, 4 `refused`, 5 `held`.
 
 **Registration results**, the acknowledgement's `result`: 0 `stored`,
-1 `refused`.
+1 `refused`, 2 `hold`.
 
 **Registration reasons**, as `iotc_reg_why_t`: 0 `other_request`: an
 acknowledgement of another request ID; 1 `repeated`: a second

@@ -343,10 +343,24 @@ static void test_acknowledgements_of_another_request_or_again_change_nothing(voi
     TEST_ASSERT_EQUAL_STRING("other_request", fake_pal_log_str(&pal, last_log("reg.ignored"), "why"));
 
     ack(req, "stored", NULL);
-    ack(req, "refused", "too late");
+    pal.n_log = 0;
+    ack(req, "stored", NULL);   /* the same word again */
     TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERED, iotc_reg_state(&reg));
     TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_REGISTERED));
-    TEST_ASSERT_EQUAL_UINT(0, count_reg(IOTC_REG_EV_REFUSED));
+    TEST_ASSERT_EQUAL_STRING("repeated", fake_pal_log_str(&pal, last_log("reg.ignored"), "why"));
+    TEST_ASSERT_EQUAL_INT(-1, last_log("reg.ack"));
+
+    ack(req, "hold", NULL);
+    pal.n_log = 0;
+    ack(req, "hold", "again");
+    TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_HELD));
+    TEST_ASSERT_EQUAL_STRING("repeated", fake_pal_log_str(&pal, last_log("reg.ignored"), "why"));
+
+    ack(req, "refused", "no");
+    pal.n_log = 0;
+    ack(req, "refused", "still no");
+    TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_REFUSED));
+    TEST_ASSERT_EQUAL_STRING("no", refused_reason);
     TEST_ASSERT_EQUAL_STRING("repeated", fake_pal_log_str(&pal, last_log("reg.ignored"), "why"));
 }
 
@@ -374,43 +388,149 @@ static void test_acknowledgements_not_as_the_contract_has_them_are_ignored(void)
     }
 }
 
-static void test_refused_it_says_why_and_sends_nothing_more_on_the_connection(void)
+static void test_refused_it_says_why_keeps_the_gate_shut_and_asks_again(void)
 {
+    char first[9];
+    uint32_t sent_at;
+
     connected_with_reg();
     subacks();
     (void)registration();
+    sent_at = pal.now_ms;
+    memcpy(first, req, sizeof(first));
     ack(req, "refused", "serial does not match the certificate");
     TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
     TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_REFUSED));
     TEST_ASSERT_EQUAL_STRING("serial does not match the certificate", refused_reason);
+    TEST_ASSERT_EQUAL_STRING("refused", fake_pal_log_str(&pal, last_log("reg.ack"), "result"));
     TEST_ASSERT_EQUAL_INT(IOTC_E_GATED, iotc_publish(&client, &msg, NULL));
 
-    run_until(pal.now_ms + 2U * REFUSED_MS);   /* past the refused delay too */
-    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
-    TEST_ASSERT_TRUE(nothing_more_sent());
+    /* Asked again on the same connection, at the resend's pace, not after
+     * the refused delay: a message can't send a device away (REG-6). */
+    TEST_ASSERT_TRUE(next_registration(sent_at, 2000U) < REFUSED_MS);
+    TEST_ASSERT_EQUAL_STRING(first, req);
+    ack(req, "stored", NULL);
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERED, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
 }
 
-static void test_refused_it_registers_on_a_later_connection_only_after_the_delay(void)
+static void test_refused_it_registers_on_a_later_connection_at_once(void)
 {
-    uint32_t refused_at;
-
     connected_with_reg();
     subacks();
     (void)registration();
     ack(req, "refused", "not yet");
-    refused_at = pal.now_ms;
     lose();
+    TEST_ASSERT_EQUAL_UINT(0, count_reg(IOTC_REG_EV_UNREGISTERED));   /* it wasn't registered */
     reconnect(false);
-    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
-    subacks();   /* subscribed in the meantime */
-    TEST_ASSERT_TRUE(nothing_more_sent());
-
-    run_until(refused_at + REFUSED_MS - 1U);
-    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
-    TEST_ASSERT_TRUE(nothing_more_sent());
-    run_until(refused_at + REFUSED_MS);
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_SUBSCRIBING, iotc_reg_state(&reg));
+    subacks();
     TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERING, iotc_reg_state(&reg));
     (void)registration();
+}
+
+/* --- Held (REG-13, REG-14) ------------------------------------------------------- */
+
+static void test_held_the_gate_stays_shut_and_it_asks_again_until_released(void)
+{
+    char first[9];
+    uint32_t sent_at;
+
+    connected_with_reg();
+    subacks();
+    (void)registration();
+    sent_at = pal.now_ms;
+    memcpy(first, req, sizeof(first));
+    ack(req, "hold", "configuration differs");
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_HELD, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_HELD));
+    TEST_ASSERT_EQUAL_STRING("configuration differs", held_reason);
+    TEST_ASSERT_EQUAL_STRING("held", fake_pal_log_str(&pal, last_log("reg.state"), "reg_state"));
+    TEST_ASSERT_EQUAL_STRING("hold", fake_pal_log_str(&pal, last_log("reg.ack"), "result"));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_GATED, iotc_publish(&client, &msg, NULL));
+
+    (void)next_registration(sent_at, 2000U);
+    TEST_ASSERT_EQUAL_STRING(first, req);
+    ack(req, "stored", NULL);   /* released */
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERED, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_REGISTERED));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+}
+
+static void test_a_hold_needs_no_reason_and_a_long_one_is_cut(void)
+{
+    char long_reason[IOTC_REG_REASON_MAX + 20];
+
+    connected_with_reg();
+    subacks();
+    (void)registration();
+    ack(req, "hold", NULL);
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_HELD, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_STRING("(none)", held_reason);
+
+    memset(long_reason, 'r', sizeof(long_reason) - 1U);
+    long_reason[sizeof(long_reason) - 1U] = '\0';
+    ack(req, "refused", long_reason);
+    TEST_ASSERT_EQUAL_size_t(IOTC_REG_REASON_MAX, strlen(refused_reason));
+}
+
+static void test_a_later_word_replaces_an_earlier_one(void)
+{
+    uint32_t sent_at;
+
+    registered();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    (void)sent_publish();   /* the application's */
+
+    /* hold after stored: the gate shuts again, and it asks again. */
+    sent_at = pal.now_ms;
+    ack(req, "hold", "operator's hold");
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_HELD, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_HELD));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_GATED, iotc_publish(&client, &msg, NULL));
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* not at once: after its backoff */
+    (void)next_registration(sent_at, IOTC_REG_RESEND_MAX_MS);
+
+    /* refused after hold, then stored after refused. */
+    ack(req, "refused", "decommissioned");
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_STRING("decommissioned", refused_reason);
+    ack(req, "stored", NULL);
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERED, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_UINT(2, count_reg(IOTC_REG_EV_REGISTERED));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+
+    /* A connection that ends while held tells the application nothing
+     * more: the gate was shut already. */
+    ack(req, "hold", NULL);
+    lose();
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_OFFLINE, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_UINT(0, count_reg(IOTC_REG_EV_UNREGISTERED));
+}
+
+static void test_it_asks_again_at_one_pace_whatever_the_answer(void)
+{
+    static const char *const answers[] = { NULL, "hold", NULL, "refused", "hold", NULL, "hold", "refused", NULL };
+    uint32_t sent_at;
+    uint32_t limit = 2000U;
+
+    connected_with_reg();
+    subacks();
+    (void)registration();
+    sent_at = pal.now_ms;
+    for (size_t n = 0; n < sizeof(answers) / sizeof(answers[0]); n++) {
+        uint32_t wait;
+
+        if (answers[n] != NULL) {
+            ack(req, answers[n], "a reason");   /* an answer doesn't restart the backoff */
+        }
+        wait = next_registration(sent_at, limit);
+        TEST_ASSERT_TRUE_MESSAGE(wait >= limit / 2U, "a resend before half the limit");
+        sent_at = pal.now_ms;
+        limit = limit * 2U > IOTC_REG_RESEND_MAX_MS ? IOTC_REG_RESEND_MAX_MS : limit * 2U;
+    }
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REG_RESEND_MAX_MS, limit);
 }
 
 #if !IOTC_MQTT_V311   /* MQTT 3.1.1 has no Maximum Packet Size: the SUBSCRIBE goes */
@@ -476,7 +596,31 @@ static void test_a_refused_subscription_is_a_refusal(void)
     TEST_ASSERT_EQUAL_UINT(1, count_reg(IOTC_REG_EV_REFUSED));
     TEST_ASSERT_EQUAL_STRING("subscription refused", refused_reason);
     TEST_ASSERT_EQUAL_STRING("subscribe_refused", fake_pal_log_str(&pal, last_log("reg.failed"), "why"));
+    run_until(pal.now_ms + 2U * REFUSED_MS);   /* the server's refusal: nothing more on this connection */
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
     TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+/* The server's word, unlike the cloud's refused: the refused delay before
+ * the next registration, on a later connection too. */
+static void test_after_a_refused_subscription_it_registers_again_only_after_the_delay(void)
+{
+    uint32_t refused_at;
+
+    connected_with_reg();
+    subacks_with(FAKE_SUBACK_REFUSED(0x87), 0);
+    refused_at = pal.now_ms;
+    lose();
+    reconnect(false);
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
+    subacks();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    run_until(refused_at + REFUSED_MS - 1U);
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REFUSED, iotc_reg_state(&reg));
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    run_until(refused_at + REFUSED_MS);
+    TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERING, iotc_reg_state(&reg));
+    (void)registration();
 }
 
 static void test_no_random_bytes_no_registration_until_there_are(void)
@@ -520,8 +664,12 @@ int main(void)
     RUN_TEST(test_it_waits_for_its_subscription_made_again_after_a_lost_session);
     RUN_TEST(test_acknowledgements_of_another_request_or_again_change_nothing);
     RUN_TEST(test_acknowledgements_not_as_the_contract_has_them_are_ignored);
-    RUN_TEST(test_refused_it_says_why_and_sends_nothing_more_on_the_connection);
-    RUN_TEST(test_refused_it_registers_on_a_later_connection_only_after_the_delay);
+    RUN_TEST(test_refused_it_says_why_keeps_the_gate_shut_and_asks_again);
+    RUN_TEST(test_refused_it_registers_on_a_later_connection_at_once);
+    RUN_TEST(test_held_the_gate_stays_shut_and_it_asks_again_until_released);
+    RUN_TEST(test_a_hold_needs_no_reason_and_a_long_one_is_cut);
+    RUN_TEST(test_a_later_word_replaces_an_earlier_one);
+    RUN_TEST(test_it_asks_again_at_one_pace_whatever_the_answer);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while);
 #endif
@@ -529,6 +677,7 @@ int main(void)
     RUN_TEST(test_a_registration_larger_than_the_server_takes_is_tried_after_its_backoff);
 #endif
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
+    RUN_TEST(test_after_a_refused_subscription_it_registers_again_only_after_the_delay);
     RUN_TEST(test_no_random_bytes_no_registration_until_there_are);
     RUN_TEST(test_the_state_is_logged);
     return UNITY_END();

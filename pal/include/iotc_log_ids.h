@@ -243,8 +243,10 @@
     X(IOTC_VOCAB_REG_STATE, 2, "registering") \
     X(IOTC_VOCAB_REG_STATE, 3, "registered") \
     X(IOTC_VOCAB_REG_STATE, 4, "refused") \
+    X(IOTC_VOCAB_REG_STATE, 5, "held") \
     X(IOTC_VOCAB_REG_RESULT, 0, "stored") \
     X(IOTC_VOCAB_REG_RESULT, 1, "refused") \
+    X(IOTC_VOCAB_REG_RESULT, 2, "hold") \
     X(IOTC_VOCAB_REG_WHY, 0, "other_request") \
     X(IOTC_VOCAB_REG_WHY, 1, "repeated") \
     X(IOTC_VOCAB_REG_WHY, 2, "invalid") \

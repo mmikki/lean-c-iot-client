@@ -1,7 +1,10 @@
 /*
- * The registration module's states (REG-4 to REG-8; api-design.md, section
- * 5.2): subscribe, register, resend with backoff until the acknowledgement,
- * then open the gate; or, refused, wait the refused delay. It runs in the
+ * The registration module's states (REG-4 to REG-8, REG-13, REG-14;
+ * api-design.md, sections 5.2 and 29): subscribe, register, and ask again
+ * with backoff until the cloud answers `stored`, which opens the gate. Its
+ * answer is its current word: `hold` and `refused` keep the gate shut, and
+ * a later word replaces an earlier one. Only the server's refusal of a
+ * subscription stops the module, for the refused delay. It runs in the
  * client's loop, on the public API and the module interface only (REG-1).
  */
 #include <string.h>
@@ -178,10 +181,34 @@ static void send_registration(iotc_reg_t *r, uint32_t now)
     r->send_ms = now + next_wait(r);
 }
 
-/* --- Refused (REG-6) ---------------------------------------------------------------- */
+/* --- Refused and held (REG-6, REG-13) --------------------------------------------------- */
 
-/* Nothing more on this connection, and no registration on a later one
- * until the refused delay is over. */
+/* Whether the module asks again: until `stored`, unless the server
+ * refused a subscription, on this connection or within the refused delay
+ * on a later one (REG-14). */
+static bool asking(const iotc_reg_t *r)
+{
+    return r->state == IOTC_REG_REGISTERING || r->state == IOTC_REG_HELD ||
+           (r->state == IOTC_REG_REFUSED && !r->refused_here && !r->refused_wait);
+}
+
+static const char *keep_reason(iotc_reg_t *r, const char *reason, size_t len)
+{
+    if (reason == NULL) {
+        r->reason[0] = '\0';
+        return NULL;
+    }
+    if (len > IOTC_REG_REASON_MAX) {
+        len = IOTC_REG_REASON_MAX;
+    }
+    memcpy(r->reason, reason, len);
+    r->reason[len] = '\0';
+    return r->reason;
+}
+
+/* The server won't let the device read its answers: nothing more on this
+ * connection, and no registration on a later one until the refused delay
+ * is over. */
 static void refuse(iotc_reg_t *r, const char *reason, size_t len)
 {
     iotc_mqtt_settings_t s;
@@ -190,13 +217,8 @@ static void refuse(iotc_reg_t *r, const char *reason, size_t len)
     r->refused_here = true;
     r->refused_wait = true;
     r->refused_until = iotc_module_now(r->c) + s.backoff.refused_ms;
-    if (len > IOTC_REG_REASON_MAX) {
-        len = IOTC_REG_REASON_MAX;
-    }
-    memcpy(r->reason, reason, len);
-    r->reason[len] = '\0';
     enter(r, IOTC_REG_REFUSED);
-    emit(r, IOTC_REG_EV_REFUSED, r->reason);
+    emit(r, IOTC_REG_EV_REFUSED, keep_reason(r, reason, len));
 }
 
 /* --- What arrives ------------------------------------------------------------------- */
@@ -218,7 +240,9 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
     size_t req_len = 0;
     size_t result_len = 0;
     size_t reason_len = 0;
-    bool stored;
+    iotc_reg_state_t word;
+    uint32_t result_id;
+    bool has_reason;
 
     if (iotc_json_parse(&j, (const char *)m->payload, m->payload_len) != IOTC_OK ||
         iotc_json_get_u32(&j, "v", &v) != IOTC_OK || v != 1U ||
@@ -227,9 +251,17 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
         iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
         return;
     }
-    stored = str_is(result, result_len, "stored");
-    if ((!stored && !str_is(result, result_len, "refused")) ||
-        (!stored && iotc_json_get_str(&j, "reason", &reason, &reason_len) != IOTC_OK)) {
+    has_reason = iotc_json_get_str(&j, "reason", &reason, &reason_len) == IOTC_OK;
+    if (str_is(result, result_len, "stored")) {
+        word = IOTC_REG_REGISTERED;
+        result_id = 0U;
+    } else if (str_is(result, result_len, "refused") && has_reason) {
+        word = IOTC_REG_REFUSED;
+        result_id = 1U;
+    } else if (str_is(result, result_len, "hold")) {
+        word = IOTC_REG_HELD;
+        result_id = 2U;
+    } else {
         iotc_reg_ignored(r, IOTC_REG_WHY_INVALID);
         return;
     }
@@ -237,26 +269,35 @@ static void on_ack(void *ctx, const iotc_rx_msg_t *m)
         iotc_reg_ignored(r, IOTC_REG_WHY_OTHER_REQUEST);
         return;
     }
-    if (r->state != IOTC_REG_REGISTERING) {
+    /* The cloud's current word (REG-7): the same again changes nothing. */
+    if ((!asking(r) && r->state != IOTC_REG_REGISTERED) || r->state == word) {
         iotc_reg_ignored(r, IOTC_REG_WHY_REPEATED);
         return;
     }
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
         const iotc_log_field_t f[3] = {
-            IOTC_F_NAME(IOTC_KEY_RESULT, stored ? 0U : 1U),
+            IOTC_F_NAME(IOTC_KEY_RESULT, result_id),
             IOTC_F_U32(IOTC_KEY_ATTEMPT, r->attempt),
             IOTC_F_U32(IOTC_KEY_MS, iotc_module_now(r->c) - r->first_ms),
         };
 
-        iotc_log(r->c, stored ? IOTC_LOG_INFO : IOTC_LOG_WARN, IOTC_LOG_REG_ACK, f, 3);
+        iotc_log(r->c, result_id == 0U ? IOTC_LOG_INFO : IOTC_LOG_WARN, IOTC_LOG_REG_ACK, f, 3);
     }
-    if (stored) {
+    if (word == IOTC_REG_REGISTERED) {
         enter(r, IOTC_REG_REGISTERED);
         iotc_module_gate(r->c, &r->m, true);
         emit(r, IOTC_REG_EV_REGISTERED, NULL);
-    } else {
-        refuse(r, reason, reason_len);
+        return;
     }
+    if (r->state == IOTC_REG_REGISTERED) {
+        /* Stopped while registered: shut the gate, and ask again from
+         * where the backoff was. */
+        iotc_module_gate(r->c, &r->m, false);
+        r->send_ms = iotc_module_now(r->c) + next_wait(r);
+    }
+    enter(r, word);
+    emit(r, word == IOTC_REG_HELD ? IOTC_REG_EV_HELD : IOTC_REG_EV_REFUSED,
+         keep_reason(r, has_reason ? reason : NULL, reason_len));
 }
 
 /* --- The hooks ------------------------------------------------------------------------ */
@@ -358,7 +399,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
             deadline = now + REG_RETRY_MS;   /* the model's subscription: look again */
         }
     }
-    if (r->state == IOTC_REG_REGISTERING) {
+    if (asking(r)) {
         if ((int32_t)(now - r->send_ms) >= 0) {
             send_registration(r, now);
         }

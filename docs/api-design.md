@@ -376,7 +376,7 @@ typedef struct {
 typedef enum {
     IOTC_REG_MODEL_WAIT,        /* not yet: register later */
     IOTC_REG_MODEL_READY,       /* register now */
-    IOTC_REG_MODEL_REFUSED      /* the server won't let the model read: a refusal (REG-6) */
+    IOTC_REG_MODEL_REFUSED      /* the server won't let the model read: the server's refusal */
 } iotc_reg_model_state_t;
 
 typedef struct {
@@ -388,8 +388,8 @@ typedef struct {
 typedef struct {
     const iotc_reg_section_t *sections;  size_t n_sections;   /* the application's */
     iotc_reg_model_t model;             /* the configuration model's */
-    uint32_t ack_timeout_ms;            /* then resend, with backoff (REG-5) */
-    iotc_reg_event_fn on_event;         /* registered, refused, unregistered */
+    uint32_t ack_timeout_ms;            /* then ask again, with backoff (REG-5, REG-14) */
+    iotc_reg_event_fn on_event;         /* registered, held, refused, unregistered */
     void    *event_ctx;
 } iotc_reg_config_t;
 
@@ -402,8 +402,14 @@ iotc_status_t iotc_reg_init(iotc_reg_t *r, iotc_t *c, const iotc_reg_config_t *c
 iotc_reg_state_t iotc_reg_state(const iotc_reg_t *r);   /* any task */
 ```
 
-Registration events: `IOTC_REG_EV_REGISTERED`, `IOTC_REG_EV_REFUSED` (with
-the cloud's reason) and `IOTC_REG_EV_UNREGISTERED` (the connection ended).
+Registration events: `IOTC_REG_EV_REGISTERED` (`stored`: the gate is
+open), `IOTC_REG_EV_HELD` (`hold`, with the cloud's reason if it gave
+one: the gate is shut, configuration goes on; REG-13),
+`IOTC_REG_EV_REFUSED` (`refused`, or the server's refusal of a
+subscription, with the reason) and `IOTC_REG_EV_UNREGISTERED` (the
+connection ended while registered). The acknowledgement is the cloud's
+current word: a later one replaces an earlier one, so the events can
+follow each other in any order on a connection (REG-7).
 What the cloud configures is the model's to report: the reconciled
 model's domains and their events are in `iotc_recon.h`, the simple
 model's handlers (`iotc_cfg_domain_t`, check and apply) and its events in
@@ -416,16 +422,31 @@ stateDiagram-v2
     [*] --> Offline
     Offline --> Subscribing: connected
     Subscribing --> Registering: SUBACK for register/ack, and the model ready
-    Registering --> Registering: no ack in time, resend with backoff
-    Registering --> Registered: ack stored, open the gate
-    Registering --> Refused: ack refused
+    Subscribing --> Refused: the server refuses a subscription
+    Registering --> Registering: no answer in time, ask again with backoff
+    Registering --> Registered: stored, open the gate
+    Registering --> Held: hold
+    Registering --> Refused: refused
+    Registered --> Held: hold, shut the gate
+    Registered --> Refused: refused, shut the gate
+    Held --> Registered: stored, open the gate
+    Held --> Refused: refused
+    Refused --> Registered: stored, open the gate
+    Refused --> Held: hold
     Registered --> Offline: disconnected, close the gate
+    Held --> Offline: disconnected
     Refused --> Offline: disconnected
     Subscribing --> Offline: disconnected
     Registering --> Offline: disconnected
+    note right of Held
+        asks again with the same req,
+        with one backoff, until stored (REG-14)
+    end note
     note right of Refused
-        no registration until the
-        refused delay is over (REG-6)
+        the cloud's: asks again too (REG-6).
+        The server's: nothing more on the
+        connection, and no registration
+        until the refused delay is over
     end note
 ```
 
@@ -4920,3 +4941,21 @@ The fallback, as step 19, after this one:
 - **The cloud guide** gains two rows in its table of what the cloud must
   do: a release takes more authority than a configuration change, and a
   device is sent away at the broker, not with `refused`.
+
+### 29.12 29b: registration (2026-12-18)
+
+- **`IOTC_REG_HELD` and `IOTC_REG_EV_HELD` come last** in their enums,
+  so the log's numbers for the others stay: `held` is registration state
+  5, and `hold` result 2.
+- **The module asks again in `REGISTERING`, `HELD`, and `REFUSED` by the
+  cloud,** at one backoff: an answer doesn't restart it. Stopped while
+  registered, it asks again after the backoff's next wait, not at once.
+- **A server's refusal of a subscription,** the module's or the model's,
+  keeps today's behaviour: nothing more on the connection, and the
+  refused delay before the next registration. That is the broker's word,
+  not a message's, as 29.2 asks.
+- **`hold` takes a reason or none;** `refused` still needs one.
+- **The simple model's system tests** now show a refused device asking
+  again and let in by a later `stored`, and a held one released, then
+  held again. The reconciled model's, with the digest, are 29c's.
+

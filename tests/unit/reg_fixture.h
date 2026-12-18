@@ -17,6 +17,7 @@ extern iotc_reg_config_t rcfg;
 extern iotc_reg_event_t reg_events[16];
 extern unsigned int n_reg_events;
 extern char refused_reason[IOTC_REG_REASON_MAX + 1];
+extern char held_reason[IOTC_REG_REASON_MAX + 1];   /* "(none)" for a hold without one */
 extern char req[9];                 /* the last registration's request ID */
 extern unsigned int section_calls;
 extern iotc_status_t section_status;
@@ -56,5 +57,8 @@ void registered(void);
 int last_log(const char *event);
 /* Step at each deadline until t, without anything arriving. */
 void run_until(uint32_t t);
+/* Step at each deadline until the module sends again, at most limit_ms
+ * on: the registration, and the wait since sent_at. */
+uint32_t next_registration(uint32_t sent_at, uint32_t limit_ms);
 
 #endif

@@ -78,7 +78,7 @@ static void test_the_registrations_names_are_its_enums(void)
     static const named_t states[] = {
         { IOTC_REG_OFFLINE, "offline" }, { IOTC_REG_SUBSCRIBING, "subscribing" },
         { IOTC_REG_REGISTERING, "registering" }, { IOTC_REG_REGISTERED, "registered" },
-        { IOTC_REG_REFUSED, "refused" },
+        { IOTC_REG_REFUSED, "refused" }, { IOTC_REG_HELD, "held" },
     };
     static const named_t whys[] = {
         { IOTC_REG_WHY_OTHER_REQUEST, "other_request" }, { IOTC_REG_WHY_REPEATED, "repeated" },
@@ -93,7 +93,7 @@ static void test_the_registrations_names_are_its_enums(void)
         { IOTC_CFG_APPLIED, "applied" }, { IOTC_CFG_APPLIED_NEXT_CONNECTION, "applied_next_connection" },
         { IOTC_CFG_REFUSED, "refused" },
     };
-    static const named_t results[] = { { 0, "stored" }, { 1, "refused" } };
+    static const named_t results[] = { { 0, "stored" }, { 1, "refused" }, { 2, "hold" } };
 
     names_are(IOTC_KEY_REG_STATE, states, COUNT(states));
     names_are(IOTC_KEY_WHY, whys, COUNT(whys));

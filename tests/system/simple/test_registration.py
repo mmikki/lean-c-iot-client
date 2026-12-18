@@ -5,7 +5,7 @@ domains kept across a restart with --state-dir."""
 
 from __future__ import annotations
 
-from conftest import COMMAND, REFUSED_MS, REGISTER, REPLY, SERIAL, TELEMETRY, V311
+from conftest import COMMAND, REGISTER, REPLY, SERIAL, TELEMETRY, V311
 
 ACK_TIMEOUT_MS = 1000
 
@@ -68,9 +68,9 @@ def test_an_acknowledgement_of_another_request_or_a_second_one_changes_nothing(d
 
     handler.ack(req)
     device.wait_for_log("app.registered")
-    handler.ack(req, "refused", "too late")
+    handler.ack(req)  # the same word again
     device.wait_for_log("reg.ignored", why="repeated")
-    device.expect_no_log("app.registration_refused", duration=0.5)
+    device.expect_no_log("app.registered", duration=0.5)
 
 
 def test_publishes_wait_for_the_acknowledgement_on_every_connection(device, link, handler, cloud, journal):
@@ -198,18 +198,34 @@ def test_a_domain_too_large_to_receive_is_never_taken(device, link, handler):
     assert handler.config_ack("telemetry")["result"] == "applied"
 
 
-def test_refused_it_registers_again_only_after_the_refused_delay(device, link, handler):
+def test_refused_it_stays_connected_and_asks_again_until_stored(device, link, handler):
+    """A refused registration only stops the device: it stays connected,
+    its gate shut, and asks again with the same request; the cloud's later
+    word lets it in (REG-6, REG-7, REG-14)."""
     device.start(*REGISTERING)
     req = handler.registration()["req"]
     handler.ack(req, "refused", "serial does not match the certificate")
-    refused = device.wait_for_log("app.registration_refused", reason="serial does not match the certificate")
-    handler.cloud.expect_no_publish(REGISTER, duration=2 * ACK_TIMEOUT_MS / 1000)  # not on this connection
+    device.wait_for_log("app.registration_refused", reason="serial does not match the certificate")
+    assert handler.registration()["req"] == req  # asked again, on the same connection
+    handler.ack(req, "stored")
+    device.wait_for_log("app.registered")
+    device.expect_no_log("conn.failed", duration=0.1)
 
-    link.drop_connections()
-    device.wait_for_log("conn.state", state="connected")
-    again = handler.registration()
-    waited = again and device.wait_for_log("reg.sent", attempt=1).record.mono_time - refused.record.mono_time
-    assert waited >= REFUSED_MS / 1000 - SLACK
+
+def test_held_it_asks_again_and_is_let_in_when_released(device, link, handler):
+    """hold keeps the gate shut until the cloud releases the device with
+    stored; a later hold shuts it again (REG-7, REG-13)."""
+    device.start(*REGISTERING)
+    req = handler.registration()["req"]
+    handler.ack(req, "hold", "configuration differs")
+    device.wait_for_log("reg.state", reg_state="held")
+    device.wait_for_log("app.registration_held", reason="configuration differs")
+    assert handler.registration()["req"] == req
+    handler.ack(req, "stored")
+    device.wait_for_log("app.registered")
+    handler.ack(req, "hold")
+    device.wait_for_log("reg.state", reg_state="held")
+    assert handler.registration()["req"] == req  # asking again once held
 
 
 def test_a_publish_to_another_devices_topic_is_refused(device, link, cloud):

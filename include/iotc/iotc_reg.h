@@ -1,5 +1,5 @@
 /*
- * lean-c-iot-client: the registration module (REG-1 to REG-12). Optional.
+ * lean-c-iot-client: the registration module (REG-1 to REG-14). Optional.
  * The gate before anything else is sent, shared by both configuration
  * models, which fill its config section through iotc_reg_model_t.
  * docs/api-design.md, section 5; the messages are in api/asyncapi.yaml.
@@ -27,7 +27,7 @@ typedef struct {
 typedef enum {
     IOTC_REG_MODEL_WAIT,        /* not yet: register later */
     IOTC_REG_MODEL_READY,       /* register now */
-    IOTC_REG_MODEL_REFUSED      /* the server won't let the model read: a refusal (REG-6) */
+    IOTC_REG_MODEL_REFUSED      /* the server won't let the model read: the server's refusal */
 } iotc_reg_model_state_t;
 
 typedef struct {
@@ -40,22 +40,28 @@ typedef struct {
     void *ctx;
 } iotc_reg_model_t;
 
+/* The gate is open in REGISTERED only (REG-8). Until the cloud answers
+ * `stored`, the module asks again: in REGISTERING, HELD, and REFUSED by
+ * the cloud (REG-14). REFUSED by the server, which won't let the device
+ * read its answers, asks nothing more on the connection. */
 typedef enum {
     IOTC_REG_OFFLINE,
     IOTC_REG_SUBSCRIBING,
     IOTC_REG_REGISTERING,
     IOTC_REG_REGISTERED,
-    IOTC_REG_REFUSED
+    IOTC_REG_REFUSED,
+    IOTC_REG_HELD               /* the cloud's `hold` (REG-13) */
 } iotc_reg_state_t;
 
 typedef enum {
-    IOTC_REG_EV_REGISTERED,     /* the gate is open */
-    IOTC_REG_EV_REFUSED,        /* reason: the cloud's */
-    IOTC_REG_EV_UNREGISTERED    /* after REGISTERED: the connection ended, and the gate is closed */
+    IOTC_REG_EV_REGISTERED,     /* `stored`: the gate is open */
+    IOTC_REG_EV_REFUSED,        /* `refused`, or the server's refusal: the gate is shut. reason: why */
+    IOTC_REG_EV_UNREGISTERED,   /* after REGISTERED: the connection ended, and the gate is closed */
+    IOTC_REG_EV_HELD            /* `hold`: the gate is shut, configuration goes on. reason: the cloud's, or NULL */
 } iotc_reg_event_type_t;
 
 typedef struct {
-    const char *reason;         /* REFUSED; valid during the call.
+    const char *reason;         /* REFUSED and HELD; valid during the call.
                                  * The cloud's as it sent it, JSON escapes and all. */
     iotc_reg_event_type_t type;
 } iotc_reg_event_t;
@@ -78,8 +84,9 @@ typedef struct {
 /* A section's name, at most (common.schema.json). */
 #define IOTC_REG_NAME_MAX 32
 
-/* Resending (REG-5): the first wait for an acknowledgement, when the
- * configuration gives none, and the longest wait it doubles to. */
+/* Asking (REG-5, REG-14): the first wait for an answer, when the
+ * configuration gives none, and the longest wait it doubles to, whatever
+ * the cloud answers meanwhile. */
 #ifndef IOTC_REG_ACK_TIMEOUT_MS
 #define IOTC_REG_ACK_TIMEOUT_MS 10000U
 #endif
@@ -110,12 +117,13 @@ typedef struct iotc_reg {
     uint32_t send_ms;               /* REGISTERING: when the next goes */
     uint32_t resend_limit;          /* the next wait's longest */
 
-    /* A refusal (REG-6): nothing more on its connection, and no
-     * registration on another until refused_until. */
+    /* The server's refusal of the module's or the model's subscription:
+     * nothing more on its connection, and no registration on another until
+     * refused_until. The cloud's `refused` sets none of them (REG-6). */
     bool refused_here;
     bool refused_wait;
     uint32_t refused_until;
-    char reason[IOTC_REG_REASON_MAX + 1];
+    char reason[IOTC_REG_REASON_MAX + 1];   /* the last refusal's or hold's */
 
     /* The registration. */
     char payload[IOTC_REG_PAYLOAD_MAX];

@@ -11,6 +11,7 @@ iotc_reg_config_t rcfg;
 iotc_reg_event_t reg_events[16];
 unsigned int n_reg_events;
 char refused_reason[IOTC_REG_REASON_MAX + 1];
+char held_reason[IOTC_REG_REASON_MAX + 1];
 char req[9];
 unsigned int section_calls;
 iotc_status_t section_status;
@@ -50,6 +51,9 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
     if (e->type == IOTC_REG_EV_REFUSED) {
         snprintf(refused_reason, sizeof(refused_reason), "%s", e->reason);
     }
+    if (e->type == IOTC_REG_EV_HELD) {
+        snprintf(held_reason, sizeof(held_reason), "%s", e->reason != NULL ? e->reason : "(none)");
+    }
     if (also_on_reg_event != NULL) {
         also_on_reg_event(e);
     }
@@ -76,6 +80,7 @@ void reg_defaults(void)
     rcfg.on_event = on_reg_event;
     n_reg_events = 0;
     refused_reason[0] = '\0';
+    held_reason[0] = '\0';
     section_calls = 0;
     section_status = IOTC_OK;
     iotc_transport_plain_tls_version = 0x0304U;
@@ -193,4 +198,18 @@ void run_until(uint32_t t)
         pal.now_ms = (int32_t)(next - t) < 0 ? next : t;
     }
     (void)settle();
+}
+
+uint32_t next_registration(uint32_t sent_at, uint32_t limit_ms)
+{
+    uint32_t next = settle();
+
+    /* At each deadline, the module's or the loop's own, until it sends. */
+    while (nothing_more_sent()) {
+        TEST_ASSERT_TRUE_MESSAGE(next - sent_at <= limit_ms, "no registration within the limit");
+        pal.now_ms = next;
+        next = settle();
+    }
+    (void)registration();
+    return pal.now_ms - sent_at;
 }
