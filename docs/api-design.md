@@ -4989,3 +4989,158 @@ The fallback, as step 19, after this one:
   gate shut, asks again with the new digest, and is released; on both
   brokers.
 
+
+## 30. Step 19: the `mqtt` domain falls back (cloud guide, section 8)
+
+Drafted on 2026-12-18, at the owner's request, for the owner's review,
+from 29.6, where the owner agreed to the fallback as a step of its own.
+Approved by the owner on 2026-12-18, with the answers in 30.9.
+
+### 30.1 What it is for
+
+A configuration must never cut a device off for good (cloud guide,
+section 8). 29.6 found the one setting in the `mqtt` domain that can:
+`keep_alive_s`. The checkpoint (step 18) can put a device right only if
+the device can reach it, so a device whose new `mqtt` content keeps it
+from being answered must go back, by itself, to content that worked.
+
+### 30.2 What a setting can break, looked at again
+
+Before planning, 29.6's table was checked against what each setting
+touches:
+
+- **The backoff settings only time the attempts.** No attempt fails
+  because of them: they can't cut a device off, only slow it. A fallback
+  for them would never be triggered.
+- **`keep_alive_s` is in the CONNECT,** and nowhere before it. So it can
+  fail an attempt only after the TLS handshake: a broker that refuses the
+  CONNECT for it (an MQTT 3.1.1 broker with a lower maximum may; MQTT 5's
+  answers with its own Server Keep Alive instead), or a connection lost
+  before the registration is answered.
+- **A NAT or mobile network that drops idle connections** sooner than
+  the keep-alive drops them only after a while idle. The device then
+  reconnects, is answered each time, and is reachable, if not well. That
+  isn't cut off: the cloud can see it in the reconnects and fix it.
+
+So the fallback has one job: a CONNECT that the `mqtt` content keeps
+from being answered.
+
+### 30.3 When content is on trial, and when it passes
+
+- **New `mqtt` content is on trial** from when it is applied until a
+  connection with it has its registration answered, `stored` or `hold`:
+  the checkpoint is the proof that the device can be reached. Without
+  the registration module, until a connection is established.
+- **The trial survives a restart:** the domain's record says that it is
+  on trial, with the content it replaced kept beside it. The count of
+  failures is in RAM, so a restart gives the content as many tries
+  again.
+
+### 30.4 What counts as a failure (question 2)
+
+Proposed: an attempt with the content on trial that got through the TLS
+handshake but wasn't answered:
+
+- CONNACK refused, or the connection closed before the CONNACK;
+- the connection lost before the registration was answered.
+
+Not counted:
+
+- **DNS, TCP and TLS failures,** before the CONNECT: no setting in the
+  domain plays a part there, so a network outage, however long, never
+  turns into a fallback.
+- **A TLS alert that refuses the device** (CONN-10): deauthorizing a
+  device must not reset its settings.
+
+A CONNACK refusal does count, although it is a refusal (CONN-9),
+because the keep-alive is in the CONNECT and a broker may refuse it. A
+device deauthorized by CONNACK while its content is on trial therefore
+falls back; that is harmless, as the fallback is reported, reversible,
+and only to content that worked.
+
+### 30.5 How the cloud learns of it (question 1)
+
+The fallback changes what the device runs; the cloud must see it, or the
+digest and the reports would claim content the device has left.
+
+| Option | The device | The cloud sees | Against |
+|---|---|---|---|
+| **A, proposed: a late rejection** | Takes the domain back to the state before the change: its `n`, `e`, content and hash. Its next report names the change as `rejected` (RCN-8) | A change the device rejected for itself: held for the agent, never sent again (the PoC's `REJECTED`) | The domain's `n` goes back; the contract and the cloud must allow a rejection after the change was applied |
+| B: drift | Edits the domain itself, back to the content that worked, `e` one more, with an audit event | Drift, which the agent adopts or replaces (design, 2.6) | Drift is the technician's; a build without local edits never drifts, and has no audit queue to say why |
+| C: an override | Keeps the domain, and runs other settings in the core | Nothing, but a log | The cloud believes content the device doesn't run: the digest and the reports would lie |
+
+A fits what happened: the cloud sent a change that the device couldn't
+keep. The cloud's agent already handles a rejected change, and a person
+decides what to send instead. The changes to the contract (30.8):
+
+- a report may name as `rejected` a change it had applied, with the
+  domain back at an earlier `n`;
+- the cloud takes that as the change rejected, whatever its state for
+  it, and fetches the content of the earlier `n` if it no longer keeps
+  it (RCN-10);
+- **the cloud must not send the same content again automatically:**
+  the guide says so, or the device would fall back again and again.
+
+### 30.6 If the content before fails too (question 3)
+
+The content before passed once, but may fail now, such as when the
+broker's limit was lowered after it passed. Proposed: after as many
+failures in a row with content that passed, the device goes back to the
+built-in values, the empty map at `n` 0, as a new device has, reported
+the same way: the domain back at 0, the last change rejected. A device
+can then always return to what it was built with, which its integrator
+tested against the broker.
+
+The built-in values can fail too, but then the firmware itself can't
+connect, which no configuration caused or can fix.
+
+### 30.7 Which models (question 4)
+
+- **The reconciled model, the default:** as above.
+- **The simple model,** kept for teaching, has the same `mqtt` domain
+  and the same risk. Proposed: left out, its limits as they are, and
+  config-simple.md says so. A fallback there needs its own reporting,
+  for a model that has no rejection after the fact.
+
+### 30.8 What changes
+
+- **Contract:** `state.schema.json`'s `rejected` may name a change the
+  device applied and took back; asyncapi-recon.yaml says when. The
+  design (config-reconciliation.md, 2.5) gains the late rejection.
+- **Requirements:** new RCN-20 (on trial, failures, the fallback, its
+  two levels); CONN-10 notes that a TLS refusal doesn't count.
+- **Cloud guide,** section 4: a late rejection, and never sending the
+  same content again by itself; section 8: what the client does.
+- **Device:** the core tells the model of a failed attempt after the
+  handshake (a module hook, or a field in `IOTC_EV_DISCONNECTED`);
+  `recon_own.c` keeps the trial and the content before; a log event,
+  `recon.fallback`, with the level and the rejected change's `n`.
+  `IOTC_MQTT_FALLBACK_TRIES`, proposed 3: with CONNACK refusals waiting
+  the growing refused delay, 35 to 70 minutes from the first failure to
+  the fallback (question 5).
+- **The PoC's cloud:** a rejection after the change was applied.
+
+### 30.9 The owner's answers (2026-12-18)
+
+All five as proposed:
+
+1. **A late rejection:** the device takes the domain back to its state
+   before the change, and reports the change as rejected.
+2. **A failure** is an attempt with the content on trial that got
+   through the TLS handshake but wasn't answered: CONNACK refusals
+   included, network and TLS failures not.
+3. **The second level,** back to the built-in values, is in this step.
+4. **The simple model is left out.** The owner's view: the simple model
+   is fit for learning rather than for serious deployment. The work to
+   harden the reconciled model's security has shown that today's
+   security risks don't allow a naive IoT model to be deployed safely.
+5. **3 failures,** `IOTC_MQTT_FALLBACK_TRIES`, a build-time setting.
+
+### 30.10 Sub-steps
+
+- **30a:** the contract, the design and the PoC's cloud: a late
+  rejection, in Python first, with the PoC's tests.
+- **30b:** the device: the trial and its record, counting failures,
+  both levels, the log event; unit tests.
+- **30c:** system tests: a broker that refuses the keep-alive, on both
+  brokers; the guide and the requirements.
