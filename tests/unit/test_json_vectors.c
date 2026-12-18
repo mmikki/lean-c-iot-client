@@ -119,12 +119,15 @@ static void test_configuration_acks_are_written_as_in_the_contract(void)
 
 static void test_registration_acks_are_read(void)
 {
-    TEST_ASSERT_EQUAL_UINT(2, VECTORS_REGISTRATIONACK_N);
+    TEST_ASSERT_EQUAL_UINT(3, VECTORS_REGISTRATIONACK_N);
     read_vector(&vectors_registrationAck[0]);
     assert_str("req", "9c1f2a07");
     assert_str("result", "stored");
     assert_str("time", "2026-12-08T10:00:00Z");
     read_vector(&vectors_registrationAck[1]);
+    assert_str("result", "hold");
+    assert_str("reason", "configuration differs");
+    read_vector(&vectors_registrationAck[2]);
     assert_str("result", "refused");
     assert_str("reason", "serial does not match the certificate");
 }

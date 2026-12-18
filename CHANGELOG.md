@@ -56,6 +56,16 @@ the public API.
   refusals in a row (log key 55).
 - **`iotc-ref --backoff-refused-max MS`,** the refused delay's largest
   limit.
+- **The registration's `hold`, in the contract** (REG-13, REG-14;
+  cloud-interop.md, question 11, option A): the acknowledgement becomes
+  the cloud's current word, `stored`, `hold` or `refused`, and a later
+  word replaces an earlier one; the device asks again until `stored`. A
+  held device stays connected and configurable with its gate shut. The
+  reconciled model's announcement gains `state`, a digest of the
+  domains, for the cloud to compare. `refused` no longer sends a device
+  away: only the broker or TLS does. Contract and guide only: the
+  device takes them in the next steps (api-design.md, section 29), and
+  until then ignores `hold` and goes on asking.
 - [docs/cloud-guide.md](docs/cloud-guide.md), section 2: refuse with a
   reason code or a TLS alert, never by just closing the connection, as a
   rule in the cloud's must-do table.

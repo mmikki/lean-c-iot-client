@@ -39,6 +39,8 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Tie the client ID to that identity | 2 | Otherwise one device can take another's client ID and push it off. |
 | Acknowledge a registration only after storing it | 3 | The device stops resending on the acknowledgement. |
 | Handle a resent registration idempotently | 3 | Registrations and their acknowledgements are QoS 0 and resent. |
+| If you hold devices, release a hold only with more authority than a configuration change takes | 3 | Otherwise whoever sent the bad configuration can also release it. |
+| Send a device away at the broker, not with a refused registration | 3, 5 | A refused registration only stops the device; it stays connected and asks again. |
 | Acknowledge a state report only after storing it | 4 | The device stops resending on the acknowledgement. |
 | Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
@@ -128,7 +130,8 @@ registration to `d2c/{serial}/register`, with QoS 0
   "platform": { "model": "sensor-x", "fw": "1.2.0", "boot": { "count": 17, "reason": "watchdog" } },
   "app": { "version": "0.4.1" },
   "config": { "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": true,
-              "audit_events": 32, "max_packet": 1920 }
+              "audit_events": 32, "max_packet": 1920,
+              "state": "a1a061e3e9e25c1f9ffc19c037de3299" }
 }
 ```
 
@@ -137,9 +140,29 @@ registration to `d2c/{serial}/register`, with QoS 0
 them. A device in the simple model has the versions of its domains
 there instead ([config-simple.md](config-simple.md)).
 
-Until it has the acknowledgement, the device sends nothing else: no
-telemetry, no configuration reports, no forwarded messages
-(REG-8). One exception: a QoS 1 message the device published on an
+`state` is a digest of every domain the device keeps: the first 16
+bytes of the SHA-256 of the deterministic CBOR map of each domain's name
+to its schema and content hash, `{name: [schema, hash]}`, the same
+values its full report carries (section 4). Compute the same over what
+you intend for the device, and compare. The example is a device with
+two domains, `debug` and `mqtt`, both at schema 1 and empty (`a0`):
+
+```text
+a2                                         map, 2 entries, keys in deterministic order
+  64 6d717474                              "mqtt"
+  82 01 50 c19a797fa1fd590cd2e5b42d1cf5f246  [1, hash of a0]
+  65 6465627567                            "debug"
+  82 01 50 c19a797fa1fd590cd2e5b42d1cf5f246  [1, hash of a0]
+SHA-256, first 16 bytes:                   a1a061e3e9e25c1f9ffc19c037de3299
+```
+
+A device built before `state` was added (api-design.md, section 29)
+leaves it out: compare its full report instead.
+
+Until the answer is `stored`, the device's gate is shut: no
+telemetry, no application messages, no forwarded messages
+(REG-8). Only its configuration model's messages pass, and they wait
+for an answer, `stored` or `hold`. One exception: a QoS 1 message the device published on an
 earlier connection, while registered, and that wasn't acknowledged, comes
 again as soon as the session resumes (architecture, R-16). Accept it.
 
@@ -150,7 +173,7 @@ again as soon as the session resumes (architecture, R-16). Accept it.
 2. **Cross-check `serial`.** If it doesn't match the topic, refuse, and
    raise an alarm: the device's firmware or certificate is wrong.
 3. **Store the registration,** keyed by serial number and `req`.
-4. **Then acknowledge** on `c2d/{serial}/register/ack`, with QoS 0 and the
+4. **Then answer** on `c2d/{serial}/register/ack`, with QoS 0 and the
    same `req`
    ([register-ack.schema.json](../api/schemas/register-ack.schema.json)):
 
@@ -158,28 +181,69 @@ again as soon as the session resumes (architecture, R-16). Accept it.
    { "v": 1, "req": "9c1f2a07", "result": "stored", "time": "2026-12-11T10:00:00Z" }
    ```
 
-**Idempotent.** If the acknowledgement is lost, the device sends the same
-registration again with the same `req`: 10 seconds after the first, then
-with backoff, up to 5 minutes apart. A resend stores nothing new and gets
-the same answer. A new connection brings a new `req`, so a new `req` from
-the same device is a new registration, not a duplicate.
+**The answer is your current word** on the connection's registration:
 
-**`req` must match.** The device ignores an acknowledgement with another
-`req`, or a second one for the same `req` (REG-7). Always echo the `req`
-you got.
+| Answer | The device |
+|---|---|
+| `stored` | Registered: its gate opens |
+| `hold` | Held: connected, its gate shut; its configuration model reports, takes changes and answers fetches (REG-13) |
+| `refused` | Not served: connected, its gate shut, the application told your `reason` (REG-6) |
+
+**Idempotent, and asked again.** The device sends the same registration,
+with the same `req`, until the answer is `stored`: 10 seconds after the
+first, then with backoff, up to 5 minutes apart, whatever you answered
+meanwhile (REG-14). A resend stores nothing new; answer it with your
+current word, which may have changed since. A new connection brings a
+new `req`, so a new `req` from the same device is a new registration,
+not a duplicate.
+
+**`req` must match.** The device ignores an answer with another `req`,
+or the same word again (REG-7). A different word on the same `req`
+replaces the earlier one: `hold` after `stored` shuts the gate again.
+Always echo the `req` you got.
 
 **`time`** is optional, in UTC, in exactly the form above. The device may
 use it before it has SNTP, but never to check the server's certificate.
 
-**Refusing.** `"result": "refused"`, with a `reason` for logs. The device
-reports it to its application, stops registering on this connection, and
-waits the long delay before registering on a later one (REG-6). It stays
-connected but sends nothing else. Refuse a device you don't want to
-serve; shut it out (section 5) if it shouldn't connect at all.
+**Holding.** `"result": "hold"`, with an optional `reason`. Hold a
+device whose `state` isn't what you intend, such as one that was offline
+through a change: answer `hold`, take its full report, send what differs
+(section 4), and answer `stored` once its reports show it right. A
+device in sync gets `stored` at once, with no extra round trip.
+Holding is optional: a cloud that never holds sees no change but the
+new field.
 
-**There is no pending state.** Acknowledge every registration you've
-stored, even for a device nobody has assigned a role yet. The device
-learns its role when its configuration arrives.
+Hold a fleet to stop a bad configuration, whether sent by mistake or by
+an attacker with an operator's credentials: disconnect the devices at
+the broker, answer each new registration `hold`, send the right
+configuration or firmware, then release them. Disconnect rather than
+send `hold` on a live connection: the device takes that too, but you
+can't tell that it arrived. **Releasing a hold must take more authority
+than changing a configuration does,** such as another role, a second
+person, or a signed configuration: otherwise whoever sent the bad
+configuration can release it too.
+
+The application decides what being held means for the product, such
+as a safe state for actuators; the client can't know.
+
+**Refusing.** `"result": "refused"`, with a `reason` for logs. The
+device tells its application, keeps its gate shut, stays connected,
+and asks again as above. Refuse a device you won't serve. **A refused
+registration doesn't send a device away,** nor start a wait: a message
+on a topic is the weakest authority you have, and anyone who could
+publish it could otherwise silence a fleet. To send a device away,
+shut it out at the broker (section 5): the device then waits longer
+each time (CONN-10).
+
+**Don't hold for want of a role.** Answer `stored` to a device nobody
+has assigned a role yet: it learns its role when its configuration
+arrives.
+
+**Devices built before `hold`** (api-design.md, section 29) ignore
+`hold` as invalid and go on asking with the gate shut: held, but their
+application isn't told. On `refused` they stop asking on that
+connection, and wait their `refused_ms` before registering on a later
+one.
 
 ## 4. Configuration
 
@@ -419,12 +483,15 @@ So the cloud must not have, or build, capabilities such as:
 
 What the client does on its side: the `mqtt` domain's limits keep a
 mistake, or an attacker, from making the device unreachable or flooding
-it; a refused device tries again at least once a day (CONN-9, and
-CONN-10 when built); and
-the device keeps the configuration and firmware it was given until the
-cloud sends others. Planned with the registration's hold
-([cloud-interop.md](cloud-interop.md), question 11, option A): a
-fallback to the last configuration that connected.
+it; a device refused by the broker or TLS tries again at least once a
+day (CONN-9, CONN-10); a refused registration only stops it, never
+sends it away (REG-6); and the device keeps the configuration and
+firmware it was given until the cloud sends others. The registration's
+hold (section 3) is the checkpoint to put a fleet right after a bad
+configuration. Planned ([api-design.md](api-design.md), 29.6): a
+fallback of the `mqtt` domain to the last content that connected, then
+to the built-in values, as its keep-alive can cut a device off for
+good.
 
 ## 9. Testing the cloud against the device
 

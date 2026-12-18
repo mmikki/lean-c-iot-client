@@ -73,6 +73,11 @@
               "type": "integer",
               "minimum": 64,
               "maximum": 268435455
+            },
+            "state": {
+              "description": "A digest of every domain the device keeps (RCN-4): the first 16 bytes of the SHA-256 of the deterministic CBOR map of each domain's name to the array of its schema and its content's hash, `{name: [schema, hash]}`, in lower-case hex. The cloud computes the same over what it intends for the device: equal, it may answer `stored` at once; different, it holds the device until the full report has put it right (REG-13). Absent from a device built before it: compare the full report instead.",
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
             }
           }
         },
@@ -126,7 +131,8 @@
         "domain_bytes": 512,
         "local_edits": true,
         "audit_events": 32,
-        "max_packet": 1920
+        "max_packet": 1920,
+        "state": "a1a061e3e9e25c1f9ffc19c037de3299"
       }
     },
     {

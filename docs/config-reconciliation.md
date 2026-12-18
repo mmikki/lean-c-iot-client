@@ -384,6 +384,11 @@ a Linux controller with gigabytes of storage.
   exchange. The cloud checks a change against
   them before it sends it, rather than learn of a limit from a refusal,
   and it knows not to expect events from a device without an audit queue.
+- **The announcement carries the state's digest,** `state`: the first 16
+  bytes of the SHA-256 of the deterministic CBOR map of each domain's
+  name to its schema and content hash. The cloud compares it with the
+  same over what it intends, and holds the device until the full report
+  has put it right (REG-13; api-design.md, 29.3).
 - **A change larger than the device takes** is refused to the operator at
   once. One desired before the cloud knew the device's limits, such as a
   profile set before its first connection, isn't sent: the domain is

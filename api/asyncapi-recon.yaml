@@ -146,7 +146,8 @@ operations:
     title: Report the state
     summary: The device's domains, until the cloud has stored the report.
     description: |
-      A full report at each connection, once registered (RCN-4); after a
+      A full report at each connection, once the registration is answered
+      `stored` or `hold` (RCN-4); after a
       change or a local edit, a report of the domains it changed (RCN-7).
       Until acknowledged, the device sends again every resend interval
       (10 s by default) with what the domains have then, under a new

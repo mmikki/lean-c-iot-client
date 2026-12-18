@@ -47,10 +47,12 @@ info:
     sends again until it has one, and the receiver handles a resend
     idempotently (client-plan.md, section 4.1).
 
-    **The device's states** (REG-8). Until the registration is acknowledged
-    on the current connection, the device sends only its registration. The
-    application's own messages, which this document doesn't describe, come
-    after that, on further topics under `d2c/{serial}/` and `c2d/{serial}/`.
+    **The device's states** (REG-8, REG-13). Until the registration is
+    answered `stored` on the current connection, the device's gate is
+    shut: it sends only its registration and its configuration model's
+    messages. The application's own messages, which this document doesn't
+    describe, come after that, on further topics under `d2c/{serial}/` and
+    `c2d/{serial}/`.
 
     **Payloads** are UTF-8 JSON, described by the JSON Schemas in `schemas/`.
     Every message must fit the device's receive buffer, which it reports as
@@ -153,15 +155,18 @@ operations:
       once, the simple one after its own SUBACK (REG-4). The `config`
       section is the model's: the reconciliation module's announcement
       (RCN-4), or the simple model's versions (CFG-4).
-      The device sends again, with backoff, until it has the
-      acknowledgement, with the same `req` on one connection (REG-5).
-      `stored` makes the device registered for the rest of the connection;
-      `refused` stops it registering for a long delay (REG-6). An
-      acknowledgement with another `req`, or a second one, changes nothing
-      (REG-7).
+      The device sends again, with backoff up to 5 minutes, with the same
+      `req` on one connection, until the answer is `stored` (REG-5,
+      REG-14). The acknowledgement is the cloud's current word: `stored`
+      opens the gate; `hold` keeps it shut while the cloud puts the
+      device's configuration right, and the configuration model reports
+      and takes changes meanwhile (REG-13); `refused` keeps it shut, and
+      tells the application why (REG-6). A later word replaces an earlier
+      one; an acknowledgement with another `req`, or the same word again,
+      changes nothing (REG-7).
 
       The cloud's handler acknowledges only after it has stored the
-      registration, and gives a resend the same answer. It takes the
+      registration, and answers a resend with its current word. It takes the
       device's identity from the connection, and refuses a registration
       whose `serial` doesn't match (CLOUD-6).
     bindings:
@@ -259,6 +264,9 @@ components:
       examples:
         - name: stored
           payload: { v: 1, req: 9c1f2a07, result: stored, time: '2026-12-08T10:00:00Z' }
+        - name: hold
+          summary: The device's `state` isn't what the cloud intends; the cloud releases it once the full report has put it right.
+          payload: { v: 1, req: 9c1f2a07, result: hold, reason: configuration differs }
         - name: refused
           payload: { v: 1, req: 9c1f2a07, result: refused, reason: serial does not match the certificate }
 

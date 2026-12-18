@@ -4900,3 +4900,23 @@ The fallback, as step 19, after this one:
   once answered; the system tests' cloud answers `hold` and releases;
   system tests on both brokers.
 - **Step 19, planned after:** the `mqtt` fallback (29.6).
+
+### 29.11 29a: the contract (2026-12-18)
+
+- **`state` is optional in the schema,** for good: devices built before
+  it leave it out, and the cloud compares their full report instead.
+  The system tests in 29c check that the device sends it.
+- **asyncapi.yaml's `first-boot` example gains `state` in 29c,** with
+  the code: the unit tests check that the device writes that example
+  byte for byte. The schema's own example has it now.
+- **The digest's worked example** is in the cloud guide, section 3: two
+  empty domains at schema 1 give `a1a061e3e9e25c1f9ffc19c037de3299`,
+  checked against the PoC's deterministic CBOR.
+- **Devices built before `hold`** take it as an invalid acknowledgement,
+  ignore it and go on asking with the gate shut: held, without the
+  application being told. The guide says so.
+- **The requirements** say what is built and what isn't: REG-6, REG-7
+  and RCN-4 are Partial, and REG-13 and REG-14 Open, until 29b and 29c.
+- **The cloud guide** gains two rows in its table of what the cloud must
+  do: a release takes more authority than a configuration change, and a
+  device is sent away at the broker, not with `refused`.
