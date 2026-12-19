@@ -514,10 +514,14 @@ connection already up:
   one it has disabled (disabling only ends the connection). Deauthorize
   in front of it, at a TLS terminator, or with an authentication plugin
   of your own.
-- **EMQX** checks a subscription when it is made, and may cache its
-  decisions for a client a while: after a change, clear the client's
-  cache or kick it, through its REST API. Deauthorize with its ban
-  list, and kick the client if it is connected.
+- **EMQX** checks a publish against its rules when it is made, so a
+  changed rule, loaded again (its REST API, or `emqx ctl conf load`),
+  applies to connections already up; a subscription it checks only
+  when it is made. It may cache its decisions for a client a while:
+  after a change, clear the client's cache (`emqx ctl authz
+  cache-clean`), or kick the client, which with MQTT 5 is a DISCONNECT
+  for an administrative action and with 3.1.1 a close. Deauthorize
+  with its ban list, and kick the client if it is connected.
 - **AWS IoT Core** caches policies: a change takes 6 to 8 minutes to
   apply, and its documentation doesn't say whether a connection already
   open is checked again
@@ -685,7 +689,10 @@ only: the simple model, kept for learning, has no fallback.
   in [`tests/system/conftest.py`](../tests/system/conftest.py)
   (`CloudHandler`), and the PoC's reconciling cloud on the broker in
   [`tests/system/recon_bridge.py`](../tests/system/recon_bridge.py), with
-  Mosquitto and the ACL in section 2. Every message both ways is checked
+  Mosquitto and the ACL in section 2. Limited until released, a kick
+  and a deauthorization are in
+  [`tests/system/test_authorization.py`](../tests/system/test_authorization.py),
+  on Mosquitto and on EMQX. Every message both ways is checked
   against its schema. They are a small reference for the back end.
 - **The schemas** in [`api/schemas/`](../api/schemas/) are the contract.
   Validate what you send against them, and what you receive.

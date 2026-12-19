@@ -76,7 +76,10 @@ the public API.
   for each released one); a hold and a quarantine are one measure;
   deauthorize rather than revoke; how each broker applies a change to
   a connection already up; the gate is no access control. The simple
-  model's `config` topics aren't in the limited policy.
+  model's `config` topics aren't in the limited policy. System tests on
+  Mosquitto and EMQX, both builds (`test_authorization.py`): a device
+  limited, released and limited again on one connection; a kick retried
+  at once; a device deauthorized while connected.
 - **`mqtt.resubscribed`** (0x010D), an info log event. After a lost
   session, the client subscribes again by itself, and until the server
   has the subscriptions back a message to the device is lost. The event

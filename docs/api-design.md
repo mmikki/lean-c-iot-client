@@ -5778,3 +5778,38 @@ by design without making operations needlessly difficult.
 - **The guide,** section 2's refusal paragraph and section 5's
   batches; CONN-9; the changelog, under Changed (a behaviour, not the
   API).
+
+### 32.11 32c: system tests (2026-12-19)
+
+`test_authorization.py`, on Mosquitto and EMQX, both builds. The
+`policy` fixture (conftest.py) sets the guide's limited policy and
+releases or holds a device while the broker runs: Mosquitto's ACL file
+and SIGHUP, EMQX's rules file and `emqx ctl conf load`. `emqx.py` gains
+`ctl()`, `set_rules()` and `kick()`.
+
+- **Limited until released:** a new device, held, subscribes to its
+  commands and maintenance unrefused, reconciles, and takes
+  maintenance. Answered `stored` without a release, as a cloud's
+  mistake would leave it, it publishes telemetry and the broker lets
+  none of it through (MQTT 5: PUBACK 0x87, `mqtt.refused`); a command
+  doesn't reach it on Mosquitto, and on EMQX does, its reply refused.
+  Released, the same connection carries its telemetry and answers a
+  command; limited again, its telemetry stops. One connection
+  throughout.
+- **A kick and a deauthorization,** through the MQTT proxy: a
+  DISCONNECT 0x98 (a close with 3.1.1) is retried within the backoff's
+  base, not as a refusal; the next CONNACK refuses the device, which
+  waits the refused delay as the first of a run; the CONNACK after it
+  lets it in.
+- **EMQX's own kick** (`emqx ctl clients kick`), EMQX only: a DISCONNECT
+  0x98 with MQTT 5, as 32.4 expected, and a close with 3.1.1; retried
+  at once either way.
+
+**Found:**
+- **EMQX 6.3.3 applies rules loaded again to the next publish** on a
+  connection already up, without a kick; a subscription it checks
+  only when it is made. The guide's EMQX paragraph says so.
+- **The tests' Mosquitto has no reload of its own:** the fixture sends
+  SIGHUP to the harness's process (`_process`), and waits for
+  Mosquitto's "Reloading config". A reload in tiny-test-harness would
+  be tidier.

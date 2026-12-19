@@ -8,6 +8,9 @@ common name as the user name (`peer_cert_as_username = cn`). `rules` are
 the lines of EMQX's file authorization (acl.conf), such as
 `{allow, all, publish, ["d2c/${username}/#"]}.`; a request no rule matches
 is denied, and a denied publish is dropped, the connection kept.
+set_rules() replaces them while the broker runs, and kick() ends a
+client's connection, both through EMQX's command line (`emqx ctl`), as an
+operator would (api-design.md, section 32).
 
 EMQX runs from the release in the dev image (EMQX_HOME, /opt/emqx), with
 its configuration, data and log in `workdir`: the start script takes its
@@ -68,7 +71,8 @@ class Emqx(Channel):
         self.port = port or _free_port()
         etc = self.workdir / "etc"
         shutil.copytree(EMQX_HOME / "etc", etc, ignore=shutil.ignore_patterns("examples", "certs"))
-        (etc / "acl.conf").write_text("".join(f"{line}\n" for line in rules))
+        self.rules_file = etc / "acl.conf"
+        self.rules_file.write_text("".join(f"{line}\n" for line in rules))
         (etc / "emqx.conf").write_text(f"""\
 node {{
   name = "emqx@127.0.0.1"
@@ -167,6 +171,36 @@ authorization {{
     def restart(self) -> Record:
         self.stop()
         return self.start()
+
+    def ctl(self, *args: str) -> str:
+        """Run `emqx ctl` against the running broker, and return its output."""
+        result = subprocess.run(
+            [EMQX_HOME / "bin/emqx", "ctl", *args], env=self.env, cwd=self.workdir,
+            capture_output=True, text=True, timeout=60,
+        )  # fmt: skip
+        output = (result.stdout + result.stderr).strip()
+        self.journal.append(
+            "message", "broker.ctl", channel=self.name, direction="outbound",
+            attributes={"args": list(args), "output": output, "exit_code": result.returncode},
+        )  # fmt: skip
+        if result.returncode != 0:
+            raise HarnessError(f"{self.name}: emqx ctl {' '.join(args)} failed: {output}")
+        return output
+
+    def set_rules(self, rules: Sequence[str]) -> None:
+        """Replace the file authorization's rules on the running broker: it
+        reads the file again when its source is loaded again, and applies
+        them to the next request, on connections already up too."""
+        self.rules_file.write_text("".join(f"{line}\n" for line in rules))
+        source = self.workdir / "authz.hocon"
+        source.write_text(f'authorization.sources = [{{type = file, enable = true, path = "{self.rules_file}"}}]\n')
+        output = self.ctl("conf", "load", "--merge", str(source))
+        if "load authorization on cluster ok" not in output:
+            raise HarnessError(f"{self.name}: the rules weren't loaded: {output}")
+
+    def kick(self, client_id: str) -> None:
+        """End a client's connection, as an operator does."""
+        self.ctl("clients", "kick", client_id)
 
     def log_lines(self, containing: str = "") -> list[Record]:
         return [r for r in self.journal.records(self._start) if self._mine(r) and containing in r.attributes["line"]]

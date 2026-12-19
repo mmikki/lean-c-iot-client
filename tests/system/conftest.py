@@ -46,6 +46,7 @@ Limits of this setup:
 from __future__ import annotations
 
 import os
+import signal
 import ssl
 import sys
 from pathlib import Path
@@ -99,6 +100,21 @@ ACL = ["pattern write d2c/%u/#", "pattern read c2d/%u/#", "user cloud", "topic r
 EMQX_RULES = [
     '{allow, {username, "cloud"}, all, ["#"]}.',
     '{allow, all, publish, ["d2c/${username}/#"]}.',
+    '{allow, all, subscribe, ["c2d/${username}/#"]}.',
+]
+
+# Limited until released (cloud guide, section 2; CLOUD-7): every device
+# may register, report its configuration and take configuration and
+# maintenance; a released one, its whole namespace. The `policy` fixture
+# applies them.
+LIMITED_ACL = [
+    "pattern write d2c/%u/register", "pattern write d2c/%u/cfg/#",
+    "pattern read c2d/%u/register/ack", "pattern read c2d/%u/cfg/#", "pattern read c2d/%u/maint",
+    "user cloud", "topic readwrite #",
+]  # fmt: skip
+LIMITED_EMQX_RULES = [
+    '{allow, {username, "cloud"}, all, ["#"]}.',
+    '{allow, all, publish, ["d2c/${username}/register", "d2c/${username}/cfg/#"]}.',
     '{allow, all, subscribe, ["c2d/${username}/#"]}.',
 ]
 
@@ -220,6 +236,53 @@ def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trust
                    cafile=workdir / "clients-ca.pem", acl=ACL) as broker:  # fmt: skip
         broker.start()
         yield broker
+
+
+class Policy:
+    """The broker's authorization, as the cloud guide's section 2 sets it:
+    every device limited until released. Changed while the broker runs, as
+    a cloud changes it, and applied to connections already up: Mosquitto
+    reads its ACL file again at SIGHUP, EMQX its rules at `emqx ctl conf
+    load`."""
+
+    def __init__(self, broker: Mosquitto | Emqx):
+        self.broker = broker
+        self.released: set[str] = set()
+        self._apply()
+
+    def release(self, serial: str = SERIAL) -> None:
+        self.released.add(serial)
+        self._apply()
+
+    def hold(self, serial: str = SERIAL) -> None:
+        self.released.discard(serial)
+        self._apply()
+
+    def _apply(self) -> None:
+        if isinstance(self.broker, Emqx):
+            released = [f'{{allow, {{username, "{s}"}}, publish, ["d2c/{s}/#"]}}.' for s in sorted(self.released)]
+            self.broker.set_rules(LIMITED_EMQX_RULES + released)
+            return
+        lines = list(LIMITED_ACL)
+        for s in sorted(self.released):
+            lines += [f"user {s}", f"topic write d2c/{s}/#", f"topic read c2d/{s}/#"]
+        assert self.broker.acl_file is not None
+        self.broker.acl_file.write_text("".join(f"{line}\n" for line in lines))
+        mark = self.broker.journal.last_seq
+        self.broker._process.send_signal(signal.SIGHUP)  # the harness has no reload of its own
+        reloaded = self.broker.journal.wait(
+            lambda r: r.channel == self.broker.name and r.type == "log.text"
+            and "Reloading config" in r.attributes.get("line", ""),
+            after=mark, timeout=5,
+        )  # fmt: skip
+        assert reloaded is not None, "Mosquitto didn't reload its ACL"
+
+
+@pytest.fixture
+def policy(broker) -> Policy:
+    """The broker's authorization, limited until the test releases the
+    device."""
+    return Policy(broker)
 
 
 @pytest.fixture
