@@ -164,7 +164,12 @@ alert that refuses the device's certificate or access (such as
 `unknown_ca`, `certificate_revoked` or `access_denied`) makes the device
 wait a long delay before it connects again: up to 10 minutes by
 default, doubling with each refusal in a row up to 6 hours, and never
-more than a day (CONN-9, CONN-10).
+more than a day (CONN-9, CONN-10). One exception: a DISCONNECT for an
+administrative action (0x98), which is how a broker such as EMQX ends
+a connection it was told to end, is retried at the normal backoff, as
+it follows a hold or a release as often as a deauthorization; a
+deauthorized device is then refused at its next CONNACK, and waits
+from there (section 5).
 
 **So refuse with a reason code or a TLS alert, never by just closing
 the connection.** A server that just closes it, as AWS IoT Core is said
@@ -522,7 +527,9 @@ connection already up:
   as well.
 
 **In batches.** A device whose connection the server ends, after it
-had been up a minute, tries again within a second. Hold, release or
+had been up a minute, tries again within a second: a connection just
+closed, as Mosquitto closes one, or a DISCONNECT for an administrative
+action, as EMQX's kick sends. Hold, release or
 deauthorize thousands at once, and they all come back together:
 change them in batches, within the connections a second your broker
 takes (AWS IoT Core sets a quota for each account).

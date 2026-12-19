@@ -53,7 +53,10 @@ static uint32_t elapsed(const iotc_t *c)
 }
 
 /* MQTT 5's reason codes after which trying again soon may work: the server
- * is busy, moving or going down, or the reason is unknown. Any other
+ * is busy, moving or going down, the reason is unknown, or an administrator
+ * ended the connection, as a cloud does when it holds or releases a device
+ * (a kick: if it deauthorized the device, the next CONNACK says so; cloud
+ * guide, section 5). Any other
  * failure (0x80 and above) is the device's: not authorized, banned, a bad
  * client ID or packet, a session taken over by another connection with
  * the same identity, or too many connections. Retrying at once only costs
@@ -66,6 +69,7 @@ bool iotc_retry_helps(uint8_t code)
     case 0x89:   /* server busy */
     case 0x8B:   /* server shutting down */
     case 0x8D:   /* keep alive timeout */
+    case 0x98:   /* administrative action */
     case 0x9C:   /* use another server */
     case 0x9D:   /* server moved */
         return true;

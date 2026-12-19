@@ -148,6 +148,13 @@ the public API.
   reason code or a TLS alert, never by just closing the connection, as a
   rule in the cloud's must-do table.
 
+### Changed
+
+- **A kick is retried at the normal backoff** (CONN-9): a DISCONNECT
+  for an administrative action (0x98), as EMQX's kick sends, is no
+  longer a refusal. The cloud kicks a device to apply a hold or a
+  release (cloud guide, section 5); one it deauthorized is refused at
+  its next CONNACK, and waits the refused delay from there.
 
 ## [0.3.0] - 2026-12-16
 

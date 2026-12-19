@@ -5764,3 +5764,17 @@ by design without making operations needlessly difficult.
 - **The guide's kick sentence** ("tries again within a second") holds
   for Mosquitto, which just closes the connection; for EMQX's
   DISCONNECT 0x98 it holds from 32b.
+
+### 32.10 32b: a kick is retried (2026-12-19)
+
+- **`iotc_retry_helps()`** takes 0x98, administrative action, as a
+  reason after which trying again soon may work; it can come only in a
+  DISCONNECT, as MQTT 5 doesn't allow it in a CONNACK. A device kicked
+  after a stable connection tries again within a second.
+- **Unit tests** (`test_resume.c`): 0x98 in the table of DISCONNECT
+  codes now waits the normal backoff; a new test kicks a device after a
+  stable connection, sees the normal backoff, and has the next CONNACK
+  refuse it: the refused delay, as the first refusal of a run.
+- **The guide,** section 2's refusal paragraph and section 5's
+  batches; CONN-9; the changelog, under Changed (a behaviour, not the
+  API).

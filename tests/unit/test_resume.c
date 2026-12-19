@@ -250,7 +250,7 @@ static void test_each_disconnect_code_waits_as_its_cause_needs(void)
         { 0x95, true },   /* packet too large */
         { 0x96, true },   /* message rate too high */
         { 0x97, true },   /* quota exceeded */
-        { 0x98, true },   /* administrative action */
+        { 0x98, false },  /* administrative action: a kick (api-design.md, 32.7) */
         { 0x99, true },   /* payload format invalid */
         { 0x9A, true },   /* retain not supported */
         { 0x9B, true },   /* QoS not supported */
@@ -471,6 +471,29 @@ static void test_a_short_connection_keeps_the_run_of_refusals(void)
 
 /* Within a day, the largest limit not under the first; left out, 6 hours,
  * or the first limit if that is longer. */
+#if !IOTC_MQTT_V311   /* MQTT 5 only */
+/* A kick, as EMQX's REST API sends it, comes when the cloud changes the
+ * device's authorization: often a hold or a release, after which the
+ * device should be back at once. If the cloud deauthorized it, the
+ * CONNACK that follows says so, and the refused delay starts there
+ * (api-design.md, 32.7). */
+static void test_a_kick_is_retried_and_a_refusal_after_it_waits(void)
+{
+    connected();
+    pal.now_ms += client.cfg.backoff.stable_ms;
+    (void)settle();
+    fake_broker_pingresp(&pal);
+    fake_broker_disconnect(&pal, 0x98);   /* administrative action */
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_SERVER_DISCONNECT, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+
+    next_attempt(FAKE_RC_NOT_AUTHORIZED);
+    assert_refused_delay(retry_in(), 1);
+    TEST_ASSERT_EQUAL_UINT32(1, last_refusals());
+}
+#endif
+
 static void test_iotc_init_checks_the_refused_delays(void)
 {
     static const struct {
@@ -1107,6 +1130,9 @@ int main(void)
     RUN_TEST(test_without_a_random_number_the_refused_delay_is_its_limit);
     RUN_TEST(test_a_stable_connection_ends_a_run_of_refusals);
     RUN_TEST(test_a_short_connection_keeps_the_run_of_refusals);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_kick_is_retried_and_a_refusal_after_it_waits);
+#endif
     RUN_TEST(test_iotc_init_checks_the_refused_delays);
     RUN_TEST(test_each_connack_code_waits_as_its_cause_needs);
 #if !IOTC_MQTT_V311
