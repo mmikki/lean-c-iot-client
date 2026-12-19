@@ -4,11 +4,14 @@ A small MQTT client in C for IoT devices: MQTT over TLS with an IEEE
 802.1AR device identity behind PKCS#11, on Linux and FreeRTOS, in a strict
 event loop with no dynamic allocation.
 
-**Status:** 0.3.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
+**Status:** 0.4.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
 registration, configuration and forwarding modules, on Linux and on
 FreeRTOS in QEMU. Configuration reconciliation is the configuration
 model, with the first one kept for teaching, and FreeRTOS keeps it on
-flash. Tested against Mosquitto and EMQX, and on emulated hardware
+flash. The registration is the cloud's checkpoint: a held device takes
+only configuration, and maintenance if its application asks, and the
+cloud guide keeps every device limited at the broker until the cloud
+releases it ([docs/cloud-guide.md](docs/cloud-guide.md)). Tested against Mosquitto and EMQX, and on emulated hardware
 only; the hardware reference devices and AWS IoT Core come next. Before 1.0 a minor release may change the API
 ([docs/maintaining.md](docs/maintaining.md)).
 

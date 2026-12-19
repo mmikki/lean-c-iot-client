@@ -5847,3 +5847,55 @@ and SIGHUP, EMQX's rules file and `emqx ctl conf load`. `emqx.py` gains
   SIGHUP to the harness's process (`_process`), and waits for
   Mosquitto's "Reloading config". A reload in tiny-test-harness would
   be tidier.
+
+### 32.12 Release 0.4.0
+
+Prepared on 2026-12-19 at the owner's request, and checked against the
+list in [maintaining.md](maintaining.md), section 2:
+
+- **The documents:** read against the code changed since 0.3.0; every
+  relative link and heading anchor resolves, every log event, key and
+  vocabulary is in log-events.md, and every test the requirements name
+  exists. Two still described the gate before step 20, and now don't:
+  quick-start.md, whose tour drops a command sent too early rather than
+  refusing its reply (with a fresh excerpt), and forwarder-guide.md,
+  which now says that nothing comes down before `stored`.
+- **System tests:** the tests marked `emqx` pass against EMQX and
+  Mosquitto, for both MQTT versions, as `scripts/check.sh emqx`;
+  every test new since 0.3.0 about the server's behaviour is marked.
+- **Coverage:**
+  - Nine floors raised to their figures, rounded down; none lowered.
+  - `transport_tls.c` stays at 87% of lines and 64% of branches, below
+    the checklist's 90/80. What its unit tests miss is the socket's: a
+    write that would block, a send that fails, and an alert Mbed TLS
+    doesn't name. The system tests reach them; the floors file now says
+    so.
+- **Fuzzing:**
+  - Every target ran 5 minutes, then 3 more, with no crash.
+  - `fuzz_recon`, `fuzz_licence` and `fuzz_reg` still found new code
+    edges in the second round; they ran 5 minutes more, and the two
+    still finding, `fuzz_recon` and `fuzz_reg`, 15 minutes more, whose
+    last new edges came 6 and 10 minutes before the end.
+  - The merge kept 323 files, 41 new edges among them, most for
+    `fuzz_reg` (24) and `fuzz_recon` (15): the hold, the state's digest
+    and the record format 3.
+- **Budgets:**
+  - MEM-1: 49,001 B with the pool as built, 36 B more than 0.3.0, and
+    151 B within 48 KiB. The next growth of `iotc_t` or the PAL may
+    need the pool looked at again.
+  - The core and coreMQTT grow by 630 B to 29,325 B: the receive gate,
+    the refused delay that grows, the TLS refusals, the module hold.
+    5.3 KB over MEM-2's 24 KiB, which the owner accepted at 4.1 KB.
+  - Registration with the reconciled model grows by 1,733 B of flash
+    and 524 B of RAM (the hold, the digest, the fallback's trial), with
+    the simple model by 450 B and 16 B.
+- **Breaking:** listed in the changelog, each with what to do, and
+  `recon_device.h`'s changes added to the record format's entry.
+- **CI:** GitHub didn't start CI's jobs from 31b on, for the account's
+  billing. The same two jobs ran locally, on a clean clone of the
+  release commit. The full check passed. The EMQX job failed once, in
+  that clone, right after the full check, and its log was deleted
+  before it was read, so which test failed isn't known. It then passed
+  16 times in a row on the same commit, 10 of them on a fresh clean
+  clone: a rare, unidentified flake, at most about 1 run in 17. If it
+  comes back, its log decides.

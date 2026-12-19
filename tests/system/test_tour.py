@@ -8,8 +8,9 @@ Then:
 
 1. It registers: what it is, its versions, and the configuration model it
    uses, with its limits. Until the cloud has stored the registration, the
-   gate holds back everything it would send (REG-8), such as a command's
-   reply.
+   gate holds back everything it would send (REG-8), and drops what
+   arrives on the application's topics (REG-15), such as a command sent
+   too early.
 2. The cloud stores it, and the device reports the state of each of its
    configuration domains: as the factory left them. Telemetry is still
    off: the device's capabilities are off until the cloud enables them

@@ -360,6 +360,13 @@ from any task. Watch these:
   past it, out of order with it.
 - **A cloud that keeps no retained messages** gets them without the
   flag (`fwd.cloud_limits`): a rule's `retain` then does nothing.
+- **Nothing comes down before the registration is stored.** With the
+  registration module, a message on `c2d/{serial}/fwd/...` that arrives
+  before the cloud has answered the connection's registration `stored`,
+  or while it holds or refuses the device, is acknowledged and dropped
+  (`mqtt.gated`; REG-15): a held device's forwarder does nothing. What
+  a technician on site needs then belongs on the application's own local
+  interface ([cloud-guide.md](cloud-guide.md), section 6).
 - **Down QoS 1 is safe only as far as the down buffer.** The client
   acknowledges a message to the cloud once the forwarder has it in
   memory. A crash of the forwarder before the local broker takes it loses

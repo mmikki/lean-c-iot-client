@@ -9,6 +9,15 @@ the public API.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+The registration is the cloud's checkpoint: the cloud can hold a
+device, which then takes only configuration and maintenance, nothing
+reaches the application before the cloud has stored the registration,
+a lost device backs off for hours, the `mqtt` domain takes back a change
+that cuts the device off, and the cloud guide keeps every device
+limited at the broker until the cloud releases it.
+
 ### Breaking
 
 - **With registration, nothing reaches the application before
@@ -30,7 +39,11 @@ the public API.
   code changes; as with format 2, a device updated starts its reconciled
   domains from their initial content once, logs `recon.started` with
   `damaged` at warn, starts a new life, and the cloud configures it
-  again (RCN-14).
+  again (RCN-14). In `recon_device.h`, `recon_head_t` changes with the
+  format, and `recon_domain_t` gains `trial`, last: an initializer that
+  lists every field needs it. A store of the device's own that keeps
+  records by number needs room for every number below the new
+  `RECON_RECORDS`.
 
 - **`iotc_reg_model_t` gains `answered`,** last: registration tells the
   configuration model that the cloud answered `stored` or `hold`. Both
@@ -158,6 +171,31 @@ the public API.
   longer a refusal. The cloud kicks a device to apply a hold or a
   release (cloud guide, section 5); one it deauthorized is refused at
   its next CONNACK, and waits the refused delay from there.
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 48 KiB): 49,001 B with the
+  36 KiB pool as built, within 48 KiB by 151 B; 36 B more than 0.3.0,
+  for the client's own state (`iotc_t`). At the pool's peak (TLS 1.3,
+  an intermediate CA) it is at most 43,713 B. The network stack beside
+  it is 13,220 B, as before.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 91,003 B for the whole
+  client with TLS 1.2, within 96 KiB, and 102,670 B with TLS 1.3 too.
+  The core and coreMQTT are 29,325 B, 630 B more than 0.3.0, for the
+  receive gate, the refused delay that grows, the TLS refusals and
+  the module hold. That is 5.3 KB over their 24 KiB (R-11, accepted at
+  4.1 KB over; it grows with each release).
+- **Registration and its model**, beside MEM-2 (REG-1): 19,943 B of
+  flash and 5,472 B of RAM with the reconciled model, 1,733 B and
+  524 B more than 0.3.0, for the `hold`, the state's digest and the
+  `mqtt` fallback's trial. With the simple model they are 12,213 B and
+  2,920 B, 450 B and 16 B more.
+- The rest of 0.1.0's limits stand:
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers. What the cloud
+    guide says of AWS IoT Core's policies comes from its documentation.
+  - The receive buffer holds a full 16 KiB TLS record.
 
 ## [0.3.0] - 2026-12-16
 
@@ -484,7 +522,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.1.0...v0.2.0

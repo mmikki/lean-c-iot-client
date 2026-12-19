@@ -105,18 +105,22 @@ client's and the application's versions, and in `"config"` the
 configuration model the device uses, with its limits:
 `"model": "recon", "domains": 16, "domain_bytes": 512, ...`.
 
-Until the cloud has stored the registration, the **gate** refuses
-everything the device would send, at once (`IOTC_E_GATED`). The test
-shows it with a command sent too early: the device receives it, but its
-reply is refused, and nothing reaches the cloud.
+Until the cloud has stored the registration, the **gate** is shut both
+ways: it refuses everything the device would send, at once
+(`IOTC_E_GATED`), and drops what arrives on the application's topics,
+such as an old command the broker kept for the device. The test shows
+it with a command sent too early: the device acknowledges it and drops
+it (`mqtt.gated`), so the application never sees it and nothing comes
+back to the cloud.
 
 ```
-  #45   +  0.479s <- cloud      mqtt.publish topic=d2c/SN-0001/register ... {"v":1,"req":"f82821cb","serial":"SN-0001",...
-  #56   +  0.482s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "early"}'
-  #58   +  0.519s <- device     log.event   ... event=app.not_published topic=d2c/SN-0001/reply why=IOTC_E_GATED
-  #60   +  1.520s    cloud      expect.passed expected=no message on d2c/SN-0001/reply
-  #61   +  1.521s -> cloud      mqtt.publish topic=c2d/SN-0001/register/ack ... {"v": 1, "req": "f82821cb", "result": "stored", ...}
-  #64   +  1.522s <- device     log.event   ... event=app.registered
+  #50   +  0.537s <- cloud      mqtt.publish topic=d2c/SN-0001/register ... {"v":1,"req":"30c7c205","serial":"SN-0001",...
+  #56   +  0.540s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "early"}'
+  #58   +  0.577s <- device     log.event   ... event=mqtt.gated topic_len=15 qos=1 retain=False
+  #60   +  1.078s    device     expect.passed expected=no log event app.command
+  #61   +  1.578s    cloud      expect.passed expected=no message on d2c/SN-0001/reply
+  #62   +  1.580s -> cloud      mqtt.publish topic=c2d/SN-0001/register/ack ... {"v": 1, "req": "30c7c205", "result": "stored", ...}
+  #65   +  1.580s <- device     log.event   ... event=app.registered
 ```
 
 **The device reports what it has.** With the registration stored, the

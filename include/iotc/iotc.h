@@ -22,7 +22,7 @@
 
 /* The library's version, as CMakeLists.txt's project() has it: the
  * registration's client section reports it (REG-10). */
-#define IOTC_VERSION "0.3.0"
+#define IOTC_VERSION "0.4.0"
 
 /* The client. Its storage is the application's: the complete type, with its
  * size from iotc_config.h, is in iotc_private.h, included at the end of this
