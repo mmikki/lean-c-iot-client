@@ -548,10 +548,16 @@ What the test changed:
   pull request's description that mentioned the owner's login was
   refused. The agent writes such text to a file instead; the hook stays
   as strict.
-- **Found on the way, not caused by this change:** the system test
-  `test_a_clean_stop_sends_no_will` failed on EMQX in CI. The cloud
-  received a telemetry message and the will, `offline`, at the start of
-  the test; the device had published neither in that test, which looks
-  like messages from the test before it, which kills the device and so
-  sends its will. To investigate separately; it may be the flake of
-  0.4.0's release (api-design.md, section 32.12).
+- **Found on the way, not caused by this change:** two system tests
+  failed in CI, `test_a_clean_stop_sends_no_will` on EMQX and
+  `test_sigterm_disconnects_and_exits_cleanly` on Mosquitto: the device
+  logged its DISCONNECT sent, but the server never had it, and EMQX
+  published the will. The cause was in tiny-test-harness, not the client:
+  when the server was still sending to the device as it closed, writing
+  to the device failed, and the harness's proxies closed both sides at
+  once, dropping the device's last bytes unread (58 of them missing in
+  the failing run's count). A script through the real `TcpProxy` lost
+  them 29 times in 300. Fixed in tiny-test-harness 0.10.1 (its #28), the
+  first change and release made under this process; the Containerfile
+  uses it. It was most likely the flake of 0.4.0's release (api-design.md,
+  section 32.12).

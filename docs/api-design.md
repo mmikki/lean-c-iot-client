@@ -5898,4 +5898,9 @@ list in [maintaining.md](maintaining.md), section 2:
   before it was read, so which test failed isn't known. It then passed
   16 times in a row on the same commit, 10 of them on a fresh clean
   clone: a rare, unidentified flake, at most about 1 run in 17. If it
-  comes back, its log decides.
+  comes back, its log decides. Most likely found on 2026-12-19: the
+  harness's TCP proxy dropped the device's last bytes, its DISCONNECT,
+  when the server was still sending to the device as it closed, and the
+  broker published the will. Two system tests failed so in CI; fixed in
+  tiny-test-harness 0.10.1 ([release-process.md](release-process.md),
+  section 13.5).
