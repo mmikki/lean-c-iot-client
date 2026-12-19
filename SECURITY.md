@@ -13,7 +13,9 @@ unless you'd rather not be named.
 
 ## Supported versions
 
-The client has no releases yet. Fixes go to `main` only.
+Only the latest release is supported (see [CHANGELOG.md](CHANGELOG.md)).
+Fixes go to `main` and come out in the next release; there are no
+branches for older releases.
 
 ## The libraries the client uses
 
@@ -31,8 +33,8 @@ here, `scripts/fetch.sh` moves to the fixed release, and the change says
 which advisory it answers. The patches in [`patches/`](patches/) are
 checked against each new release.
 
-The others (coreJSON, the FreeRTOS kernel, FreeRTOS-Plus-TCP and Unity) are
-updated when their releases fix something the client uses.
+The others (coreJSON, the FreeRTOS kernel, FreeRTOS-Plus-TCP, littlefs and
+Unity) are updated when their releases fix something the client uses.
 
 A problem we find in a library is reported to its project privately, if it
 is a vulnerability, and listed in

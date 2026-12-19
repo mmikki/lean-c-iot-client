@@ -9,6 +9,12 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- **A licence:** the client is licensed under the Apache License,
+  Version 2.0 (`LICENSE`); the README says which licences the libraries
+  it uses keep.
+
 ## [0.4.0] - 2026-12-19
 
 The registration is the cloud's checkpoint: the cloud can hold a

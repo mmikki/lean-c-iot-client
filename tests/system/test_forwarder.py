@@ -32,7 +32,7 @@ import pytest
 from tiny_test_harness import ExpectationFailed
 from tiny_test_harness.mqtt import Mosquitto, MqttClient
 
-from conftest import ROOT, SERIAL, V311
+from conftest import RECONCILING, ROOT, SERIAL, V311
 from recon_bridge import Bridge
 
 sys.path.insert(0, str(ROOT / "poc/config-reconciliation"))
@@ -462,8 +462,6 @@ def test_overlapping_local_namespaces_are_refused(device, tmp_path, local_broker
 
 
 # --- The rules from the cloud (FWD-25 to FWD-31) ------------------------------------------------
-
-RECONCILING = ("--register", "--reg-ack-timeout", 1000)
 
 
 def test_the_cloud_changes_the_rules_and_a_bad_set_is_rejected(device, tmp_path, local_broker, sensor,

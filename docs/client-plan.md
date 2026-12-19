@@ -466,5 +466,7 @@ assumptions):
 2. ~~Design the client's public API and its modules.~~ Done on
    2026-12-08: [api-design.md](api-design.md), with the device–cloud
    contract in [api/](../api/).
-3. Build, test first, in the order of api-design.md, section 10, with
-   the cases in section 8.
+3. ~~Build, test first, in the order of api-design.md, section 10, with
+   the cases in section 8.~~ Done: released as 0.1.0 on 2026-12-12, and
+   carried on since; api-design.md, section 10, is the index of every
+   step.

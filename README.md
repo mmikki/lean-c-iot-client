@@ -40,7 +40,8 @@ sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 | [docs/configuration-models.md](docs/configuration-models.md) | The two models side by side, for students: the same tasks, what each costs |
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
-| [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring |
+| [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
+| [docs/cloud-interop.md](docs/cloud-interop.md) | What the client does with what a server tells it, how Mosquitto and EMQX differ, and the open questions |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); the schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
 | [docs/maintaining.md](docs/maintaining.md) | What the version number covers, and how a release is made |
@@ -133,3 +134,10 @@ scripts/          check.sh, tour.sh, fetch.sh, podman.sh, memory.sh, size.sh, co
 
 [docs/architecture.md](docs/architecture.md), section 3, has the full
 layout as it will grow.
+
+## Licence
+
+The client is licensed under the [Apache License, Version 2.0](LICENSE).
+The libraries it uses keep their own licences: coreMQTT, coreJSON, the
+FreeRTOS kernel, FreeRTOS-Plus-TCP and Unity are MIT, Mbed TLS and
+TF-PSA-Crypto Apache-2.0 or GPL-2.0-or-later, littlefs BSD-3-Clause.

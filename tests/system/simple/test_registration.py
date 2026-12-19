@@ -5,24 +5,12 @@ domains kept across a restart with --state-dir."""
 
 from __future__ import annotations
 
-from conftest import COMMAND, REGISTER, REPLY, SERIAL, TELEMETRY, V311
+from conftest import COMMAND, REGISTER, REPLY, SERIAL, TELEMETRY, V311, logged
 
 ACK_TIMEOUT_MS = 1000
 
 REGISTERING = ("--register", "--reg-ack-timeout", ACK_TIMEOUT_MS)
 SLACK = 0.3  # seconds: the harness stamps what it receives, a little later than sent
-
-
-def logged(journal, event: str, after: int, timeout: float = 5, **fields):
-    """The first log line of the device with this event and fields after
-    journal record `after`."""
-    record = journal.wait(
-        lambda r: r.channel == "device" and r.type == "log.event" and r.attributes.get("event") == event
-        and all(r.attributes.get(k) == v for k, v in fields.items()),
-        after=after, timeout=timeout,
-    )  # fmt: skip
-    assert record is not None, f"no {event} {fields} after #{after}"
-    return record
 
 
 def test_registers_then_takes_each_domain_and_acknowledges_it(device, link, handler, cloud):

@@ -68,7 +68,8 @@ def test_refuses_a_server_it_doesnt_trust(device, link, broker):
 @pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
 def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
     # The server's alert, by its number: a refusal waits the refused delay
-    # (CONN-10; api-design.md, section 28.2).
+    # (CONN-10; api-design.md, section 28.2). Not marked emqx: the next
+    # test meets the same refusal on both servers.
     device.start()
 
     failed = device.wait_for_log("conn.failed", reason="tls_refused", timeout=10)

@@ -90,6 +90,9 @@ BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS = 200, 800, 500
 TELEMETRY = f"d2c/{SERIAL}/telemetry"
 REPLY = f"d2c/{SERIAL}/reply"
 COMMAND = f"c2d/{SERIAL}/cmd"
+MAINT = f"c2d/{SERIAL}/maint"  # the reference application's maintenance (REG-15)
+# iotc-ref with registration and the reconciled model, answers awaited 1 s.
+RECONCILING = ("--register", "--reg-ack-timeout", 1000)
 REGISTER = f"d2c/{SERIAL}/register"
 REGISTER_ACK = f"c2d/{SERIAL}/register/ack"
 
@@ -236,6 +239,19 @@ def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trust
                    cafile=workdir / "clients-ca.pem", acl=ACL) as broker:  # fmt: skip
         broker.start()
         yield broker
+
+
+def logged(journal, event: str, after: int, timeout: float = 5, **fields) -> Record:
+    """The device's first log event with these fields after journal record
+    `after`: unlike Device.wait_for_log, which reads on from the last
+    event it returned, it can look back to a point the test marked."""
+    record = journal.wait(
+        lambda r: r.channel == "device" and r.type == "log.event" and r.attributes.get("event") == event
+        and all(r.attributes.get(k) == v for k, v in fields.items()),
+        after=after, timeout=timeout,
+    )  # fmt: skip
+    assert record is not None, f"no {event} {fields} after #{after}"
+    return record
 
 
 class Policy:

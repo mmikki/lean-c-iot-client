@@ -12,24 +12,11 @@ from __future__ import annotations
 import time
 
 import pytest
-from conftest import BACKOFF_BASE_MS, BROKER, COMMAND, REFUSED_MS, REPLY, SERIAL, TELEMETRY, V311
+from conftest import (
+    BACKOFF_BASE_MS, BROKER, COMMAND, MAINT, RECONCILING, REFUSED_MS, REPLY, SERIAL, TELEMETRY, V311, logged,
+)  # fmt: skip
 from recon_bridge import Bridge
 from tiny_test_harness.mqtt_codec import Packet
-
-RECONCILING = ("--register", "--reg-ack-timeout", 1000)
-MAINT = f"c2d/{SERIAL}/maint"
-
-
-def logged(journal, event: str, after: int, timeout: float = 5, **fields):
-    """The device's first log event with these fields after journal
-    record `after`."""
-    record = journal.wait(
-        lambda r: r.channel == "device" and r.type == "log.event" and r.attributes.get("event") == event
-        and all(r.attributes.get(k) == v for k, v in fields.items()),
-        after=after, timeout=timeout,
-    )  # fmt: skip
-    assert record is not None, f"no {event} {fields} after #{after}"
-    return record
 
 
 @pytest.mark.emqx

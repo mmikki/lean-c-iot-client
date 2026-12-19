@@ -7,7 +7,8 @@ over TLS with its IDevID. Then:
 
 1. It registers: what it is, its versions, and the configuration it has:
    none yet. Until the cloud has stored the registration, the gate holds
-   back everything it would send (REG-8), such as a command's reply.
+   back everything it would send (REG-8), and drops what arrives on the
+   application's topics (REG-15), such as a command sent too early.
 2. The cloud stores it. Telemetry is still off: the device's capabilities
    are off until the cloud enables them (CFG-10).
 3. The cloud enables telemetry, a configuration domain of the

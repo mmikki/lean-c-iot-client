@@ -11,7 +11,7 @@ import sys
 import time
 
 import pytest
-from conftest import COMMAND, REPLY, ROOT, SERIAL, TELEMETRY, V311
+from conftest import COMMAND, MAINT, RECONCILING, REPLY, ROOT, SERIAL, TELEMETRY, V311, logged
 from recon_bridge import Bridge, check, digest
 from tiny_test_harness.journal import ExpectationFailed
 from tiny_test_harness.mqtt_codec import Packet
@@ -21,23 +21,9 @@ import dcbor  # noqa: E402  the PoC's deterministic CBOR
 from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
-RECONCILING = ("--register", "--reg-ack-timeout", 1000)
-MAINT = f"c2d/{SERIAL}/maint"
 STATE = f"d2c/{SERIAL}/cfg/state"
 RESEND_S = 10  # IOTC_RECON_RESEND_MS
 IOTC_MQTT_FALLBACK_TRIES = 3
-
-
-def logged(journal, event: str, after: int, timeout: float = 5, **fields):
-    """The device's first log event with these fields after journal
-    record `after`."""
-    record = journal.wait(
-        lambda r: r.channel == "device" and r.type == "log.event" and r.attributes.get("event") == event
-        and all(r.attributes.get(k) == v for k, v in fields.items()),
-        after=after, timeout=timeout,
-    )  # fmt: skip
-    assert record is not None, f"no {event} {fields} after #{after}"
-    return record
 
 
 def unanswered(cloud) -> dict:
@@ -512,7 +498,8 @@ def test_mqtt_content_the_broker_refuses_is_taken_back(device, link, mqtt_proxy,
 
 
 def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler, cloud, tmp_path):
-    """Mosquitto's own max_keepalive, below the content's: it refuses an
+    """Mosquitto's own max_keepalive, below the content's (so not marked
+    emqx: the test sets it in Mosquitto's configuration): it refuses an
     MQTT 3.1.1 CONNECT with more, so that build falls back; with MQTT 5 it
     answers with its Server Keep Alive instead, the connection is answered,
     and the content passes."""
