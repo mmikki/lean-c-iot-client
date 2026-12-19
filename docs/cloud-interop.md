@@ -74,6 +74,8 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
 | A publish the rules don't allow | PUBACK 0x87 with MQTT 5; dropped unseen with 3.1.1 | The same | Reports the refusal with MQTT 5 (CONN-9). |
 | A session across a restart of the server | Kept (persistence) | Lost: sessions are kept in memory unless durable sessions are enabled | Finds `session_present` false and subscribes again by itself (MQTT-6), and logs `mqtt.resubscribed` when they are all answered. |
 | Its log | Logs each connection with its user name | Doesn't log connections at the info level | — |
+| Rules changed while a device is connected (probed: api-design.md, 32.2) | `acl_file` reloaded by SIGHUP: applies to each message from then on, and the connection stays up. The dynamic security plugin ends the connection when a client's roles change. | Checks a subscription when it is made, and may cache its decisions | Unaffected, until a refusal |
+| Refusing one certificate's identity (probed: api-design.md, 32.9) | Not by itself: with `use_identity_as_username`, the dynamic security plugin lets in a client it doesn't know, and one it has disabled | Its ban list | A refused CONNACK is a refusal (CONN-9, CONN-10) |
 
 ## 4. Open questions
 
@@ -164,8 +166,8 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
       changes the public API, and C the device–cloud contract.
 11. **Trust on reconnect, a device the cloud no longer trusts, and a
     lost device.** Raised by the owner on 2026-12-17; **the owner's
-    views on the options are below; A, B and C are done, D is still to
-    do** (the notes at its end).
+    views on the options are below; A, B and C are done, D is under
+    way** (the notes at its end).
 
     The owner's first idea: every device with a valid certificate may
     connect; a revoked one is refused; with `session_present` false the
@@ -329,3 +331,10 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
     once held, so a held device can still be updated or restarted
     (`c2d/{serial}/maint`). The expiry is the cloud guide's: MQTT 5's
     Message Expiry for commands, and commands only after `stored`.
+
+    **D is under way,** as step 21 (api-design.md, section 32; CLOUD-7).
+    The owner widened it (2026-12-19): every device is limited at the
+    broker until the cloud releases it, so a new, held or quarantined
+    device can only register and take its configuration and
+    maintenance, and releasing a hold widens its authorization. The
+    cloud guide says so, in sections 2 and 5 (32a).

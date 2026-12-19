@@ -175,6 +175,12 @@ can't do is why it isn't the default:
   reconciled model takes such a change back by itself (RCN-22); the
   simple model has no way to report a change taken back after it was
   acknowledged, and is left as it is (api-design.md, 30.7).
+- **Not in the limited policy.** The cloud guide keeps a device limited
+  at the broker until it is released, to its registration and the
+  reconciled model's `cfg` topics ([cloud-guide.md](cloud-guide.md),
+  section 2). The simple model's `config` topics aren't among them, so
+  a device using it must be released before it can be configured: the
+  model is for learning, not for deployment (api-design.md, 32.9).
 
 [configuration-models.md](configuration-models.md) has the comparison,
 with what each costs on a device.

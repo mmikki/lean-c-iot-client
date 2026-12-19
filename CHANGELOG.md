@@ -67,6 +67,16 @@ the public API.
 
 ### Added
 
+- [docs/cloud-guide.md](docs/cloud-guide.md), sections 2 and 5: every
+  device is **limited at the broker until the cloud releases it**: it
+  may register and take its configuration and maintenance, and nothing
+  else; releasing a hold widens its policy to its own namespace
+  (CLOUD-7). With the policies for AWS IoT Core (a thing group for
+  released devices) and Mosquitto (a pattern for every device, a block
+  for each released one); a hold and a quarantine are one measure;
+  deauthorize rather than revoke; how each broker applies a change to
+  a connection already up; the gate is no access control. The simple
+  model's `config` topics aren't in the limited policy.
 - **`mqtt.resubscribed`** (0x010D), an info log event. After a lost
   session, the client subscribes again by itself, and until the server
   has the subscriptions back a message to the device is lost. The event

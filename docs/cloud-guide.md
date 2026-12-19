@@ -3,13 +3,13 @@
 A device with this client proves who it is with its IDevID, registers on
 every connection, and takes its configuration from the cloud. That model
 is safe only if the cloud does its part. This guide says what that is
-(CLOUD-6).
+(CLOUD-6, CLOUD-7).
 
 It is for whoever builds the cloud's side: the MQTT server's access
 policy, and the back end that handles registrations and sends
 configuration. It covers authorization, the registration handler,
-configuration, monitoring, the forwarder's traffic, messages to the
-device after a reconnect, why nothing done remotely may be
+configuration, monitoring, holding and shutting devices out, the
+forwarder's traffic, messages to the device after a reconnect, why nothing done remotely may be
 irreversible, and testing. The
 messages and their schemas are in [asyncapi.yaml](../api/asyncapi.yaml),
 what every device shares, and
@@ -39,12 +39,15 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Tie the client ID to that identity | 2 | Otherwise one device can take another's client ID and push it off. |
 | Acknowledge a registration only after storing it | 3 | The device stops resending on the acknowledgement. |
 | Handle a resent registration idempotently | 3 | Registrations and their acknowledgements are QoS 0 and resent. |
-| If you hold devices, release a hold only with more authority than a configuration change takes | 3 | Otherwise whoever sent the bad configuration can also release it. |
+| Keep every device limited at the broker until you release it | 2, 5 | The device's gate is its own software, and its software is what you can't yet vouch for. |
+| Release a device, at the broker and in its registration's answer, only with more authority than a configuration change takes | 3, 5 | Otherwise whoever sent a bad configuration can also release it. |
 | Send a device away at the broker, not with a refused registration | 3, 5 | A refused registration only stops the device; it stays connected and asks again. |
 | Acknowledge a state report only after storing it | 4 | The device stops resending on the acknowledgement. |
 | Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
-| Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | One policy lets any device with a valid IDevID publish in its own namespace. |
+| Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | Any device with a valid IDevID can connect, register and report its configuration. |
+| Deauthorize rather than revoke, and end the connection of a device you hold or deauthorize | 5, 8 | A revoked IDevID can never be let in again, and a changed authorization ends nothing by itself. |
+| Hold, release or shut out many devices in batches | 5 | A device whose stable connection ends tries again within a second. |
 | Refuse with a reason code or a TLS alert, never by just closing the connection | 2 | A silent close looks like a lost connection, and the device tries again up to every minute. |
 | Expect a reply to each command, send it again if none comes, and make commands idempotent | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. |
 | Send commands only after answering the connection's registration `stored`, each with an expiry | 7 | The device drops what arrives before, such as what the broker queued while it was away (REG-15). |
@@ -58,26 +61,67 @@ from its certificate and uses it in its topics, `d2c/{serial}/...` and
 `c2d/{serial}/...`, and by default as its client ID (REG-2, ID-10). The
 server must check both against the certificate, never trust them.
 
-**One policy for every device.** A device may publish under its own
-`d2c/{serial}/` and subscribe and receive under its own `c2d/{serial}/`,
-registered or not. Nothing else. On AWS IoT Core, attached to the
-manufacturer's CA or by the JITR function to each certificate:
+**Two policies: limited, and released.** Every device is limited
+until you release it (section 5): it may register, and take its
+configuration and maintenance, and nothing else. Released, it may use
+the rest of its own namespace. Never anything outside it.
+
+| The device may | Limited | Released, in addition |
+|---|---|---|
+| Publish | `d2c/{serial}/register`, `d2c/{serial}/cfg/...` | everything under `d2c/{serial}/` |
+| Subscribe | under `c2d/{serial}/` | — |
+| Receive | `c2d/{serial}/register/ack`, `c2d/{serial}/cfg/...`, `c2d/{serial}/maint` | everything under `c2d/{serial}/` |
+
+**Why limited by default:** the device's gate (section 3) is its own
+software, and a device with old or unknown software is exactly the one
+you can't vouch for. An untested combination of firmware and
+configuration can do damage by accident, and a compromised device
+ignores its gate. The broker's limit doesn't depend on the device.
+
+**Keep the right to subscribe in both,** and narrow only what reaches
+the device. Then the application's subscriptions are never refused,
+and a release needs no new subscription. Where the broker doesn't
+separate subscribing from receiving (EMQX), a limited device can
+subscribe to all of `c2d/{serial}/`: send a device you haven't released
+nothing but configuration and maintenance, as section 7 asks anyway.
+
+**On AWS IoT Core,** the limited policy, attached to the manufacturer's
+CA or by the JITR function to each certificate:
 
 ```json
 { "Effect": "Allow", "Action": "iot:Connect",
   "Resource": "arn:aws:iot:REGION:ACCOUNT:client/${iot:Certificate.Subject.SerialNumber}" },
 { "Effect": "Allow", "Action": "iot:Publish",
-  "Resource": "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/*" },
+  "Resource": [ "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/register",
+                "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/cfg/*" ] },
 { "Effect": "Allow", "Action": "iot:Subscribe",
   "Resource": "arn:aws:iot:REGION:ACCOUNT:topicfilter/c2d/${iot:Certificate.Subject.SerialNumber}/*" },
+{ "Effect": "Allow", "Action": "iot:Receive",
+  "Resource": [ "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/register/ack",
+                "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/cfg/*",
+                "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/maint" ] }
+```
+
+The `Connect` statement is what ties the client ID to the identity. The
+released policy is attached to a thing group, such as `released`, that
+you add a device to when you release it, and remove it from when you
+hold it again:
+
+```json
+{ "Effect": "Allow", "Action": "iot:Publish",
+  "Resource": "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/*" },
 { "Effect": "Allow", "Action": "iot:Receive",
   "Resource": "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/*" }
 ```
 
-The `Connect` statement is what ties the client ID to the identity.
+A thing group's policy applies only where the client ID and the thing
+name match ([AWS IoT Core policies](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policies.html)),
+so name each thing by its serial number. Policies add up, and an
+explicit deny in any of them overrides every allow: keep denies out of
+the limited policy, or no release can widen it.
 
 **On Mosquitto,** which can't read the serialNumber, the IDevID's common
-name must be the serial number. The system tests run this way:
+name must be the serial number:
 
 ```
 require_certificate true
@@ -87,15 +131,31 @@ acl_file acl
 ```
 
 ```
-pattern write d2c/%u/#
-pattern read c2d/%u/#
+# Limited: every device.
+pattern write d2c/%u/register
+pattern write d2c/%u/cfg/#
+pattern read c2d/%u/register/ack
+pattern read c2d/%u/cfg/#
+pattern read c2d/%u/maint
+
 user cloud
 topic readwrite #
+
+# Released: one block for each device.
+user SX100-000300
+topic write d2c/SX100-000300/#
+topic read c2d/SX100-000300/#
 ```
+
+The `pattern` lines apply to every device, and a device's own block
+adds to them. Mosquitto grants a subscription anywhere in the
+namespace, and checks `read` at each message. To release or hold a
+device, rewrite the file and send Mosquitto SIGHUP (section 5).
 
 `use_username_as_clientid` ties the client ID to the identity; without
 it, a device could connect with another's client ID and push it off. The
-system tests leave that line out; a real server needs it.
+system tests leave that line out, and release every device with a
+`pattern`; a real server needs both the line and the limit.
 
 **What a refusal does to the device.** A refused subscription (SUBACK
 0x87 or 0x80), a refused QoS 1 publish (PUBACK), a refused connection, a
@@ -217,15 +277,21 @@ device in sync gets `stored` at once, with no extra round trip.
 Holding is optional: a cloud that never holds sees no change but the
 new field.
 
-Hold a fleet to stop a bad configuration, whether sent by mistake or by
-an attacker with an operator's credentials: disconnect the devices at
-the broker, answer each new registration `hold`, send the right
-configuration or firmware, then release them. Disconnect rather than
-send `hold` on a live connection: the device takes that too, but you
-can't tell that it arrived. **Releasing a hold must take more authority
-than changing a configuration does,** such as another role, a second
+**Holding and releasing go with the broker's policy** (section 5):
+answer `stored` only once the device is released there, and narrow the
+policy again when you hold it. Hold a fleet to stop a bad
+configuration, whether sent by mistake or by an attacker with an
+operator's credentials: hold the devices at the broker, ending their
+connections where the broker doesn't apply the change to them, answer
+each new registration `hold`, send the right configuration or
+firmware, then release them, in batches. Prefer a new connection to a
+`hold` sent on a live one: the device takes that too, but you can't
+tell that it arrived. **Releasing must take more authority than
+changing a configuration does,** such as another role, a second
 person, or a signed configuration: otherwise whoever sent the bad
-configuration can release it too.
+configuration can release it too. A release that widens the broker's
+policy is made where identities are managed, which is the place for
+that authority.
 
 The application decides what being held means for the product, such
 as a safe state for actuators; the client can't know. While held, a
@@ -242,9 +308,9 @@ publish it could otherwise silence a fleet. To send a device away,
 shut it out at the broker (section 5): the device then waits longer
 each time (CONN-10).
 
-**Don't hold for want of a role.** Answer `stored` to a device nobody
-has assigned a role yet: it learns its role when its configuration
-arrives.
+**Don't hold for want of a role.** Release a device nobody has
+assigned a role yet, and answer `stored`: its capabilities are off
+until its configuration arrives (section 4).
 
 **Devices built before `hold`** (api-design.md, section 29) ignore
 `hold` as invalid and go on asking with the gate shut: held, but their
@@ -376,12 +442,12 @@ a new device. The PoC's cloud does both.
   each rule as in [fwd-rules.schema.json](../api/schemas/fwd-rules.schema.json);
   section 6.
 
-## 5. Monitoring, and shutting devices out
+## 5. Monitoring, holding and shutting devices out
 
-One policy means any device with a valid IDevID can connect and publish
-in its own namespace, registered or not, known or not. That keeps the
-device simple, and moves the burden here. **The system isn't safe without
-this monitoring.** Watch for:
+Any device with a valid IDevID can connect, known or not, and,
+limited until you release it (section 2), register and report its
+configuration. That keeps the device simple, and moves the burden
+here. **The system isn't safe without this monitoring.** Watch for:
 
 - **Unknown devices:** a serial number the device database doesn't
   expect, or one whose registration you refuse.
@@ -393,25 +459,73 @@ this monitoring.** Watch for:
   times an hour. On AWS IoT Core, the lifecycle events show
   them as disconnects for `DUPLICATE_CLIENTID`.
 - **Traffic before registration,** other than a resumed session's QoS 1
-  (section 3).
+  (section 3), and publishes the limited policy refuses: a device
+  that tries them is outdated, faulty, or not what it claims.
 - **Rates and sizes** beyond what the device's role explains.
 - **Repeated refusals,** of registrations or of changes (`rejected`), and
   devices that reconnect again and again.
 - **Drift and conflicts:** domains with local edits, and how long they
   stay unresolved.
 
-**Shut such a device out automatically,** at the first component that
-meets its identity: the TLS terminator or the server's authentication.
-Detach its policy, deactivate its certificate, or block its serial
-number. Don't revoke the certificate unless its key is known to be
-compromised: an IDevID lasts the device's life and the device can't
-replace it, so a revoked device is lost for good, while one that is
-shut out can be let in again when it is found (section 8). A device
-refused at CONNACK, or by a TLS alert, waits the refused delay before
-each try, and tries less and less often: with the defaults, after about
-10, 20, 40 and 80 minutes, then every 3 to 6 hours (CONN-9, CONN-10;
-[cloud-interop.md](cloud-interop.md), question 11). Let in again, it
-connects at its next try, or at once after a power cycle.
+**Three measures, weakest first:**
+
+| Measure | Where | The device | For |
+|---|---|---|---|
+| **Hold** | The broker's limited policy (section 2), and the registration's answer `hold` (section 3) | Stays connected; registers, takes configuration and, if its application asks, maintenance; can publish nothing else | A device not yet released; one that is out of date, or took a bad configuration; one you suspect but still want to inspect and reconfigure (a quarantine) |
+| **Deauthorize** | The first component that meets its identity: a TLS terminator, or the server's authentication | Refused at each connection, less and less often: with the defaults, after about 10, 20, 40 and 80 minutes, then every 3 to 6 hours (CONN-9, CONN-10). Let in again, it connects at its next try, or at once after a power cycle | A device you won't serve now, but may want back: lost, stolen, cloned |
+| **Revoke** | The CA's revocation list, or OCSP | The same as deauthorized, for good | A key known to be compromised, and nothing else (section 8) |
+
+**A hold and a quarantine are the same** at the broker and on the
+device; they differ in why, and in who may release them. Releasing a
+device you suspect should take more than releasing one that was out
+of date: an investigation, and the authority section 3 asks for.
+
+**The gate is no access control.** A hold, the gate (REG-8) and what
+the device drops before `stored` (REG-15) stop an honest device. A
+compromised one ignores them. What a device may publish, and what
+reaches it, is the broker's to enforce.
+
+**Shut a device out automatically,** at the first component that meets
+its identity, so that it reaches as little of the cloud as possible:
+deactivate its certificate, or block its serial number. **Don't revoke
+the certificate** unless its key is known to be compromised: an IDevID
+lasts the device's life and the device can't replace it, so a revoked
+device is lost for good, while one that is deauthorized can be let in
+again when it is found (section 8). Revocation is also late: a broker
+loads its revocation list at start or on a timer, and checks only new
+connections.
+
+**A changed authorization ends nothing by itself**
+([cloud-interop.md](cloud-interop.md), question 11, G4). A broker
+checks an identity when it connects, and some check a topic only when
+a subscription is made. Know how yours applies a change to a
+connection already up:
+
+- **Mosquitto,** with the ACL in section 2: after SIGHUP, the change
+  applies to every message from then on, and connections stay up, so
+  holding or releasing needs no disconnection. It can't refuse one
+  certificate's identity by itself: its dynamic security plugin, with
+  `use_identity_as_username`, lets in a client it doesn't know, and
+  one it has disabled (disabling only ends the connection). Deauthorize
+  in front of it, at a TLS terminator, or with an authentication plugin
+  of your own.
+- **EMQX** checks a subscription when it is made, and may cache its
+  decisions for a client a while: after a change, clear the client's
+  cache or kick it, through its REST API. Deauthorize with its ban
+  list, and kick the client if it is connected.
+- **AWS IoT Core** caches policies: a change takes 6 to 8 minutes to
+  apply, and its documentation doesn't say whether a connection already
+  open is checked again
+  ([AWS IoT Core policies](https://docs.aws.amazon.com/iot/latest/developerguide/iot-policies.html)).
+  Release a device, wait that long, then answer `stored`. To hold or
+  deauthorize one, end its connection with the `DeleteConnection` API
+  as well.
+
+**In batches.** A device whose connection the server ends, after it
+had been up a minute, tries again within a second. Hold, release or
+deauthorize thousands at once, and they all come back together:
+change them in batches, within the connections a second your broker
+takes (AWS IoT Core sets a quota for each account).
 
 Data from a device the database doesn't know, or doesn't know yet, should
 be ignored by the back end, not trusted.
@@ -427,8 +541,8 @@ programs on the device ([forwarder-guide.md](forwarder-guide.md)):
   message there goes to the local broker by the rules, once the
   registration is answered `stored`: before that, and while held or
   refused, it is dropped (section 7). A held device's forwarder does
-  nothing; what a technician on site needs is the application's local
-  interface.
+  nothing, and the limited policy (section 2) closes its topics; what a
+  technician on site needs is the application's local interface.
 - **Duplicates up.** A QoS 1 message may arrive twice, after a crash or a
   restart of the forwarder: up to its window, 16 by default. Make the
   handlers of forwarded topics tolerate a resend, for example by an ID in
@@ -493,8 +607,9 @@ So:
   for maintenance: its messages pass once you have answered the
   connection's registration `hold`, never before an answer and never
   while refused. The reference application uses `c2d/{serial}/maint`.
-  Keep it a topic of its own, so that a quarantine's ACL can admit it
-  beside `register` and the configuration's topics, and so that fewer
+  Keep it a topic of its own, so that the limited policy (section 2)
+  can admit it beside `register` and the configuration's topics, and so
+  that fewer
   people may publish there than may send commands. A maintenance
   command is as powerful as whoever sends it (section 8): give it an
   expiry, and check what software it names as any update.
@@ -524,6 +639,9 @@ So the cloud must not have, or build, capabilities such as:
   standard.
 - **Revoking a device's identity** to shut it out, when deauthorizing
   it would do (section 5).
+- **Releasing a device** with no more authority than a configuration
+  change takes (sections 3 and 5): whoever could send a bad
+  configuration could then also undo the hold that stops it.
 - **Wiping or disabling a device,** or erasing what it needs to boot and
   connect.
 - **Firmware without a way back:** an update the device can't roll back

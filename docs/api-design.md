@@ -5703,3 +5703,64 @@ reasonable, security comes first. Given the current trend of attacks,
 IoT solutions without proper precautions may be compromised, at great
 cost even to large companies; this client should show how to be secure
 by design without making operations needlessly difficult.
+
+### 32.9 32a: the guide (2026-12-19)
+
+- **Section 2: two policies,** limited and released, as a table, with
+  the reason (the gate is the device's own software). The right to
+  subscribe is kept in both. AWS IoT Core: the limited policy on the
+  CA or by JITR, the released one on a thing group the cloud adds a
+  device to; a thing group's policy needs the thing named as the
+  client ID, and an explicit deny in the limited policy would defeat
+  every release. Mosquitto: the limited policy as `pattern` lines for
+  every device, and one block of `topic` lines for each released
+  device.
+- **Section 3:** holding and releasing go with the broker's policy:
+  `stored` only once the device is released there; a fleet held at the
+  broker, released in batches; a release made where identities are
+  managed. A device with no role yet is released: its capabilities are
+  off until its configuration arrives.
+- **Section 5,** rewritten: three measures (hold, deauthorize, revoke),
+  a hold and a quarantine as one measure that differs in why and in who
+  may release; the gate is no access control; deauthorize rather than
+  revoke, and revocation is late; how each broker applies a change to a
+  connection already up; batches.
+- **Sections 1, 6, 7 and 8,** and asyncapi.yaml's maintenance text, to
+  match. CLOUD-7 is new (Open until 32c), CLOUD-6 no longer says that
+  one policy lets any device publish. cloud-interop: two rows in
+  section 3, and D under way.
+- **The simple model's `config` topics aren't in the limited policy:**
+  a device using it must be released before it can be configured.
+  Left so, as the model is for learning (the owner, 2026-12-18), and
+  said in config-simple.md, section 5.
+
+**Found while writing it:**
+- **32.2 was wrong about `acl_file`:** it can keep one device limited.
+  Its `pattern` lines, which apply to every user, are the limited
+  policy, and a released device's own lines add to them. Probed with
+  2.0.21: a device under the patterns alone sends `register` and `cfg`
+  and nothing else, receives `register/ack`, `cfg` and `maint` and no
+  command; with its own block it may use its whole namespace; and
+  after SIGHUP, either change applies to the next message, with the
+  connection kept. So Mosquitto needs neither a plugin nor a kick for a
+  hold or a release.
+- **Mosquitto's dynamic security plugin doesn't suit:** 2.0.21's doesn't
+  substitute `%u` in its ACLs, so every device would need roles of its
+  own; it lets a client receive anything unless its default is changed
+  (`publishClientReceive`); and, with `use_identity_as_username`, it
+  doesn't authenticate at all: it lets in a client it doesn't know, and
+  one it has disabled, whose connection `disableClient` only ends. So
+  Mosquitto can't refuse one certificate's identity by itself: the
+  guide says to deauthorize in front of it, or with an authentication
+  plugin of the cloud's. 32c refuses at the system tests' MQTT proxy,
+  which stands for that component.
+- **AWS IoT Core's documentation** says a policy change takes 6 to 8
+  minutes to apply, and not whether an open connection is checked
+  again; certificate deactivation is checked when a connection is
+  authenticated, and nothing is said of one already open. So the guide
+  says: release, wait, then answer `stored`; to hold or deauthorize,
+  end the connection with `DeleteConnection` too. Device Defender's
+  mitigation actions couldn't be read, and aren't cited.
+- **The guide's kick sentence** ("tries again within a second") holds
+  for Mosquitto, which just closes the connection; for EMQX's
+  DISCONNECT 0x98 it holds from 32b.

@@ -71,8 +71,9 @@ info:
     once this connection's registration has been answered `hold`, never
     before an answer and never while refused. The reference application
     uses `c2d/{serial}/maint` (the `maintenance` channel), a topic of its
-    own so that a quarantine's ACL can admit it beside `register` and the
-    configuration's topics, and so that who may publish there can be
+    own so that the broker's limited policy, for a device not released,
+    can admit it beside `register` and the configuration's topics
+    (cloud-guide.md, sections 2 and 5), and so that who may publish there can be
     narrower than who may send commands.
 
     **Payloads** are UTF-8 JSON, described by the JSON Schemas in `schemas/`.
