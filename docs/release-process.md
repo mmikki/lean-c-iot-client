@@ -110,8 +110,10 @@ sequenceDiagram
 3. **Evidence.** A workflow computes the evidence pack for the head commit
    and keeps it as one comment on the pull request, replaced at each
    push, and as the job's summary and a JSON artifact.
-4. **Approval.** GitHub notifies the owner. The owner reads the card and
-   approves, or comments. A comment goes back to the agent, which pushes
+4. **Approval.** The agent requests the owner's review, which is what
+   notifies them and lists the pull request among the review requests of
+   GitHub's mobile app (a pull request by another account shows there
+   only so). The owner reads the card and approves, or comments. A comment goes back to the agent, which pushes
    again; the push voids any approval.
 5. **Merge.** The agent turned on auto-merge when it opened the pull
    request. GitHub squashes it into main once it is approved and every
@@ -509,3 +511,47 @@ evidence, and the agent tags an approved release as maintaining.md says.
 - `gh-owner` asks before it runs, and logs; `gh-owner pr review` is
   refused.
 - A changed setting makes the watcher open an issue.
+
+### 13.5 The test, on 2026-12-19
+
+Done on this plan's own pull request, lean-c-iot-client #1:
+
+- **Settings and rulesets** applied through `gh-owner`, each after the
+  owner's confirmation; tiny-test-harness's ruleset was updated in place,
+  so its main was never unprotected.
+- **A push to main by the agent's account was refused:** "Changes must be
+  made through a pull request". Not tried with the owner's account: the
+  ruleset has no bypass, so it binds the same way.
+- **The agent's account can't change a ruleset:** writing the same
+  ruleset back answered 404.
+- **`gh-owner`** logged its uses, and the hook refused `gh-owner auth`.
+- **The owner's approval didn't count while the owner was the last
+  pusher:** the branch had been pushed with the owner's SSH key, before
+  the clones moved to the agent's token, and GitHub kept the pull
+  request at "review required" with the owner's approval on it. The rule
+  that the last push be approved by someone else works as planned.
+- **The rest,** after the agent's push of this section: the push
+  dismisses the approval; unapproved, the pull request waits; approved
+  on the phone, it merges by itself. Its merging is the last item.
+- **The watcher** comes in a pull request of its own, with its test.
+
+What the test changed:
+
+- **The agent requests the owner's review** on each pull request
+  (section 4): without it, GitHub's Android app didn't list the pull
+  request. `gh pr edit --add-reviewer` needs the `read:org` scope, which
+  the agent's token leaves out, so the agent uses the REST API.
+- **A deny rule was too broad:** `Bash(gh-owner api *merge*)` refused
+  setting `allow_auto_merge`. The owner narrowed it, and its pair, to
+  `pulls/*/merge` and `pulls/*/reviews`; the hook already covers both.
+- **The hook reads all of a command's text,** a heredoc's included: a
+  pull request's description that mentioned the owner's login was
+  refused. The agent writes such text to a file instead; the hook stays
+  as strict.
+- **Found on the way, not caused by this change:** the system test
+  `test_a_clean_stop_sends_no_will` failed on EMQX in CI. The cloud
+  received a telemetry message and the will, `offline`, at the start of
+  the test; the device had published neither in that test, which looks
+  like messages from the test before it, which kills the device and so
+  sends its will. To investigate separately; it may be the flake of
+  0.4.0's release (api-design.md, section 32.12).
