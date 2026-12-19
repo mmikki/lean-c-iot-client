@@ -9,6 +9,16 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- **The system tests use tiny-test-harness 0.10.1,** whose proxies no
+  longer drop a device's last bytes when the server is still sending as
+  the device closes. Two system tests failed so now and then in CI: the
+  DISCONNECT was lost in the harness, and EMQX published the will. The
+  client wasn't at fault.
+- **Changes go through pull requests,** approved by the owner from
+  evidence ([docs/release-process.md](docs/release-process.md)).
+
 ## [0.4.0] - 2026-12-19
 
 The registration is the cloud's checkpoint: the cloud can hold a
