@@ -166,8 +166,8 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
       changes the public API, and C the device–cloud contract.
 11. **Trust on reconnect, a device the cloud no longer trusts, and a
     lost device.** Raised by the owner on 2026-12-17; **the owner's
-    views on the options are below; all four are done** (the notes at
-    its end).
+    views on the options are below; A to D are done, and E is out of
+    scope** (the notes at its end).
 
     The owner's first idea: every device with a valid certificate may
     connect; a revoked one is refused; with `session_present` false the

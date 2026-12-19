@@ -711,16 +711,50 @@ Each step ends with its tests green, and each builds on the one before:
    generated into C test vectors (`api/gen_test_vectors.py`): the device
    writes each message it sends byte for byte as the example, and reads
    each one it receives. About 4.5 KB of code (section 6).
-3. **Core:** the state machine, session and command queue, over the fake
-   transport, from the spike's and PoC-2's code. Includes the module
-   interface and the gate. Planned in section 12.
-4. **TLS and identity:** from the spike and PoC-1, with ID-12 at
-   `iotc_init()`.
-5. **Linux PAL and the reference application,** and the first system
-   tests: connect, publish, subscribe, reconnect, refusals.
-6. **Registration module,** with the cloud handler fixture and the cases
-   in client-plan.md, section 8.
-7. **FreeRTOS PAL in QEMU** (architecture, section 10.1, item 3).
+3. ~~**Core:**~~ done: the state machine, session and command queue,
+   the module interface and the gate (section 12).
+4. ~~**TLS and identity:**~~ done, with ID-12 at `iotc_init()`
+   (section 13).
+5. ~~**Linux PAL and the reference application,**~~ done, with the first
+   system tests (section 14).
+6. ~~**Registration module,**~~ done, with the configuration and the
+   cloud handler fixture (section 15); the security tests after it
+   (section 16).
+7. ~~**FreeRTOS PAL in QEMU**~~ done (section 17).
+8. ~~**The forwarding module**~~ done (section 18).
+9. ~~**Configuration kept across a restart**~~ done (section 19).
+10. ~~**MQTT 5 properties,** and the forwarder passing them on~~ done
+    (section 20).
+11. ~~**The forwarder's tests,** and a coverage step~~ done (section 21).
+12. ~~**Capabilities off until the cloud enables them**~~ done
+    (section 22).
+13. ~~**The configuration reconciliation module**~~ done (section 23).
+14. ~~**Storage on FreeRTOS**~~ done (section 24).
+15. ~~**The reconciled model as the default**~~ done (section 25), and
+    the test gaps after 0.2.0 closed (section 26).
+16. ~~**A second broker, EMQX**~~ done (section 27).
+17. ~~**A refusal backs off for longer**~~ done: cloud-interop,
+    question 11, option C (section 28).
+18. ~~**The registration as checkpoint**~~ done: option A (section 29).
+19. ~~**The `mqtt` domain falls back**~~ done (section 30).
+20. ~~**No message before the checkpoint**~~ done: option B (section 31).
+21. ~~**Limited until released**~~ done: option D (section 32).
+
+Each step is planned, and recorded as built, in its own section; the
+list above is the index. A new step is added here when it is planned.
+
+**Still open**, kept where it belongs rather than here:
+- **Requirements** not done, as their status says: Open, Partial or
+  Postponed ([requirements.md](requirements.md), sections 4 onwards).
+- **The interoperability questions** still open, 1 to 9
+  ([cloud-interop.md](cloud-interop.md), section 4).
+- **Upstream issues** still to report, or to check, and not to be
+  posted without the owner's approval
+  ([upstream-issues.md](upstream-issues.md)).
+- **What a step left undone,** in its section's notes: such as the
+  certificate revoked by a CRL (28.11), which needs a CRL from
+  tiny-test-harness, and a reload of Mosquitto in tiny-test-harness
+  for the system tests (32.11).
 
 ## 11. Decisions
 
