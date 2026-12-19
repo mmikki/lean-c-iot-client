@@ -5472,3 +5472,234 @@ whose messages pass only after `hold` on this connection, on a topic
   before the registration is answered, so the test answered a
   connection already gone (1 run in 6). It now answers each
   connection's registration until one reports.
+
+## 32. Step 21: rules for the cloud (cloud-interop, question 11, option D)
+
+Drafted on 2026-12-18, at the owner's request, for the owner's review,
+before any change. The owner's view of option D (2026-12-17): yes, as
+good security and safety practice. The owner's question on 2026-12-19
+(32.6) turned questions 1 to 4 into one decision, limited until
+released (32.7), which the owner agreed to the same day: approved on
+2026-12-19. Its four points: deauthorize at the
+first component rather than revoke; quarantine with the broker's ACLs,
+so that a suspect device can still be inspected and reconfigured;
+disconnect a device when it is deauthorized; the gate is no access
+control.
+
+### 32.1 What the guide says already, and what it lacks
+
+| Point | Already | Missing |
+|---|---|---|
+| Deauthorize, don't revoke | Section 5 (shut out at the first component; revoke only a key known to be compromised); section 8 | Why revocation lists are late: brokers load them at start or on a timer, and a connection already up isn't checked again |
+| Quarantine | Named only, in section 7 (the maintenance topic "so that a quarantine's ACL can admit it") | What a quarantine is, when to use it rather than a hold, its ACL, and how each broker applies a changed ACL to a device already connected |
+| Disconnect when deauthorized | Section 3: disconnect to hold a fleet | That deauthorizing ends nothing by itself (G4); how to end the connection on each broker, and what the device then does |
+| The gate is no access control | cloud-interop only | Nothing in the guide: a hold and REG-15 are the honest device's; a hostile one is stopped only at the broker |
+
+So D is mostly the guide. The client changes only if the owner takes
+32.4, question 4.
+
+### 32.2 What the brokers do (probed on 2026-12-18)
+
+A probe against Mosquitto 2.0.21 (the container's), with paho as the
+device, both MQTT versions, a device user `dev`:
+
+| What | Mosquitto, `acl_file` | Mosquitto, dynamic security plugin |
+|---|---|---|
+| A subscription the ACL doesn't cover | Granted (SUBACK 1); nothing is delivered on it | Refused: SUBACK 0x87 (0x80 with 3.1.1) |
+| A QoS 1 publish the ACL doesn't cover | PUBACK 0x87 with MQTT 5; dropped unseen with 3.1.1 | (not probed; the same expected) |
+| The ACL narrowed on a live connection | By SIGHUP: applied to each message from then on, the connection kept: a command no longer arrives, `cfg/change` and `maint` still do, and the device's publish is refused | A role removed: the client is disconnected at once ("disconnected by administrative action"), with no DISCONNECT packet |
+| The client disabled | — | Disconnected at once; at its next CONNECT, refused (CONNACK 5, or 0x87) |
+
+What cloud-interop section 3 records of EMQX: a subscription its rules
+don't allow is refused (SUBACK 0x87), and a publish as Mosquitto's. Its
+rules are checked when a client subscribes, not at each message, so a
+narrowed rule doesn't reach a subscription already made; the REST API
+can kick a client and ban an identity.
+
+**One finding for the guide:** Mosquitto's `acl_file` can't quarantine
+one device. Its `pattern` lines, which section 2 uses, apply to every
+user, and a user's own lines only add to them. A quarantine on
+Mosquitto needs the dynamic security plugin (a role per state), or an
+authorization plugin of the cloud's.
+
+### 32.3 Proposed: section 5 rewritten as four measures, weakest first
+
+| Measure | Where | What the device does | For |
+|---|---|---|---|
+| **Hold** | Registration's answer (section 3) | Stays connected; takes configuration, and maintenance if its application asks | An honest device that is out of date, or took a bad configuration |
+| **Quarantine** | The broker's authorization for that identity | The same as held, as the cloud also answers `hold`; whatever it does, it can publish only `register` and `cfg/*`, and receives only `register/ack`, `cfg/*` and `maint` | A device you suspect: lost, misbehaving, or with an unexplained state, that you still want to inspect and reconfigure |
+| **Deauthorize** | The first component that meets the identity: the TLS terminator or the broker's authentication | Refused at its next connection; tries again after 10 minutes, then less often, up to every 3 to 6 hours (CONN-10) | A device you won't serve now, but may let in again when it is found |
+| **Revoke** | The CA's revocation list or OCSP | The same as deauthorized, for good | A key known to be compromised: never otherwise (section 8) |
+
+And with them:
+
+- **The gate is no access control.** A hold and REG-15 stop an honest
+  device; a hostile one ignores them. What a suspect device may
+  publish, and what reaches it, is the broker's to enforce: quarantine
+  or deauthorize it.
+- **A changed authorization ends nothing by itself** (G4). Check how
+  your broker applies it to a connection already up, and end the
+  connection where it doesn't: Mosquitto's dynamic security plugin does
+  so itself; Mosquitto's `acl_file`, reloaded, applies at once and keeps
+  the connection; EMQX needs a kick, and its rules a new subscription;
+  AWS IoT Core (to verify against its documentation in 32a).
+- **Revocation is late:** a broker loads its revocation list at start
+  or on a timer, and checks only new connections. So revoking without
+  disconnecting leaves the device connected.
+- **Quarantine without refusing subscriptions:** keep the device's
+  right to subscribe to `c2d/{serial}/#`, and narrow what it receives
+  (Mosquitto's `read`, the plugin's `publishClientReceive`, AWS IoT's
+  `iot:Receive`), where the broker separates them. Where it doesn't
+  (EMQX), the application's subscriptions are refused, and the device
+  reports it (`mqtt.refused`); the reference application subscribes
+  again at its next connection, so a release followed by a
+  disconnection restores them.
+- **Examples:** a quarantine policy for AWS IoT Core, and roles for
+  Mosquitto's dynamic security plugin, beside section 2's.
+
+### 32.4 Questions for the owner (questions 1 to 3 widened in 32.6)
+
+1. **Four measures, as 32.3:** a quarantine always comes with a `hold`
+   (the broker stops what a hostile device would do; the hold tells an
+   honest one), and a hold alone is for an honest device?
+2. **The quarantine's ACL:** the device publishes `register` and
+   `cfg/*` only, and receives `register/ack`, `cfg/*` and `maint` only?
+   The forwarder's topics are closed, as it does nothing while held
+   (31.7, answer 3).
+3. **The guide's Mosquitto example** gains the dynamic security
+   plugin's roles for a quarantine, as `acl_file` can't do it for one
+   device; the system tests' plain `acl_file` stays for the rest?
+4. **A kick that says why.** EMQX's kick sends MQTT 5's DISCONNECT
+   0x98, administrative action (to confirm in 32b); the client takes
+   0x98 as a refusal (CONN-9), so a device kicked to apply a hold or a
+   quarantine waits 5 to 10 minutes before it comes back. Mosquitto's
+   kick just closes the connection, so the same device is back within
+   a minute. Either keep 0x98 a refusal (the guide says to expect the
+   wait), or let 0x98 be retried at the normal backoff: a deauthorized
+   device is then refused at its next CONNECT, one minute later, and
+   waits there. Recommended: keep it a refusal, and say so in the
+   guide; a kick is the cloud acting against the device, and the
+   CONNACK that follows confirms or lifts it.
+
+### 32.5 Sub-steps (as revised by 32.7)
+
+- **32a:** the guide: section 5 rewritten around limited until
+  released (new, held and quarantined devices share the limited ACL;
+  releasing widens it; deauthorize rather than revoke; revocation is
+  late; a changed authorization ends nothing by itself; the gate is no
+  access control), section 2's policy split into the limited and the
+  released one, with examples for AWS IoT Core (how it applies a
+  changed policy to a live connection, checked against its
+  documentation) and Mosquitto's dynamic security plugin; releasing or
+  holding a fleet in batches; section 1's rows; cloud-interop's
+  section 3 with 32.2; CLOUD-6.
+- **32b:** the client: DISCONNECT 0x98 retried at the normal backoff
+  (CONN-9), a unit test, the guide's refusal paragraph.
+- **32c:** system tests, on Mosquitto with the dynamic security plugin
+  and on EMQX: a device limited until released registers, reconciles
+  and takes maintenance, and its other publishes go nowhere; released,
+  it works in its whole namespace; kicked at a change, it comes back
+  at the normal backoff; deauthorized while connected, it is
+  disconnected, refused at its next connection, waits the refused
+  delay, and, authorized again, connects at its next try. First to
+  establish: that the plugin works with the certificate's identity as
+  user name (`use_identity_as_username`), what EMQX's kick sends, and
+  how EMQX's authorization cache delays a widened rule.
+
+### 32.6 The owner's question: limited until released (2026-12-19)
+
+The owner, on questions 1 to 3: a hold means the device needs regular
+maintenance before it can take part; a quarantine, that something
+about it is suspicious. But from the cloud's defensive standpoint they
+are closer than they look: a device with outdated software, under a
+newer configuration in a larger system, is an untested combination
+that may cause damage by accident. So should a device's authorization
+always be limited, with the release of a hold also authorizing the rest
+of its own namespace?
+
+On question 4: if a kick becomes part of the normal flow, 5 to 10
+minutes for each device costs a large fleet a lot; if it stays a rare
+action, a refusal is right.
+
+### 32.7 Limited until released: for and against (proposed, for the owner's decision)
+
+**What it means:** the broker gives every identity the limited ACL of
+32.4, question 2, until the cloud releases it; releasing it (answering
+`stored`, with the authority release takes) widens it to section 2's
+policy. Holding it again narrows it. New, held and quarantined devices
+share one broker state; a hold and a quarantine differ in why, and in
+who may release them, not in the ACL.
+
+**For:**
+- **It fails closed where the doubt is.** The gate (REG-8, REG-15) is
+  the device's own code, and the device's software is exactly what is
+  in doubt: an old firmware may predate the receive gate or `hold`
+  (devices built before step 18 ignore `hold`). The broker's limit
+  doesn't depend on it.
+- **It covers new and unknown devices too.** One policy for every
+  device lets any valid IDevID publish in its namespace (section 5);
+  limited until released, an unknown device can only register and
+  report its configuration. Monitoring stays needed, but a miss costs
+  less.
+- **Release becomes an authorization change,** made where identities
+  are managed, which is naturally more authority than a configuration
+  change: 29.5's point about the checkpoint's own authority, met by the
+  architecture rather than by process.
+- **One mechanism, one test,** instead of a hold, a quarantine and
+  their combinations.
+
+**Against:**
+- **The cloud keeps an authorization state per device,** and every
+  hold and release changes it: per-device policies or thing groups on
+  AWS IoT Core, roles in Mosquitto's dynamic security plugin, rules in
+  EMQX's built-in database. More machinery, and one more thing that
+  must be up for a release (but it fails safe: a device stays limited).
+- **Each broker applies a change to a live connection its own way**
+  (32.2): Mosquitto's plugin disconnects the device; EMQX checks a
+  subscription only when it is made, and caches its decisions (to
+  confirm in 32b); AWS IoT Core to verify. So transitions bring kicks,
+  which is question 4.
+- **It can't be per connection, only per identity.** Narrowing at
+  every disconnect and widening at every `stored` loops on a broker
+  that disconnects at a change: the widening ends the connection, which
+  narrows again. So a released device stays released across
+  reconnects, until the cloud holds it again, and between its CONNACK
+  and the cloud's decision only the device's own gate holds it. The
+  window is the registration's round trip.
+
+**Recommended: yes, limited until released,** per identity, with the
+device's gate kept as the inner layer for that window. The limited
+ACL: the device publishes `register` and `cfg/*`, and receives
+`register/ack`, `cfg/*` and `maint`. Where the broker separates
+subscribing from receiving (Mosquitto, AWS IoT Core), the device keeps
+its right to subscribe to `c2d/{serial}/#` and only what it receives is
+narrowed; where it doesn't (EMQX), it keeps the right to subscribe, the
+cloud's senders send nothing but configuration and maintenance to a
+device not released (section 7 already asks that), and the broker
+limits what the device publishes, which is what an untested device can
+damage. That keeps the application's subscriptions from being
+refused, so a release needs no new subscription.
+
+**Question 4, then:** transitions are routine, and on Mosquitto's
+plugin every one is a disconnection. Recommended: **take DISCONNECT
+0x98, administrative action, as one that retrying may fix** (CONN-9:
+the normal backoff). A deauthorized device kicked so is refused at its
+next CONNACK, a second or so later, and waits the refused delay from
+there: one extra handshake for each deauthorization, which is rare,
+against 5 to 10 minutes for each release, which isn't. And the guide:
+release or hold a fleet in batches, as a device whose connection was
+stable comes back within a second.
+
+**Client changes:** 0x98 retried (CONN-9's list, a unit test, the
+guide's refusal paragraph). Nothing else: the limited ACL keeps the
+subscriptions as they are.
+
+### 32.8 The owner's decision (2026-12-19)
+
+**Agreed: limited until released, as 32.7,** and DISCONNECT 0x98
+retried at the normal backoff. The owner's reasons: it is a good
+trade-off between usability and security, and where the trade-off is
+reasonable, security comes first. Given the current trend of attacks,
+IoT solutions without proper precautions may be compromised, at great
+cost even to large companies; this client should show how to be secure
+by design without making operations needlessly difficult.
