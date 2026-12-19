@@ -126,3 +126,13 @@ item is there because a release once depended on it.
    git push origin v0.1.0
    gh release create v0.1.0 --title "lean-c-iot-client 0.1.0" --notes-file notes.md
    ```
+
+The tag goes on the release commit, unless something the release must
+carry lands on main before the tag: then, with the owner's approval, the
+tag goes on a later commit. Every commit between the release commit and
+that one must belong in the release, and what they change that the
+CHANGELOG would list goes in the version's section, not Unreleased.
+CI must pass on the commit tagged, not only on the release commit.
+0.4.0 was tagged that way, on 28f2fd2: the licence came after the
+release commit, and a release without it gives nobody the right to use
+the code.
