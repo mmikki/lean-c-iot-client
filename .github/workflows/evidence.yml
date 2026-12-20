@@ -33,4 +33,4 @@ jobs:
       pull-requests: write
       statuses: write
     steps:
-      - uses: mmikki/dev-process/evidence/compute@852f05cd0d584347e9d5d2b5732bc4bd6e1dcc96 # main, 2026-12-20, the contract delta for C
+      - uses: mmikki/dev-process/evidence/compute@d1c7598a1d4445a0d569703343ecabbf73e1e2ef # main, 2026-12-20, renames paired in order
