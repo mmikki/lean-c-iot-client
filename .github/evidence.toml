@@ -1,0 +1,207 @@
+# The evidence pack's adapter (mmikki/dev-process, evidence/README.md):
+# the areas a change can touch, in order, the first match wins; their
+# markers; what CI can't test; the gate log's rules; and the public API
+# (docs/maintaining.md, section 1).
+
+[areas.process]
+paths = [".github/**", "CLAUDE.md", ".clang-tidy", ".gitignore"]
+markers = ["process"]
+
+[areas.pins]
+paths = ["scripts/fetch.sh", "patches/**", "Containerfile"]
+markers = ["process"]
+
+[areas.scripts]
+paths = ["scripts/**"]
+markers = ["process"]
+
+[areas.build]
+paths = ["CMakeLists.txt", "CMakePresets.json"]
+
+[areas.contract]
+paths = ["api/**", "include/iotc/**", "pal/include/iotc_log_ids.h"]
+markers = ["api"]
+
+[areas.identity]
+paths = ["src/identity/**", "src/tls/**", "pal/freertos/token/**"]
+markers = ["sensitive"]
+
+[areas.storage]
+paths = [
+    "pal/common/iotc_store_lfs.c",
+    "pal/include/iotc_store_lfs.h",
+    "pal/include/iotc_flash.h",
+    "pal/linux/store.c",
+]
+markers = ["sensitive"]
+
+[areas.recon]
+paths = ["src/recon/**"]
+markers = ["sensitive"]
+
+[areas.core]
+paths = ["src/core/**", "src/coremqtt/**", "src/json/**", "src/profiles/**"]
+
+[areas.reg]
+paths = ["src/reg/**"]
+
+[areas.fwd]
+paths = ["src/fwd/**"]
+
+[areas.simple]
+paths = ["src/cfg_simple/**"]
+
+[areas.pal-linux]
+paths = ["pal/linux/**", "pal/common/**", "pal/include/**"]
+
+[areas.pal-freertos]
+paths = ["pal/freertos/**", "boards/**"]
+
+[areas.app]
+paths = ["app/**", "config/**"]
+
+[areas.firmware]
+paths = ["firmware/**"]
+
+[areas.tests-unit]
+paths = ["tests/unit/**"]
+
+[areas.tests-system]
+paths = ["tests/system/**"]
+
+[areas.tests-firmware]
+paths = ["tests/firmware/**"]
+
+[areas.tests-fuzz]
+paths = ["tests/fuzz/**"]
+
+[areas.tests]
+paths = ["tests/**"]
+
+[areas.poc]
+paths = ["poc/**"]
+
+[areas.docs]
+paths = ["docs/**", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE"]
+markers = ["docs"]
+
+[cant_test]
+"a real board" = ["boards/nucleo-c5a3zg/**"]
+"AWS IoT Core" = ["src/profiles/aws_iot.c"]
+
+# The gate log (release-process.md, section 15.1): each rule's pattern
+# makes its gate weaker when a match is removed, when one is added, or
+# when its number is lowered.
+
+[[gates]]
+id = "G1"
+paths = ["tests/**.c"]
+removed = 'RUN_TEST\((\w+)\)'
+renames = true
+
+[[gates]]
+id = "G1"
+paths = ["tests/**.py"]
+removed = '^\s*(?:async\s+)?def\s+(test_\w+)'
+renames = true
+
+[[gates]]
+id = "G2"
+paths = ["tests/**.c"]
+added = '\bTEST_IGNORE(?:_MESSAGE)?\b'
+
+[[gates]]
+id = "G2"
+paths = ["tests/**.py"]
+added = 'pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\('
+
+# Each file's two floors: lines, then branch outcomes.
+[[gates]]
+id = "G3"
+paths = ["scripts/coverage_floors.txt"]
+lowered = '^(\S+)\s+(\d+(?:\.\d+)?)\s+\d'
+
+[[gates]]
+id = "G3"
+paths = ["scripts/coverage_floors.txt"]
+lowered = '^(\S+)\s+\d+(?:\.\d+)?\s+(\d+(?:\.\d+)?)'
+
+[[gates]]
+id = "G4"
+paths = ["src/**", "pal/**", "app/**", "firmware/**", "boards/**", "tests/**", "include/**"]
+added = 'cppcheck-suppress\s+\w+|NOLINT(?:NEXTLINE|BEGIN)?(?:\([^)]*\))?'
+
+[[gates]]
+id = "G4"
+paths = ["tests/**.py", "scripts/**.py", "api/**.py"]
+added = '#\s*noqa\b[:\w, ]*|#\s*type:\s*ignore\b(?:\[[\w, -]+\])?'
+
+[[gates]]
+id = "G4"
+paths = [".clang-tidy"]
+added = '^\s*(-[\w.*-]+),?\s*$'
+
+[[gates]]
+id = "G4"
+paths = ["scripts/check.sh"]
+added = '--suppress=("[^"]*"|\S+)|--checks=(-\S+)'
+
+[[gates]]
+id = "G5"
+paths = ["CMakeLists.txt", "CMakePresets.json", "firmware/CMakeLists.txt", "scripts/check.sh", "tests/**/CMakeLists.txt"]
+removed = '(?<![\w-])(?:-W(?!l,)[\w=+-]+|-fsanitize=[\w,-]+|-fno-sanitize-recover=[\w,-]+)'
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = 'steps=\$\{\*:-([\w ]+)\}'
+words = true
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = '^\s+(\w+)\)\s+step\s'
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = 'for t in ((?:fuzz_\w+ ?)+)'
+words = true
+
+[[gates]]
+id = "G6"
+paths = [".github/workflows/*.yml"]
+removed = '^  ([a-z][\w-]*):\s*$'
+
+[[gates]]
+id = "G6"
+paths = [".github/workflows/*.yml"]
+removed = '^\s+- name: (\w+)\s*$'
+
+[[gates]]
+id = "G6"
+paths = [".github/settings-expected.json"]
+removed = '"([^"]+ \(app \d+\))"'
+
+# The contract delta (release-process.md, section 15.2): the public API as
+# docs/maintaining.md, section 1, defines it.
+[contract]
+changelog = "CHANGELOG.md"
+
+[contract.c]
+headers = ["include/iotc/*.h", "include/iotc/recon/*.h", "pal/include/iotc_log_ids.h"]
+# The client's complete type, only for its size (maintaining.md, section 1).
+exclude = ["include/iotc/iotc_private.h"]
+# Types whose headers say "its fields are private".
+opaque = [
+    "iotc_reg_t",
+    "iotc_recon_t",
+    "iotc_cfg_simple_t",
+    "iotc_fwd_t",
+    "iotc_fwd_linux_t",
+    "iotc_json_writer_t",
+]
+documents = ["api/*.yaml", "api/schemas/**.json"]
+# The project counts the layout: a field added, an array resized, is a
+# rebuild, listed under Breaking (CHANGELOG, 0.3.0).
+abi = true
