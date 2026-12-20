@@ -46,7 +46,6 @@ Limits of this setup:
 from __future__ import annotations
 
 import os
-import signal
 import ssl
 import sys
 from pathlib import Path
@@ -258,7 +257,7 @@ class Policy:
     """The broker's authorization, as the cloud guide's section 2 sets it:
     every device limited until released. Changed while the broker runs, as
     a cloud changes it, and applied to connections already up: Mosquitto
-    reads its ACL file again at SIGHUP, EMQX its rules at `emqx ctl conf
+    by tiny-test-harness's `reload()` (its SIGHUP), EMQX by `emqx ctl conf
     load`."""
 
     def __init__(self, broker: Mosquitto | Emqx):
@@ -282,16 +281,7 @@ class Policy:
         lines = list(LIMITED_ACL)
         for s in sorted(self.released):
             lines += [f"user {s}", f"topic write d2c/{s}/#", f"topic read c2d/{s}/#"]
-        assert self.broker.acl_file is not None
-        self.broker.acl_file.write_text("".join(f"{line}\n" for line in lines))
-        mark = self.broker.journal.last_seq
-        self.broker._process.send_signal(signal.SIGHUP)  # the harness has no reload of its own
-        reloaded = self.broker.journal.wait(
-            lambda r: r.channel == self.broker.name and r.type == "log.text"
-            and "Reloading config" in r.attributes.get("line", ""),
-            after=mark, timeout=5,
-        )  # fmt: skip
-        assert reloaded is not None, "Mosquitto didn't reload its ACL"
+        self.broker.reload(lines)
 
 
 @pytest.fixture
