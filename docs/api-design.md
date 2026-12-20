@@ -5902,5 +5902,6 @@ list in [maintaining.md](maintaining.md), section 2:
   harness's TCP proxy dropped the device's last bytes, its DISCONNECT,
   when the server was still sending to the device as it closed, and the
   broker published the will. Two system tests failed so in CI; fixed in
-  tiny-test-harness 0.10.1 ([release-process.md](release-process.md),
+  tiny-test-harness 0.10.1 (dev-process's
+  [release-process.md](https://github.com/mmikki/dev-process/blob/main/docs/release-process.md),
   section 13.5).

@@ -9,6 +9,14 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- **A watcher for the rules on GitHub:** `.github/workflows/settings.yml`
+  compares the repository's settings and rulesets with
+  `.github/settings-expected.json` every hour, and opens an issue for the
+  owner when they differ. The comparison is dev-process's, pinned to a
+  commit.
+
 ### Changed
 
 - **The system tests use tiny-test-harness 0.10.1,** whose proxies no
@@ -17,7 +25,12 @@ the public API.
   DISCONNECT was lost in the harness, and EMQX published the will. The
   client wasn't at fault.
 - **Changes go through pull requests,** approved by the owner from
-  evidence ([docs/release-process.md](docs/release-process.md)).
+  evidence ([release-process.md](https://github.com/mmikki/dev-process/blob/main/docs/release-process.md), now in
+  [dev-process](https://github.com/mmikki/dev-process), with the tools
+  the two projects share).
+  [CONTRIBUTING.md](CONTRIBUTING.md) says what a pull request needs,
+  docs/maintaining.md, section 3, how a change reaches main, and
+  `CLAUDE.md` holds the rules for the agent's sessions.
 
 ## [0.4.0] - 2026-12-19
 
