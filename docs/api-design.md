@@ -753,8 +753,7 @@ list above is the index. A new step is added here when it is planned.
   ([upstream-issues.md](upstream-issues.md)).
 - **What a step left undone,** in its section's notes: such as the
   certificate revoked by a CRL (28.11), which needs a CRL from
-  tiny-test-harness, and a reload of Mosquitto in tiny-test-harness
-  for the system tests (32.11).
+  tiny-test-harness.
 
 ## 11. Decisions
 
@@ -5843,10 +5842,11 @@ and SIGHUP, EMQX's rules file and `emqx ctl conf load`. `emqx.py` gains
 - **EMQX 6.3.3 applies rules loaded again to the next publish** on a
   connection already up, without a kick; a subscription it checks
   only when it is made. The guide's EMQX paragraph says so.
-- **The tests' Mosquitto has no reload of its own:** the fixture sends
-  SIGHUP to the harness's process (`_process`), and waits for
-  Mosquitto's "Reloading config". A reload in tiny-test-harness would
-  be tidier.
+- **The tests' Mosquitto had no reload of its own:** the fixture sent
+  SIGHUP to the harness's process (`_process`), and waited for
+  Mosquitto's "Reloading config". tiny-test-harness 0.11.0 has it,
+  `Mosquitto.reload(acl)` (its MQTT-15), which the fixture uses since
+  2026-12-20.
 
 ### 32.12 Release 0.4.0
 

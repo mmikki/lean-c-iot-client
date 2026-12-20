@@ -19,7 +19,11 @@ the public API.
 
 ### Changed
 
-- **The system tests use tiny-test-harness 0.10.1,** whose proxies no
+- **The system tests use tiny-test-harness 0.11.0,** whose
+  `Mosquitto.reload()` changes the broker's access rules while it runs;
+  the tests' `Policy` used to send SIGHUP to the harness's broker
+  process itself.
+- **The harness's proxies,** since tiny-test-harness 0.10.1, no
   longer drop a device's last bytes when the server is still sending as
   the device closes. Two system tests failed so now and then in CI: the
   DISCONNECT was lost in the harness, and EMQX published the will. The
