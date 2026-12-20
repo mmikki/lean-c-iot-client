@@ -1,6 +1,7 @@
 # Maintaining lean-c-iot-client
 
-How versions are numbered, and how a release is made.
+How versions are numbered, how a release is made, and how a change
+reaches main.
 
 ## 1. The public API
 
@@ -115,9 +116,16 @@ item is there because a release once depended on it.
 - [ ] The README's status, if it has changed.
 - [ ] `scripts/check.sh` passes, every step, after the last change.
 
+The release commit is a pull request like any other (section 3), whose
+description lists the boxes above, and says which commit the tag goes
+on.
+
 ### 2.3 After the owner approves
 
-- [ ] Push the commit; wait for CI to pass on it.
+The owner's approval of the release pull request is the go-ahead to tag
+it.
+
+- [ ] GitHub merges it; wait for CI to pass on the merged commit on main.
 - [ ] An annotated tag `vX.Y.Z` on it, pushed; then a GitHub release
   from the tag, with the version's CHANGELOG section as its notes:
 
@@ -136,3 +144,51 @@ CI must pass on the commit tagged, not only on the release commit.
 0.4.0 was tagged that way, on 28f2fd2: the licence came after the
 release commit, and a release without it gives nobody the right to use
 the code.
+
+## 3. Changes and the rules on GitHub
+
+Since 2026-12-19 every change reaches main through a pull request,
+approved by the owner from its evidence.
+dev-process's [release-process.md](https://github.com/mmikki/dev-process/blob/main/docs/release-process.md)
+holds the reasons, and its section 13 the setup.
+
+**A change:**
+
+1. **A branch,** with commits by the agent's account, `mmikki-agent`,
+   pushed over HTTPS with its token.
+2. **A pull request** whose description begins with `Intent:` and the plan
+   it comes from ([CONTRIBUTING.md](../CONTRIBUTING.md) says what follows).
+   At most three are open at a time, so each gets read.
+3. **Auto-merge,** turned on when it is opened (`gh pr merge N --auto
+   --squash`), and **the owner's review requested** (`gh api -X POST
+   repos/mmikki/lean-c-iot-client/pulls/N/requested_reviewers -f
+   'reviewers[]=mmikki'`): the request is what lists it in GitHub's
+   mobile app.
+4. **The owner approves** on the phone; GitHub squashes it into main once
+   `check` and `emqx` pass.
+
+**The ruleset "Protect main"** requires that: a pull request with one
+approval, dismissed by a push, the last push approved by someone other
+than its pusher; conversations resolved; the checks `check` and `emqx`;
+squash merges only, linear history, no deletion, no force push; nobody on
+the bypass list. The repository allows only squash merges, with the pull
+request's title and description as the message, allows auto-merge, and
+deletes a branch once merged.
+
+**The owner's token** is for admin tasks only (settings, rulesets,
+visibility, security features), through the wrapper `gh-owner`, which
+asks the owner before each use and logs it. Approving and merging with it
+are refused.
+
+**The watcher,** `.github/workflows/settings.yml`, compares the settings
+and rulesets with `.github/settings-expected.json` every hour, and opens
+an issue that mentions the owner when they differ, or when it can't
+compare them; it closes the issue when they match again. The comparison
+is dev-process's action `settings/compare`, pinned to a commit; its
+[README](https://github.com/mmikki/dev-process/blob/main/settings/README.md)
+says what it checks and what it can't, such as a ruleset's bypass list,
+which the owner checks on GitHub after each change to a ruleset. To
+change a setting on purpose: change it on GitHub, then the file to
+match, in a pull request, which runs the comparison too. A change in
+dev-process reaches this repository when a pull request here moves the
+pin.

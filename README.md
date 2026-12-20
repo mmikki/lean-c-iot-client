@@ -44,7 +44,8 @@ sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 | [docs/cloud-interop.md](docs/cloud-interop.md) | What the client does with what a server tells it, how Mosquitto and EMQX differ, and the open questions |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); the schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
-| [docs/maintaining.md](docs/maintaining.md) | What the version number covers, and how a release is made |
+| [docs/maintaining.md](docs/maintaining.md) | What the version number covers, how a release is made, and how a change reaches main |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Running the checks, and what a pull request needs |
 | [poc/](poc/) | The proofs of concept and the spike that settled the design |
 
 ## Building and checking
