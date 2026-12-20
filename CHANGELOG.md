@@ -16,6 +16,11 @@ the public API.
   `.github/settings-expected.json` every hour, and opens an issue for the
   owner when they differ. The comparison is dev-process's, pinned to a
   commit.
+- **The evidence pack:** `.github/workflows/evidence.yml` posts on each
+  pull request what it touches, the gates it weakens and the public API's
+  delta, and asks for the owner's acknowledgement of a weakened gate or a
+  breaking change (docs/maintaining.md, section 3). It is dev-process's,
+  pinned to a commit.
 
 ### Changed
 

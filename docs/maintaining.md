@@ -192,3 +192,21 @@ change a setting on purpose: change it on GitHub, then the file to
 match, in a pull request, which runs the comparison too. A change in
 dev-process reaches this repository when a pull request here moves the
 pin.
+
+**The evidence pack,** `.github/workflows/evidence.yml`, runs when `check`
+finishes on a pull request, or when the owner reviews it, and posts one
+comment with the evidence and the status `evidence`: the areas the change
+touches, and from `.github/evidence.toml`, the gates it weakens (tests
+removed or skipped, coverage floors lowered, warnings suppressed,
+compiler and sanitizer flags dropped, check steps and jobs removed) and
+the public API's delta between the merge base and the head (section 1:
+the headers in `include/iotc/` and the log IDs, with structure layout
+counted, and the files in `api/`). A weakened gate or a breaking change
+needs the owner's acknowledgement: an approval whose comment names it,
+such as `ack G1, C2`. The status fails while one is missing, and when a
+breaking change has no entry under "Breaking" in the changelog's
+Unreleased section. The pack is dev-process's
+([evidence/README.md](https://github.com/mmikki/dev-process/blob/main/evidence/README.md)),
+pinned to a commit like the watcher. When a header gains a type whose
+fields are private, add it to `opaque` in `.github/evidence.toml`; when a
+new directory is added, give it an area there.
