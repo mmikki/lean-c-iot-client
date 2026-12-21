@@ -79,6 +79,14 @@ bool iotc_module_subscribed(const iotc_t *c, const iotc_sub_t *s);
 bool iotc_module_topic_ok(const iotc_t *c, const char *topic, size_t len, bool filter);
 iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m);
 
+/* Whether a publish that iotc_module_publish() refused as IOTC_E_TOO_LARGE
+ * fits the client but not the server: the server's Maximum Packet Size,
+ * from its CONNACK, is lower than the packet (CLOUD-8). If so, and limit
+ * isn't NULL, the server's limit into it. Only for this connection: a
+ * server's limit is never kept past it. False when not connected, and
+ * with MQTT 3.1.1. */
+bool iotc_module_over_server(const iotc_t *c, const iotc_msg_t *m, uint32_t *limit);
+
 /* Whether iotc_publish() takes these properties (FWD-13): the content type
  * well-formed UTF-8 within IOTC_CONTENT_TYPE_MAX, the payload format 0 or
  * 1; none at all in the MQTT 3.1.1 build. NULL is taken. */

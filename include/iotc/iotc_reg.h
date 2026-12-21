@@ -127,6 +127,9 @@ typedef struct iotc_reg {
      * refused_until. The cloud's `refused` sets none of them (REG-6). */
     bool refused_here;
     bool refused_wait;
+    /* The server's Maximum Packet Size is below the registration: none
+     * sent on this connection, and the next tries again (CLOUD-8). */
+    bool too_small_here;
     uint32_t refused_until;
     char reason[IOTC_REG_REASON_MAX + 1];   /* the last refusal's or hold's */
 

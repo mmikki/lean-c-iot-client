@@ -210,6 +210,17 @@ iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m)
     return status == IOTC_E_STATE ? IOTC_OK : status;   /* any state */
 }
 
+bool iotc_module_over_server(const iotc_t *c, const iotc_msg_t *m, uint32_t *limit)
+{
+    if (m == NULL || !iotc_publish_over_server(c, m)) {
+        return false;
+    }
+    if (limit != NULL) {
+        *limit = iotc_mqttv_server_max_packet(&c->mqtt);
+    }
+    return true;
+}
+
 /* --- For the client's own sections and domains (CFG-8, REG-10) --------------------- */
 
 iotc_status_t iotc_module_log_level(iotc_t *c, uint8_t log_module, int level)

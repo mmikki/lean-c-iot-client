@@ -19,7 +19,7 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
 
 | The server's | The client | Tested |
 |---|---|---|
-| Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then. The forwarder drops it as `too_large`. A registration larger is logged (`reg.failed`, `too_large`) and tried again after its backoff; a reconciled report larger stays owed and is tried at the resend time (`recon.sent`, `queued` false). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
+| Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then. The forwarder drops it as `too_large`. A registration larger is said once (`reg.failed`, `server_too_small`) and not sent again on that connection; a reconciliation message larger is said once (`recon.failed`, `server_too_small`) and tried at the resend time (CLOUD-8, question 7). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
 | Receive Maximum | QoS 1 publishes wait for a place. The forwarder logs `fwd.window` if it is below its window. | `test_session.c`, `test_fwd.c` |
 | Maximum QoS 0 | A QoS 1 publish fails, the connection stays. The forwarder holds QoS 1 messages (stall cause `qos`) and lets QoS 0 pass, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
 | Retain Available 0 | A retained publish fails, the connection stays. The forwarder sends without the flag, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
@@ -110,6 +110,46 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
    server is too small, as RCN-5 does at start for the profile's limits?
    (The simple model's acknowledgements are smaller than the
    registration, which goes first.)
+
+   **Decided by the owner on 2026-12-21** (CLOUD-8). Both say it once a
+   connection, at the first message that doesn't fit, as `reg.failed`
+   or `recon.failed` with the reason `server_too_small`, the message's
+   size and the server's limit. A new reason, not `too_large`, so that
+   a log tells a build that can't work from a server that is too small.
+   Registration then sends nothing more on that connection: the limit
+   holds for the whole connection, so another try can't pass. A
+   reconciliation message is lost, as QoS 0 allows, and tried at the
+   resend time, as before. Said at the first message rather than by a
+   check at CONNACK, because that measures the message the device
+   actually sends, not the largest it could.
+
+   **Security.** The limit is the server's word, and a server may be in
+   an attacker's hands for a while. A server that small can only stop
+   the device's messages, which a server it controls can do anyway, by
+   refusing or dropping them; the design adds nothing to that, and
+   makes sure of these:
+   - **Nothing cut down to fit:** a message is sent whole or not at
+     all, so a server can't make the device send a registration without
+     a section, or a report without a part.
+   - **Nothing kept:** the limit, and that it was said, last only for
+     their connection; the next starts afresh, so a server's influence
+     ends with its connection. It doesn't count toward the mqtt
+     domain's fallback (RCN-22), which counts how connections end.
+   - **Shut, not open:** registration's gate stays shut, so the
+     application's messages wait (REG-8).
+   - **Any value taken safely:** MQTT 5 allows 1 to 268,435,455 (coreMQTT
+     refuses 0); a test takes a one-byte limit.
+   - **Bounded logs:** once a connection rather than at each try, so a
+     server can't make the device fill its log; reconnects are bounded
+     by the backoff (CONN-9).
+   - **Visible:** at error level. A cloud's limit doesn't shrink in
+     normal operation, so a fleet that starts saying it is worth an
+     alert.
+
+   Splitting the audit report at the server's limit, which is the only
+   report that can be split, was left out: it would make the device
+   write its counters more often for a small server, and question 7
+   asks only that it be said.
 8. **Cloud-specific limits** the profiles hold today (topic length and
    levels, keep-alive range, publish rate) are each cloud's documented
    ones. To check with milestone 3, against AWS IoT Core itself: its

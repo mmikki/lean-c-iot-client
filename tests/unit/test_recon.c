@@ -415,8 +415,22 @@ static void test_a_report_larger_than_the_server_takes_stays_owed_and_is_tried_a
             TEST_ASSERT_FALSE(fake_pal_log_field(&pal, at, "queued")->v.b);
         }
     }
-    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing sent */
-    TEST_ASSERT_TRUE(tries >= 1U && tries <= 10000U / RESEND_MS + 1U);   /* at its resend time, not at once */
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing sent, nothing cut down */
+    TEST_ASSERT_TRUE(tries >= 2U && tries <= 10000U / RESEND_MS + 1U);   /* at its resend time, not at once */
+
+    /* CLOUD-8: said once on the connection, however often it is tried. */
+    int said = fake_pal_find_log(&pal, "recon.failed");
+    TEST_ASSERT_TRUE(said >= 0);
+    TEST_ASSERT_EQUAL_STRING("server_too_small", fake_pal_log_str(&pal, said, "recon_why"));
+    TEST_ASSERT_EQUAL_UINT32(64, fake_pal_log_field(&pal, said, "limit")->v.u32);
+    TEST_ASSERT_TRUE(fake_pal_log_field(&pal, said, "bytes")->v.u32 > 0U);
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log_from(&pal, "recon.failed", said + 1));
+
+    /* And again on the next, which is as small: nothing kept from the last. */
+    lose();
+    reconnect_max(false, 64);
+    suback();
+    TEST_ASSERT_TRUE(fake_pal_find_log_from(&pal, "recon.failed", said + 1) > said);
 }
 #endif
 

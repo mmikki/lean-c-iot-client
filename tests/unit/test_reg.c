@@ -567,7 +567,65 @@ static void test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while
 #endif
 
 #if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
-static void test_a_registration_larger_than_the_server_takes_is_tried_after_its_backoff(void)
+/* How many times event was logged. */
+static unsigned int logged(const char *event)
+{
+    unsigned int n = 0;
+
+    for (int at = fake_pal_find_log_from(&pal, event, 0); at >= 0; at = fake_pal_find_log_from(&pal, event, at + 1)) {
+        n++;
+    }
+    return n;
+}
+
+/* A section that grows after the start, past the profile's limit: that is
+ * the build's, not the server's, so too_large, tried after its backoff. */
+static size_t grow_len;
+
+static iotc_status_t write_grow(iotc_json_writer_t *w, void *ctx)
+{
+    static char text[IOTC_REG_PAYLOAD_MAX];
+
+    (void)ctx;
+    memset(text, 'x', grow_len);
+    text[grow_len] = '\0';
+    iotc_json_str(w, "blob", text);
+    return IOTC_OK;
+}
+
+static void test_a_registration_grown_past_the_profiles_limit_is_too_large_not_the_servers(void)
+{
+    static const iotc_profile_t limited = { 128, 7, 128, 0, UINT16_MAX, 400, NULL, 0 };
+    static const iotc_reg_section_t grow[1] = { { "grow", write_grow, NULL } };
+
+    reg_defaults();
+    cfg.profile = &limited;
+    rcfg.sections = grow;
+    rcfg.n_sections = 1;
+    grow_len = 8;
+    after_init = attach_reg;
+    connected();
+    grow_len = 150;   /* about 440 bytes: within the registration's buffer, over the profile's 400 */
+    subacks();
+    int at = last_log("reg.failed");
+    TEST_ASSERT_EQUAL_STRING("too_large", fake_pal_log_str(&pal, at, "why"));
+    TEST_ASSERT_EQUAL_UINT(1, logged("reg.failed"));
+    for (int i = 0; i < 100; i++) {
+        pal.now_ms += 100U;
+        (void)settle();
+    }
+    TEST_ASSERT_TRUE(logged("reg.failed") > 1U);   /* tried again after its backoff */
+    grow_len = 8;
+    lose();
+    reconnect(false);
+    subacks();
+    (void)registration();
+}
+
+/* CLOUD-8: a server too small for the registration is said once, with the
+ * sizes; nothing is cut down to fit or sent again on that connection; the
+ * gate stays shut; and nothing of it outlives the connection. */
+static void test_a_registration_larger_than_the_server_takes_is_said_once_and_tried_on_the_next_connection(void)
 {
     static const uint8_t max_200[] = { 0x27, 0x00, 0x00, 0x00, 0xC8 };   /* the registration is larger */
     fake_packet_t k;
@@ -577,15 +635,46 @@ static void test_a_registration_larger_than_the_server_takes_is_tried_after_its_
     connected_with_limits(max_200, sizeof(max_200));
     fake_broker_suback(&pal, sent_sub(0x80, TOPIC_ACK), 0, NULL);
     (void)settle();
-    TEST_ASSERT_EQUAL_STRING("too_large", fake_pal_log_str(&pal, last_log("reg.failed"), "why"));
+    int at = last_log("reg.failed");
+    TEST_ASSERT_EQUAL_STRING("server_too_small", fake_pal_log_str(&pal, at, "why"));
+    TEST_ASSERT_EQUAL_UINT32(200, fake_pal_log_field(&pal, at, "limit")->v.u32);
+    TEST_ASSERT_TRUE(fake_pal_log_field(&pal, at, "bytes")->v.u32 > 100U);
     unsigned int wakes = pal.wakes;
     for (int i = 0; i < 100; i++) {
         pal.now_ms += 100U;
         (void)settle();
     }
-    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing sent */
-    TEST_ASSERT_TRUE(pal.wakes - wakes <= 3U);                  /* tried after its backoff, not at once */
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing sent, nothing smaller */
+    TEST_ASSERT_TRUE(pal.wakes - wakes <= 1U);                  /* not tried again on this connection */
+    TEST_ASSERT_EQUAL_UINT(1, logged("reg.failed"));            /* said once */
     TEST_ASSERT_EQUAL_INT(IOTC_REG_REGISTERING, iotc_reg_state(&reg));
+    TEST_ASSERT_EQUAL_UINT(0, count_reg(IOTC_REG_EV_REGISTERED));
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));   /* the device stays (REG-6) */
+
+    lose();
+    reconnect(false);   /* a server that takes it */
+    subacks();
+    (void)registration();
+    TEST_ASSERT_EQUAL_UINT(1, logged("reg.failed"));
+}
+
+/* The limit is the server's word, so any value it may give is taken
+ * safely: down to one byte, below even the topic. */
+static void test_a_one_byte_limit_from_the_server_is_taken_safely(void)
+{
+    static const uint8_t max_1[] = { 0x27, 0x00, 0x00, 0x00, 0x01 };
+    fake_packet_t k;
+
+    reg_defaults();
+    after_init = attach_reg;
+    connected_with_limits(max_1, sizeof(max_1));
+    for (int i = 0; i < 100; i++) {
+        pal.now_ms += 100U;
+        (void)settle();
+    }
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* not even the SUBSCRIBE fits */
+    TEST_ASSERT_TRUE(logged("reg.failed") <= 1U);
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
 }
 #endif
 
@@ -787,7 +876,9 @@ int main(void)
     RUN_TEST(test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while);
 #endif
 #if !IOTC_MQTT_V311
-    RUN_TEST(test_a_registration_larger_than_the_server_takes_is_tried_after_its_backoff);
+    RUN_TEST(test_a_registration_larger_than_the_server_takes_is_said_once_and_tried_on_the_next_connection);
+    RUN_TEST(test_a_one_byte_limit_from_the_server_is_taken_safely);
+    RUN_TEST(test_a_registration_grown_past_the_profiles_limit_is_too_large_not_the_servers);
 #endif
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
     RUN_TEST(test_after_a_refused_subscription_it_registers_again_only_after_the_delay);

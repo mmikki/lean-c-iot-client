@@ -55,6 +55,23 @@ static void failed(iotc_reg_t *r, iotc_reg_why_t why, const char *section)
     }
 }
 
+/* Said once a connection, and nothing more sent on it: the server's limit
+ * holds for the whole connection, and only for it, so the next tries
+ * again. The registration is never cut down to fit (CLOUD-8). */
+static void server_too_small(iotc_reg_t *r, size_t len, uint32_t limit)
+{
+    r->too_small_here = true;
+    if (IOTC_LOG_ON(IOTC_LOG_ERROR)) {
+        const iotc_log_field_t f[3] = {
+            IOTC_F_NAME(IOTC_KEY_WHY, (uint32_t)IOTC_REG_WHY_SERVER_TOO_SMALL),
+            IOTC_F_U32(IOTC_KEY_BYTES, (uint32_t)len),
+            IOTC_F_U32(IOTC_KEY_LIMIT, limit),
+        };
+
+        iotc_log(r->c, IOTC_LOG_ERROR, IOTC_LOG_REG_FAILED, f, 3);
+    }
+}
+
 void iotc_reg_ignored(iotc_reg_t *r, iotc_reg_why_t why)
 {
     if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
@@ -137,6 +154,7 @@ static void send_registration(iotc_reg_t *r, uint32_t now)
     iotc_msg_t msg;
     const char *section = NULL;
     size_t len = 0;
+    uint32_t limit = 0;
     iotc_status_t status;
 
     if (!r->req_known && !new_request(r)) {
@@ -160,8 +178,12 @@ static void send_registration(iotc_reg_t *r, uint32_t now)
         r->send_ms = now + REG_RETRY_MS;   /* no room now */
         return;
     }
+    if (status != IOTC_OK && iotc_module_over_server(r->c, &msg, &limit)) {
+        server_too_small(r, len, limit);
+        return;
+    }
     if (status != IOTC_OK) {
-        failed(r, IOTC_REG_WHY_TOO_LARGE, NULL);   /* over the server's limit */
+        failed(r, IOTC_REG_WHY_TOO_LARGE, NULL);   /* grown past the profile's limit since the start */
         r->send_ms = now + next_wait(r);
         return;
     }
@@ -315,6 +337,7 @@ static void on_connected(iotc_module_t *m, bool session_present)
     r->req_known = false;
     r->attempt = 0;
     r->refused_here = false;
+    r->too_small_here = false;   /* a new server, or the same with new limits */
     r->resend_limit = r->cfg.ack_timeout_ms;
     enter(r, r->refused_wait ? IOTC_REG_REFUSED : IOTC_REG_SUBSCRIBING);
     subscribe(r, iotc_module_now(r->c));
@@ -405,7 +428,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
             deadline = now + REG_RETRY_MS;   /* the model's subscription: look again */
         }
     }
-    if (asking(r)) {
+    if (asking(r) && !r->too_small_here) {
         if ((int32_t)(now - r->send_ms) >= 0) {
             send_registration(r, now);
         }

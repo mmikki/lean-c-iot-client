@@ -88,6 +88,7 @@ static void test_the_registrations_names_are_its_enums(void)
         { IOTC_REG_WHY_NOT_REGISTERED, "not_registered" }, { IOTC_REG_WHY_CONFIG, "config" },
         { IOTC_REG_WHY_ACKS_FULL, "acks_full" },
         { IOTC_REG_WHY_CRC, "crc" }, { IOTC_REG_WHY_NO_WILDCARDS, "no_wildcards" },
+        { IOTC_REG_WHY_SERVER_TOO_SMALL, "server_too_small" },
     };
     static const named_t cfg_results[] = {
         { IOTC_CFG_APPLIED, "applied" }, { IOTC_CFG_APPLIED_NEXT_CONNECTION, "applied_next_connection" },
@@ -163,6 +164,7 @@ static void test_the_reconciliations_names_are_its_enums(void)
         { IOTC_RECON_WHY_NOT_ONLINE, "not_online" }, { IOTC_RECON_WHY_TYPE, "type" },
         { IOTC_RECON_WHY_INVALID, "invalid" }, { IOTC_RECON_WHY_APP, "app" },
         { IOTC_RECON_WHY_NO_DOMAIN, "no_domain" }, { IOTC_RECON_WHY_NO_WILDCARDS, "no_wildcards" },
+        { IOTC_RECON_WHY_SERVER_TOO_SMALL, "server_too_small" },
     };
     static const named_t results[] = {
         { RECON_OK, "ok" }, { RECON_E_NOT_ALLOWED, "not_allowed" }, { RECON_E_CLOCK, "clock" },
