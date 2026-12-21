@@ -40,8 +40,22 @@ the public API.
   or not allowed by its CONNACK, only on the next connection, said once
   as `server_too_small` or `not_allowed`, instead of after a while on
   the same one.
+- **`iotc_recon_config_t`'s `fallback_span_ms`** shortens the `mqtt`
+  domain's fallback span, for tests (0: `IOTC_MQTT_FALLBACK_SPAN_MS`,
+  30 minutes); the reference application's `--fallback-span-ms`.
 
 ### Changed
+
+- **A server can no longer make the `mqtt` domain take a change back
+  in a minute or two** (RCN-22, issue #8): only an attempt whose
+  CONNECT wasn't accepted counts toward the fallback, not a connection
+  accepted and lost after, and the three must span at least
+  `IOTC_MQTT_FALLBACK_SPAN_MS`, 30 minutes. A broker in an attacker's
+  hands for a while, or a flaky network, could end three connections
+  and roll back a good change for good. `recon.fallback` is now at
+  error level, with the attempts counted (`failures`, a new key), the
+  last one's ending and the span. A bad keep-alive now keeps a device
+  offline up to 30 minutes longer before it goes back.
 
 - **The system tests use tiny-test-harness 0.11.0,** whose
   `Mosquitto.reload()` changes the broker's access rules while it runs;
@@ -67,6 +81,10 @@ the public API.
   the event keeps its size on 32 and 64 bits, so an application built
   before reads the same. Code that builds these events itself, such as
   a test double, should set it. `IOTC_PUB_FAILED` keeps its value.
+- **`iotc_recon_config_t` has a new field, `fallback_span_ms`,** at its
+  end (under Added): the struct grows. Code that sets it to zero, with
+  `memset()` or an initializer, keeps the default; rebuild against the
+  new header.
 
 ### Fixed
 

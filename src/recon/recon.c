@@ -343,6 +343,7 @@ static void on_connected(iotc_module_t *m, bool session_present)
     iotc_conn_info_t info;
 
     (void)session_present;
+    r->accepted = true;
     r->too_small_said = false;   /* a new server, or the same with new limits */
     if (!r->with_registration) {
         passed(r);   /* nothing answers: the connection is the proof */
@@ -370,9 +371,16 @@ static void on_disconnected(iotc_module_t *m)
 }
 
 /* An attempt's end that the mqtt domain's content may be to blame for:
- * past TLS, so not the network's nor the device's identity (30.4). */
-static bool counts(iotc_reason_t why)
+ * past TLS, so not the network's nor the device's identity, and before
+ * the CONNECT was accepted, as only the CONNECT carries the domain's
+ * keep-alive (30.2, 30.4; #8). A connection accepted and lost after is
+ * the network's or the server's: counted, it would let a flaky network,
+ * or a server in an attacker's hands, take a good change back. */
+static bool counts(const iotc_recon_t *r, iotc_reason_t why)
 {
+    if (r->accepted) {
+        return false;
+    }
     switch (why) {
     case IOTC_REASON_CONNACK_REFUSED:
     case IOTC_REASON_CONNACK_TIMEOUT:
@@ -386,22 +394,53 @@ static bool counts(iotc_reason_t why)
     }
 }
 
-/* So many attempts not answered: the mqtt domain back to what worked,
- * applied at once, for the next attempt (RCN-22). */
-static void fall_back(iotc_recon_t *r)
+/* So many attempts not accepted, over so long: the mqtt domain back to
+ * what worked, applied at once, for the next attempt (RCN-22). Said at
+ * error level, with what led to it: a server can cause each of them, so
+ * many devices falling back on one broker at once point at the broker. */
+static void fall_back(iotc_recon_t *r, uint32_t span_ms)
 {
     uint32_t back = 0;
+    uint32_t failures = r->failures;
     recon_fallback_t level = recon_fall_back(&r->dev, "mqtt", NULL, 0, &back);
 
     r->failures = 0;   /* the content before gets its tries; none for the device's own */
-    if (level != RECON_FALLBACK_NONE && IOTC_LOG_ON(IOTC_LOG_WARN)) {
-        const iotc_log_field_t f[3] = {
+    if (level != RECON_FALLBACK_NONE && IOTC_LOG_ON(IOTC_LOG_ERROR)) {
+        const iotc_log_field_t f[6] = {
             IOTC_F_STR(IOTC_KEY_DOMAIN, "mqtt"),
             IOTC_F_NAME(IOTC_KEY_FALLBACK, (uint32_t)level),
             IOTC_F_U32(IOTC_KEY_REJECTED, back),
+            IOTC_F_U32(IOTC_KEY_FAILURES, failures),
+            IOTC_F_NAME(IOTC_KEY_REASON, (uint32_t)r->last_failure),
+            IOTC_F_U32(IOTC_KEY_MS, span_ms),
         };
 
-        iotc_log(r->c, IOTC_LOG_WARN, IOTC_LOG_RECON_FALLBACK, f, 3);
+        iotc_log(r->c, IOTC_LOG_ERROR, IOTC_LOG_RECON_FALLBACK, f, 6);
+    }
+}
+
+/* An attempt that ended: counted if the content may be to blame, and the
+ * content taken back once enough of them span long enough. */
+static void attempt_ended(iotc_recon_t *r, iotc_reason_t why)
+{
+    uint32_t now = iotc_module_now(r->c);
+
+    if (r->passed) {
+        r->failures = 0;
+        return;
+    }
+    if (!counts(r, why)) {
+        return;
+    }
+    if (r->failures == 0U) {
+        r->first_failure_ms = now;
+    }
+    if (r->failures < IOTC_MQTT_FALLBACK_TRIES) {
+        r->failures++;
+    }
+    r->last_failure = why;
+    if (r->failures >= IOTC_MQTT_FALLBACK_TRIES && now - r->first_failure_ms >= r->cfg.fallback_span_ms) {
+        fall_back(r, now - r->first_failure_ms);
     }
 }
 
@@ -410,12 +449,9 @@ static void on_event(iotc_module_t *m, const iotc_event_t *e)
     iotc_recon_t *r = recon_of(m);
 
     if (e->type == IOTC_EV_DISCONNECTED) {
-        if (r->passed) {
-            r->failures = 0;
-        } else if (counts(e->u.disconnected.reason) && ++r->failures >= IOTC_MQTT_FALLBACK_TRIES) {
-            fall_back(r);
-        }
+        attempt_ended(r, e->u.disconnected.reason);
         r->passed = false;
+        r->accepted = false;
     }
 
     if (e->type == IOTC_EV_SUBSCRIBED && !e->u.subscription.ok && e->u.subscription.sub == &r->sub &&
@@ -496,7 +532,7 @@ static bool name_ok(const char *name)
 static bool config_ok(const iotc_recon_config_t *cfg)
 {
     if (cfg->n_domains > RECON_MAX_DOMAINS - RECON_OWN_DOMAINS || (cfg->n_domains != 0U && cfg->domains == NULL) ||
-        cfg->resend_ms > INT32_MAX) {
+        cfg->resend_ms > INT32_MAX || cfg->fallback_span_ms > INT32_MAX) {
         return false;
     }
     for (size_t i = 0; i < cfg->n_domains; i++) {
@@ -630,6 +666,9 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     r->cfg = *cfg;
     if (r->cfg.resend_ms == 0U) {
         r->cfg.resend_ms = IOTC_RECON_RESEND_MS;
+    }
+    if (r->cfg.fallback_span_ms == 0U) {
+        r->cfg.fallback_span_ms = IOTC_MQTT_FALLBACK_SPAN_MS;
     }
     status = sizes_ok(r);
     if (status != IOTC_OK) {

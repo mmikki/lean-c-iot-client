@@ -24,6 +24,9 @@ from recon import EMPTY, h  # noqa: E402
 STATE = f"d2c/{SERIAL}/cfg/state"
 RESEND_S = 10  # IOTC_RECON_RESEND_MS
 IOTC_MQTT_FALLBACK_TRIES = 3
+# --fallback-span-ms: IOTC_MQTT_FALLBACK_SPAN_MS, 30 minutes, shortened for
+# the tests; longer than three quick refusals take, at REFUSED_MS (#8).
+FALLBACK_SPAN_MS = 4000
 
 
 def unanswered(cloud) -> dict:
@@ -465,11 +468,12 @@ def test_mqtt_content_the_broker_refuses_is_taken_back(device, link, mqtt_proxy,
     """A keep-alive the broker won't take: each CONNECT with it refused, as
     an MQTT 3.1.1 broker with a lower maximum does (Mosquitto's
     max_keepalive), played by the proxy so that either build and either
-    broker sees it. After IOTC_MQTT_FALLBACK_TRIES refusals, the device goes
-    back to the content that worked and reports the change as taken back;
-    the cloud holds the domain and doesn't send it again."""
+    broker sees it. After IOTC_MQTT_FALLBACK_TRIES refusals spread over the
+    fallback span, and not before (#8), the device goes back to the content
+    that worked and reports the change as taken back; the cloud holds the
+    domain and doesn't send it again."""
     bridge = Bridge(cloud, SERIAL)
-    device.start(*RECONCILING, "--state-dir", tmp_path)
+    device.start(*RECONCILING, "--state-dir", tmp_path, "--fallback-span-ms", FALLBACK_SPAN_MS)
     bridge.registered(handler)
     bridge.take("state")
 
@@ -477,13 +481,23 @@ def test_mqtt_content_the_broker_refuses_is_taken_back(device, link, mqtt_proxy,
     device.wait_for_log("recon.applied", domain="mqtt", schema=1)
     assert bridge.take("state")["domains"]["mqtt"]["n"] == 1  # on trial: this connection was answered before
 
-    refuse = mqtt_proxy.intercept("CONNECT", sender="client", where={"keep_alive": 300}, count=3)
+    connects = mqtt_proxy.intercept("CONNECT", sender="client", count=50)
     mqtt_proxy.drop_connections()  # lost after its answer: not counted
-    for _ in range(3):
-        refuse.wait(timeout=20).answer(Packet("CONNACK", {"session_present": False,
-                                                          "reason_code": 2 if V311 else 0x83}))  # fmt: skip
-        device.wait_for_log("conn.failed", reason="connack_refused")
-    device.wait_for_log("recon.fallback", domain="mqtt", fallback="before", rejected=1)
+    refused = []
+    while True:  # each CONNECT with the content on trial refused, until one comes without it
+        caught = connects.wait(timeout=20)
+        if caught.fields["keep_alive"] != 300:
+            connects.cancel()
+            caught.forward()
+            break
+        caught.answer(Packet("CONNACK", {"session_present": False, "reason_code": 2 if V311 else 0x83}))
+        refused.append(time.monotonic())
+        assert len(refused) < 20, "never taken back"
+    fallback = device.wait_for_log("recon.fallback", domain="mqtt", fallback="before", rejected=1,
+                                   failures=IOTC_MQTT_FALLBACK_TRIES, reason="connack_refused")  # fmt: skip
+    assert len(refused) > IOTC_MQTT_FALLBACK_TRIES  # three quick refusals weren't enough
+    assert refused[-1] - refused[0] >= FALLBACK_SPAN_MS / 1000 - 0.5  # the proxy's clock, not the device's
+    assert fallback.fields["ms"] >= FALLBACK_SPAN_MS
 
     registration = handler.registration(timeout=20)  # the built-in keep-alive: answered
     bridge.cloud.registered(SERIAL, registration["config"])
@@ -504,7 +518,7 @@ def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler,
     answers with its Server Keep Alive instead, the connection is answered,
     and the content passes."""
     bridge = Bridge(cloud, SERIAL)
-    device.start(*RECONCILING, "--state-dir", tmp_path)
+    device.start(*RECONCILING, "--state-dir", tmp_path, "--fallback-span-ms", FALLBACK_SPAN_MS)
     bridge.registered(handler)
     bridge.take("state")
     bridge.desire({"keep_alive_s": 300}, domain="mqtt")

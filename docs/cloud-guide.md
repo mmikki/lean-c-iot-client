@@ -671,13 +671,19 @@ send maintenance needs more authority than a command takes. And the `mqtt` domai
 [api-design.md](api-design.md), section 30), as its keep-alive can cut
 a device off for good: your new `mqtt` content is on trial until a
 connection with it has its registration answered, `stored` or `hold`.
-After three attempts with it that got through TLS but weren't answered,
-such as CONNECTs a broker refuses for their keep-alive, the device goes
-back to the content before, or from content that had passed to its
+After three attempts with it that got through TLS but whose CONNECT
+wasn't accepted, such as CONNECTs a broker refuses for their keep-alive,
+spread over at least half an hour, the device goes back to the content
+before, or from content that had passed to its
 initial content, and reports the change as taken back (section 4).
 Network and TLS failures never count, so an outage or a TLS refusal
-never resets a device's settings; nor is the device's own content, the
-factory's or a technician's, ever taken back. With the reconciled model
+never resets a device's settings, nor does a connection accepted and
+lost after; nor is the device's own content, the factory's or a
+technician's, ever taken back. A broker can cause every ending that
+counts: if many devices take a change back at once on one broker,
+look at the broker before sending the change again, as one in an
+attacker's hands could have refused them on purpose (`recon.fallback`
+says what led to it). With the reconciled model
 only: the simple model, kept for learning, has no fallback.
 
 ## 9. Testing the cloud against the device
