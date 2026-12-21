@@ -225,7 +225,8 @@ cloud you deploy to, so its payload limit is the cloud's real one. A
 message over it is dropped (`fwd.too_large`, at error level, once a
 connection): no connection takes it. A message within it but over what
 one connection's server advertises (its Maximum Packet Size) waits for
-the next connection, and later messages pass it (`fwd.over_server`):
+the next connection, and later messages on other cloud topics pass it
+(`fwd.over_server`):
 the limit is that server's word, and a server set up wrong, or in an
 attacker's hands, may give a small one (cloud-interop.md, question 2).
 With the generic profile, every limit a server advertises is taken as
@@ -374,9 +375,19 @@ from any task. Watch these:
 - **QoS 0 is dropped when the cloud stalls,** and for one round trip
   after: it would take room that QoS 1 needs. Not when the cloud takes
   no QoS 1 at all (stall cause `qos`): QoS 1 then waits, held by the
-  local broker too, for a connection that takes it, and QoS 0 goes
-  past it, out of order with it. A message over one server's Maximum
-  Packet Size waits the same way, and later messages pass it.
+  local broker too, for a connection that takes it, and QoS 0 on other
+  cloud topics goes past it. A message over one server's Maximum
+  Packet Size waits the same way, and later messages on other topics
+  pass it.
+- **Order is kept per cloud topic,** not across topics. Nothing
+  overtakes an older message on its own cloud topic: a later QoS 1
+  waits behind it, and a later QoS 0, which can't wait, is dropped and
+  counted (`up.dropped[qos0_stall]`). So a topic's latest message, and
+  the cloud's retained message on it, is always its newest
+  (cloud-interop.md, question 3). Messages on different topics may
+  arrive out of the order they were published in: a consumer that
+  needs an order across topics needs a sequence number or a time in
+  the payload.
 - **A cloud that keeps no retained messages** gets them without the
   flag (`fwd.cloud_limits`): a rule's `retain` then does nothing.
 - **Nothing comes down before the registration is stored.** With the

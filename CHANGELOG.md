@@ -52,10 +52,19 @@ the public API.
 
 ### Changed
 
+- **The forwarder keeps order per cloud topic** (FWD-16,
+  cloud-interop.md question 3): nothing overtakes an older message on
+  its own topic. A later QoS 1 waits behind one held back, by a server
+  of Maximum QoS 0 or by one server's packet limit, and a later QoS 0 on
+  that topic is dropped and counted as `qos0_stall`; other topics pass.
+  So a topic's latest message, and the cloud's retained message on it,
+  is always its newest: a server that advertised a small limit could
+  otherwise have left a stale retained value. Before, a QoS 0 message
+  could pass a waiting QoS 1 on its own topic.
 - **The forwarder no longer drops an up message over one server's
   Maximum Packet Size** (FWD-20, cloud-interop.md question 2): within
   the cloud profile's limit, it waits in its window slot for the next
-  connection while later messages pass it. Dropped and acknowledged to
+  connection while later messages on other topics pass it. Dropped and acknowledged to
   the local broker, it was lost for good to a server set up wrong, or in
   an attacker's hands for a while, that advertised a small limit. Only
   a message over the profile's limit is dropped. The forwarder guide

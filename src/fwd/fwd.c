@@ -733,9 +733,26 @@ static void expire_set_aside(iotc_fwd_t *f)
     }
 }
 
+/* A QoS 1 message older than self (any, if self is NULL) waits for this
+ * cloud topic. Nothing overtakes it there: a consumer that takes the
+ * latest to arrive as the current value, or a retained message, would
+ * get the older one last (cloud-interop.md, question 3). */
+static bool older_waits(const iotc_fwd_t *f, const char *topic, size_t len, const up_t *self)
+{
+    for (uint16_t i = 0; i < f->cfg.window; i++) {
+        const up_t *u = &f->mem->slots[i];
+        if (u != self && u->state == SLOT_WAITING && u->topic_len == len && memcmp(u->topic, topic, len) == 0 &&
+            (self == NULL || (int32_t)(u->seq - self->seq) < 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Publish the waiting slots, oldest first, until one can't go. One over
  * this server's Maximum Packet Size, but within the profile's, waits for
- * the next connection while the later ones pass it: the limit is the
+ * the next connection while later ones on other topics pass it; those on
+ * its own topic wait behind it (question 3). The limit is the
  * server's word, which a server in an attacker's hands, or one set up
  * wrong, may give. Dropped, and acknowledged to the local broker, it
  * would be lost for good (cloud-interop.md, question 2). */
@@ -753,7 +770,8 @@ static void publish_waiting(iotc_fwd_t *f)
 
         for (uint16_t i = 0; i < f->cfg.window; i++) {
             up_t *u = &m->slots[i];
-            if (u->state == SLOT_WAITING && !u->over_server && (next == NULL || (int32_t)(u->seq - next->seq) < 0)) {
+            if (u->state == SLOT_WAITING && !u->over_server && (next == NULL || (int32_t)(u->seq - next->seq) < 0) &&
+                !older_waits(f, u->topic, u->topic_len, u)) {
                 next = u;
             }
         }
@@ -892,6 +910,12 @@ static void up_message(void *ctx, const iotc_leg_msg_t *lm)
                               sizeof(s->topic), &n) != IOTC_OK ||
         !iotc_module_topic_ok(f->c, s->topic, n, false)) {
         dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_BAD_TARGET, rule->name, lm->payload_len);
+        goto done;
+    }
+    if (lm->qos == 0U && older_waits(f, s->topic, n, NULL)) {
+        /* QoS 1 waits on its topic: QoS 0 can't go past it, nor wait
+         * (FWD-16). */
+        dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_QOS0_STALL, rule->name, lm->payload_len);
         goto done;
     }
     s->topic_len = (uint16_t)n;
