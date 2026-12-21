@@ -59,6 +59,8 @@
     X(IOTC_LOG_FWD_DROPPED, 0x0407, "fwd.dropped") \
     X(IOTC_LOG_FWD_WINDOW, 0x0408, "fwd.window") \
     X(IOTC_LOG_FWD_CLOUD_LIMITS, 0x0409, "fwd.cloud_limits") \
+    X(IOTC_LOG_FWD_OVER_SERVER, 0x040A, "fwd.over_server") \
+    X(IOTC_LOG_FWD_TOO_LARGE, 0x040B, "fwd.too_large") \
     X(IOTC_LOG_PROXY_REPLY, 0x0501, "proxy.reply") \
     X(IOTC_LOG_SOCK_SEND_ERROR, 0x0502, "sock.send_error") \
     X(IOTC_LOG_SOCK_RECV_ERROR, 0x0503, "sock.recv_error") \

@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 from tiny_test_harness import ExpectationFailed
 from tiny_test_harness.mqtt import Mosquitto, MqttClient
+from tiny_test_harness.mqtt_codec import Packet
 
 from conftest import RECONCILING, ROOT, SERIAL, V311
 from recon_bridge import Bridge
@@ -293,6 +294,32 @@ def test_messages_at_the_size_limit_go_both_ways_and_larger_ones_are_dropped(for
     assert sensor.wait_for_publish(down_topic).payload == b"after"
     counts = stats(device)
     assert counts["up_dropped"] == 1 and counts["down_dropped"] == 1
+
+
+def test_a_message_over_one_servers_limit_waits_for_the_next_connection(forwarder, mqtt_proxy, sensor, cloud):
+    """FWD-20, cloud-interop.md question 2: a server's Maximum Packet Size is
+    its word. Played by the proxy, a CONNACK with a small one: a message
+    within the profile's limit but over it waits, later ones pass it, and
+    the next connection, with the broker's own limit, takes it."""
+    device = forwarder
+    topic = "cloud/out/sensors/big/data"
+    small = mqtt_proxy.intercept("CONNACK", sender="server")
+    mqtt_proxy.drop_connections()
+    caught = small.wait(timeout=20)
+    fields = dict(caught.fields)
+    fields["properties"] = {**fields.get("properties", {}), "maximum_packet_size": 256}
+    caught.replace(Packet("CONNACK", fields))
+
+    sensor.publish(topic, b"b" * 400, qos=1)
+    sensor.publish(topic, b"after", qos=1)
+    assert cloud.wait_for_publish(UP + "telemetry/big").payload == b"after"   # past the one waiting
+    device.wait_for_log("fwd.over_server", rule="telemetry", bytes=400, limit=256)
+    cloud.expect_no_publish(UP + "telemetry/big", duration=1)
+
+    mqtt_proxy.drop_connections()   # the next CONNACK is the broker's own
+    assert cloud.wait_for_publish(UP + "telemetry/big", timeout=20).payload == b"b" * 400
+    counts = stats(device)
+    assert counts["over_server"] == 1 and counts["up_dropped"] == 0
 
 
 def test_the_retain_flag_goes_only_where_a_rule_asks(forwarder, sensor, cloud):

@@ -147,6 +147,8 @@ programs' data.
 | 0x0407 | `fwd.dropped` | debug | `dir`; `fwd_drop`; `rule`: the rule's name, empty for `no_rule`; `bytes`: the payload's | A message was dropped (FWD-21). Debug, as a stall can drop thousands: the counters count them all. |
 | 0x0408 | `fwd.window` | warn | `window`; `limit`: the cloud's Receive Maximum | The cloud allows fewer QoS 1 messages in flight than the window, which then can't be used in full (FWD-35). |
 | 0x0409 | `fwd.cloud_limits` | warn | `max_qos`: the cloud's Maximum QoS, 0 or 1; `retain`: whether it keeps retained messages | Once a connection, when the cloud takes no QoS 1 or no retained messages: QoS 1 up then waits for a connection that takes it (stall cause `qos`), and retained up goes without its flag. |
+| 0x040A | `fwd.over_server` | warn | `rule`; `bytes`: the payload's; `limit`: the server's Maximum Packet Size | Once a connection, for the first up message within the profile's limit but over this server's: it waits for the next connection while later ones pass it, and `iotc_fwd_stats_t`'s `over_server` counts each (FWD-20; cloud-interop.md, question 2). |
+| 0x040B | `fwd.too_large` | error | `rule`; `bytes`: the payload's; `limit`: 0 | Once a connection, for the first up message over the profile's limit or the client's buffer: dropped and acknowledged locally, as no connection takes it; `up.dropped[too_large]` counts each (FWD-20). A sender doesn't know the product's limit. |
 
 ## Events of the reconciliation module (module `recon`)
 

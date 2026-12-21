@@ -203,11 +203,12 @@ removed or skipped, coverage floors lowered, warnings suppressed,
 compiler and sanitizer flags dropped, check steps and jobs removed) and
 the public API's delta between the merge base and the head (section 1:
 the headers in `include/iotc/` and the log IDs, with structure layout
-counted, and the files in `api/`). A weakened gate or a breaking change
-needs the owner's acknowledgement: an approval whose comment names it,
-such as `ack G1, C2`. The status fails while one is missing, and when a
-breaking change has no entry under "Breaking" in the changelog's
-Unreleased section. A failing pack blocks the merge: the ruleset
+counted, and the files in `api/`). In the `process` area, a weakened
+gate or a breaking change needs the owner's acknowledgement: an approval
+whose comment names it, such as `ack G1, C2`, and the status fails while
+one is missing. Elsewhere the description's Explanation explains it.
+The status also fails when a breaking change has no entry under
+"Breaking" in the changelog's Unreleased section. A failing pack blocks the merge: the ruleset
 requires `evidence`. A pull request that changes a workflow could post
 the status itself, so it touches the `process` area, and the pack says
 so (P1). The pack is dev-process's

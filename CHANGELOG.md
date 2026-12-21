@@ -44,8 +44,23 @@ the public API.
   domain's fallback span, for tests (0: `IOTC_MQTT_FALLBACK_SPAN_MS`,
   30 minutes); the reference application's `--fallback-span-ms`.
 
+- **`fwd.over_server` and `fwd.too_large`,** two log events, and
+  `iotc_fwd_stats_t`'s `over_server` counter (FWD-20, cloud-interop.md
+  question 2): said once a connection, for an up message that waits for
+  a larger server, and, at error level, for one over the profile's
+  limit that no connection takes.
+
 ### Changed
 
+- **The forwarder no longer drops an up message over one server's
+  Maximum Packet Size** (FWD-20, cloud-interop.md question 2): within
+  the cloud profile's limit, it waits in its window slot for the next
+  connection while later messages pass it. Dropped and acknowledged to
+  the local broker, it was lost for good to a server set up wrong, or in
+  an attacker's hands for a while, that advertised a small limit. Only
+  a message over the profile's limit is dropped. The forwarder guide
+  asks for the local broker's `max_packet_size` at the profile's limit,
+  so a program that sends more is told when it publishes.
 - **A server can no longer make the `mqtt` domain take a change back
   in a minute or two** (RCN-22, issue #8): only an attempt whose
   CONNECT wasn't accepted counts toward the fallback, not a connection
@@ -76,6 +91,9 @@ the public API.
 
 ### Breaking
 
+- **`iotc_fwd_stats_t` has a new field, `over_server`,** at its end
+  (under Added): the struct grows. Code that only reads it through
+  `iotc_fwd_stats()` needs a rebuild against the new header.
 - **`iotc_event_t`'s `published` and `subscription` have a new field,
   `why`** (under Added). It sits in what was padding: no field moves and
   the event keeps its size on 32 and 64 bits, so an application built

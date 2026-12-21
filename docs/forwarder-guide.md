@@ -209,6 +209,7 @@ autosave_interval 60          # or autosave_on_changes: see below
 max_queued_messages 10000     # the longest cloud outage you must survive
 max_queued_bytes 0            # or a byte limit, for the broker's memory
 queue_qos0_messages false     # the default: keep it
+max_packet_size 131072        # your cloud profile's payload limit, plus room for the topic
 ```
 
 | Setting | Why |
@@ -217,6 +218,19 @@ queue_qos0_messages false     # the default: keep it
 | `autosave_interval`, `autosave_on_changes` | What a crash of the broker may lose, weighed against how often it writes to flash. With the default, every 30 minutes, a crash lost the whole queue and the session. Saving on every change lost nothing, but writes the whole database each time (finding 8). |
 | `max_queued_messages`, `max_queued_bytes` | Size them for the longest stall the product must survive, at the rate your programs publish. They also bound the broker's memory. |
 | `queue_qos0_messages false` | With it on, QoS 0 filled the queue, and 40 of 50 QoS 1 messages were lost (finding 4). |
+| `max_packet_size` | The cloud profile's payload limit, such as AWS IoT Core's 128 KB, with room for the longest topic. A program that publishes more is refused when it publishes, and with MQTT 5 it is told why ("packet too large"), in its own error handling, where a test of that program finds it. Without it, the forwarder drops the message much later (`fwd.too_large`), where only its logs and counters show it. |
+
+**The cloud profile is the product's limit.** Choose the profile of the
+cloud you deploy to, so its payload limit is the cloud's real one. A
+message over it is dropped (`fwd.too_large`, at error level, once a
+connection): no connection takes it. A message within it but over what
+one connection's server advertises (its Maximum Packet Size) waits for
+the next connection, and later messages pass it (`fwd.over_server`):
+the limit is that server's word, and a server set up wrong, or in an
+attacker's hands, may give a small one (cloud-interop.md, question 2).
+With the generic profile, every limit a server advertises is taken as
+its word, so a cloud that really is smaller leaves large messages
+waiting until their message expiry.
 
 The forwarder asks for a persistent session, with the expiry in
 `local.session_expiry_s`. When the broker had the session and loses it,
@@ -329,6 +343,8 @@ do with domains in general is in [cloud-guide.md](cloud-guide.md).
 | `fwd.stall` | Up forwarding stalled for longer than `stall_report_ms`, with its cause and length |
 | `fwd.window` | The cloud allows fewer QoS 1 messages in flight than the window |
 | `fwd.cloud_limits` | The cloud takes no QoS 1, or no retained messages, on this connection |
+| `fwd.over_server` | Once a connection: a message within the profile's limit but over this server's Maximum Packet Size waits for the next connection, with its rule, size and the limit |
+| `fwd.too_large` | Once a connection, at error level: a message over the profile's limit was dropped, with its rule and size. A sender doesn't know the product's limit. |
 | `fwd.dropped` | Each dropped message, at debug level |
 
 **Counters.** `iotc_fwd_stats()` and `iotc_fwd_rule_stats()` can be read
@@ -340,6 +356,8 @@ from any task. Watch these:
 | `up.dropped[no_rule]`, `down.dropped[no_rule]` | Messages in a namespace that no rule matched |
 | `down.dropped[buffer_full]` | Commands lost: the down buffer is too small, or the local broker is away too long |
 | `up.dropped[expired]`, `down.dropped[expired]` | Messages whose message expiry ran out while they waited in the forwarder |
+| `up.dropped[too_large]` | Messages over the profile's limit, or the local broker's down: a sender doesn't know the product's limit |
+| `over_server` | Messages that waited because a server's Maximum Packet Size was below them: a cloud set up smaller than the profile, or one that shouldn't be trusted |
 | `up_props_dropped`, `down_props_dropped` | Messages forwarded without a content type the other side couldn't take: longer than `IOTC_CONTENT_TYPE_MAX`, or not UTF-8 |
 | `stalls`, `stalled_ms` by cause | Stalls longer than `stall_report_ms`. `slots_full`: the cloud is slow. `gated`: registration holds the device's publishes. `disconnected`: the cloud connection is down. `rate`: the forwarder is at `publish_per_s`. `qos`: the cloud takes no QoS 1 on this connection. |
 | `window_full_ms`, `window_peak` | Section 5 |
@@ -357,7 +375,8 @@ from any task. Watch these:
   after: it would take room that QoS 1 needs. Not when the cloud takes
   no QoS 1 at all (stall cause `qos`): QoS 1 then waits, held by the
   local broker too, for a connection that takes it, and QoS 0 goes
-  past it, out of order with it.
+  past it, out of order with it. A message over one server's Maximum
+  Packet Size waits the same way, and later messages pass it.
 - **A cloud that keeps no retained messages** gets them without the
   flag (`fwd.cloud_limits`): a rule's `retain` then does nothing.
 - **Nothing comes down before the registration is stored.** With the
