@@ -125,6 +125,11 @@ static void on_event(iotc_module_t *m, const iotc_event_t *e)
     }
     if (e->u.subscription.server.code >= 0x80U) {
         r->sub_refused = true;   /* the server won't let the device read its domains */
+    } else if (e->u.subscription.why == IOTC_FAIL_TOO_LARGE || e->u.subscription.why == IOTC_FAIL_NOT_ALLOWED) {
+        /* The server's limits: it can't pass on this connection. Said
+         * once, and not asked again on it; the next tries (MQTT-11). */
+        failed(r, e->u.subscription.why == IOTC_FAIL_TOO_LARGE ? IOTC_REG_WHY_SERVER_TOO_SMALL : IOTC_REG_WHY_NOT_ALLOWED,
+               "topic");
     } else {
         /* Not sent: again after a while, not at the next step. What kept it
          * from going, a server's Maximum Packet Size below it say, may not

@@ -3,6 +3,7 @@
  * unsubscribing, keep-alive, messages too large for the buffer, and
  * bounded steps (API-2, API-4, MQTT-3 to MQTT-5, MQTT-8, CONN-2, CONN-4,
  * EVT-3). */
+#include <stddef.h>
 #include <string.h>
 
 #include "fixture.h"
@@ -221,6 +222,7 @@ static void forbidden_publish_fails_and_the_rest_goes(iotc_msg_t forbidden)
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &forbidden, NULL));
     (void)settle();
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_NOT_ALLOWED, last_event(IOTC_EV_PUBLISHED)->u.published.why);
     TEST_ASSERT_TRUE(nothing_more_sent());
     TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
@@ -343,6 +345,7 @@ static void test_a_wildcard_subscription_to_a_server_without_them_fails_and_the_
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &wild));
     (void)settle();
     TEST_ASSERT_FALSE(last_event(IOTC_EV_SUBSCRIBED)->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_NOT_ALLOWED, last_event(IOTC_EV_SUBSCRIBED)->u.subscription.why);
     TEST_ASSERT_TRUE(nothing_more_sent());
     TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &plain));
@@ -496,6 +499,7 @@ static void test_a_refused_subscription_is_reported_and_forgotten(void)
 
     e = last_event(IOTC_EV_SUBSCRIBED);
     TEST_ASSERT_FALSE(e->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_NONE, e->u.subscription.why);   /* the server's word: in server */
     TEST_ASSERT_EQUAL_UINT8(FAKE_SUBACK_REFUSED(0x87), e->u.subscription.server.code);
     TEST_ASSERT_EQUAL_UINT16(IOTC_MQTT_V311 ? 0 : 14, e->u.subscription.server.string_len);
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));   /* not subscribed: may try again */
@@ -689,6 +693,7 @@ static void test_a_missing_puback_loses_the_connection_and_fails_the_publish(voi
                              fake_pal_log_str(&pal, fake_pal_find_log(&pal, "conn.failed"), "detail"));
     TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_SESSION_LOST, last_event(IOTC_EV_PUBLISHED)->u.published.why);
 }
 
 static void test_a_missing_puback_counts_while_the_socket_is_blocked(void)
@@ -733,6 +738,81 @@ static void test_a_missing_suback_loses_the_connection_and_fails_the_subscriptio
 
 /* --- Losing the connection ---------------------------------------------------------- */
 
+/* MQTT-11: a send the transport fails says so, and the connection ends. */
+static void test_a_publish_the_transport_fails_says_send(void)
+{
+    uint32_t id = 0;
+
+    connected();
+    pal.closed = true;   /* the socket fails the next send */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, &id));
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_SEND, last_event(IOTC_EV_PUBLISHED)->u.published.why);
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+}
+
+static void test_a_subscription_the_transport_fails_says_send(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 0);
+
+    connected();
+    pal.closed = true;   /* the socket fails the next send */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));
+    (void)settle();
+    TEST_ASSERT_FALSE(last_event(IOTC_EV_SUBSCRIBED)->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_SEND, last_event(IOTC_EV_SUBSCRIBED)->u.subscription.why);
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+}
+
+/* The reason sits in what was padding: no field of the event moves, and
+ * it keeps its size, so an application built before it reads the same
+ * (MQTT-11). The structs as they were: */
+struct old_published {
+    uint32_t id;
+    iotc_pub_result_t result;
+    iotc_server_reason_t server;
+};
+struct old_subscription {
+    iotc_sub_t *sub;
+    bool ok;
+    uint8_t granted_qos;
+    iotc_server_reason_t server;
+};
+struct old_disconnected {
+    iotc_reason_t reason;
+    iotc_server_reason_t server;
+    int32_t tls_error;
+    uint32_t retry_in_ms;
+};
+union old_u {
+    struct old_disconnected disconnected;
+    struct old_published published;
+    struct old_subscription subscription;
+};
+
+/* Where field f of the event's member m is, from the union's start. */
+#define AT(m, f) (offsetof(iotc_event_t, u.m.f) - offsetof(iotc_event_t, u))
+
+static void test_the_reason_moves_no_field_and_keeps_the_events_size(void)
+{
+    TEST_ASSERT_EQUAL_size_t(sizeof(union old_u), sizeof(((iotc_event_t *)0)->u));
+    TEST_ASSERT_EQUAL_size_t(offsetof(union old_u, disconnected), offsetof(union old_u, published));
+    TEST_ASSERT_EQUAL_size_t(offsetof(union old_u, published), offsetof(union old_u, subscription));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_disconnected, reason), AT(disconnected, reason));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_disconnected, server), AT(disconnected, server));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_disconnected, tls_error), AT(disconnected, tls_error));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_disconnected, retry_in_ms), AT(disconnected, retry_in_ms));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_published, id), AT(published, id));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_published, result), AT(published, result));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_published, server), AT(published, server));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_subscription, sub), AT(subscription, sub));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_subscription, ok), AT(subscription, ok));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_subscription, granted_qos), AT(subscription, granted_qos));
+    TEST_ASSERT_EQUAL_size_t(offsetof(struct old_subscription, server), AT(subscription, server));
+}
+
 static void test_a_lost_connection_fails_what_is_in_flight_and_queued(void)
 {
     iotc_sub_t s = sub_on("c2d/#", 0);
@@ -751,9 +831,12 @@ static void test_a_lost_connection_fails_what_is_in_flight_and_queued(void)
     TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
     TEST_ASSERT_EQUAL_UINT(2, count_events(IOTC_EV_PUBLISHED));
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, events[0].u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_SESSION_LOST, events[0].u.published.why);   /* in flight: it may have arrived */
     TEST_ASSERT_FALSE(last_event(IOTC_EV_SUBSCRIBED)->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_DISCONNECTED, last_event(IOTC_EV_SUBSCRIBED)->u.subscription.why);
     TEST_ASSERT_EQUAL_UINT32(queued, last_event(IOTC_EV_PUBLISHED)->u.published.id);
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_DISCONNECTED, last_event(IOTC_EV_PUBLISHED)->u.published.why);   /* never went */
     TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);   /* every QoS 1 place is free again */
 }
 
@@ -1087,6 +1170,9 @@ int main(void)
     RUN_TEST(test_a_missing_puback_loses_the_connection_and_fails_the_publish);
     RUN_TEST(test_a_missing_puback_counts_while_the_socket_is_blocked);
     RUN_TEST(test_a_missing_suback_loses_the_connection_and_fails_the_subscription);
+    RUN_TEST(test_a_publish_the_transport_fails_says_send);
+    RUN_TEST(test_a_subscription_the_transport_fails_says_send);
+    RUN_TEST(test_the_reason_moves_no_field_and_keeps_the_events_size);
     RUN_TEST(test_a_lost_connection_fails_what_is_in_flight_and_queued);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_the_servers_disconnect_ends_the_connection);

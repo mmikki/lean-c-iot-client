@@ -60,7 +60,7 @@ static void failed(iotc_reg_t *r, iotc_reg_why_t why, const char *section)
  * again. The registration is never cut down to fit (CLOUD-8). */
 static void server_too_small(iotc_reg_t *r, size_t len, uint32_t limit)
 {
-    r->too_small_here = true;
+    r->limit_here = true;
     if (IOTC_LOG_ON(IOTC_LOG_ERROR)) {
         const iotc_log_field_t f[3] = {
             IOTC_F_NAME(IOTC_KEY_WHY, (uint32_t)IOTC_REG_WHY_SERVER_TOO_SMALL),
@@ -337,7 +337,7 @@ static void on_connected(iotc_module_t *m, bool session_present)
     r->req_known = false;
     r->attempt = 0;
     r->refused_here = false;
-    r->too_small_here = false;   /* a new server, or the same with new limits */
+    r->limit_here = false;   /* a new server, or the same with new limits */
     r->resend_limit = r->cfg.ack_timeout_ms;
     enter(r, r->refused_wait ? IOTC_REG_REFUSED : IOTC_REG_SUBSCRIBING);
     subscribe(r, iotc_module_now(r->c));
@@ -376,6 +376,12 @@ static void on_event(iotc_module_t *m, const iotc_event_t *e)
 
         failed(r, IOTC_REG_WHY_SUBSCRIBE_REFUSED, NULL);
         refuse(r, why, sizeof(why) - 1U);
+    } else if (e->u.subscription.why == IOTC_FAIL_TOO_LARGE || e->u.subscription.why == IOTC_FAIL_NOT_ALLOWED) {
+        /* The server's limits: it can't pass on this connection. Said
+         * once, and not asked again on it; the next tries (MQTT-11). */
+        failed(r, e->u.subscription.why == IOTC_FAIL_TOO_LARGE ? IOTC_REG_WHY_SERVER_TOO_SMALL : IOTC_REG_WHY_NOT_ALLOWED,
+               "topic");
+        r->limit_here = true;
     } else {
         /* Not sent: again after a while, not at the next step. What kept it
          * from going, a server's Maximum Packet Size below it say, may not
@@ -403,7 +409,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
     if (r->state == IOTC_REG_OFFLINE) {
         return deadline;
     }
-    if (r->subscribe) {
+    if (r->subscribe && !r->limit_here) {
         if ((int32_t)(now - r->subscribe_ms) >= 0) {
             subscribe(r, now);
         }
@@ -428,7 +434,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
             deadline = now + REG_RETRY_MS;   /* the model's subscription: look again */
         }
     }
-    if (asking(r) && !r->too_small_here) {
+    if (asking(r) && !r->limit_here) {
         if ((int32_t)(now - r->send_ms) >= 0) {
             send_registration(r, now);
         }

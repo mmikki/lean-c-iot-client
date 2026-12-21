@@ -420,6 +420,15 @@ static void on_event(iotc_module_t *m, const iotc_event_t *e)
 
     if (e->type == IOTC_EV_SUBSCRIBED && !e->u.subscription.ok && e->u.subscription.sub == &r->sub &&
         r->state != IOTC_RECON_OFFLINE) {
+        if (e->u.subscription.why == IOTC_FAIL_TOO_LARGE || e->u.subscription.why == IOTC_FAIL_NOT_ALLOWED) {
+            /* The server's limits: it can't pass on this connection. Said
+             * once, and not asked again on it; the next tries (MQTT-11). */
+            (void)failed(r,
+                         e->u.subscription.why == IOTC_FAIL_TOO_LARGE ? IOTC_RECON_WHY_SERVER_TOO_SMALL
+                                                                      : IOTC_RECON_WHY_NOT_ALLOWED,
+                         IOTC_E_STATE);
+            return;
+        }
         r->subscribe = true;   /* again after a while: refused, it never reports */
         r->subscribe_ms = iotc_module_now(r->c) + r->cfg.resend_ms;
     }

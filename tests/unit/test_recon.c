@@ -367,6 +367,32 @@ static void test_a_start_takes_the_default_resend_time_and_a_life_without_a_rand
 /* --- Reporting --------------------------------------------------------------------------- */
 
 #if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
+/* MQTT-11: cfg/# over the server's limit can't pass on that connection:
+ * said once, not asked again on it, and tried on the next. */
+static void test_a_subscription_over_the_servers_limit_is_said_once(void)
+{
+    fake_packet_t k;
+
+    defaults();
+    after_init = attach;
+    connected();
+    suback();
+    (void)sent_cbor(OUT("state"));
+    lose();
+    reconnect_max(false, 20);   /* a SUBSCRIBE larger than the server takes */
+    int said = last_log("recon.failed");
+    TEST_ASSERT_EQUAL_STRING("server_too_small", fake_pal_log_str(&pal, said, "recon_why"));
+    for (int i = 0; i < 6; i++) {
+        pal.now_ms += RESEND_MS;
+        (void)settle();
+    }
+    TEST_ASSERT_FALSE(fake_broker_next(&pal, &sent_pos, &k));   /* nothing asked for again */
+    TEST_ASSERT_EQUAL_INT(said, last_log("recon.failed"));      /* nor said again */
+    lose();
+    reconnect(false);
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_SUBSCRIBING, iotc_recon_state(&recon));
+}
+
 static void test_a_server_without_wildcards_gets_no_configuration_said_once(void)
 {
     static const uint8_t no_wildcards[] = { 0x28, 0x00 };
@@ -392,6 +418,27 @@ static void test_a_server_without_wildcards_gets_no_configuration_said_once(void
     (void)sent_cbor(OUT("state"));
 }
 #endif
+
+/* MQTT-11: cfg/#, not allowed by the server's CONNACK, can't pass on that
+ * connection: said once, and asked for only on the next. */
+static void test_a_subscription_the_server_doesnt_allow_is_said_once(void)
+{
+    fake_packet_t k;
+
+    defaults();
+    after_init = attach;
+    connected();
+    sub_failed_in_client(&recon.m, &recon.sub, IOTC_FAIL_NOT_ALLOWED);
+    int said = last_log("recon.failed");
+    TEST_ASSERT_EQUAL_STRING("not_allowed", fake_pal_log_str(&pal, said, "recon_why"));
+    suback();   /* the SUBSCRIBE already sent, answered: this test's own doing */
+    (void)fake_broker_next(&pal, &sent_pos, &k);
+    for (int i = 0; i < 6; i++) {
+        pal.now_ms += RESEND_MS;
+        (void)settle();
+    }
+    TEST_ASSERT_EQUAL_INT(said, last_log("recon.failed"));   /* said once */
+}
 
 #if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
 static void test_a_report_larger_than_the_server_takes_stays_owed_and_is_tried_at_its_resend_time(void)
@@ -1240,8 +1287,10 @@ int main(void)
     RUN_TEST(test_topics_or_messages_over_the_profile_s_limits_fail_at_start);
     RUN_TEST(test_a_start_takes_the_default_resend_time_and_a_life_without_a_random_source);
 #if !IOTC_MQTT_V311
+    RUN_TEST(test_a_subscription_over_the_servers_limit_is_said_once);
     RUN_TEST(test_a_server_without_wildcards_gets_no_configuration_said_once);
 #endif
+    RUN_TEST(test_a_subscription_the_server_doesnt_allow_is_said_once);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_report_larger_than_the_server_takes_stays_owed_and_is_tried_at_its_resend_time);
 #endif

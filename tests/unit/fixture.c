@@ -290,3 +290,15 @@ void reconnect(bool session_present)
 {
     reconnect_max(session_present, 0);
 }
+
+void sub_failed_in_client(iotc_module_t *m, iotc_sub_t *s, iotc_fail_t why)
+{
+    iotc_event_t e;
+
+    memset(&e, 0, sizeof(e));
+    e.type = IOTC_EV_SUBSCRIBED;
+    e.u.subscription.sub = s;
+    e.u.subscription.ok = false;
+    e.u.subscription.why = (uint8_t)why;
+    m->on_event(m, &e);
+}

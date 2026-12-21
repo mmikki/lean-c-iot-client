@@ -273,9 +273,24 @@ typedef enum {
     IOTC_PUB_SENT,          /* QoS 0: handed to TLS */
     IOTC_PUB_ACKNOWLEDGED,  /* QoS 1: PUBACK */
     IOTC_PUB_REFUSED,       /* PUBACK with a failure reason code */
-    IOTC_PUB_FAILED,        /* not sent: gated, disconnected, or the session lost */
+    IOTC_PUB_FAILED,        /* not sent, or not known to have arrived: why says which */
     IOTC_PUB_EXPIRED        /* its expiry ran out before it could go: not sent */
 } iotc_pub_result_t;
+
+/* Why a publish or a subscription failed, by the client's own judgement
+ * (MQTT-11; cloud-interop.md, question 1): the event's why. Each says
+ * whether it may pass later. It carries nothing of the server's: the
+ * server's word, when it gave one, is in server. A module may change when
+ * it tries again by it, never what it sends. */
+typedef enum {
+    IOTC_FAIL_NONE = 0,     /* not failed, or refused by the server: see server */
+    IOTC_FAIL_GATED,        /* a module holds the application's publishes (REG-8): passes once it opens */
+    IOTC_FAIL_DISCONNECTED, /* no connection when its turn came, or it ended before the answer: passes on a connection */
+    IOTC_FAIL_SEND,         /* the transport failed as it went, and the connection with it: passes on the next */
+    IOTC_FAIL_SESSION_LOST, /* in flight when a clean session ended: it may have arrived, so sent again it may come twice */
+    IOTC_FAIL_TOO_LARGE,    /* over the server's Maximum Packet Size or the send buffer: not on this connection */
+    IOTC_FAIL_NOT_ALLOWED   /* QoS 1, retain or a wildcard the server's CONNACK doesn't allow: not on this connection */
+} iotc_fail_t;
 
 typedef enum {
     IOTC_OP_PUBLISH,
@@ -306,8 +321,10 @@ struct iotc_event {
             int32_t tls_error;          /* Mbed TLS's code; with TLS_ALERT and TLS_REFUSED, the alert's number */
             uint32_t retry_in_ms;
         } disconnected;
-        struct { uint32_t id; iotc_pub_result_t result; iotc_server_reason_t server; } published;
-        struct { iotc_sub_t *sub; bool ok; uint8_t granted_qos; iotc_server_reason_t server; } subscription;
+        /* why: an iotc_fail_t, IOTC_FAIL_NONE unless failed. In what was
+         * padding, so that no field moves and the event keeps its size. */
+        struct { uint32_t id; iotc_pub_result_t result; iotc_server_reason_t server; uint8_t why; } published;
+        struct { iotc_sub_t *sub; bool ok; uint8_t granted_qos; uint8_t why; iotc_server_reason_t server; } subscription;
         struct { iotc_operation_t operation; iotc_server_reason_t server; } refused;
         struct { size_t packet_len; } dropped;
     } u;

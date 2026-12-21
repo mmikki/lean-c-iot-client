@@ -268,7 +268,7 @@ typedef void (*iotc_event_fn)(void *ctx, const iotc_event_t *e);
 | `IOTC_EV_STATE` | the new state, and the reason for it | CONN-5 |
 | `IOTC_EV_CONNECTED` | session present, the server's limits (MQTT 5): Maximum Packet Size and Receive Maximum | CONN-5, MQTT-6 |
 | `IOTC_EV_DISCONNECTED` | reason, reason code and string from the server, the delay before the next attempt | CONN-5, MQTT-1 |
-| `IOTC_EV_PUBLISHED` | id, result: sent (QoS 0), acknowledged (QoS 1), refused with reason code, or failed | API-4 |
+| `IOTC_EV_PUBLISHED` | id, result: sent (QoS 0), acknowledged (QoS 1), refused with reason code, or failed, with why (`iotc_fail_t`, MQTT-11) | API-4 |
 | `IOTC_EV_SUBSCRIBED`, `IOTC_EV_UNSUBSCRIBED` | the `iotc_sub_t`, granted QoS or reason code | MQTT-4 |
 | `IOTC_EV_REFUSED` | what was refused, reason code and string; the client backs off | CONN-9 |
 | `IOTC_EV_DROPPED` | a received message too large for the buffer | MQTT-8 |

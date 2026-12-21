@@ -75,5 +75,8 @@ void reconnect(bool session_present);
 iotc_sub_t sub_on(const char *filter, uint8_t qos);
 /* Subscribed, with SUBACK granting the subscription's QoS. */
 void subscribed(iotc_sub_t *s);
+/* Tell module m that subscription s failed in the client, for why: a
+ * reason no test server can bring about, as the modules check first. */
+void sub_failed_in_client(iotc_module_t *m, iotc_sub_t *s, iotc_fail_t why);
 
 #endif /* FIXTURE_H */

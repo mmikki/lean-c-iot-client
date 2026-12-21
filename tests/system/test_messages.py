@@ -30,7 +30,7 @@ def test_a_refused_subscription_is_reported(device, link, mqtt_proxy):
 
     held = rule.wait()
     held.replace(Packet("SUBACK", {"packet_id": held.fields["packet_id"], "reason_codes": [refused]}))
-    device.wait_for_log("app.subscribed", ok=False, reason_code=refused)
+    device.wait_for_log("app.subscribed", ok=False, why=0, reason_code=refused)   # the server's word, not the client's
     device.wait_for_log("mqtt.refused", operation="subscribe", reason_code=refused)
     device.expect_no_log("conn.failed", duration=0.5)  # a refusal, not a broken connection
 
