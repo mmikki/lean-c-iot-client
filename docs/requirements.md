@@ -377,7 +377,7 @@ their names. **Up** is local to cloud and **down** is cloud to local.
 | FWD-17 | M | P | Down, the forwarder never stops reading the cloud connection, which the application and the other modules share. It holds messages for the local broker in a bounded buffer. When the buffer is full, it drops QoS 0 messages first, then the oldest QoS 1 message, and counts each drop. | Done | `test_fwd.c` |
 | FWD-18 | M | P | The forwarder stays within the cloud profile's publish rate for one connection (CLOUD-2), such as AWS IoT Core's. Reaching the limit counts as a stall. | Done | `test_fwd.c`, `test_modules.c` |
 | FWD-19 | M | P | While the registration module holds the device's publishes (REG-8), or the cloud connection is down, up forwarding is stalled, not failed. | Done | `test_fwd.c`, `test_forwarder.py` |
-| FWD-20 | M | P | A message larger than the cloud's maximum packet (CONNACK) or the local broker's is dropped and counted. It is never cut short. | Done | `test_fwd.c` |
+| FWD-20 | M | P | A message larger than the cloud profile's limit, or the local broker's maximum packet, is dropped and counted, and up said once a connection at error level (`fwd.too_large`). A message within the profile's limit but larger than one connection's maximum packet (its CONNACK) waits for the next connection while later messages pass it, counted and said once a connection (`fwd.over_server`): that limit is the server's word, and dropped and acknowledged locally, the message would be lost for good to a server set up wrong or in an attacker's hands (cloud-interop.md, question 2). It is never cut short. | Done | `test_fwd.c` |
 
 **Remote configuration**
 

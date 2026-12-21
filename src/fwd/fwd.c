@@ -47,6 +47,7 @@ typedef struct {
     uint8_t qos;
     bool retain;
     bool local_live;            /* delivered on this local connection: its PUBACK can go */
+    bool over_server;           /* over this connection's Maximum Packet Size: set aside until the next */
     uint16_t local_id;          /* the local packet ID; 0: nothing to acknowledge */
     uint16_t topic_len;
     uint32_t id;                /* the client's publish */
@@ -104,6 +105,8 @@ struct iotc_fwd_mem {
     iotc_fwd_local_why_t last_why;  /* the last end logged */
     bool session_present;       /* the last CONNACK's */
     bool overrun;               /* a QoS 1 message found no slot: end the connection */
+    bool over_server_said;      /* fwd.over_server, on this connection */
+    bool too_large_said;        /* fwd.too_large, on this connection */
     char local_filter[NS_MAX + 2U];
 
     /* Rules: two sets, the one in use and the one being checked. */
@@ -606,8 +609,10 @@ static bool expiry_left(uint32_t expiry_s, uint32_t t0, uint32_t now, uint32_t *
 }
 
 /* IOTC_OK, or why it can't go now in *cause; IOTC_E_ARG or
- * IOTC_E_TOO_LARGE if it never can. */
-static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause)
+ * IOTC_E_TOO_LARGE if it never can. IOTC_E_TOO_LARGE with *limit set
+ * when it fits the profile and the client but not this server: the
+ * server's word, which may change on the next connection. */
+static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause, uint32_t *limit)
 {
     iotc_msg_t msg;
     iotc_props_t *props = &s->props;
@@ -645,6 +650,10 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause)
     if (st == IOTC_OK) {
         f->mem->rate_count++;
         f->mem->queued = true;
+    }
+    *limit = 0;
+    if (st == IOTC_E_TOO_LARGE) {
+        (void)iotc_module_over_server(f->c, &msg, limit);
     }
     *cause = st == IOTC_E_GATED ? IOTC_FWD_STALL_GATED
              : st == IOTC_E_STATE ? IOTC_FWD_STALL_DISCONNECTED
@@ -688,20 +697,63 @@ static void stall_end(iotc_fwd_t *f)
     }
 }
 
-/* Publish the waiting slots, oldest first, until one can't go. */
+/* Said once a connection, for the first message of its kind. */
+static void said_once(iotc_fwd_t *f, bool *said, iotc_log_level_t level, iotc_log_id_t id, const up_t *s,
+                      uint32_t limit)
+{
+    if (*said) {
+        return;
+    }
+    *said = true;
+    if (IOTC_LOG_ON(level)) {
+        const iotc_log_field_t fl[3] = {
+            IOTC_F_STR(IOTC_KEY_RULE, s->rule),
+            IOTC_F_U32(IOTC_KEY_BYTES, (uint32_t)s->payload_len),
+            IOTC_F_U32(IOTC_KEY_LIMIT, limit),
+        };
+
+        iotc_log(f->c, level, id, fl, 3);
+    }
+}
+
+/* A message set aside for this connection's Maximum Packet Size, run out
+ * while it waited: dropped as any other that expires. */
+static void expire_set_aside(iotc_fwd_t *f)
+{
+    struct iotc_fwd_mem *m = f->mem;
+    uint32_t left;
+
+    for (uint16_t i = 0; i < f->cfg.window; i++) {
+        up_t *u = &m->slots[i];
+        if (u->state == SLOT_WAITING && u->over_server && !expiry_left(u->expiry_s, u->t0, m->now, &left)) {
+            dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_EXPIRED, u->rule, u->payload_len);
+            up_done(f, u);
+            m->queued = true;   /* step again now: its local PUBACK is to go */
+        }
+    }
+}
+
+/* Publish the waiting slots, oldest first, until one can't go. One over
+ * this server's Maximum Packet Size, but within the profile's, waits for
+ * the next connection while the later ones pass it: the limit is the
+ * server's word, which a server in an attacker's hands, or one set up
+ * wrong, may give. Dropped, and acknowledged to the local broker, it
+ * would be lost for good (cloud-interop.md, question 2). */
 static void publish_waiting(iotc_fwd_t *f)
 {
     struct iotc_fwd_mem *m = f->mem;
 
+    expire_set_aside(f);
     for (;;) {
         up_t *next = NULL;
         iotc_fwd_stall_t cause = IOTC_FWD_STALL_SLOTS_FULL;
         iotc_status_t s;
         uint32_t left;
+        uint32_t limit;
 
         for (uint16_t i = 0; i < f->cfg.window; i++) {
             up_t *u = &m->slots[i];
-            if (u->state == SLOT_WAITING && (next == NULL || (int32_t)(u->seq - next->seq) < 0)) {
+            if (u->state == SLOT_WAITING && !u->over_server && (next == NULL || (int32_t)(u->seq - next->seq) < 0)) {
                 next = u;
             }
         }
@@ -714,10 +766,22 @@ static void publish_waiting(iotc_fwd_t *f)
             m->queued = true;   /* step again now: its local PUBACK is to go */
             continue;
         }
-        s = publish_up(f, next, &cause);
+        s = publish_up(f, next, &cause, &limit);
         if (s == IOTC_OK) {
             next->state = SLOT_IN_CLOUD;
             continue;
+        }
+        if (s == IOTC_E_TOO_LARGE && limit != 0U) {
+            next->over_server = true;
+            m->st.over_server++;
+            said_once(f, &m->over_server_said, IOTC_LOG_WARN, IOTC_LOG_FWD_OVER_SERVER, next, limit);
+            continue;
+        }
+        if (s == IOTC_E_TOO_LARGE) {
+            /* Over the profile's limit or the client's buffer: no connection
+             * takes it. Said at error level, as it means a sender that
+             * doesn't know the product's limit. */
+            said_once(f, &m->too_large_said, IOTC_LOG_ERROR, IOTC_LOG_FWD_TOO_LARGE, next, 0);
         }
         if (s == IOTC_E_TOO_LARGE || s == IOTC_E_ARG) {
             dropped(f, IOTC_FWD_UP, s == IOTC_E_ARG ? IOTC_FWD_DROP_BAD_TARGET : IOTC_FWD_DROP_TOO_LARGE, next->rule,
@@ -778,6 +842,7 @@ static void up_message(void *ctx, const iotc_leg_msg_t *lm)
     iotc_props_t kept;
     up_t *s = NULL;
     iotc_fwd_stall_t cause;
+    uint32_t limit;
     size_t n = 0;
 
     /* A QoS 1 message sent again after a reconnect that kept the session:
@@ -850,13 +915,14 @@ static void up_message(void *ctx, const iotc_leg_msg_t *lm)
         }
     }
     memcpy(s->rule, rule->name, strlen(rule->name) + 1U);   /* at most IOTC_FWD_NAME_MAX */
+    s->over_server = false;
     if (s->qos == 1U) {
         s->state = SLOT_WAITING;
         publish_waiting(f);
         return;
     }
     s->state = SLOT_IN_CLOUD;
-    if (publish_up(f, s, &cause) != IOTC_OK) {
+    if (publish_up(f, s, &cause, &limit) != IOTC_OK) {
         s->state = SLOT_FREE;
         dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_QOS0_STALL, rule->name, lm->payload_len);
     }
@@ -1368,8 +1434,16 @@ static void subscribe_down(iotc_fwd_t *f)
 
 static void on_connected(iotc_module_t *mod, bool session_present)
 {
+    iotc_fwd_t *f = (iotc_fwd_t *)mod;
+    struct iotc_fwd_mem *m = f->mem;
+
     (void)session_present;
-    subscribe_down((iotc_fwd_t *)mod);
+    m->over_server_said = false;
+    m->too_large_said = false;
+    for (uint16_t i = 0; i < f->cfg.window; i++) {
+        m->slots[i].over_server = false;   /* a new server, or the same with new limits */
+    }
+    subscribe_down(f);
 }
 
 static uint32_t on_step(iotc_module_t *mod, uint32_t now_ms)

@@ -726,31 +726,41 @@ static void test_the_rate_is_the_profiles_unless_set(void)
     TEST_ASSERT_EQUAL_UINT16(100, fwd.cfg.publish_per_s);
 }
 
-static void connack_small(void)
-{
-    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 100);   /* the cloud's Maximum Packet Size */
-}
-
 static void test_messages_larger_than_a_side_takes_are_dropped(void)
 {
+    /* The product's cloud takes payloads of 100 bytes at most. */
+    static const iotc_profile_t small = { 256, 7, 128, 0, UINT16_MAX, 100, NULL, 0 };
     static char big[120];
     static char huge[MAX_MESSAGE + 1U];
     uint16_t id;
+    int i;
 
-    /* Up: larger than the cloud's maximum packet, dropped, counted, and
-     * acknowledged locally: it never can go (FWD-20). */
+    /* Up: larger than the profile's limit, dropped, counted, and
+     * acknowledged locally: no connection takes it (FWD-20). Said once a
+     * connection, at error level: a sender that doesn't know the product's
+     * limit (cloud-interop.md, question 2). */
     memset(big, 'x', sizeof(big) - 1U);
+    cfg.profile = &small;
     after_init = init_fwd;
-    connect_with(connack_small);
+    connect_with(plain_connack);
     id = sent_sub(0x80, CLOUD_DOWN "#");
     fake_broker_suback(&pal, id, 1, NULL);
     (void)settle();
     local_up(CONNACK_NEW, sizeof(CONNACK_NEW));
     broker_publish(1, 6, "cloud/out/sensors/t1", big, false);
+    broker_publish(1, 7, "cloud/out/sensors/t1", big, false);
     pump();
     TEST_ASSERT_EQUAL_UINT16(6, local_puback());
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
     TEST_ASSERT_TRUE(nothing_more_sent());
-    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+    TEST_ASSERT_EQUAL_UINT32(2, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+    TEST_ASSERT_EQUAL_UINT32(0, stats().over_server);
+    i = fake_pal_find_log(&pal, "fwd.too_large");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_ERROR, pal.log[i < 0 ? 0 : i].e.level);
+    TEST_ASSERT_EQUAL_STRING("tele", fake_pal_log_str(&pal, i, "rule"));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(big) - 1U, fake_pal_log_field(&pal, i, "bytes")->v.u32);
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log_from(&pal, "fwd.too_large", i + 1));   /* once */
 
     /* Down: larger than max_message, never cut short. */
     memset(huge, 'y', sizeof(huge) - 1U);
@@ -1418,10 +1428,16 @@ static void test_the_api_refuses_what_cant_work(void)
     TEST_ASSERT_EQUAL_size_t(0, iotc_fwd_rule_stats(&fwd, NULL, 1));
 }
 
-static void test_up_larger_than_the_clouds_packet_limit_is_dropped(void)
+/* Question 2: the cloud's Maximum Packet Size is its word, which a server
+ * in an attacker's hands, or one set up wrong, may give. A message within
+ * the profile's limit but over it waits for the next connection, while
+ * later ones pass it; dropped and acknowledged locally, it would be lost
+ * for good. */
+static void test_up_larger_than_the_clouds_packet_limit_waits_while_later_ones_pass(void)
 {
     static char body[200];
     fake_publish_t p;
+    int i;
 
     memset(body, 'x', sizeof(body) - 1U);
     both_up();
@@ -1429,13 +1445,68 @@ static void test_up_larger_than_the_clouds_packet_limit_is_dropped(void)
     reconnect_max(false, 128);   /* the cloud takes 128-byte packets at most */
     fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
     (void)settle();
+    pal.n_log = 0;
     broker_publish(1, 7, "cloud/out/sensors/t1", body, false);
     broker_publish(1, 8, "cloud/out/sensors/t1", "small", false);
+    broker_publish(1, 9, "cloud/out/sensors/t1", body, false);
     pump();
-    TEST_ASSERT_EQUAL_UINT16(7, local_puback());   /* dropped for good, not held */
     p = sent_publish();
-    TEST_ASSERT_EQUAL_MEMORY("small", p.payload, 5);
-    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+    TEST_ASSERT_EQUAL_MEMORY("small", p.payload, 5);   /* past the one set aside */
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(0, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
+    TEST_ASSERT_EQUAL_UINT32(2, stats().over_server);
+    i = fake_pal_find_log(&pal, "fwd.over_server");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, pal.log[i < 0 ? 0 : i].e.level);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(body) - 1U, fake_pal_log_field(&pal, i, "bytes")->v.u32);
+    TEST_ASSERT_EQUAL_UINT32(128, fake_pal_log_field(&pal, i, "limit")->v.u32);
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log_from(&pal, "fwd.over_server", i + 1));   /* once a connection */
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(8, local_puback());   /* 7 and 9 still held by the broker */
+
+    /* The next connection takes them: they go, oldest first. */
+    lose();
+    reconnect(false);
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_size_t(sizeof(body) - 1U, p.payload_len);
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+    p = sent_publish();
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(9, local_puback());
+    TEST_ASSERT_EQUAL_UINT32(3, stats().up.forwarded);
+}
+
+/* One set aside whose message expiry runs out while it waits is dropped,
+ * as any other that runs out. */
+static void test_up_set_aside_for_the_clouds_limit_is_dropped_when_it_expires(void)
+{
+    static char body[200];
+    size_t n;
+    const uint8_t *b;
+
+    memset(body, 'x', sizeof(body) - 1U);
+    both_up();
+    lose();
+    reconnect_max(false, 128);
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    b = props_bytes(-1, 1, NULL, false, &n);
+    broker_publish_props(1, 7, "cloud/out/sensors/t1", body, 0, b, n);
+    pump();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().over_server);
+    pal.now_ms += 1500U;
+    pump();
+    (void)step();
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_EXPIRED]);
 }
 
 #if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
@@ -1681,7 +1752,8 @@ int main(void)
     RUN(test_a_socket_error_or_a_malformed_packet_ends_the_local_connection);
     RUN(test_a_local_rule_set_that_cant_work_is_refused_with_why);
     RUN(test_the_api_refuses_what_cant_work);
-    RUN(test_up_larger_than_the_clouds_packet_limit_is_dropped);
+    RUN(test_up_larger_than_the_clouds_packet_limit_waits_while_later_ones_pass);
+    RUN(test_up_set_aside_for_the_clouds_limit_is_dropped_when_it_expires);
 #if !IOTC_MQTT_V311
     RUN(test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_does);
     RUN(test_retained_up_goes_without_the_flag_to_a_cloud_that_keeps_none);

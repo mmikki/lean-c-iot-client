@@ -19,7 +19,7 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
 
 | The server's | The client | Tested |
 |---|---|---|
-| Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then, given back to the application as `IOTC_PUB_FAILED` with `why` `IOTC_FAIL_TOO_LARGE`, its place freed (issue #7). It isn't held for a larger server: holding it would let such a server keep the device's QoS 1 places taken. The forwarder drops it as `too_large`. A registration larger is said once (`reg.failed`, `server_too_small`) and not sent again on that connection; a reconciliation message larger is said once (`recon.failed`, `server_too_small`) and tried at the resend time (CLOUD-8, question 7). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
+| Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then, given back to the application as `IOTC_PUB_FAILED` with `why` `IOTC_FAIL_TOO_LARGE`, its place freed (issue #7). It isn't held for a larger server: holding it would let such a server keep the device's QoS 1 places taken. The forwarder holds a message within the profile's limit but over this server's until the next connection, while later ones pass it, and says so once (`fwd.over_server`); one over the profile's is dropped (`fwd.too_large`, question 2). A registration larger is said once (`reg.failed`, `server_too_small`) and not sent again on that connection; a reconciliation message larger is said once (`recon.failed`, `server_too_small`) and tried at the resend time (CLOUD-8, question 7). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
 | Receive Maximum | QoS 1 publishes wait for a place. The forwarder logs `fwd.window` if it is below its window. | `test_session.c`, `test_fwd.c` |
 | Maximum QoS 0 | A QoS 1 publish fails, the connection stays. The forwarder holds QoS 1 messages (stall cause `qos`) and lets QoS 0 pass, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
 | Retain Available 0 | A retained publish fails, the connection stays. The forwarder sends without the flag, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
@@ -131,8 +131,45 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
    holds them too, and its own limits decide what then. A time limit,
    after which they are dropped and counted, would bound it; sending
    them at QoS 0 would not keep their guarantee.
+
+   **Decided by the owner on 2026-12-21: a server's limits count as an
+   outage, with no time limit of their own.**
+
+   | Option | What changes | A server in an attacker's hands can |
+   |---|---|---|
+   | **A, chosen** | A message within the cloud profile's limit but over one server's Maximum Packet Size waits for the next connection, as QoS 1 waits on a server of Maximum QoS 0; later messages pass it. Only one over the profile's limit is dropped. | only delay messages, as an outage does |
+   | B | A, and a time limit after which held messages are dropped | erase what is held, by keeping its limits past the time limit |
+   | C | As before: a message over the server's limit dropped, and acknowledged to the local broker | erase every message over a small limit it advertises, for good |
+
+   - **No time limit:** what bounds the wait is what bounds an outage:
+     the message's own expiry, and the local broker's queue limits,
+     sized for the longest stall the product must survive (FWD-34).
+     A time limit would let a server erase the backlog by keeping its
+     limits for longer.
+   - **The profile is the product's limit,** chosen by the integrator.
+     Over it, a message never goes: dropped and said at error level,
+     once a connection (`fwd.too_large`), as it means a sender that
+     doesn't know the product's limit. The forwarder guide asks for the
+     local broker's `max_packet_size` at that limit, so such a sender
+     is refused when it publishes, in its own error handling, where its
+     tests find it: a message sent rarely could otherwise first meet
+     the limit in production.
+   - **Within it, the server's word:** the message waits in its window
+     slot while later ones pass it, counted (`over_server`) and said
+     once a connection (`fwd.over_server`). A cloud really smaller than
+     the profile leaves such messages waiting until their expiry; the
+     guide says to choose the profile of the cloud deployed to.
+   - **The client's own publishes don't wait** (issue #7): a kept QoS 1
+     publish too large for a new server is given back as
+     `IOTC_FAIL_TOO_LARGE`. The client has a few QoS 1 places, shared
+     with every new publish, and no broker behind it: holding there
+     would let a server keep them taken. The application decides
+     whether to send it again.
+   - **Seeing it in the field** is a question of its own: issue #14.
 3. **QoS 0 overtakes QoS 1** while the cloud takes no QoS 1: order
-   between the two isn't kept. Does any integrator rely on it?
+   between the two isn't kept. Does any integrator rely on it? Since
+   question 2, a message held for one server's Maximum Packet Size is
+   overtaken too, by later messages of either QoS.
 4. **A retained message without its flag** loses what retain was for: a
    new subscriber gets no last value. Should a rule say whether to send
    it anyway, or hold it?

@@ -151,6 +151,10 @@ typedef struct {
     uint32_t up_props_dropped, down_props_dropped;
     /* The rule set's: its content's hash in hex, "0" for the local file's. */
     char version[2 * RECON_HASH_BYTES + 1];
+    /* Up messages set aside because a connection's Maximum Packet Size was
+     * below them, though the profile's wasn't: each waited for the next
+     * connection (cloud-interop.md, question 2). */
+    uint32_t over_server;
 } iotc_fwd_stats_t;
 
 /* --- The module ---------------------------------------------------------------- */
