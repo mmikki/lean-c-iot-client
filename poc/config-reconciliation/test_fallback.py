@@ -21,8 +21,9 @@ def world() -> World:
 
 
 def cut_off(w: World, value: dict) -> None:
-    """The cloud's change applied, then the connection lost before the next
-    registration was answered, as often as the fallback needs."""
+    """The cloud's change applied, then the device cut off from the broker:
+    the attempts that make the device fall back are the C module's to
+    count (RCN-22); the PoC's device is told to fall back."""
     w.desire("SN-1", "mqtt", value)
     w.disconnect("SN-1")
 

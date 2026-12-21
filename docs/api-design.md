@@ -5908,3 +5908,53 @@ list in [maintaining.md](maintaining.md), section 2:
   tiny-test-harness 0.10.1 (dev-process's
   [release-process.md](https://github.com/mmikki/dev-process/blob/main/docs/release-process.md),
   section 13.5).
+
+## 33. Issue #8: what a server can make the `mqtt` domain take back
+
+Decided by the owner on 2026-12-21: option A, with a span of 30
+minutes. It changes the owner's answer 2 of 2026-12-18 (30.9), which
+counted a connection lost before the registration was answered.
+
+### 33.1 The risk
+
+Every ending that 30.4 counted is the server's to cause. A broker in an
+attacker's hands while a change is on trial could end three connections
+in a minute or two, and the device would take the change back, for
+good. The `mqtt` domain holds only the keep-alive and the reconnect
+delays, so the device goes back to content that worked, and reports it;
+but the change stays rejected until a person sends it again (30.5).
+
+### 33.2 What changed
+
+- **Only an attempt whose CONNECT wasn't accepted counts:** a CONNACK
+  refused or not received, or the connection closed before it. 30.2
+  found that the keep-alive can fail an attempt only there: it is in the
+  CONNECT and nowhere else, and a keep-alive over the broker's known
+  limits is refused before it is applied. A connection accepted and lost
+  after is the network's or the server's; counted, it let a flaky
+  network, or a hostile server, take a good change back.
+- **The attempts must span `IOTC_MQTT_FALLBACK_SPAN_MS`, 30 minutes,**
+  from the first one's end to the last's. More may come in between; the
+  change goes back at the first counted attempt past the span. A
+  brief compromise is too short for it. A bad keep-alive costs a device
+  at most that much longer offline. `iotc_recon_config_t`'s
+  `fallback_span_ms` can shorten it, for tests: the reference
+  application's `--fallback-span-ms`.
+- **`recon.fallback` is at error level,** with the attempts counted, the
+  last one's ending and the span, so that many devices falling back on
+  one broker can be seen. The cloud guide (section 8) says to look at
+  the broker before sending such a change again.
+
+### 33.3 What isn't fixed
+
+A server held for longer than the span can still make the device take
+a change back. Any sign a bad CONNECT gives, a server can fake; but such
+a server could as well refuse every connection, and the fallback only
+goes back to content that worked, and is reported.
+
+### 33.4 A rule for later
+
+No setting that chooses the broker or what the device trusts, such as
+an endpoint, a trust anchor or credentials, may be taken back on endings
+a server can cause. Should the `mqtt` domain gain one, its fallback
+needs another design first (RCN-22).

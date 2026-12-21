@@ -10,7 +10,7 @@
  *            [--client-id ID] [--profile generic|aws] [--keep-alive S, 60]
  *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
- *            [--backoff-refused-max MS]
+ *            [--backoff-refused-max MS] [--fallback-span-ms MS]
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
@@ -117,6 +117,7 @@ static iotc_sub_t maint_sub;   /* while_held: a held device's maintenance (REG-1
 static uint8_t qos = 1;
 static uint32_t seq;
 uint32_t every;                 /* ms between telemetry publishes; 0: none */
+uint32_t fallback_span_ms;      /* 0: the reconciled model's default */
 static iotc_reg_t reg;
 static uint32_t reg_ack_timeout_ms;    /* 0: the module's default */
 #ifdef IOTC_REF_FWD
@@ -564,7 +565,7 @@ int main(int argc, char **argv)
         { "publish-every", required_argument, NULL, 'e' }, { "qos", required_argument, NULL, 'q' },
         { "backoff-base", required_argument, NULL, 'b' }, { "backoff-max", required_argument, NULL, 'B' },
         { "backoff-refused", required_argument, NULL, 'R' }, { "backoff-refused-max", required_argument, NULL, 'N' },
-        { "dns-server", required_argument, NULL, 'd' },
+        { "fallback-span-ms", required_argument, NULL, 'L' }, { "dns-server", required_argument, NULL, 'd' },
         { "dns-timeout", required_argument, NULL, 'o' }, { "dns-tries", required_argument, NULL, 'T' },
         { "model", required_argument, NULL, 'M' }, { "register", no_argument, NULL, 'r' },
         { "reg-ack-timeout", required_argument, NULL, 'A' }, { "telemetry-serial", required_argument, NULL, 'S' },
@@ -631,6 +632,7 @@ int main(int argc, char **argv)
         case 'B': cfg.backoff.max_ms = number(optarg); break;
         case 'R': cfg.backoff.refused_ms = number(optarg); break;
         case 'N': cfg.backoff.refused_max_ms = number(optarg); break;
+        case 'L': fallback_span_ms = number(optarg); break;
         case 'd': pc.dns_servers = optarg; break;
         case 'o': pc.dns_timeout_ms = number(optarg); break;
         case 'T': pc.dns_tries = number(optarg); break;

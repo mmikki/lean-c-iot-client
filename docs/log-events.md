@@ -169,7 +169,7 @@ itself, which the cloud keeps.
 | 0x0607 | `recon.refused` | warn | `domain`; `schema`; `bytes`; `recon_why`: `too_large`, `invalid`, `app` or `no_domain` | A content was refused: larger than a domain may be (`too_large`, RCN-17), not deterministic CBOR (`invalid`, RCN-3), invalid for the application (`app`), or of a domain the firmware no longer has (`no_domain`, RCN-13). A change is answered as rejected, and a local edit refused. |
 | 0x0608 | `recon.ignored` | warn | `recon_why`: `not_online`, `type` or `invalid` | A message from the cloud was dropped: before the full report (`not_online`), which the cloud sends again; of a type this firmware doesn't know (`type`); or not deterministic CBOR of the subset (`invalid`, RCN-3). |
 | 0x0609 | `recon.edit` | info, or warn if refused | `domain`; `recon_result` | A local edit was taken, or refused with its reason (RCN-15). |
-| 0x060A | `recon.fallback` | warn | `domain`: `mqtt`; `fallback`: `before` or `initial`; `rejected`: the change taken back | `IOTC_MQTT_FALLBACK_TRIES` attempts in a row got through the TLS handshake but weren't answered, so the domain's content was taken back: to the content before the change on trial (`before`), or, from the cloud's content that had passed, to the initial content at `n` 0 (`initial`). Applied at once, for the next attempt, and named as `rejected` in each report of the domain until the next change (RCN-22). The device's own content is never taken back, so nothing is logged then. |
+| 0x060A | `recon.fallback` | error | `domain`: `mqtt`; `fallback`: `before` or `initial`; `rejected`: the change taken back; `failures`: the attempts counted; `reason`: the last one's ending; `ms`: from the first one's end to the last's | `IOTC_MQTT_FALLBACK_TRIES` attempts got through the TLS handshake but their CONNECT wasn't accepted, spread over at least `IOTC_MQTT_FALLBACK_SPAN_MS`, so the domain's content was taken back: to the content before the change on trial (`before`), or, from the cloud's content that had passed, to the initial content at `n` 0 (`initial`). Applied at once, for the next attempt, and named as `rejected` in each report of the domain until the next change (RCN-22). The device's own content is never taken back, so nothing is logged then. A server can cause each ending counted: many devices falling back on one broker at once point at the broker (issue #8). |
 
 ## Events of the platform layer (module `pal`)
 
@@ -246,6 +246,7 @@ doesn't see the core's level, and its events are rare.
 | 56 | `fallback` | a fallback level |
 | 57 | `rejected` | number |
 | 58 | `qos` | number |
+| 59 | `failures` | number |
 
 ## Vocabularies
 

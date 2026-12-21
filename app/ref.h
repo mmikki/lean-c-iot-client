@@ -20,6 +20,9 @@
 extern iotc_t client;
 /* ms between telemetry publishes, 0: none. The telemetry domain sets it. */
 extern uint32_t every;
+/* --fallback-span-ms: the mqtt domain's fallback span, for tests; 0: the
+ * default. The reconciled model's only. */
+extern uint32_t fallback_span_ms;
 
 /* One JSON line on stderr: {"level":...,"module":"app","event":"app.<event>", then fields. */
 void app_log(const char *level, const char *event, const char *fields, ...);

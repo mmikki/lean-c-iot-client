@@ -83,6 +83,8 @@ static recon_result_t verify(void *ctx, const uint8_t *licence, size_t len, cons
     return RECON_OK;
 }
 
+static uint32_t span_ms;   /* the next start's fallback span, once; 0: the default */
+
 static void defaults(void)
 {
     memset(&recon, 0, sizeof(recon));
@@ -93,6 +95,8 @@ static void defaults(void)
     rcfg.n_domains = 2;
     rcfg.verify = verify;
     rcfg.resend_ms = RESEND_MS;
+    rcfg.fallback_span_ms = span_ms;
+    span_ms = 0;
     cfg.keep_alive_s = 3600;   /* no PINGREQ within any test's time */
     TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_crypto_init());
 }
@@ -224,6 +228,12 @@ static int last_log(const char *event)
     return found;
 }
 
+/* The level of logged event i, or -1 if there is none. */
+static int log_level(int i)
+{
+    return i >= 0 && i < (int)pal.n_log ? (int)pal.log[i].e.level : -1;
+}
+
 static uint32_t log_u32(int i, const char *key)
 {
     const iotc_log_field_t *f = fake_pal_log_field(&pal, i, key);
@@ -319,6 +329,12 @@ static void test_a_configuration_that_cant_work_is_refused(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     TEST_ASSERT_EQUAL_STRING("config", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
     rcfg.domains = domains;
+    rcfg.resend_ms = 0x80000000U;   /* past what the clock's arithmetic takes */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.resend_ms = RESEND_MS;
+    rcfg.fallback_span_ms = 0x80000000U;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.fallback_span_ms = 0;
     app[0].refuse = true;   /* the initial content isn't valid in its schema */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     TEST_ASSERT_EQUAL_STRING("initial", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
@@ -361,6 +377,7 @@ static void test_a_start_takes_the_default_resend_time_and_a_life_without_a_rand
     pal.random_fails = true;   /* the device takes a life of 1 */
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_init(&recon, &client, &rcfg));
     TEST_ASSERT_EQUAL_UINT32(IOTC_RECON_RESEND_MS, recon.cfg.resend_ms);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_FALLBACK_SPAN_MS, recon.cfg.fallback_span_ms);
     TEST_ASSERT_EQUAL_UINT32(1, recon.dev.counts.life);
 }
 
@@ -1194,72 +1211,159 @@ static void again(void)
     reconnect(false);
 }
 
-/* So many connections, each lost before its registration is answered. */
-static void unanswered(unsigned int n)
+#define MINUTES(n) ((uint32_t)(n) * 60000U)
+
+/* So many attempts whose CONNECT isn't accepted, each gap_ms after the
+ * last's backoff: the connection closed before the CONNACK, or, if
+ * refuse, the CONNACK refused. From the backoff, to the backoff. */
+static void not_accepted(unsigned int n, uint32_t gap_ms, bool refuse)
 {
+    fake_packet_t k;
+
     for (unsigned int i = 0; i < n; i++) {
-        again();
-        (void)next_registration();
+        read_past();
+        pal.n_log = 0;
+        pal.rx_closed = false;
+        pal.now_ms += gap_ms;
+        if ((int32_t)(client.deadline_ms - pal.now_ms) > 0) {
+            pal.now_ms = client.deadline_ms;
+        }
+        (void)settle();
+        TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
+        TEST_ASSERT_TRUE(fake_broker_next(&pal, &sent_pos, &k));
+        TEST_ASSERT_EQUAL_HEX8(0x10, k.type);   /* CONNECT */
+        if (refuse) {
+            fake_broker_connack(&pal, false, FAKE_RC_SERVER_UNAVAILABLE, 0);
+        } else {
+            pal.rx_closed = true;
+        }
+        (void)settle();
+        TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
     }
 }
 
-static void test_mqtt_content_not_answered_three_times_goes_back_to_what_it_had(void)
+/* The connection accepted, and lost before the registration is answered. */
+static void accepted_unanswered(uint32_t gap_ms)
+{
+    read_past();
+    pal.now_ms += gap_ms;
+    reconnect(false);
+    (void)next_registration();
+    read_past();
+    lose();
+}
+
+static void test_mqtt_content_not_accepted_three_times_over_half_an_hour_goes_back_to_what_it_had(void)
 {
     iotc_mqtt_settings_t builtin;
     iotc_mqtt_settings_t s;
 
     mqtt_on_trial();
     builtin = recon.builtin;
-    unanswered(IOTC_MQTT_FALLBACK_TRIES - 1U);   /* the first lost was answered: one short */
     read_past();
-    iotc_disconnect(&client);   /* the application's: not counted */
-    (void)settle();
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
-    (void)settle();
-    fake_broker_connack(&pal, false, FAKE_RC_SUCCESS, 0);
-    (void)next_registration();
-    unanswered(1);
-    TEST_ASSERT_FALSE(mqtt_head()->has_back);
+    lose();   /* registration answered on it: not counted */
+    not_accepted(1, 0, false);
+    accepted_unanswered(MINUTES(10));   /* not counted, nor a pass */
+    not_accepted(1, MINUTES(10), false);
+    not_accepted(1, MINUTES(5), false);   /* the third, 25 minutes after the first */
+    TEST_ASSERT_TRUE(mqtt_head()->on_trial);
+    TEST_ASSERT_EQUAL_INT(-1, last_log("recon.fallback"));
+    not_accepted(1, MINUTES(5), true);   /* past the span: a refusal counts too */
+    TEST_ASSERT_FALSE(mqtt_head()->on_trial);
 
-    read_past();
-    pal.n_log = 0;
-    lose();
     int i = last_log("recon.fallback");
     TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_ERROR, log_level(i));
     TEST_ASSERT_EQUAL_STRING("mqtt", fake_pal_log_str(&pal, i, "domain"));
     TEST_ASSERT_EQUAL_UINT32(RECON_FALLBACK_BEFORE, log_u32(i, "fallback"));
     TEST_ASSERT_EQUAL_UINT32(1, log_u32(i, "rejected"));
+    TEST_ASSERT_EQUAL_UINT32(IOTC_MQTT_FALLBACK_TRIES, log_u32(i, "failures"));
+    TEST_ASSERT_EQUAL_UINT32(IOTC_REASON_CONNACK_REFUSED, log_u32(i, "reason"));
+    TEST_ASSERT_TRUE(log_u32(i, "ms") >= IOTC_MQTT_FALLBACK_SPAN_MS);
     iotc_module_mqtt_settings(&client, &s);
     TEST_ASSERT_EQUAL_UINT16(builtin.keep_alive_s, s.keep_alive_s);   /* the next attempt's */
     TEST_ASSERT_EQUAL_UINT32(0, mqtt_head()->n);
     TEST_ASSERT_EQUAL_UINT32(1, mqtt_head()->back);
 
     /* The content before is the device's own: never taken back. */
-    reconnect(false);
-    (void)next_registration();
-    unanswered(IOTC_MQTT_FALLBACK_TRIES);
-    read_past();
-    lose();
+    not_accepted(IOTC_MQTT_FALLBACK_TRIES, MINUTES(20), false);
     TEST_ASSERT_EQUAL_INT(-1, last_log("recon.fallback"));
     TEST_ASSERT_EQUAL_UINT32(0, mqtt_head()->n);
+}
+
+/* #8: a server in an attacker's hands for a few minutes can't take a
+ * change back, however many connections it ends. */
+static void test_quick_endings_take_a_change_back_only_once_they_span_half_an_hour(void)
+{
+    uint32_t from;
+
+    mqtt_on_trial();
+    read_past();
+    lose();
+    from = pal.now_ms;
+    not_accepted(5, 0, false);   /* at the backoff's pace */
+    TEST_ASSERT_TRUE(mqtt_head()->on_trial);
+    TEST_ASSERT_EQUAL_UINT32(1, mqtt_head()->n);
+    TEST_ASSERT_TRUE(pal.now_ms - from < IOTC_MQTT_FALLBACK_SPAN_MS);
+
+    not_accepted(1, IOTC_MQTT_FALLBACK_SPAN_MS, false);   /* still failing half an hour on: a bad change */
+    TEST_ASSERT_FALSE(mqtt_head()->on_trial);
+    TEST_ASSERT_EQUAL_UINT32(0, mqtt_head()->n);
+}
+
+/* A span the integrator gives, as the system tests do: the change goes
+ * back once the attempts span it. */
+static void test_a_given_span_is_the_one_waited_for(void)
+{
+    uint32_t from;
+
+    span_ms = MINUTES(1);
+    mqtt_on_trial();
+    TEST_ASSERT_EQUAL_UINT32(MINUTES(1), recon.cfg.fallback_span_ms);
+    read_past();
+    lose();
+    from = pal.now_ms;
+    not_accepted(IOTC_MQTT_FALLBACK_TRIES, 0, false);
+    while (mqtt_head()->on_trial) {
+        TEST_ASSERT_TRUE(pal.now_ms - from < MINUTES(1) + MINUTES(5));   /* a backoff past the span, at most */
+        not_accepted(1, 0, false);
+    }
+    TEST_ASSERT_TRUE(pal.now_ms - from >= MINUTES(1));
+    TEST_ASSERT_EQUAL_UINT32(0, mqtt_head()->n);
+}
+
+/* #8: a connection accepted carried the domain's keep-alive: its end is the
+ * network's or the server's, never counted. */
+static void test_connections_accepted_and_lost_never_take_a_change_back(void)
+{
+    mqtt_on_trial();
+    read_past();
+    lose();
+    for (int i = 0; i < 5; i++) {
+        accepted_unanswered(MINUTES(15));
+    }
+    TEST_ASSERT_TRUE(mqtt_head()->on_trial);
+    TEST_ASSERT_EQUAL_UINT32(1, mqtt_head()->n);
+    TEST_ASSERT_EQUAL_INT(-1, last_log("recon.fallback"));
 }
 
 static void test_an_answer_passes_the_trial_and_starts_the_count_again(void)
 {
     mqtt_on_trial();
-    unanswered(IOTC_MQTT_FALLBACK_TRIES - 1U);
-    again();
+    read_past();
+    lose();
+    not_accepted(IOTC_MQTT_FALLBACK_TRIES - 1U, MINUTES(20), false);
+    reconnect(false);
     answer(next_registration(), "hold");   /* held is answered too */
     TEST_ASSERT_FALSE(mqtt_head()->on_trial);
-    again();   /* after an answer: not counted */
-    (void)next_registration();
-    unanswered(IOTC_MQTT_FALLBACK_TRIES - 1U);
-    TEST_ASSERT_FALSE(mqtt_head()->has_back);
+    read_past();
+    lose();
+    not_accepted(IOTC_MQTT_FALLBACK_TRIES - 1U, MINUTES(20), false);   /* counted from 0 again */
+    TEST_ASSERT_EQUAL_UINT32(1, mqtt_head()->n);
+    TEST_ASSERT_EQUAL_INT(-1, last_log("recon.fallback"));
 
     /* Content that passed, and fails now: the initial content, at n 0. */
-    read_past();
-    pal.n_log = 0;
-    lose();
+    not_accepted(1, MINUTES(20), false);
     int i = last_log("recon.fallback");
     TEST_ASSERT_TRUE(i >= 0);
     TEST_ASSERT_EQUAL_UINT32(RECON_FALLBACK_INITIAL, log_u32(i, "fallback"));
@@ -1322,7 +1426,10 @@ int main(void)
     RUN_TEST(test_the_state_digest_follows_the_content);
     RUN_TEST(test_held_it_reports_in_full_and_takes_changes);
     RUN_TEST(test_refused_it_doesnt_report);
-    RUN_TEST(test_mqtt_content_not_answered_three_times_goes_back_to_what_it_had);
+    RUN_TEST(test_mqtt_content_not_accepted_three_times_over_half_an_hour_goes_back_to_what_it_had);
+    RUN_TEST(test_quick_endings_take_a_change_back_only_once_they_span_half_an_hour);
+    RUN_TEST(test_connections_accepted_and_lost_never_take_a_change_back);
+    RUN_TEST(test_a_given_span_is_the_one_waited_for);
     RUN_TEST(test_an_answer_passes_the_trial_and_starts_the_count_again);
     RUN_TEST(test_without_registration_a_connection_passes_the_trial);
     return UNITY_END();

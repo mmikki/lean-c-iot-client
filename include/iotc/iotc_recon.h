@@ -63,6 +63,7 @@ typedef struct {
     iotc_recon_verify_fn verify;            /* NULL: every local edit is refused */
     void *verify_ctx;
     uint32_t resend_ms;                     /* 0: IOTC_RECON_RESEND_MS */
+    uint32_t fallback_span_ms;              /* 0: IOTC_MQTT_FALLBACK_SPAN_MS. Shorter only for tests */
 } iotc_recon_config_t;
 
 /* What isn't acknowledged goes again after this long (2.3). */
@@ -70,10 +71,16 @@ typedef struct {
 #define IOTC_RECON_RESEND_MS 10000U
 
 /* The fallback (step 19; config-reconciliation.md, 2.5): after so many
- * attempts in a row that got past TLS but weren't answered, the mqtt
- * domain goes back to the content before. */
+ * attempts in a row that got past TLS but whose CONNECT wasn't accepted,
+ * spread over at least so long, the mqtt domain goes back to the content
+ * before. The span keeps a server that ends a few connections quickly,
+ * one in an attacker's hands for a while, from taking a change back
+ * (#8). */
 #ifndef IOTC_MQTT_FALLBACK_TRIES
 #define IOTC_MQTT_FALLBACK_TRIES 3U
+#endif
+#ifndef IOTC_MQTT_FALLBACK_SPAN_MS
+#define IOTC_MQTT_FALLBACK_SPAN_MS 1800000U
 #endif
 #endif
 
@@ -105,8 +112,11 @@ typedef struct iotc_recon {
     uint32_t resend_ms;                 /* ONLINE: when the resend timer fires */
     bool answered;                      /* the registration answered stored or hold, on this connection */
     bool passed;                        /* so was this attempt's: its end doesn't count */
+    bool accepted;                      /* this attempt's CONNECT was: its end doesn't count */
     bool with_registration;             /* the registration's model: answers pass the mqtt domain */
-    uint8_t failures;                   /* attempts in a row, past TLS, not answered: in RAM */
+    uint8_t failures;                   /* attempts in a row, past TLS, not accepted: in RAM */
+    iotc_reason_t last_failure;         /* the last of them */
+    uint32_t first_failure_ms;          /* when the first of them ended */
     bool owed;                          /* something couldn't be sent: again at retry_ms */
     bool too_small_said;                /* recon.failed server_too_small, on this connection */
     uint32_t retry_ms;
