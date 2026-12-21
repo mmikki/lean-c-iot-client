@@ -281,7 +281,9 @@ typedef enum {
  * (MQTT-11; cloud-interop.md, question 1): the event's why. Each says
  * whether it may pass later. It carries nothing of the server's: the
  * server's word, when it gave one, is in server. A module may change when
- * it tries again by it, never what it sends. */
+ * it tries again by it, never what it sends. A kept QoS 1 publish that
+ * can't go again after a reconnect, too large for the new server or not
+ * allowed by it, is given back this way, its place freed: not held. */
 typedef enum {
     IOTC_FAIL_NONE = 0,     /* not failed, or refused by the server: see server */
     IOTC_FAIL_GATED,        /* a module holds the application's publishes (REG-8): passes once it opens */

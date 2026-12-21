@@ -70,6 +70,15 @@ the public API.
 
 ### Fixed
 
+- **A kept QoS 1 publish dropped at its resend no longer costs a place
+  for the rest of the session** (issue #7): when a resumed session's
+  publish couldn't go again, because it expired, was too large for the
+  new server or wasn't allowed by it, coreMQTT kept its record. Each
+  one left a QoS 1 place taken until the session ended, and the last
+  publish in the slots failed as `not allowed`. Four connections to a
+  server with a small Maximum Packet Size were enough to stop every
+  QoS 1 publish, past the time it was in an attacker's hands. The
+  record is now freed with the slot.
 - **The reference application's log lines can't be cut short:** each goes
   to stderr in one write, as the PAL's own lines do. stdio wrote a line
   longer than 128 bytes in several pieces, so a device killed between

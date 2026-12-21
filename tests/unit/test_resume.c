@@ -894,6 +894,102 @@ static void test_a_kept_publish_over_the_new_servers_limit_fails_as_too_large(vo
     TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_TOO_LARGE, last_event(IOTC_EV_PUBLISHED)->u.published.why);
 }
 
+/* #7: a kept QoS 1 publish dropped at its resend, over the limit of the
+ * server the session came back to, leaves no record behind in coreMQTT:
+ * every QoS 1 slot can be used again on the same session. */
+static void test_a_kept_publish_dropped_at_its_resend_frees_its_record(void)
+{
+    static uint8_t body[64];
+    iotc_msg_t big = msg;
+    uint32_t ids[IOTC_QOS1_SLOTS];
+
+    persistent();
+    connected();
+    big.qos = 1;
+    big.payload = body;
+    big.payload_len = sizeof(body);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &big, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    reconnect_max(true, 32);   /* the session resumed: a resend, over the new limit */
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_TOO_LARGE, last_event(IOTC_EV_PUBLISHED)->u.published.why);
+    lose();
+    reconnect(true);   /* the same session, on a server that takes it all */
+    n_events = 0;
+    msg.qos = 1;
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, &ids[i]));
+    }
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));   /* none failed */
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1, sent_publish().qos);
+    }
+}
+
+/* #7: the same for a kept QoS 1 publish whose expiry ran out while the
+ * connection was down. */
+static void test_a_kept_publish_expired_at_its_resend_frees_its_record(void)
+{
+    static const iotc_props_t one_second = { .expiry_s = 1 };
+    iotc_msg_t brief = msg;
+    uint32_t ids[IOTC_QOS1_SLOTS];
+
+    persistent();
+    connected();
+    brief.qos = 1;
+    brief.props = &one_second;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &brief, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    pal.now_ms += 2000U;
+    reconnect(true);   /* the session resumed, the publish expired */
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_EXPIRED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    n_events = 0;
+    msg.qos = 1;
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, &ids[i]));
+    }
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));   /* none failed */
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1, sent_publish().qos);
+    }
+}
+
+#if !IOTC_MQTT_V311   /* MQTT 5 only: a server's limits in CONNACK (3.2.2.3) */
+/* #7: the same for a kept QoS 1 publish the resumed session's server no
+ * longer takes at QoS 1. */
+static void test_a_kept_publish_refused_at_its_resend_frees_its_record(void)
+{
+    static const uint8_t max_qos_0[] = { 0x24, 0x00 };
+    uint32_t ids[IOTC_QOS1_SLOTS];
+
+    persistent();
+    connected();
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    reconnect_with_limits(true, max_qos_0, sizeof(max_qos_0));
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_NOT_ALLOWED, last_event(IOTC_EV_PUBLISHED)->u.published.why);
+    lose();
+    reconnect(true);
+    n_events = 0;
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, &ids[i]));
+    }
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));   /* none failed */
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1, sent_publish().qos);
+    }
+}
+#endif
+
 static void test_a_subscription_dropped_unsent_ends_subscribing_again(void)
 {
     iotc_sub_t b = sub_on("c2d/a-filter-longer-than-the-new-servers-limit/#", 0);
@@ -1193,6 +1289,11 @@ int main(void)
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_subscription_too_large_for_the_new_server_is_dropped);
     RUN_TEST(test_a_kept_publish_over_the_new_servers_limit_fails_as_too_large);
+    RUN_TEST(test_a_kept_publish_dropped_at_its_resend_frees_its_record);
+    RUN_TEST(test_a_kept_publish_expired_at_its_resend_frees_its_record);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_kept_publish_refused_at_its_resend_frees_its_record);
+#endif
     RUN_TEST(test_a_subscription_dropped_unsent_ends_subscribing_again);
 #endif
     RUN_TEST(test_a_subscribe_unanswered_when_lost_fails);

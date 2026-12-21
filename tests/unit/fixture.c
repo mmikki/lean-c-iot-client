@@ -153,7 +153,7 @@ static size_t n_limits;
 
 static void limits_connack(void)
 {
-    fake_broker_connack_props(&pal, limits, n_limits);
+    fake_broker_connack_props(&pal, false, limits, n_limits);
 }
 
 void connected_with_limits(const uint8_t *props, size_t n)
@@ -267,9 +267,9 @@ void lose(void)
     TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
 }
 
-/* After the backoff, connect again: the broker answers with session_present,
- * and its Maximum Packet Size if max_packet isn't 0. */
-void reconnect_max(bool session_present, uint32_t max_packet)
+/* After the backoff, connect again: CONNECT read, the broker not yet
+ * answered. */
+static void reconnecting(void)
 {
     fake_packet_t k;
 
@@ -281,7 +281,22 @@ void reconnect_max(bool session_present, uint32_t max_packet)
     TEST_ASSERT_EQUAL_INT(IOTC_MQTT_CONNECTING, iotc_state(&client));
     k = sent();
     TEST_ASSERT_EQUAL_HEX8(0x10, k.type);   /* CONNECT */
+}
+
+/* After the backoff, connect again: the broker answers with session_present,
+ * and its Maximum Packet Size if max_packet isn't 0. */
+void reconnect_max(bool session_present, uint32_t max_packet)
+{
+    reconnecting();
     fake_broker_connack(&pal, session_present, FAKE_RC_SUCCESS, max_packet);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+void reconnect_with_limits(bool session_present, const uint8_t *props, size_t n)
+{
+    reconnecting();
+    fake_broker_connack_props(&pal, session_present, props, n);
     (void)settle();
     TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
 }
