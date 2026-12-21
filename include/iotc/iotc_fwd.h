@@ -155,6 +155,11 @@ typedef struct {
      * below them, though the profile's wasn't: each waited for the next
      * connection (cloud-interop.md, question 2). */
     uint32_t over_server;
+    /* Up messages with a retain rule set aside because a connection kept no
+     * retained messages (Retain Available 0): each waited for the next
+     * connection, rather than go without its flag (cloud-interop.md,
+     * question 4). Retained QoS 0 can't wait: it counts as qos0_stall. */
+    uint32_t no_retain;
 } iotc_fwd_stats_t;
 
 /* --- The module ---------------------------------------------------------------- */

@@ -165,7 +165,9 @@ with MQTT's wildcards, and builds the target topic from a template.
 matched. Within a direction, no two rules may match the same topic. A
 rule set is checked whole and refused whole: the forwarder logs
 `fwd.rules` with `fwd_why` and the first rule at fault. QoS is kept. The
-retain flag is kept only when the rule says `"retain": true`.
+retain flag is kept only when the rule says `"retain": true`. Ask for
+it only on a cloud whose broker keeps retained messages: elsewhere the
+rule's messages wait for one that does (section 8).
 
 ## 4. The local broker
 
@@ -343,7 +345,7 @@ do with domains in general is in [cloud-guide.md](cloud-guide.md).
 | `fwd.session_lost` | The local broker had lost the forwarder's session |
 | `fwd.stall` | Up forwarding stalled for longer than `stall_report_ms`, with its cause and length |
 | `fwd.window` | The cloud allows fewer QoS 1 messages in flight than the window |
-| `fwd.cloud_limits` | The cloud takes no QoS 1, or no retained messages, on this connection |
+| `fwd.cloud_limits` | The cloud takes no QoS 1, or no retained messages, on this connection: those messages wait for the next connection |
 | `fwd.over_server` | Once a connection: a message within the profile's limit but over this server's Maximum Packet Size waits for the next connection, with its rule, size and the limit |
 | `fwd.too_large` | Once a connection, at error level: a message over the profile's limit was dropped, with its rule and size. A sender doesn't know the product's limit. |
 | `fwd.dropped` | Each dropped message, at debug level |
@@ -359,6 +361,7 @@ from any task. Watch these:
 | `up.dropped[expired]`, `down.dropped[expired]` | Messages whose message expiry ran out while they waited in the forwarder |
 | `up.dropped[too_large]` | Messages over the profile's limit, or the local broker's down: a sender doesn't know the product's limit |
 | `over_server` | Messages that waited because a server's Maximum Packet Size was below them: a cloud set up smaller than the profile, or one that shouldn't be trusted |
+| `no_retain` | Retained messages that waited because a server kept no retained messages: a rule asking for retain on a cloud without it, or a server that shouldn't be trusted |
 | `up_props_dropped`, `down_props_dropped` | Messages forwarded without a content type the other side couldn't take: longer than `IOTC_CONTENT_TYPE_MAX`, or not UTF-8 |
 | `stalls`, `stalled_ms` by cause | Stalls longer than `stall_report_ms`. `slots_full`: the cloud is slow. `gated`: registration holds the device's publishes. `disconnected`: the cloud connection is down. `rate`: the forwarder is at `publish_per_s`. `qos`: the cloud takes no QoS 1 on this connection. |
 | `window_full_ms`, `window_peak` | Section 5 |
@@ -388,8 +391,14 @@ from any task. Watch these:
   arrive out of the order they were published in: a consumer that
   needs an order across topics needs a sequence number or a time in
   the payload.
-- **A cloud that keeps no retained messages** gets them without the
-  flag (`fwd.cloud_limits`): a rule's `retain` then does nothing.
+- **A retained message waits for a cloud that keeps it.** On a
+  connection whose server keeps no retained messages
+  (`fwd.cloud_limits`), a retained QoS 1 message waits for the next
+  connection, counted (`no_retain`), and later messages on other topics
+  pass it; a retained QoS 0 is dropped. Sent without its flag, it would
+  leave the cloud's older retained value standing for new subscribers
+  (cloud-interop.md, question 4). On a cloud that keeps none at all, a
+  rule's `retain` holds its topics until their messages expire.
 - **Nothing comes down before the registration is stored.** With the
   registration module, a message on `c2d/{serial}/fwd/...` that arrives
   before the cloud has answered the connection's registration `stored`,
