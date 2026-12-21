@@ -47,7 +47,8 @@ typedef struct {
     uint8_t qos;
     bool retain;
     bool local_live;            /* delivered on this local connection: its PUBACK can go */
-    bool over_server;           /* over this connection's Maximum Packet Size: set aside until the next */
+    bool set_aside;             /* waits for the next connection: over this one's Maximum Packet Size,
+                                 * or retained and this one keeps none */
     uint16_t local_id;          /* the local packet ID; 0: nothing to acknowledge */
     uint16_t topic_len;
     uint32_t id;                /* the client's publish */
@@ -641,7 +642,7 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause,
     msg.payload = s->payload;
     msg.payload_len = s->payload_len;
     msg.qos = s->qos;
-    msg.retain = s->retain && info.server_retain;   /* FWD-12, as far as the cloud keeps any */
+    msg.retain = s->retain;   /* FWD-12; never on a cloud that keeps none (retain_lost()) */
     (void)expiry_left(s->expiry_s, s->t0, f->mem->now, &props->expiry_s);   /* the caller dropped it if run out */
     if (props->content_type != NULL || props->payload_format != 0U || props->expiry_s != 0U) {
         msg.props = props;
@@ -716,8 +717,8 @@ static void said_once(iotc_fwd_t *f, bool *said, iotc_log_level_t level, iotc_lo
     }
 }
 
-/* A message set aside for this connection's Maximum Packet Size, run out
- * while it waited: dropped as any other that expires. */
+/* A message set aside for this connection, run out while it waited:
+ * dropped as any other that expires. */
 static void expire_set_aside(iotc_fwd_t *f)
 {
     struct iotc_fwd_mem *m = f->mem;
@@ -725,12 +726,28 @@ static void expire_set_aside(iotc_fwd_t *f)
 
     for (uint16_t i = 0; i < f->cfg.window; i++) {
         up_t *u = &m->slots[i];
-        if (u->state == SLOT_WAITING && u->over_server && !expiry_left(u->expiry_s, u->t0, m->now, &left)) {
+        if (u->state == SLOT_WAITING && u->set_aside && !expiry_left(u->expiry_s, u->t0, m->now, &left)) {
             dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_EXPIRED, u->rule, u->payload_len);
             up_done(f, u);
             m->queued = true;   /* step again now: its local PUBACK is to go */
         }
     }
+}
+
+/* A retained message, and this connection's cloud keeps none (Retain
+ * Available 0). Sent without its flag, it would leave the cloud's older
+ * retained message on its topic as the topic's value, for every new
+ * subscriber, until the next retained one: a server in an attacker's
+ * hands could freeze them so (cloud-interop.md, question 4). */
+static bool retain_lost(const iotc_fwd_t *f, const up_t *s)
+{
+    iotc_conn_info_t info;
+
+    if (!s->retain || iotc_state(f->c) != IOTC_CONNECTED) {
+        return false;
+    }
+    iotc_module_conn_info(f->c, &info);
+    return !info.server_retain;
 }
 
 /* A QoS 1 message older than self (any, if self is NULL) waits for this
@@ -755,7 +772,8 @@ static bool older_waits(const iotc_fwd_t *f, const char *topic, size_t len, cons
  * its own topic wait behind it (question 3). The limit is the
  * server's word, which a server in an attacker's hands, or one set up
  * wrong, may give. Dropped, and acknowledged to the local broker, it
- * would be lost for good (cloud-interop.md, question 2). */
+ * would be lost for good (cloud-interop.md, question 2). A retained one,
+ * on a connection that keeps none, waits so too (question 4). */
 static void publish_waiting(iotc_fwd_t *f)
 {
     struct iotc_fwd_mem *m = f->mem;
@@ -770,7 +788,7 @@ static void publish_waiting(iotc_fwd_t *f)
 
         for (uint16_t i = 0; i < f->cfg.window; i++) {
             up_t *u = &m->slots[i];
-            if (u->state == SLOT_WAITING && !u->over_server && (next == NULL || (int32_t)(u->seq - next->seq) < 0) &&
+            if (u->state == SLOT_WAITING && !u->set_aside && (next == NULL || (int32_t)(u->seq - next->seq) < 0) &&
                 !older_waits(f, u->topic, u->topic_len, u)) {
                 next = u;
             }
@@ -784,13 +802,18 @@ static void publish_waiting(iotc_fwd_t *f)
             m->queued = true;   /* step again now: its local PUBACK is to go */
             continue;
         }
+        if (retain_lost(f, next)) {
+            next->set_aside = true;
+            m->st.no_retain++;   /* fwd.cloud_limits said it, once a connection */
+            continue;
+        }
         s = publish_up(f, next, &cause, &limit);
         if (s == IOTC_OK) {
             next->state = SLOT_IN_CLOUD;
             continue;
         }
         if (s == IOTC_E_TOO_LARGE && limit != 0U) {
-            next->over_server = true;
+            next->set_aside = true;
             m->st.over_server++;
             said_once(f, &m->over_server_said, IOTC_LOG_WARN, IOTC_LOG_FWD_OVER_SERVER, next, limit);
             continue;
@@ -939,14 +962,14 @@ static void up_message(void *ctx, const iotc_leg_msg_t *lm)
         }
     }
     memcpy(s->rule, rule->name, strlen(rule->name) + 1U);   /* at most IOTC_FWD_NAME_MAX */
-    s->over_server = false;
+    s->set_aside = false;
     if (s->qos == 1U) {
         s->state = SLOT_WAITING;
         publish_waiting(f);
         return;
     }
     s->state = SLOT_IN_CLOUD;
-    if (publish_up(f, s, &cause, &limit) != IOTC_OK) {
+    if (retain_lost(f, s) || publish_up(f, s, &cause, &limit) != IOTC_OK) {   /* QoS 0 can't wait (FWD-16) */
         s->state = SLOT_FREE;
         dropped(f, IOTC_FWD_UP, IOTC_FWD_DROP_QOS0_STALL, rule->name, lm->payload_len);
     }
@@ -1465,7 +1488,7 @@ static void on_connected(iotc_module_t *mod, bool session_present)
     m->over_server_said = false;
     m->too_large_said = false;
     for (uint16_t i = 0; i < f->cfg.window; i++) {
-        m->slots[i].over_server = false;   /* a new server, or the same with new limits */
+        m->slots[i].set_aside = false;   /* a new server, or the same with new limits */
     }
     subscribe_down(f);
 }
@@ -1493,8 +1516,8 @@ static uint32_t on_step(iotc_module_t *mod, uint32_t now_ms)
 }
 
 /* Once a connection: what the cloud won't take of what the forwarder
- * sends. QoS 1 up then waits (IOTC_FWD_STALL_QOS); retained up goes
- * without the flag. */
+ * sends. QoS 1 up then waits (IOTC_FWD_STALL_QOS); retained QoS 1 up
+ * waits for the next connection, and retained QoS 0 is dropped. */
 static void cloud_limits(iotc_fwd_t *f)
 {
     iotc_conn_info_t info;

@@ -22,7 +22,7 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
 | Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then, given back to the application as `IOTC_PUB_FAILED` with `why` `IOTC_FAIL_TOO_LARGE`, its place freed (issue #7). It isn't held for a larger server: holding it would let such a server keep the device's QoS 1 places taken. The forwarder holds a message within the profile's limit but over this server's until the next connection, while later ones on other topics pass it, and says so once (`fwd.over_server`); one over the profile's is dropped (`fwd.too_large`, question 2). A registration larger is said once (`reg.failed`, `server_too_small`) and not sent again on that connection; a reconciliation message larger is said once (`recon.failed`, `server_too_small`) and tried at the resend time (CLOUD-8, question 7). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
 | Receive Maximum | QoS 1 publishes wait for a place. The forwarder logs `fwd.window` if it is below its window. | `test_session.c`, `test_fwd.c` |
 | Maximum QoS 0 | A QoS 1 publish fails, the connection stays. The forwarder holds QoS 1 messages (stall cause `qos`) and lets QoS 0 pass, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
-| Retain Available 0 | A retained publish fails, the connection stays. The forwarder sends without the flag, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
+| Retain Available 0 | A retained publish fails, the connection stays. The forwarder holds a retained QoS 1 message until a connection that keeps it, while later ones on other topics pass it, counted (`no_retain`); it drops a retained QoS 0 (`qos0_stall`), and logs `fwd.cloud_limits` (question 4). | `test_session.c`, `test_fwd.c` |
 | Wildcard Subscription Available 0 | A wildcard subscription fails, the connection stays. Both configuration models need one (`config/+`, `cfg/#`): they say so once (`reg.failed` or `recon.failed`, `no_wildcards`) and don't subscribe on that connection. The simple model's is a refusal registration takes as the server's (REG-6). | `test_session.c`, `test_cfg_simple.c`, `test_recon.c` |
 | Server Keep Alive | Used in place of the client's, shorter or longer; 0 turns PINGREQ off. | `test_session.c` |
 | Topic Alias Maximum | Not used: the client sends no aliases. | — |
@@ -190,6 +190,32 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
 4. **A retained message without its flag** loses what retain was for: a
    new subscriber gets no last value. Should a rule say whether to send
    it anyway, or hold it?
+
+   **Decided by the owner on 2026-12-21: it waits, as for the other
+   server limits.** Sent without its flag, it would do worse than lose
+   its value: the cloud's older retained message on the topic would stay
+   its value for every new subscriber, until the next retained one. A
+   server in an attacker's hands, advertising Retain Available 0, could
+   freeze the cloud's retained values so, past its own time in control;
+   on a topic updated rarely, for days.
+
+   | Option | What changes | A server in an attacker's hands can |
+   |---|---|---|
+   | **A, chosen: wait** | A retained QoS 1 message waits for a connection that keeps retained messages, as for question 2; later messages on other topics pass it, its own topic waits behind it (question 3). A retained QoS 0 can't wait: dropped and counted (FWD-16). | only delay them, as an outage does |
+   | B: send without the flag, documented | As before | freeze the cloud's retained values at stale ones |
+   | C: send without the flag, then send the latest again flagged on a connection that keeps it | A second local subscription that replays the local broker's retained messages | only delay them; but replayed values may be stale, and some brokers deliver overlapping subscriptions twice |
+
+   - **Counted,** in `iotc_fwd_stats_t`'s `no_retain`, so a fleet sees
+     it (issue #14); `fwd.cloud_limits` says once a connection that the
+     server keeps none.
+   - **A cloud that keeps no retained messages at all,** with a rule
+     that asks for retain, leaves that rule's topics waiting until their
+     messages expire: a visible failure, not a silent one. The rules
+     come from the cloud (FWD-25), which knows whether its broker keeps
+     retained messages; the forwarder guide says not to ask for retain
+     there.
+   - **The client's own retained publishes** fail on such a server, as
+     before (`IOTC_FAIL_NOT_ALLOWED`): the application decides.
 5. **A stall that changes cause is reported by its last one:** a QoS
    stall ended by a lost connection counts as `disconnected`.
 6. **Server Reference** (a server moving its clients elsewhere) isn't

@@ -4261,7 +4261,9 @@ used, longer, shorter or 0.
   retained messages: a loop on that connection. Decided: QoS 1 waits,
   as a stall of its own cause, `qos`, for a connection that takes it,
   and QoS 0 goes past it; retained messages go without the flag;
-  `fwd.cloud_limits` says so once a connection.
+  `fwd.cloud_limits` says so once a connection. Since 2026-12-21,
+  retained QoS 1 waits for a connection that keeps it, and retained
+  QoS 0 is dropped (cloud-interop.md, question 4).
 - **Without wildcard subscriptions the configuration models waited
   silently for good.** Decided: they say so once a connection
   (`no_wildcards`) and don't subscribe; for the simple model it is a

@@ -1602,7 +1602,12 @@ static void test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_do
     TEST_ASSERT_EQUAL_UINT16(7, local_puback());
 }
 
-static void test_retained_up_goes_without_the_flag_to_a_cloud_that_keeps_none(void)
+/* Question 4: sent without its flag, a retained message would leave the
+ * cloud's older one as its topic's value for every new subscriber. A server
+ * in an attacker's hands could freeze them so, by advertising Retain
+ * Available 0. A retained QoS 1 message waits for a connection that keeps
+ * it, others pass it, and its topic waits behind it; QoS 0 can't wait. */
+static void test_retained_up_waits_for_a_cloud_that_keeps_it(void)
 {
     static const uint8_t no_retain[] = { 0x25, 0x00 };
     fake_publish_t p;
@@ -1612,14 +1617,43 @@ static void test_retained_up_goes_without_the_flag_to_a_cloud_that_keeps_none(vo
     i = fake_pal_find_log(&pal, "fwd.cloud_limits");
     TEST_ASSERT_TRUE(i >= 0);
     TEST_ASSERT_FALSE(fake_pal_log_field(&pal, i, "retain")->v.b);
-    broker_publish_props(1, 7, "cloud/out/stats/cpu", "0.5", 0x01, NULL, 0);   /* its rule retains */
+    broker_publish_props(1, 7, "cloud/out/stats/cpu", "0.5", 0x01, NULL, 0);    /* its rule retains */
+    broker_publish_props(1, 8, "cloud/out/stats/cpu", "0.6", 0x01, NULL, 0);    /* waits behind it */
+    broker_publish_props(0, 0, "cloud/out/stats/mem", "41", 0x01, NULL, 0);     /* can't wait: dropped */
+    broker_publish(1, 9, "cloud/out/sensors/t1", "21.5", false);                /* not retained: goes */
     pump();
     p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", p.topic);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().no_retain);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_QOS0_STALL]);
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(9, local_puback());   /* 7 and 8 still held by the broker */
+
+    /* The next connection keeps retained messages: they go, flagged, in
+     * their order. */
+    lose();
+    pal.now_ms += 300U;
+    (void)settle();
+    reconnect(false);
+    (void)settle();
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    p = sent_publish();
     TEST_ASSERT_EQUAL_STRING(CLOUD_UP "stats/cpu", p.topic);
-    TEST_ASSERT_FALSE(p.retain);
+    TEST_ASSERT_EQUAL_MEMORY("0.5", p.payload, 3);
+    TEST_ASSERT_TRUE(p.retain);
     fake_broker_puback(&pal, p.packet_id, 0, NULL);
     (void)settle();
     TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_MEMORY("0.6", p.payload, 3);
+    TEST_ASSERT_TRUE(p.retain);
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(8, local_puback());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().no_retain);
 }
 #endif
 
@@ -1796,7 +1830,7 @@ int main(void)
     RUN(test_up_set_aside_for_the_clouds_limit_is_dropped_when_it_expires);
 #if !IOTC_MQTT_V311
     RUN(test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_does);
-    RUN(test_retained_up_goes_without_the_flag_to_a_cloud_that_keeps_none);
+    RUN(test_retained_up_waits_for_a_cloud_that_keeps_it);
 #endif
     RUN(test_a_failed_send_or_connect_ends_the_local_connection);
     RUN(test_the_reconciled_domain_checks_applies_and_names_the_set_by_its_hash);

@@ -296,15 +296,21 @@ def test_messages_at_the_size_limit_go_both_ways_and_larger_ones_are_dropped(for
     assert counts["up_dropped"] == 1 and counts["down_dropped"] == 1
 
 
-def reconnect_with_packet_limit(mqtt_proxy, limit: int) -> None:
-    """The device's next connection, its CONNACK with this Maximum Packet
-    Size, played by the proxy."""
+def reconnect_with_connack(mqtt_proxy, **props) -> None:
+    """The device's next connection, its CONNACK with these properties,
+    played by the proxy."""
     connack = mqtt_proxy.intercept("CONNACK", sender="server")
     mqtt_proxy.drop_connections()
     caught = connack.wait(timeout=20)
     fields = dict(caught.fields)
-    fields["properties"] = {**fields.get("properties", {}), "maximum_packet_size": limit}
+    fields["properties"] = {**fields.get("properties", {}), **props}
     caught.replace(Packet("CONNACK", fields))
+
+
+def reconnect_with_packet_limit(mqtt_proxy, limit: int) -> None:
+    """The device's next connection, its CONNACK with this Maximum Packet
+    Size, played by the proxy."""
+    reconnect_with_connack(mqtt_proxy, maximum_packet_size=limit)
 
 
 def test_a_message_over_one_servers_limit_waits_for_the_next_connection(forwarder, mqtt_proxy, sensor, cloud):
@@ -343,6 +349,33 @@ def test_a_retained_value_keeps_its_order_across_a_small_servers_limit(forwarder
     mqtt_proxy.drop_connections()   # the next CONNACK is the broker's own
     assert cloud.wait_for_publish(UP + "stats/s1", timeout=20).payload == b"o" * 400
     assert cloud.wait_for_publish(UP + "stats/s1").payload == b"newer"
+
+
+def test_a_retained_value_waits_for_a_server_that_keeps_it(forwarder, mqtt_proxy, sensor, cloud):
+    """FWD-12, cloud-interop.md question 4: a server's Retain Available is
+    its word. Played by the proxy, a CONNACK with Retain Available 0: a
+    retained message waits, rather than go without its flag and leave the
+    cloud's older retained value standing; others pass it, and the next
+    connection, with the broker's own CONNACK, takes it flagged."""
+    device = forwarder
+    sensor.publish("cloud/out/stats/s2", b"old", qos=1, retain=True)
+    assert cloud.wait_for_publish(UP + "stats/s2").payload == b"old"
+    reconnect_with_connack(mqtt_proxy, retain_available=0)
+    device.wait_for_log("fwd.cloud_limits", retain=False)
+
+    sensor.publish("cloud/out/stats/s2", b"new", qos=1, retain=True)
+    sensor.publish("cloud/out/sensors/r2/data", b"after", qos=1)
+    assert cloud.wait_for_publish(UP + "telemetry/r2").payload == b"after"   # past the one waiting
+    cloud.expect_no_publish(UP + "stats/s2", duration=1)
+
+    mqtt_proxy.drop_connections()   # the next CONNACK is the broker's own
+    got = cloud.wait_for_publish(UP + "stats/s2", timeout=20)
+    while got.payload == b"old":   # its PUBACK lost in the drop: sent again, and it waited too
+        got = cloud.wait_for_publish(UP + "stats/s2", timeout=20)
+    assert got.payload == b"new" and got.retain
+    cloud.expect_no_publish(UP + "stats/s2", duration=1)   # nothing older after it
+    counts = stats(device)
+    assert counts["no_retain"] >= 1 and counts["up_dropped"] == 0
 
 
 def test_the_retain_flag_goes_only_where_a_rule_asks(forwarder, sensor, cloud):

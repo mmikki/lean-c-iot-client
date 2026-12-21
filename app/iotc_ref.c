@@ -465,13 +465,13 @@ static uint32_t total(const iotc_fwd_counts_t *c)
     "\"down_expired\":%u,\"down_props_dropped\":%u," \
     "\"local_state\":\"%s\",\"local_connects\":%u,\"local_sessions_lost\":%u,\"stalls\":%u," \
     "\"window_full_ms\":%u,\"window_peak\":%u,\"down_buffer_peak\":%u,\"latency_max_ms\":%u," \
-    "\"over_server\":%u,\"rule_set\":\"%s\""
+    "\"over_server\":%u,\"no_retain\":%u,\"rule_set\":\"%s\""
 
-/* app.fwd_stats at its longest fits app_log()'s body: the format, 19
+/* app.fwd_stats at its longest fits app_log()'s body: the format, 20
  * counters of 10 digits, the local state's name (under 32) and the rule
  * set, escaped. C99 has no static assertion: a negative array size stops
  * the build. */
-typedef char fwd_stats_fits[sizeof(FWD_STATS) + 19U * 10U + 32U + ESCAPED_MAX <= APP_LOG_BODY ? 1 : -1];
+typedef char fwd_stats_fits[sizeof(FWD_STATS) + 20U * 10U + 32U + ESCAPED_MAX <= APP_LOG_BODY ? 1 : -1];
 
 static void log_forwarder(void)
 {
@@ -489,7 +489,7 @@ static void log_forwarder(void)
             st.down.dropped[IOTC_FWD_DROP_EXPIRED], st.down_props_dropped,
             iotc_log_value_name(IOTC_KEY_LOCAL_STATE, (uint32_t)st.local_state), st.local_connects,
             st.local_sessions_lost, stalls, st.window_full_ms, st.window_peak, st.down_buffer_peak,
-            st.latency_max_ms, st.over_server, escaped((const uint8_t *)st.version, strlen(st.version)));
+            st.latency_max_ms, st.over_server, st.no_retain, escaped((const uint8_t *)st.version, strlen(st.version)));
 }
 #endif
 

@@ -52,6 +52,14 @@ the public API.
 
 ### Changed
 
+- **A retained message waits for a cloud that keeps it** (FWD-12,
+  cloud-interop.md question 4): on a connection whose server keeps no
+  retained messages, the forwarder holds a retained QoS 1 message for
+  the next connection, rather than send it without its flag, which
+  left the cloud's older retained value standing for new subscribers.
+  Later messages on other topics pass it; a retained QoS 0 is dropped
+  as `qos0_stall`. `iotc_fwd_stats_t`'s new `no_retain` counts each,
+  and the reference application's `app.fwd_stats` gives it.
 - **The forwarder keeps order per cloud topic** (FWD-16,
   cloud-interop.md question 3): nothing overtakes an older message on
   its own topic. A later QoS 1 waits behind one held back, by a server
@@ -100,8 +108,8 @@ the public API.
 
 ### Breaking
 
-- **`iotc_fwd_stats_t` has a new field, `over_server`,** at its end
-  (under Added): the struct grows. Code that only reads it through
+- **`iotc_fwd_stats_t` has new fields, `over_server` and `no_retain`,**
+  at its end (under Added and Changed): the struct grows. Code that only reads it through
   `iotc_fwd_stats()` needs a rebuild against the new header.
 - **`iotc_event_t`'s `published` and `subscription` have a new field,
   `why`** (under Added). It sits in what was padding: no field moves and
