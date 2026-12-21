@@ -165,11 +165,13 @@ holds the reasons, and its section 13 the setup.
    'reviewers[]=mmikki'`): the request is what lists it in GitHub's
    mobile app.
 4. **The owner approves** on the phone; GitHub squashes it into main once
-   `check` and `emqx` pass.
+   `check`, `emqx` and `evidence` pass.
 
 **The ruleset "Protect main"** requires that: a pull request with one
 approval, dismissed by a push, the last push approved by someone other
-than its pusher; conversations resolved; the checks `check` and `emqx`;
+than its pusher; conversations resolved; the checks `check` and `emqx`, and the
+evidence pack's status `evidence` (since 2026-12-21), each only from
+GitHub Actions;
 squash merges only, linear history, no deletion, no force push; nobody on
 the bypass list. The repository allows only squash merges, with the pull
 request's title and description as the message, allows auto-merge, and
@@ -205,7 +207,10 @@ counted, and the files in `api/`). A weakened gate or a breaking change
 needs the owner's acknowledgement: an approval whose comment names it,
 such as `ack G1, C2`. The status fails while one is missing, and when a
 breaking change has no entry under "Breaking" in the changelog's
-Unreleased section. The pack is dev-process's
+Unreleased section. A failing pack blocks the merge: the ruleset
+requires `evidence`. A pull request that changes a workflow could post
+the status itself, so it touches the `process` area, and the pack says
+so (P1). The pack is dev-process's
 ([evidence/README.md](https://github.com/mmikki/dev-process/blob/main/evidence/README.md)),
 pinned to a commit like the watcher. When a header gains a type whose
 fields are private, add it to `opaque` in `.github/evidence.toml`; when a
