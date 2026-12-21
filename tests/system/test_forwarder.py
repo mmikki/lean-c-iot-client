@@ -296,6 +296,17 @@ def test_messages_at_the_size_limit_go_both_ways_and_larger_ones_are_dropped(for
     assert counts["up_dropped"] == 1 and counts["down_dropped"] == 1
 
 
+def reconnect_with_packet_limit(mqtt_proxy, limit: int) -> None:
+    """The device's next connection, its CONNACK with this Maximum Packet
+    Size, played by the proxy."""
+    connack = mqtt_proxy.intercept("CONNACK", sender="server")
+    mqtt_proxy.drop_connections()
+    caught = connack.wait(timeout=20)
+    fields = dict(caught.fields)
+    fields["properties"] = {**fields.get("properties", {}), "maximum_packet_size": limit}
+    caught.replace(Packet("CONNACK", fields))
+
+
 def test_a_message_over_one_servers_limit_waits_for_the_next_connection(forwarder, mqtt_proxy, sensor, cloud):
     """FWD-20, cloud-interop.md question 2: a server's Maximum Packet Size is
     its word. Played by the proxy, a CONNACK with a small one: a message
@@ -303,16 +314,11 @@ def test_a_message_over_one_servers_limit_waits_for_the_next_connection(forwarde
     the next connection, with the broker's own limit, takes it."""
     device = forwarder
     topic = "cloud/out/sensors/big/data"
-    small = mqtt_proxy.intercept("CONNACK", sender="server")
-    mqtt_proxy.drop_connections()
-    caught = small.wait(timeout=20)
-    fields = dict(caught.fields)
-    fields["properties"] = {**fields.get("properties", {}), "maximum_packet_size": 256}
-    caught.replace(Packet("CONNACK", fields))
+    reconnect_with_packet_limit(mqtt_proxy, 256)
 
     sensor.publish(topic, b"b" * 400, qos=1)
-    sensor.publish(topic, b"after", qos=1)
-    assert cloud.wait_for_publish(UP + "telemetry/big").payload == b"after"   # past the one waiting
+    sensor.publish("cloud/out/sensors/small/data", b"after", qos=1)
+    assert cloud.wait_for_publish(UP + "telemetry/small").payload == b"after"   # past the one waiting
     device.wait_for_log("fwd.over_server", rule="telemetry", bytes=400, limit=256)
     cloud.expect_no_publish(UP + "telemetry/big", duration=1)
 
@@ -320,6 +326,23 @@ def test_a_message_over_one_servers_limit_waits_for_the_next_connection(forwarde
     assert cloud.wait_for_publish(UP + "telemetry/big", timeout=20).payload == b"b" * 400
     counts = stats(device)
     assert counts["over_server"] == 1 and counts["up_dropped"] == 0
+
+
+def test_a_retained_value_keeps_its_order_across_a_small_servers_limit(forwarder, mqtt_proxy, sensor, cloud):
+    """Cloud-interop.md question 3: nothing overtakes an older message on its
+    cloud topic. A newer retained value behind one too large for this
+    server waits with it, so the cloud keeps the newer one, not a stale
+    one that a server advertising a small limit could have planted."""
+    device = forwarder
+    reconnect_with_packet_limit(mqtt_proxy, 256)
+    sensor.publish("cloud/out/stats/s1", b"o" * 400, qos=1, retain=True)
+    sensor.publish("cloud/out/stats/s1", b"newer", qos=1, retain=True)
+    device.wait_for_log("fwd.over_server", rule="stats", bytes=400, limit=256)
+    cloud.expect_no_publish(UP + "stats/s1", duration=1)   # the newer one waits behind it
+
+    mqtt_proxy.drop_connections()   # the next CONNACK is the broker's own
+    assert cloud.wait_for_publish(UP + "stats/s1", timeout=20).payload == b"o" * 400
+    assert cloud.wait_for_publish(UP + "stats/s1").payload == b"newer"
 
 
 def test_the_retain_flag_goes_only_where_a_rule_asks(forwarder, sensor, cloud):

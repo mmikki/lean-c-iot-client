@@ -1447,11 +1447,11 @@ static void test_up_larger_than_the_clouds_packet_limit_waits_while_later_ones_p
     (void)settle();
     pal.n_log = 0;
     broker_publish(1, 7, "cloud/out/sensors/t1", body, false);
-    broker_publish(1, 8, "cloud/out/sensors/t1", "small", false);
-    broker_publish(1, 9, "cloud/out/sensors/t1", body, false);
+    broker_publish(1, 8, "cloud/out/sensors/t2", "small", false);
+    broker_publish(1, 9, "cloud/out/sensors/t3", body, false);
     pump();
     p = sent_publish();
-    TEST_ASSERT_EQUAL_MEMORY("small", p.payload, 5);   /* past the one set aside */
+    TEST_ASSERT_EQUAL_MEMORY("small", p.payload, 5);   /* past the one set aside, on another topic */
     TEST_ASSERT_TRUE(nothing_more_sent());
     TEST_ASSERT_EQUAL_UINT32(0, stats().up.dropped[IOTC_FWD_DROP_TOO_LARGE]);
     TEST_ASSERT_EQUAL_UINT32(2, stats().over_server);
@@ -1480,6 +1480,42 @@ static void test_up_larger_than_the_clouds_packet_limit_waits_while_later_ones_p
     (void)settle();
     TEST_ASSERT_EQUAL_UINT16(9, local_puback());
     TEST_ASSERT_EQUAL_UINT32(3, stats().up.forwarded);
+}
+
+/* Question 3: nothing overtakes an older message on its cloud topic. A
+ * consumer that takes the latest to arrive as the current value, or the
+ * cloud's retained message, would get the older one last: a server that
+ * advertises a small limit could plant a stale value. */
+static void test_on_one_topic_nothing_overtakes_a_message_set_aside(void)
+{
+    static char body[200];
+    fake_publish_t p;
+
+    memset(body, 'x', sizeof(body) - 1U);
+    both_up();
+    lose();
+    reconnect_max(false, 128);
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    broker_publish(1, 7, "cloud/out/sensors/t1", body, false);
+    broker_publish(1, 8, "cloud/out/sensors/t1", "newer", false);   /* waits behind it */
+    broker_publish(0, 0, "cloud/out/sensors/t1", "q0", false);      /* can't wait: dropped */
+    broker_publish(0, 0, "cloud/out/sensors/t2", "other", false);   /* another topic: goes */
+    pump();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t2", p.topic);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_QOS0_STALL]);
+
+    /* The next connection takes them, in their order. */
+    lose();
+    reconnect(false);
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_size_t(sizeof(body) - 1U, p.payload_len);
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_MEMORY("newer", p.payload, 5);
 }
 
 /* One set aside whose message expiry runs out while it waits is dropped,
@@ -1543,10 +1579,13 @@ static void test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_do
     TEST_ASSERT_TRUE(local_nothing_more());   /* the local broker keeps it too */
 
     broker_publish(0, 0, "cloud/out/sensors/t2", "1", false);   /* QoS 0 still goes */
+    broker_publish(0, 0, "cloud/out/sensors/t1", "2", false);   /* but not past QoS 1 on its topic (question 3) */
     pump();
     p = sent_publish();
     TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t2", p.topic);
     TEST_ASSERT_EQUAL_UINT8(0, p.qos);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_QOS0_STALL]);
 
     lose();
     pal.now_ms += 300U;
@@ -1753,6 +1792,7 @@ int main(void)
     RUN(test_a_local_rule_set_that_cant_work_is_refused_with_why);
     RUN(test_the_api_refuses_what_cant_work);
     RUN(test_up_larger_than_the_clouds_packet_limit_waits_while_later_ones_pass);
+    RUN(test_on_one_topic_nothing_overtakes_a_message_set_aside);
     RUN(test_up_set_aside_for_the_clouds_limit_is_dropped_when_it_expires);
 #if !IOTC_MQTT_V311
     RUN(test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_does);

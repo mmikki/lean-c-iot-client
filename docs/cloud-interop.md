@@ -19,7 +19,7 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
 
 | The server's | The client | Tested |
 |---|---|---|
-| Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then, given back to the application as `IOTC_PUB_FAILED` with `why` `IOTC_FAIL_TOO_LARGE`, its place freed (issue #7). It isn't held for a larger server: holding it would let such a server keep the device's QoS 1 places taken. The forwarder holds a message within the profile's limit but over this server's until the next connection, while later ones pass it, and says so once (`fwd.over_server`); one over the profile's is dropped (`fwd.too_large`, question 2). A registration larger is said once (`reg.failed`, `server_too_small`) and not sent again on that connection; a reconciliation message larger is said once (`recon.failed`, `server_too_small`) and tried at the resend time (CLOUD-8, question 7). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
+| Maximum Packet Size | A message larger fails at once (`IOTC_E_TOO_LARGE`); a QoS 1 message still to resend after a reconnect to a server with a lower limit fails then, given back to the application as `IOTC_PUB_FAILED` with `why` `IOTC_FAIL_TOO_LARGE`, its place freed (issue #7). It isn't held for a larger server: holding it would let such a server keep the device's QoS 1 places taken. The forwarder holds a message within the profile's limit but over this server's until the next connection, while later ones on other topics pass it, and says so once (`fwd.over_server`); one over the profile's is dropped (`fwd.too_large`, question 2). A registration larger is said once (`reg.failed`, `server_too_small`) and not sent again on that connection; a reconciliation message larger is said once (`recon.failed`, `server_too_small`) and tried at the resend time (CLOUD-8, question 7). | `test_session.c`, `test_fwd.c`, `test_reg.c`, `test_recon.c` |
 | Receive Maximum | QoS 1 publishes wait for a place. The forwarder logs `fwd.window` if it is below its window. | `test_session.c`, `test_fwd.c` |
 | Maximum QoS 0 | A QoS 1 publish fails, the connection stays. The forwarder holds QoS 1 messages (stall cause `qos`) and lets QoS 0 pass, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
 | Retain Available 0 | A retained publish fails, the connection stays. The forwarder sends without the flag, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
@@ -137,7 +137,7 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
 
    | Option | What changes | A server in an attacker's hands can |
    |---|---|---|
-   | **A, chosen** | A message within the cloud profile's limit but over one server's Maximum Packet Size waits for the next connection, as QoS 1 waits on a server of Maximum QoS 0; later messages pass it. Only one over the profile's limit is dropped. | only delay messages, as an outage does |
+   | **A, chosen** | A message within the cloud profile's limit but over one server's Maximum Packet Size waits for the next connection, as QoS 1 waits on a server of Maximum QoS 0; later messages on other topics pass it. Only one over the profile's limit is dropped. | only delay messages, as an outage does |
    | B | A, and a time limit after which held messages are dropped | erase what is held, by keeping its limits past the time limit |
    | C | As before: a message over the server's limit dropped, and acknowledged to the local broker | erase every message over a small limit it advertises, for good |
 
@@ -155,7 +155,7 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
      tests find it: a message sent rarely could otherwise first meet
      the limit in production.
    - **Within it, the server's word:** the message waits in its window
-     slot while later ones pass it, counted (`over_server`) and said
+     slot while later ones on other topics pass it, counted (`over_server`) and said
      once a connection (`fwd.over_server`). A cloud really smaller than
      the profile leaves such messages waiting until their expiry; the
      guide says to choose the profile of the cloud deployed to.
@@ -170,6 +170,23 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
    between the two isn't kept. Does any integrator rely on it? Since
    question 2, a message held for one server's Maximum Packet Size is
    overtaken too, by later messages of either QoS.
+
+   **Decided by the owner on 2026-12-21: order is kept per cloud
+   topic.** A consumer that takes a topic's latest message as its
+   current value, and the cloud's retained message on a topic, both
+   rely on it; and since question 2, a server that advertises a small
+   limit could otherwise plant a stale value: a large older message,
+   held, arriving after a newer one.
+
+   | Option | Order kept | Against |
+   |---|---|---|
+   | **A, chosen: per cloud topic** | Nothing overtakes an older message on its own cloud topic. A later QoS 1 waits behind it; a later QoS 0, which can't wait, is dropped and counted (FWD-16). Other topics pass. | One message held back holds its own topic until the next connection, or until it expires |
+   | B: none, documented | Neither | Every consumer must order by the payload; a retained value can still be overwritten by a stale one |
+   | C: across all topics | Everything | One oversized message stalls the whole up direction, and on a server of Maximum QoS 0 every QoS 0 is dropped while any QoS 1 waits |
+
+   The cloud topic is the one after the rule's template, so local topics
+   that map to one cloud topic keep their order with each other. Across
+   topics, order isn't promised: the forwarder guide says so.
 4. **A retained message without its flag** loses what retain was for: a
    new subscriber gets no last value. Should a rule say whether to send
    it anyway, or hold it?
