@@ -343,7 +343,7 @@ do with domains in general is in [cloud-guide.md](cloud-guide.md).
 | `fwd.rules` | A rule set was applied or refused |
 | `fwd.local` | The local connection entered a state. An end has its why, such as `closed`, `socket` or `timeout`. |
 | `fwd.session_lost` | The local broker had lost the forwarder's session |
-| `fwd.stall` | Up forwarding stalled for longer than `stall_report_ms`, with its cause and length |
+| `fwd.stall` | Up forwarding stalled for longer than `stall_report_ms`, with its length, the cause that began it and the one it ended under |
 | `fwd.window` | The cloud allows fewer QoS 1 messages in flight than the window |
 | `fwd.cloud_limits` | The cloud takes no QoS 1, or no retained messages, on this connection: those messages wait for the next connection |
 | `fwd.over_server` | Once a connection: a message within the profile's limit but over this server's Maximum Packet Size waits for the next connection, with its rule, size and the limit |
@@ -363,7 +363,7 @@ from any task. Watch these:
 | `over_server` | Messages that waited because a server's Maximum Packet Size was below them: a cloud set up smaller than the profile, or one that shouldn't be trusted |
 | `no_retain` | Retained messages that waited because a server kept no retained messages: a rule asking for retain on a cloud without it, or a server that shouldn't be trusted |
 | `up_props_dropped`, `down_props_dropped` | Messages forwarded without a content type the other side couldn't take: longer than `IOTC_CONTENT_TYPE_MAX`, or not UTF-8 |
-| `stalls`, `stalled_ms` by cause | Stalls longer than `stall_report_ms`. `slots_full`: the cloud is slow. `gated`: registration holds the device's publishes. `disconnected`: the cloud connection is down. `rate`: the forwarder is at `publish_per_s`. `qos`: the cloud takes no QoS 1 on this connection. |
+| `stalls`, `stalled_ms` by cause | Stalls longer than `stall_report_ms`: each counts once in `stalls`, under the cause that began it, and each cause's time within it goes to that cause's `stalled_ms`. `slots_full`: the cloud is slow. `gated`: registration holds the device's publishes. `disconnected`: the cloud connection is down. `rate`: the forwarder is at `publish_per_s`. `qos`: the cloud takes no QoS 1 on this connection. |
 | `window_full_ms`, `window_peak` | Section 5 |
 | `local_sessions_lost` | The local broker lost messages |
 | `latency_max_ms`, `latency_hist` | From local receipt to the cloud's PUBACK |

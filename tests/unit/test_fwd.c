@@ -1602,6 +1602,49 @@ static void test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_do
     TEST_ASSERT_EQUAL_UINT16(7, local_puback());
 }
 
+/* Question 5: a stall that changes cause keeps each cause's time, and is
+ * counted and said by the one that began it. A cloud that takes no QoS 1,
+ * then a lost connection, would otherwise all read as the connection's. */
+static void test_a_stall_that_changes_cause_keeps_each_causes_time(void)
+{
+    static const uint8_t max_qos_0[] = { 0x24, 0x00 };
+    fake_publish_t p;
+    uint32_t total;
+    int i;
+
+    both_up_limited(max_qos_0, sizeof(max_qos_0));
+    broker_publish(1, 7, "cloud/out/sensors/t1", "21.5", false);
+    pump();
+    pal.now_ms += 2000U;   /* held: the cloud takes no QoS 1 */
+    (void)step();
+    lose();
+    (void)settle();
+    pal.now_ms += 500U;    /* then no connection at all */
+    (void)settle();
+    reconnect(false);
+    (void)settle();
+    fake_broker_suback(&pal, sent_sub(0x80, CLOUD_DOWN "#"), 1, NULL);
+    (void)settle();
+    p = sent_publish();
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT16(7, local_puback());
+
+    TEST_ASSERT_EQUAL_UINT32(1, stats().stalls[IOTC_FWD_STALL_QOS]);   /* what began it */
+    TEST_ASSERT_EQUAL_UINT32(0, stats().stalls[IOTC_FWD_STALL_DISCONNECTED]);
+    TEST_ASSERT_EQUAL_UINT32(2000, stats().stalled_ms[IOTC_FWD_STALL_QOS]);
+    TEST_ASSERT_TRUE(stats().stalled_ms[IOTC_FWD_STALL_DISCONNECTED] >= 500U);   /* and the reconnect's own time */
+    i = fake_pal_find_log(&pal, "fwd.stall");
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_FWD_STALL_QOS, fake_pal_log_field(&pal, i, "cause")->v.u32);
+    TEST_ASSERT_EQUAL_UINT32(IOTC_FWD_STALL_DISCONNECTED, fake_pal_log_field(&pal, i, "last_cause")->v.u32);
+    total = 0;
+    for (size_t k = 0; k < IOTC_FWD_STALLS; k++) {
+        total += stats().stalled_ms[k];
+    }
+    TEST_ASSERT_EQUAL_UINT32(fake_pal_log_field(&pal, i, "ms")->v.u32, total);   /* each ms once */
+}
+
 /* Question 4: sent without its flag, a retained message would leave the
  * cloud's older one as its topic's value for every new subscriber. A server
  * in an attacker's hands could freeze them so, by advertising Retain
@@ -1830,6 +1873,7 @@ int main(void)
     RUN(test_up_set_aside_for_the_clouds_limit_is_dropped_when_it_expires);
 #if !IOTC_MQTT_V311
     RUN(test_qos1_up_waits_while_the_cloud_takes_no_qos1_and_goes_when_it_does);
+    RUN(test_a_stall_that_changes_cause_keeps_each_causes_time);
     RUN(test_retained_up_waits_for_a_cloud_that_keeps_it);
 #endif
     RUN(test_a_failed_send_or_connect_ends_the_local_connection);
