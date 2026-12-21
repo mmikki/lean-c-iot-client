@@ -40,6 +40,7 @@
     X(IOTC_LOG_MQTT_UNMATCHED, 0x010C, "mqtt.unmatched") \
     X(IOTC_LOG_MQTT_RESUBSCRIBED, 0x010D, "mqtt.resubscribed") \
     X(IOTC_LOG_MQTT_GATED, 0x010E, "mqtt.gated") \
+    X(IOTC_LOG_MQTT_SERVER_REFERENCE, 0x010F, "mqtt.server_reference") \
     X(IOTC_LOG_IDENTITY_OPENED, 0x0201, "identity.opened") \
     X(IOTC_LOG_IDENTITY_FAILED, 0x0202, "identity.failed") \
     X(IOTC_LOG_REG_STATE, 0x0301, "reg.state") \
