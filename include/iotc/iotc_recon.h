@@ -108,6 +108,7 @@ typedef struct iotc_recon {
     bool with_registration;             /* the registration's model: answers pass the mqtt domain */
     uint8_t failures;                   /* attempts in a row, past TLS, not answered: in RAM */
     bool owed;                          /* something couldn't be sent: again at retry_ms */
+    bool too_small_said;                /* recon.failed server_too_small, on this connection */
     uint32_t retry_ms;
     iotc_mqtt_settings_t builtin;       /* the client's, before the mqtt domain */
 } iotc_recon_t;

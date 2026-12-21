@@ -22,6 +22,16 @@ the public API.
   breaking change (docs/maintaining.md, section 3). It is dev-process's,
   pinned to a commit.
 
+- **A server too small for the device's own messages is said once a
+  connection** (CLOUD-8, cloud-interop.md question 7): `reg.failed` or
+  `recon.failed` with the new reason `server_too_small`, the message's
+  `bytes` and the server's `limit`. Registration sends nothing more on
+  that connection, rather than trying at every backoff; nothing is cut
+  down to fit, and nothing of the limit outlives its connection.
+- **`iotc_conn_info_t` has `server_max_packet`,** and
+  `iotc_module_over_server()` says whether a publish fits the client but
+  not the server.
+
 ### Changed
 
 - **The system tests use tiny-test-harness 0.11.0,** whose

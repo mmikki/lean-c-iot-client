@@ -424,19 +424,37 @@ static void test_the_connection_info_is_the_builds(void)
 #if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
 static void test_the_connection_info_has_what_the_server_allows(void)
 {
-    static const uint8_t limits[] = { 0x24, 0x00, 0x25, 0x00, 0x28, 0x00 };   /* QoS 0; no retain, no wildcards */
+    static const uint8_t limits[] = {
+        0x24, 0x00, 0x25, 0x00, 0x28, 0x00,   /* QoS 0; no retain, no wildcards */
+        0x27, 0x00, 0x00, 0x00, 0x40,         /* 64-byte packets */
+    };
+    static const uint8_t body[60] = { 0 };
     iotc_conn_info_t info;
+    iotc_msg_t m;
 
     connected_with_limits(limits, sizeof(limits));
     iotc_module_conn_info(&client, &info);
     TEST_ASSERT_EQUAL_UINT8(0, info.server_max_qos);
     TEST_ASSERT_FALSE(info.server_retain);
     TEST_ASSERT_FALSE(info.server_wildcards);
+    TEST_ASSERT_EQUAL_UINT32(64, info.server_max_packet);
+    memset(&m, 0, sizeof(m));
+    m.topic = "d2c/SX100-000300/t";
+    m.topic_len = (uint16_t)strlen(m.topic);
+    m.payload = body;
+    m.payload_len = sizeof(body);
+    TEST_ASSERT_TRUE(iotc_module_over_server(&client, &m));   /* fits the client, not the server */
+    m.payload_len = 8;
+    TEST_ASSERT_FALSE(iotc_module_over_server(&client, &m));
+    TEST_ASSERT_FALSE(iotc_module_over_server(&client, NULL));
     lose();
     iotc_module_conn_info(&client, &info);
     TEST_ASSERT_EQUAL_UINT8(1, info.server_max_qos);   /* not connected: everything the client uses */
     TEST_ASSERT_TRUE(info.server_retain);
     TEST_ASSERT_TRUE(info.server_wildcards);
+    TEST_ASSERT_EQUAL_UINT32(268435460U, info.server_max_packet);   /* the limit isn't kept */
+    m.payload_len = sizeof(body);
+    TEST_ASSERT_FALSE(iotc_module_over_server(&client, &m));
 }
 #endif
 

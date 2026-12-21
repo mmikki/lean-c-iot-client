@@ -782,6 +782,27 @@ bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m)
            iotc_mqttv_publish_size(&info, &props, max, &size) == MQTTSuccess;
 }
 
+bool iotc_publish_over_server(const iotc_t *c, const iotc_msg_t *m)
+{
+#if IOTC_MQTT_V311
+    (void)c;
+    (void)m;
+    return false;   /* the server's limit is MQTT's */
+#else
+    MQTTPublishInfo_t info;
+    iotc_mqttv_props_t props;
+    uint32_t size = 0;
+
+    if (c->state != IOTC_CONNECTED) {
+        return false;
+    }
+    publish_info(m, &info);
+    return iotc_mqttv_props(&props, m->props, m->props != NULL ? m->props->expiry_s : 0U) == MQTTSuccess &&
+           iotc_mqttv_publish_size(&info, &props, IOTC_TX_QUEUE, &size) == MQTTSuccess &&
+           size > iotc_mqttv_server_max_packet(&c->mqtt);
+#endif
+}
+
 /* After coreMQTT failed to send: if the transport failed, so did the
  * connection. */
 static void send_failed(iotc_t *c, MQTTStatus_t status)

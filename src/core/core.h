@@ -108,6 +108,10 @@ void iotc_session_lost(iotc_t *c);
 void iotc_session_resume(iotc_t *c, bool session_present);
 /* Whether a publish fits the send queue and the server's limit. */
 bool iotc_publish_fits(const iotc_t *c, const iotc_msg_t *m);
+/* Whether m fits the send buffer but not the server it is connected to:
+ * its Maximum Packet Size, from CONNACK (MQTT 5), is lower than the packet.
+ * False when not connected, and with MQTT 3.1.1. */
+bool iotc_publish_over_server(const iotc_t *c, const iotc_msg_t *m);
 
 /* --- Modules' hooks: modules.c ---------------------------------------------- */
 

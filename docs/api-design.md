@@ -4246,7 +4246,8 @@ properties (`fake_broker_connack_props()`), and the fixture connects to
 it (`connected_with_limits()`). What the client does with each limit is
 in [cloud-interop.md](cloud-interop.md), section 1; the core passes on
 three more of them in `iotc_conn_info_t`: `server_max_qos`,
-`server_retain` and `server_wildcards`.
+`server_retain` and `server_wildcards`; and `server_max_packet` since
+CLOUD-8, with `iotc_module_over_server()`.
 
 **The core** was right with each: a publish or subscription the server
 forbids fails and the connection stays; the server's keep-alive is
