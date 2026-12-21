@@ -79,6 +79,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "iotc/iotc.h"
 #include "iotc/iotc_reg.h"
@@ -137,16 +138,30 @@ static const char *forwarder;           /* --forwarder FILE */
  * fit below. A line cut short would break the log contract. */
 #define APP_LOG_BODY 1024U
 
+/* The line, with what comes before the fields: within the 4096 bytes a
+ * pipe takes in one write. */
+#define APP_LOG_LINE (APP_LOG_BODY + 128U)
+typedef char app_log_line_fits_a_pipe[APP_LOG_LINE <= 4096U ? 1 : -1];
+
 void app_log(const char *level, const char *event, const char *fields, ...)
 {
     char body[APP_LOG_BODY];
+    char line[APP_LOG_LINE];
     va_list ap;
+    int n;
 
     va_start(ap, fields);
     (void)vsnprintf(body, sizeof(body), fields, ap);
     va_end(ap);
-    (void)fprintf(stderr, "{\"level\":\"%s\",\"module\":\"app\",\"event\":\"app.%s\"%s%s}\n", level, event,
-                  body[0] != '\0' ? "," : "", body);
+    n = snprintf(line, sizeof(line), "{\"level\":\"%s\",\"module\":\"app\",\"event\":\"app.%s\"%s%s}\n", level,
+                 event, body[0] != '\0' ? "," : "", body);
+    if (n <= 0 || (size_t)n >= sizeof(line)) {
+        return;   /* never a line cut short: it would break the log contract */
+    }
+    /* One write, as the PAL's own lines: stdio writes an unbuffered stream in
+     * pieces of 128 bytes, so a process killed between two of them left a
+     * line cut short. */
+    (void)write(STDERR_FILENO, line, (size_t)n);
 }
 
 #ifdef IOTC_REF_MEASURE
@@ -303,13 +318,14 @@ static void on_event(void *ctx, const iotc_event_t *e)
             }
         }
         app_log(e->u.published.result <= IOTC_PUB_ACKNOWLEDGED ? "info" : "warn", "published",
-                "\"id\":%u,\"result\":%d,\"reason_code\":%u", e->u.published.id, (int)e->u.published.result,
-                e->u.published.server.code);
+                "\"id\":%u,\"result\":%d,\"why\":%u,\"reason_code\":%u", e->u.published.id, (int)e->u.published.result,
+                e->u.published.why, e->u.published.server.code);
         break;
     case IOTC_EV_SUBSCRIBED:
         app_log(e->u.subscription.ok ? "info" : "warn", "subscribed",
-                "\"filter\":\"%s\",\"ok\":%s,\"granted_qos\":%u,\"reason_code\":%u", e->u.subscription.sub->filter,
-                e->u.subscription.ok ? "true" : "false", e->u.subscription.granted_qos,
+                "\"filter\":\"%s\",\"ok\":%s,\"granted_qos\":%u,\"why\":%u,\"reason_code\":%u",
+                e->u.subscription.sub->filter,
+                e->u.subscription.ok ? "true" : "false", e->u.subscription.granted_qos, e->u.subscription.why,
                 e->u.subscription.server.code);
         break;
     default:

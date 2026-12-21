@@ -266,6 +266,7 @@
     X(IOTC_VOCAB_REG_WHY, 10, "crc") \
     X(IOTC_VOCAB_REG_WHY, 11, "no_wildcards") \
     X(IOTC_VOCAB_REG_WHY, 12, "server_too_small") \
+    X(IOTC_VOCAB_REG_WHY, 13, "not_allowed") \
     X(IOTC_VOCAB_CFG_RESULT, 0, "applied") \
     X(IOTC_VOCAB_CFG_RESULT, 1, "applied_next_connection") \
     X(IOTC_VOCAB_CFG_RESULT, 2, "refused") \
@@ -331,6 +332,7 @@
     X(IOTC_VOCAB_RECON_WHY, 8, "no_domain") \
     X(IOTC_VOCAB_RECON_WHY, 9, "no_wildcards") \
     X(IOTC_VOCAB_RECON_WHY, 10, "server_too_small") \
+    X(IOTC_VOCAB_RECON_WHY, 11, "not_allowed") \
     X(IOTC_VOCAB_RECON_RESULT, 0, "ok") \
     X(IOTC_VOCAB_RECON_RESULT, 1, "not_allowed") \
     X(IOTC_VOCAB_RECON_RESULT, 2, "clock") \
@@ -406,7 +408,8 @@ typedef enum {
     IOTC_REG_WHY_ACKS_FULL,         /* a domain's acknowledgement found no room to wait */
     IOTC_REG_WHY_CRC,               /* a stored domain's record is damaged (CFG-6) */
     IOTC_REG_WHY_NO_WILDCARDS,      /* the server takes no wildcard subscriptions: none on this connection */
-    IOTC_REG_WHY_SERVER_TOO_SMALL   /* the server's Maximum Packet Size is below the registration: none on this connection */
+    IOTC_REG_WHY_SERVER_TOO_SMALL,  /* the server's Maximum Packet Size is below the registration: none on this connection */
+    IOTC_REG_WHY_NOT_ALLOWED        /* the server's CONNACK doesn't allow a subscription: none on this connection */
 } iotc_reg_why_t;
 
 /* Why the reconciliation module failed to start or ignored a message
@@ -422,7 +425,8 @@ typedef enum {
     IOTC_RECON_WHY_APP,         /* a content the application finds invalid */
     IOTC_RECON_WHY_NO_DOMAIN,   /* a domain the firmware no longer has (RCN-13) */
     IOTC_RECON_WHY_NO_WILDCARDS,    /* the server takes no wildcard subscriptions: none on this connection */
-    IOTC_RECON_WHY_SERVER_TOO_SMALL /* the server's Maximum Packet Size is below a message: said once a connection */
+    IOTC_RECON_WHY_SERVER_TOO_SMALL, /* the server's Maximum Packet Size is below a message: said once a connection */
+    IOTC_RECON_WHY_NOT_ALLOWED       /* the server's CONNACK doesn't allow the subscription: none on this connection */
 } iotc_recon_why_t;
 
 #endif /* IOTC_LOG_IDS_H */

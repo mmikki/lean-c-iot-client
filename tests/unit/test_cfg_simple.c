@@ -227,7 +227,7 @@ static unsigned int unsent(const char *filter)
     return n;
 }
 
-static void test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while(void)
+static void test_a_subscription_over_the_servers_limit_is_said_once_and_tried_on_the_next_connection(void)
 {
     connected_with_reg();
     (void)sent_sub(0x80, TOPIC_CONFIG);
@@ -236,14 +236,21 @@ static void test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while
     n_events = 0;
     reconnect_max(false, 20);   /* a SUBSCRIBE larger than the server takes: it can't be sent */
     TEST_ASSERT_EQUAL_UINT(1, unsent(TOPIC_CONFIG));
-    for (int i = 0; i < 10; i++) {
-        (void)step();
+    for (int i = 0; i < 100; i++) {
+        pal.now_ms += 100U;
+        (void)settle();
     }
-    TEST_ASSERT_EQUAL_UINT(1, unsent(TOPIC_CONFIG));   /* not again at once: the client would loop */
-    pal.now_ms += 100U;
-    (void)settle();
-    TEST_ASSERT_EQUAL_UINT(2, unsent(TOPIC_CONFIG));   /* again after the retry time */
+    TEST_ASSERT_EQUAL_UINT(1, unsent(TOPIC_CONFIG));   /* not again on this connection: it can't pass (MQTT-11) */
+    unsigned int said = 0;
+    for (int at = fake_pal_find_log(&pal, "reg.failed"); at >= 0; at = fake_pal_find_log_from(&pal, "reg.failed", at + 1)) {
+        TEST_ASSERT_EQUAL_STRING("server_too_small", fake_pal_log_str(&pal, at, "why"));
+        said++;
+    }
+    TEST_ASSERT_EQUAL_UINT(2, said);   /* once for the model's, once for registration's */
     TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    lose();
+    reconnect(false);   /* the next tries */
+    (void)sent_sub(0x80, TOPIC_CONFIG);
 }
 #endif
 
@@ -375,6 +382,28 @@ static void test_a_server_without_wildcards_is_a_refusal_said_once(void)
     TEST_ASSERT_EQUAL_UINT(logs, pal.n_log);                    /* nor said again */
 }
 #endif
+
+/* MQTT-11: the model's subscription, not allowed by the server's CONNACK,
+ * can't pass on that connection: said once, and asked for only on the next. */
+static void test_a_subscription_the_server_doesnt_allow_is_said_once_and_tried_on_the_next_connection(void)
+{
+    connected_with_reg();
+    (void)sent_sub(0x80, TOPIC_CONFIG);
+    (void)sent_sub(0x80, TOPIC_ACK);
+    sub_failed_in_client(&simple.m, &simple.sub, IOTC_FAIL_NOT_ALLOWED);
+    int at = last_log("reg.failed");
+    TEST_ASSERT_EQUAL_STRING("not_allowed", fake_pal_log_str(&pal, at, "why"));
+    TEST_ASSERT_EQUAL_STRING("topic", fake_pal_log_str(&pal, at, "section"));
+    for (int i = 0; i < 100; i++) {
+        pal.now_ms += 100U;
+        (void)settle();
+    }
+    TEST_ASSERT_TRUE(nothing_more_sent());                 /* not asked for again */
+    TEST_ASSERT_EQUAL_INT(at, last_log("reg.failed"));     /* said once */
+    lose();
+    reconnect(false);   /* the next tries */
+    (void)sent_sub(0x80, TOPIC_CONFIG);
+}
 
 static void test_configuration_before_the_acknowledgement_is_dropped_and_logged(void)
 {
@@ -842,12 +871,13 @@ int main(void)
     RUN_TEST(test_registration_waits_for_its_subscription_too);
     RUN_TEST(test_it_subscribes_again_after_a_lost_session);
 #if !IOTC_MQTT_V311
-    RUN_TEST(test_a_subscription_it_couldnt_send_is_asked_for_again_after_a_while);
+    RUN_TEST(test_a_subscription_over_the_servers_limit_is_said_once_and_tried_on_the_next_connection);
 #endif
     RUN_TEST(test_a_refused_subscription_is_a_refusal);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_server_without_wildcards_is_a_refusal_said_once);
 #endif
+    RUN_TEST(test_a_subscription_the_server_doesnt_allow_is_said_once_and_tried_on_the_next_connection);
     RUN_TEST(test_a_subscription_the_full_queue_couldnt_take_is_asked_for_again);
     RUN_TEST(test_a_subscription_lost_with_the_connection_is_asked_for_on_the_next);
     RUN_TEST(test_configuration_before_the_acknowledgement_is_dropped_and_logged);

@@ -179,6 +179,7 @@ milestone 3, or the hardware reference devices).
 | MQTT-8 | M | P | A received message larger than the receive buffer is discarded and reported, and the connection stays up where the protocol allows. | Done | `test_connect.c`, `test_session.c`, `test_registration.py` |
 | MQTT-9 | S | P | Support the will message and retained messages. | Done | `test_connect.c`, `test_session.c`, `test_messages.py` |
 | MQTT-10 | M | P | Check topic names, filters and the client ID against MQTT's rules, and against the cloud profile's limits (CLOUD-2), before sending. | Done | `test_profile.c` |
+| MQTT-11 | M | R | A failed publish or subscription says why, by the client's own judgement (`iotc_fail_t`, the event's `why`): gated, disconnected, the send failed, the session lost with it in flight (so it may have arrived), over the server's Maximum Packet Size, or not allowed by the server's CONNACK; and whether it may pass later. The server's own word stays in `server`. Because a server can choose which reason the device sees through its limits: a reason changes only when a module tries again and what it logs, never what it sends, and nothing of it outlives the connection. The client's modules ask again for a subscription over the server's limit, or not allowed by its CONNACK, only on the next connection, said once (cloud-interop.md, question 1). | Done | `test_session.c`, `test_resume.c`, `test_modules.c`: each reason, and the event's layout; `test_reg.c`, `test_cfg_simple.c`, `test_recon.c`: a subscription over the server's limit; `test_messages.py` |
 
 ### 4.4 TLS
 

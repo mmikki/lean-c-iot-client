@@ -85,6 +85,46 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
    won't, so each guesses: section 2's loops came from guessing
    "passes". The connection info now tells a module the server's limits
    up front; a reason in the event would let it tell afterwards too.
+
+   **Decided by the owner on 2026-12-21** (MQTT-11). The event says why,
+   by the client's own judgement: `published.why` and
+   `subscription.why`, an `iotc_fail_t`:
+
+   | Reason | Where it comes from | May it pass later? |
+   |---|---|---|
+   | `GATED` | A module holds the application's publishes (REG-8) | Yes, once the gate opens |
+   | `DISCONNECTED` | No connection when its turn came, or it ended before the answer | Yes, on a connection |
+   | `SEND` | The transport failed as it went, and the connection with it | Yes, on the next |
+   | `SESSION_LOST` | In flight when a clean session ended | Unknown: it may have arrived, so sent again it may come twice |
+   | `TOO_LARGE` | Over the server's Maximum Packet Size, or the send buffer | Not on this connection |
+   | `NOT_ALLOWED` | QoS 1, retain or a wildcard the server's CONNACK doesn't allow | Not on this connection |
+
+   A refusal by the server keeps `NONE`, with its code and string in
+   `server`, as before. The client's modules use it for a subscription:
+   over the server's limit (`server_too_small`) or not allowed by its
+   CONNACK (`not_allowed`), registration, the simple model and the
+   reconciled model say so once and ask again only on the next
+   connection, rather than after a while on the same one. The other
+   reasons may pass, so they keep their retry after a while. No test
+   server can make a module's subscription `NOT_ALLOWED` today, as the
+   models check for wildcards at the connection; the unit tests give
+   the modules the event directly.
+   The forwarder is unchanged: whether it holds a QoS 1 message too
+   large for the server is issue #7's question.
+
+   A field in the event, rather than a function to call during the
+   callback, because the reason belongs with the event it explains. It
+   sits in what was padding, so no field moves and the event keeps its
+   size on 32 and 64 bits (a test checks); the pack still counts the
+   struct's text as changed, so it is listed under Breaking.
+
+   **Security.** A server chooses, through its limits, which reason the
+   device sees. So a reason only changes when a module tries again and
+   what it logs, never what is sent: no lower QoS, no flag left off, no
+   smaller message. Nothing of it outlives the connection. It carries
+   none of the server's text: the server's string stays in `server`,
+   valid only during the callback. And its logs follow CLOUD-8's: once
+   a connection, not at each try.
 2. **How long may QoS 1 wait for a cloud that takes it?** On a server
    of Maximum QoS 0 the forwarder holds QoS 1 messages until a
    connection that takes QoS 1, which may never come; the local broker

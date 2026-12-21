@@ -746,6 +746,7 @@ static void test_a_clean_session_fails_publishes_and_subscribes_again(void)
     (void)sent_publish();
     lose();
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_SESSION_LOST, last_event(IOTC_EV_PUBLISHED)->u.published.why);   /* it may have arrived */
 
     reconnect(false);
     packet_id = sent_sub(0x80, "c2d/#");
@@ -866,7 +867,31 @@ static void test_a_subscription_too_large_for_the_new_server_is_dropped(void)
     e = last_event(IOTC_EV_SUBSCRIBED);
     TEST_ASSERT_EQUAL_PTR(&b, e->u.subscription.sub);
     TEST_ASSERT_FALSE(e->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_TOO_LARGE, e->u.subscription.why);
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &b));   /* forgotten: not subscribed */
+}
+
+/* MQTT-11: a QoS 1 publish kept by a persistent session, over the limit
+ * of the server it comes back to, says why it failed. */
+static void test_a_kept_publish_over_the_new_servers_limit_fails_as_too_large(void)
+{
+    static uint8_t body[64];
+    iotc_msg_t m = msg;
+    uint32_t id = 0;
+
+    persistent();
+    connected();
+    m.qos = 1;
+    m.payload = body;
+    m.payload_len = sizeof(body);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &m, &id));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    reconnect_max(true, 32);
+    TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_TOO_LARGE, last_event(IOTC_EV_PUBLISHED)->u.published.why);
 }
 
 static void test_a_subscription_dropped_unsent_ends_subscribing_again(void)
@@ -898,6 +923,7 @@ static void test_a_subscribe_unanswered_when_lost_fails(void)
     e = last_event(IOTC_EV_SUBSCRIBED);
     TEST_ASSERT_EQUAL_PTR(&s, e->u.subscription.sub);
     TEST_ASSERT_FALSE(e->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_DISCONNECTED, e->u.subscription.why);
     reconnect(false);
     TEST_ASSERT_TRUE(nothing_more_sent());   /* not made again */
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_subscribe(&client, &s));
@@ -921,6 +947,7 @@ static void test_an_unanswered_unsubscribe_is_done_when_a_clean_session_is_lost(
     subscribed(&s);
     unsubscribe_then_lose(&s);
     TEST_ASSERT_TRUE(last_event(IOTC_EV_UNSUBSCRIBED)->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_NONE, last_event(IOTC_EV_UNSUBSCRIBED)->u.subscription.why);
     reconnect(false);
     TEST_ASSERT_TRUE(nothing_more_sent());   /* not made again */
 }
@@ -934,6 +961,7 @@ static void test_an_unanswered_unsubscribe_isnt_done_when_a_persistent_session_i
     subscribed(&s);
     unsubscribe_then_lose(&s);
     TEST_ASSERT_FALSE(last_event(IOTC_EV_UNSUBSCRIBED)->u.subscription.ok);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_DISCONNECTED, last_event(IOTC_EV_UNSUBSCRIBED)->u.subscription.why);
     reconnect(true);
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_unsubscribe(&client, &s));   /* still subscribed */
 }
@@ -1116,6 +1144,7 @@ static void test_disconnect_fails_queued_publishes(void)
     (void)settle();
     TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_DISCONNECTED, last_event(IOTC_EV_PUBLISHED)->u.published.why);
 }
 
 int main(void)
@@ -1163,6 +1192,7 @@ int main(void)
     RUN_TEST(test_unsubscribing_while_subscribing_again_goes_on_with_the_rest);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_subscription_too_large_for_the_new_server_is_dropped);
+    RUN_TEST(test_a_kept_publish_over_the_new_servers_limit_fails_as_too_large);
     RUN_TEST(test_a_subscription_dropped_unsent_ends_subscribing_again);
 #endif
     RUN_TEST(test_a_subscribe_unanswered_when_lost_fails);

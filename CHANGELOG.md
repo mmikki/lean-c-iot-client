@@ -30,6 +30,16 @@ the public API.
   down to fit, and nothing of the limit outlives its connection.
 - **`iotc_module_over_server()`** says whether a publish fits the client
   but not the server, and gives the server's limit.
+- **A failed publish or subscription says why** (MQTT-11,
+  cloud-interop.md question 1): `IOTC_EV_PUBLISHED`'s and
+  `IOTC_EV_SUBSCRIBED`'s new `why`, an `iotc_fail_t`: gated,
+  disconnected, the send failed, the session lost with it in flight,
+  too large for the server, or not allowed by its CONNACK. The
+  reference applications log it. Registration, the simple model and the
+  reconciled model now ask for a subscription over the server's limit,
+  or not allowed by its CONNACK, only on the next connection, said once
+  as `server_too_small` or `not_allowed`, instead of after a while on
+  the same one.
 
 ### Changed
 
@@ -49,6 +59,23 @@ the public API.
   [CONTRIBUTING.md](CONTRIBUTING.md) says what a pull request needs,
   docs/maintaining.md, section 3, how a change reaches main, and
   `CLAUDE.md` holds the rules for the agent's sessions.
+
+### Breaking
+
+- **`iotc_event_t`'s `published` and `subscription` have a new field,
+  `why`** (under Added). It sits in what was padding: no field moves and
+  the event keeps its size on 32 and 64 bits, so an application built
+  before reads the same. Code that builds these events itself, such as
+  a test double, should set it. `IOTC_PUB_FAILED` keeps its value.
+
+### Fixed
+
+- **The reference application's log lines can't be cut short:** each goes
+  to stderr in one write, as the PAL's own lines do. stdio wrote a line
+  longer than 128 bytes in several pieces, so a device killed between
+  them left half a line, which breaks the log contract. It showed in CI
+  once `app.subscribed` grew past 128 bytes with `why`
+  (`test_reference_app.py`).
 
 ## [0.4.0] - 2026-12-19
 

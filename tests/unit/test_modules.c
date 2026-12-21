@@ -198,6 +198,7 @@ static void test_a_publish_queued_before_the_gate_closed_fails_in_its_turn(void)
     (void)settle();
     TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
     TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_GATED, last_event(IOTC_EV_PUBLISHED)->u.published.why);
     TEST_ASSERT_TRUE(nothing_more_sent());
     TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);
 }

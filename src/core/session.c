@@ -50,7 +50,8 @@ static iotc_t *client_of(MQTTContext_t *ctx)
     return (iotc_t *)((char *)ctx - offsetof(iotc_t, mqtt));
 }
 
-static void emit_published(iotc_t *c, uint32_t id, iotc_pub_result_t result, const iotc_server_reason_t *server)
+static void emit_published(iotc_t *c, uint32_t id, iotc_pub_result_t result, iotc_fail_t why,
+                           const iotc_server_reason_t *server)
 {
     iotc_event_t e;
 
@@ -58,13 +59,14 @@ static void emit_published(iotc_t *c, uint32_t id, iotc_pub_result_t result, con
     e.type = IOTC_EV_PUBLISHED;
     e.u.published.id = id;
     e.u.published.result = result;
+    e.u.published.why = (uint8_t)why;
     if (server != NULL) {
         e.u.published.server = *server;
     }
     iotc_emit(c, &e);
 }
 
-static void emit_sub(iotc_t *c, iotc_cmd_type_t type, iotc_sub_t *s, bool ok, uint8_t granted,
+static void emit_sub(iotc_t *c, iotc_cmd_type_t type, iotc_sub_t *s, bool ok, uint8_t granted, iotc_fail_t why,
                      const iotc_server_reason_t *server)
 {
     iotc_event_t e;
@@ -74,10 +76,19 @@ static void emit_sub(iotc_t *c, iotc_cmd_type_t type, iotc_sub_t *s, bool ok, ui
     e.u.subscription.sub = s;
     e.u.subscription.ok = ok;
     e.u.subscription.granted_qos = granted;
+    e.u.subscription.why = (uint8_t)why;
     if (server != NULL) {
         e.u.subscription.server = *server;
     }
     iotc_emit(c, &e);
+}
+
+/* Why coreMQTT refused to send. The transport failed, or, since the client
+ * checks the rest before, what the server's CONNACK doesn't allow: QoS 1,
+ * retain or a wildcard. */
+static iotc_fail_t send_refused(const iotc_t *c)
+{
+    return c->net.failed ? IOTC_FAIL_SEND : IOTC_FAIL_NOT_ALLOWED;
 }
 
 /* --- What arrives ---------------------------------------------------------------- */
@@ -276,7 +287,7 @@ static void on_puback(iotc_t *c, uint16_t packet_id, const iotc_server_reason_t 
             if (ok) {
                 c->stats.published++;
             }
-            emit_published(c, id, ok ? IOTC_PUB_ACKNOWLEDGED : IOTC_PUB_REFUSED, server);
+            emit_published(c, id, ok ? IOTC_PUB_ACKNOWLEDGED : IOTC_PUB_REFUSED, IOTC_FAIL_NONE, server);
             if (!ok) {
                 refused(c, IOTC_OP_PUBLISH, server);
             }
@@ -304,7 +315,7 @@ static void on_sub_ack(iotc_t *c, bool unsub, uint16_t packet_id, const iotc_ser
             /* A subscription made again is the client's own business,
              * unless the server now refuses it. */
             if (type != IOTC_CMD_RESUBSCRIBE || !ok) {
-                emit_sub(c, type, s, ok, ok && !unsub ? server->code : 0U, server);
+                emit_sub(c, type, s, ok, ok && !unsub ? server->code : 0U, IOTC_FAIL_NONE, server);
             }
             if (!ok) {
                 refused(c, unsub ? IOTC_OP_UNSUBSCRIBE : IOTC_OP_SUBSCRIBE, server);
@@ -575,7 +586,7 @@ void iotc_session_lost(iotc_t *c)
         if (s->used && !persistent) {
             s->used = false;
             iotc_publish_untake(c, 1U);
-            emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
+            emit_published(c, s->id, IOTC_PUB_FAILED, IOTC_FAIL_SESSION_LOST, NULL);
         }
     }
     for (size_t i = 0; i < IOTC_SUB_IN_FLIGHT; i++) {
@@ -588,7 +599,7 @@ void iotc_session_lost(iotc_t *c)
         switch (p->type) {
         case IOTC_CMD_SUBSCRIBE:
             iotc_subs_remove(c, s);   /* its result unknown: the application may try again */
-            emit_sub(c, p->type, s, false, 0, NULL);
+            emit_sub(c, p->type, s, false, 0, IOTC_FAIL_DISCONNECTED, NULL);
             break;
         case IOTC_CMD_UNSUBSCRIBE:
             /* A clean session is gone, and the subscription with it. A
@@ -596,7 +607,7 @@ void iotc_session_lost(iotc_t *c)
             if (!persistent) {
                 iotc_subs_remove(c, s);
             }
-            emit_sub(c, p->type, s, !persistent, 0, NULL);
+            emit_sub(c, p->type, s, !persistent, 0, persistent ? IOTC_FAIL_DISCONNECTED : IOTC_FAIL_NONE, NULL);
             break;
         case IOTC_CMD_PUBLISH:
         case IOTC_CMD_RESUBSCRIBE:
@@ -670,7 +681,7 @@ static void resend(iotc_t *c)
         if (!expiry_left(c, &s->msg, s->taken_ms, &left_s)) {
             s->used = false;   /* ran out while the connection was down */
             iotc_publish_untake(c, 1U);
-            emit_published(c, s->id, IOTC_PUB_EXPIRED, NULL);
+            emit_published(c, s->id, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE, NULL);
             continue;
         }
         publish_info(&s->msg, &info);
@@ -681,7 +692,7 @@ static void resend(iotc_t *c)
             /* The new server's limit is lower: it can't go. */
             s->used = false;
             iotc_publish_untake(c, 1U);
-            emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
+            emit_published(c, s->id, IOTC_PUB_FAILED, IOTC_FAIL_TOO_LARGE, NULL);
             continue;
         }
         if (size > iotc_transport_tx_room(&c->net)) {
@@ -698,7 +709,7 @@ static void resend(iotc_t *c)
             }
             s->used = false;
             iotc_publish_untake(c, 1U);
-            emit_published(c, s->id, IOTC_PUB_FAILED, NULL);
+            emit_published(c, s->id, IOTC_PUB_FAILED, send_refused(c), NULL);
             continue;
         }
         s->send = false;
@@ -838,7 +849,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
         }
-        emit_published(c, cmd->id, IOTC_PUB_EXPIRED, NULL);   /* waited in the queue too long */
+        emit_published(c, cmd->id, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE, NULL);   /* waited in the queue too long */
         return true;
     }
     publish_info(m, &info);
@@ -849,7 +860,8 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
         }
-        emit_published(c, cmd->id, IOTC_PUB_FAILED, NULL);
+        emit_published(c, cmd->id, IOTC_PUB_FAILED,
+                       c->state != IOTC_CONNECTED ? IOTC_FAIL_DISCONNECTED : IOTC_FAIL_TOO_LARGE, NULL);
         return true;
     }
     if (size > iotc_transport_tx_room(&c->net)) {
@@ -874,7 +886,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
         }
-        emit_published(c, cmd->id, IOTC_PUB_FAILED, NULL);
+        emit_published(c, cmd->id, IOTC_PUB_FAILED, send_refused(c), NULL);
         send_failed(c, status);
         return true;
     }
@@ -887,7 +899,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         slot->msg = *m;
     } else {
         c->stats.published++;
-        emit_published(c, cmd->id, IOTC_PUB_SENT, NULL);
+        emit_published(c, cmd->id, IOTC_PUB_SENT, IOTC_FAIL_NONE, NULL);
     }
     return true;
 }
@@ -911,7 +923,8 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
         if (cmd->type != IOTC_CMD_SUBSCRIBE) {
             iotc_subs_remove(c, s);   /* unsubscribed, or no longer subscribed */
         }
-        emit_sub(c, cmd->type, s, false, 0, NULL);
+        emit_sub(c, cmd->type, s, false, 0, c->state != IOTC_CONNECTED ? IOTC_FAIL_DISCONNECTED : IOTC_FAIL_TOO_LARGE,
+                 NULL);
         return true;
     }
     for (size_t i = 0; i < IOTC_SUB_IN_FLIGHT && pending == NULL; i++) {
@@ -927,7 +940,7 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     status = iotc_mqttv_subscribe(&c->mqtt, &info, subscribe, pending->packet_id);
     if (status != MQTTSuccess) {
         iotc_subs_remove(c, s);
-        emit_sub(c, cmd->type, s, false, 0, NULL);
+        emit_sub(c, cmd->type, s, false, 0, send_refused(c), NULL);
         send_failed(c, status);
         return true;
     }
@@ -945,7 +958,7 @@ static bool publish_or_gated(iotc_t *c, const iotc_cmd_t *cmd)
         if (cmd->u.msg.qos == 1U) {
             iotc_publish_untake(c, 1U);
         }
-        emit_published(c, cmd->id, IOTC_PUB_FAILED, NULL);
+        emit_published(c, cmd->id, IOTC_PUB_FAILED, IOTC_FAIL_GATED, NULL);
         return true;
     }
     return iotc_session_publish(c, cmd);
