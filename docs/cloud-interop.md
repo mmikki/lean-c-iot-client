@@ -218,6 +218,25 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
      before (`IOTC_FAIL_NOT_ALLOWED`): the application decides.
 5. **A stall that changes cause is reported by its last one:** a QoS
    stall ended by a lost connection counts as `disconnected`.
+
+   **Decided by the owner on 2026-12-21: each cause keeps its time.**
+   Counted by its last cause, a server's own limits (`qos`, held for
+   questions 2 to 4 as an outage) read as network loss when the stall
+   ends with a lost connection, which a server in an attacker's hands
+   can cause too; and a fleet's `stalled_ms` by cause, how operations
+   see why forwarding stops, points at the wrong cause.
+
+   | Option | What changes | Against |
+   |---|---|---|
+   | **A, chosen: time split by cause, one stall** | Each cause's time within a stall goes to its own `stalled_ms`. The stall counts once, in `stalls` under the cause that began it, and `fwd.stall` gives that cause and the one it ended under (`last_cause`). | A log key more |
+   | B: a new stall at each change of cause | Each part counted and said as a stall | Causes that alternate, such as `rate` and `slots_full`, give bursts of `fwd.stall`; parts shorter than `stall_report_ms` lose their time |
+   | C: as before, documented | — | The wrong cause stays in the fleet's data |
+
+   - **The sum of `stalled_ms` is the stall's length,** each
+     millisecond under the cause in force then.
+   - **A stall still going shows in no counter** until it ends, which
+     may be hours. Seeing it while it lasts belongs with the regular
+     performance telemetry of issue #14.
 6. **Server Reference** (a server moving its clients elsewhere) isn't
    followed. AWS IoT Core doesn't use it, as far as we know; EMQX may.
    Should the client follow it, and how would that fit the identity's

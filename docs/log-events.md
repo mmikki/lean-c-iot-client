@@ -143,7 +143,7 @@ programs' data.
 | 0x0403 | `fwd.rules` | info, or warn if refused | `rule_set`: the version, `0` for the local file's, in a product without the registration module (FWD-31); `rules`: how many; `cfg_result`: `applied` or `refused`; if refused, `fwd_why` and `rule`, the first rule to blame, if one is | A rule set was checked whole (FWD-28) and applied between two messages (FWD-29), or refused, the old one staying. |
 | 0x0404 | `fwd.local` | info, or warn when the connection ended with a `local_why` other than `none` | `local_state`; `local_why`; `session_present`, in `ready` | The local connection enters a state (FWD-21). |
 | 0x0405 | `fwd.session_lost` | warn | none | CONNACK says the local broker has no session for the forwarder, after one it had: what the broker queued is gone, as a hint of its losses (FWD-21). The forwarder subscribes again. |
-| 0x0406 | `fwd.stall` | info | `cause`; `ms`: its length; `held`: QoS 1 messages in the window at its end | Up forwarding stalled for longer than `stall_report_ms` and has gone on again (FWD-21). Shorter stalls are only counted (`window_full_ms`). |
+| 0x0406 | `fwd.stall` | info | `cause`: the one that began it; `ms`: its length; `held`: QoS 1 messages in the window at its end; `last_cause`: the one it ended under | Up forwarding stalled for longer than `stall_report_ms` and has gone on again (FWD-21). It counts once, in `stalls` under its first cause, and each cause's time within it goes to that cause's `stalled_ms` (cloud-interop.md, question 5). Shorter stalls are only counted (`window_full_ms`). |
 | 0x0407 | `fwd.dropped` | debug | `dir`; `fwd_drop`; `rule`: the rule's name, empty for `no_rule`; `bytes`: the payload's | A message was dropped (FWD-21). Debug, as a stall can drop thousands: the counters count them all. |
 | 0x0408 | `fwd.window` | warn | `window`; `limit`: the cloud's Receive Maximum | The cloud allows fewer QoS 1 messages in flight than the window, which then can't be used in full (FWD-35). |
 | 0x0409 | `fwd.cloud_limits` | warn | `max_qos`: the cloud's Maximum QoS, 0 or 1; `retain`: whether it keeps retained messages | Once a connection, when the cloud takes no QoS 1 or no retained messages: QoS 1 up then waits for a connection that takes it (stall cause `qos`); retained QoS 1 up waits for one that keeps it, counted in `iotc_fwd_stats_t`'s `no_retain`, and retained QoS 0 is dropped (cloud-interop.md, question 4). |
@@ -249,6 +249,7 @@ doesn't see the core's level, and its events are rare.
 | 57 | `rejected` | number |
 | 58 | `qos` | number |
 | 59 | `failures` | number |
+| 60 | `last_cause` | a stall cause |
 
 ## Vocabularies
 

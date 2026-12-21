@@ -125,8 +125,11 @@ struct iotc_fwd_mem {
     uint32_t window_full_since;
     uint32_t q0_hold_until;     /* QoS 0 waits for a round trip after the window was full */
     bool stalled;
-    iotc_fwd_stall_t stall_cause;
+    iotc_fwd_stall_t stall_cause;   /* the stall's cause now */
+    iotc_fwd_stall_t stall_first;   /* what began it */
     uint32_t stall_since;
+    uint32_t cause_since;           /* when the cause now began */
+    uint32_t stall_ms[IOTC_FWD_STALLS];   /* this stall's time, by cause */
     uint32_t rate_since;
     uint16_t rate_count;
     bool subscribe;             /* the down subscription to make, when the queue has room */
@@ -662,6 +665,10 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause,
     return st;
 }
 
+/* A stall begins, or goes on with this cause. Its time is kept by cause:
+ * one that changes cause, such as a cloud that takes no QoS 1 and then a
+ * lost connection, would otherwise all count as its last
+ * (cloud-interop.md, question 5). */
 static void stall_begin(iotc_fwd_t *f, iotc_fwd_stall_t cause)
 {
     struct iotc_fwd_mem *m = f->mem;
@@ -669,10 +676,19 @@ static void stall_begin(iotc_fwd_t *f, iotc_fwd_stall_t cause)
     if (!m->stalled) {
         m->stalled = true;
         m->stall_since = m->now;
+        m->stall_first = cause;
+        memset(m->stall_ms, 0, sizeof(m->stall_ms));
+    } else if (cause == m->stall_cause) {
+        return;
+    } else {
+        m->stall_ms[m->stall_cause] += m->now - m->cause_since;
     }
     m->stall_cause = cause;
+    m->cause_since = m->now;
 }
 
+/* Counted, and said, by the cause that began it, with the one it ended
+ * under; each cause's time goes to its own stalled_ms. */
 static void stall_end(iotc_fwd_t *f)
 {
     struct iotc_fwd_mem *m = f->mem;
@@ -685,16 +701,20 @@ static void stall_end(iotc_fwd_t *f)
     if (ms < f->cfg.stall_report_ms) {
         return;
     }
-    m->st.stalls[m->stall_cause]++;
-    m->st.stalled_ms[m->stall_cause] += ms;
+    m->stall_ms[m->stall_cause] += m->now - m->cause_since;
+    m->st.stalls[m->stall_first]++;
+    for (size_t i = 0; i < IOTC_FWD_STALLS; i++) {
+        m->st.stalled_ms[i] += m->stall_ms[i];
+    }
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
-        const iotc_log_field_t fl[3] = {
-            IOTC_F_NAME(IOTC_KEY_CAUSE, (uint32_t)m->stall_cause),
+        const iotc_log_field_t fl[4] = {
+            IOTC_F_NAME(IOTC_KEY_CAUSE, (uint32_t)m->stall_first),
             IOTC_F_U32(IOTC_KEY_MS, ms),
             IOTC_F_U32(IOTC_KEY_HELD, slots_used(m, f->cfg.window)),
+            IOTC_F_NAME(IOTC_KEY_LAST_CAUSE, (uint32_t)m->stall_cause),
         };
 
-        iotc_log(f->c, IOTC_LOG_INFO, IOTC_LOG_FWD_STALL, fl, 3);
+        iotc_log(f->c, IOTC_LOG_INFO, IOTC_LOG_FWD_STALL, fl, 4);
     }
 }
 

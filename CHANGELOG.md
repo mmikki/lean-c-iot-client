@@ -52,6 +52,12 @@ the public API.
 
 ### Changed
 
+- **A stall that changes cause keeps each cause's time** (FWD-21,
+  cloud-interop.md question 5): each cause's time within a stall goes
+  to its own `stalled_ms`, rather than all of it to the last cause. The
+  stall counts once, in `stalls` under the cause that began it, and
+  `fwd.stall`'s `cause` is that one, with the new key `last_cause` (60)
+  for the one it ended under.
 - **A retained message waits for a cloud that keeps it** (FWD-12,
   cloud-interop.md question 4): on a connection whose server keeps no
   retained messages, the forwarder holds a retained QoS 1 message for
