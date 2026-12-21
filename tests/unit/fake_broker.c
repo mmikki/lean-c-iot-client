@@ -255,19 +255,19 @@ void fake_broker_connack_receive_max(iotc_pal_t *p, uint16_t receive_max)
     }
 }
 
-void fake_broker_connack_props(iotc_pal_t *p, const uint8_t *props, size_t n)
+void fake_broker_connack_props(iotc_pal_t *p, bool session_present, const uint8_t *props, size_t n)
 {
     uint8_t body[3 + 127];
 
     if (!V5) {
-        fake_broker_connack(p, false, 0, 0);
+        fake_broker_connack(p, session_present, 0, 0);
         return;
     }
     if (n > 127U) {
         return;   /* the property length in one byte: a test's mistake */
     }
-    body[0] = 0x00;                /* acknowledge flags */
-    body[1] = 0x00;                /* success */
+    body[0] = session_present ? 0x01U : 0x00U;   /* acknowledge flags */
+    body[1] = 0x00;                              /* success */
     body[2] = (uint8_t)n;
     memcpy(&body[3], props, n);
     send_packet(p, 0x20, body, 3U + n);

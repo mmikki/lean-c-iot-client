@@ -664,6 +664,22 @@ void iotc_session_resume(iotc_t *c, bool session_present)
     }
 }
 
+/* A kept publish that can't go again: its slot and place are freed, and
+ * the application told why. A resend's record in coreMQTT, kept with the
+ * session, goes too: else its place stays taken for as long as the session
+ * lasts, and with as many records as slots, a QoS 1 publish fails for each
+ * one left (#7). The server acknowledges only what it receives, so no
+ * PUBACK comes for the packet ID freed. */
+static void drop_kept(iotc_t *c, iotc_slot_t *s, bool recorded, iotc_pub_result_t result, iotc_fail_t why)
+{
+    if (recorded) {
+        (void)MQTT_CancelCallback(&c->mqtt, s->packet_id);
+    }
+    s->used = false;
+    iotc_publish_untake(c, 1U);
+    emit_published(c, s->id, result, why, NULL);
+}
+
 /* Send the kept publishes, as room allows. */
 static void resend(iotc_t *c)
 {
@@ -679,9 +695,8 @@ static void resend(iotc_t *c)
             continue;
         }
         if (!expiry_left(c, &s->msg, s->taken_ms, &left_s)) {
-            s->used = false;   /* ran out while the connection was down */
-            iotc_publish_untake(c, 1U);
-            emit_published(c, s->id, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE, NULL);
+            /* It ran out while the connection was down. */
+            drop_kept(c, s, s->dup, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE);
             continue;
         }
         publish_info(&s->msg, &info);
@@ -690,9 +705,7 @@ static void resend(iotc_t *c)
         if (iotc_mqttv_props(&props, s->msg.props, left_s) != MQTTSuccess ||
             iotc_mqttv_publish_size(&info, &props, iotc_mqttv_server_max_packet(&c->mqtt), &size) != MQTTSuccess) {
             /* The new server's limit is lower: it can't go. */
-            s->used = false;
-            iotc_publish_untake(c, 1U);
-            emit_published(c, s->id, IOTC_PUB_FAILED, IOTC_FAIL_TOO_LARGE, NULL);
+            drop_kept(c, s, s->dup, IOTC_PUB_FAILED, IOTC_FAIL_TOO_LARGE);
             continue;
         }
         if (size > iotc_transport_tx_room(&c->net)) {
@@ -707,9 +720,8 @@ static void resend(iotc_t *c)
                 iotc_conn_fail_mqtt(c, status);
                 return;
             }
-            s->used = false;
-            iotc_publish_untake(c, 1U);
-            emit_published(c, s->id, IOTC_PUB_FAILED, send_refused(c), NULL);
+            /* A new publish's packet ID is new: no other record has it. */
+            drop_kept(c, s, true, IOTC_PUB_FAILED, send_refused(c));
             continue;
         }
         s->send = false;

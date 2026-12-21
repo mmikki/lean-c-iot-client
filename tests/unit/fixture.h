@@ -71,6 +71,8 @@ void lose(void);
  * server's Maximum Packet Size if max_packet isn't 0. */
 void reconnect_max(bool session_present, uint32_t max_packet);
 void reconnect(bool session_present);
+/* The same, the CONNACK with the server's limits (connected_with_limits()). */
+void reconnect_with_limits(bool session_present, const uint8_t *props, size_t n);
 
 iotc_sub_t sub_on(const char *filter, uint8_t qos);
 /* Subscribed, with SUBACK granting the subscription's QoS. */
