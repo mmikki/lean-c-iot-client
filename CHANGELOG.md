@@ -28,9 +28,8 @@ the public API.
   `bytes` and the server's `limit`. Registration sends nothing more on
   that connection, rather than trying at every backoff; nothing is cut
   down to fit, and nothing of the limit outlives its connection.
-- **`iotc_conn_info_t` has `server_max_packet`,** and
-  `iotc_module_over_server()` says whether a publish fits the client but
-  not the server.
+- **`iotc_module_over_server()`** says whether a publish fits the client
+  but not the server, and gives the server's limit.
 
 ### Changed
 

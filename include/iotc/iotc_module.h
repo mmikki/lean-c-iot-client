@@ -81,10 +81,11 @@ iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m);
 
 /* Whether a publish that iotc_module_publish() refused as IOTC_E_TOO_LARGE
  * fits the client but not the server: the server's Maximum Packet Size,
- * from its CONNACK, is lower than the packet. Only for this connection: a
+ * from its CONNACK, is lower than the packet (CLOUD-8). If so, and limit
+ * isn't NULL, the server's limit into it. Only for this connection: a
  * server's limit is never kept past it. False when not connected, and
  * with MQTT 3.1.1. */
-bool iotc_module_over_server(const iotc_t *c, const iotc_msg_t *m);
+bool iotc_module_over_server(const iotc_t *c, const iotc_msg_t *m, uint32_t *limit);
 
 /* Whether iotc_publish() takes these properties (FWD-13): the content type
  * well-formed UTF-8 within IOTC_CONTENT_TYPE_MAX, the payload format 0 or
@@ -157,9 +158,6 @@ typedef struct {
     uint8_t server_max_qos;     /* 0 or 1: the client publishes at QoS 1 at most */
     bool server_retain;         /* retained messages */
     bool server_wildcards;      /* wildcard subscriptions */
-    /* The largest packet the server takes, from its CONNACK (CLOUD-8);
-     * MQTT's own, 268,435,460, when not connected or with MQTT 3.1.1. */
-    uint32_t server_max_packet;
 } iotc_conn_info_t;
 void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out);
 

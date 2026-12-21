@@ -71,20 +71,17 @@ static iotc_status_t failed(iotc_recon_t *r, iotc_recon_why_t why, iotc_status_t
 /* A message over the server's Maximum Packet Size: said once a
  * connection, with its size and the limit. It is lost, as QoS 0 allows,
  * and tried again at the resend time; never cut down to fit (CLOUD-8). */
-static void server_too_small(iotc_recon_t *r, size_t len)
+static void server_too_small(iotc_recon_t *r, size_t len, uint32_t limit)
 {
     if (r->too_small_said) {
         return;
     }
     r->too_small_said = true;
     if (IOTC_LOG_ON(IOTC_LOG_ERROR)) {
-        iotc_conn_info_t info;
-
-        iotc_module_conn_info(r->c, &info);
         const iotc_log_field_t f[3] = {
             IOTC_F_NAME(IOTC_KEY_RECON_WHY, (uint32_t)IOTC_RECON_WHY_SERVER_TOO_SMALL),
             IOTC_F_U32(IOTC_KEY_BYTES, (uint32_t)len),
-            IOTC_F_U32(IOTC_KEY_LIMIT, info.server_max_packet),
+            IOTC_F_U32(IOTC_KEY_LIMIT, limit),
         };
 
         iotc_log(r->c, IOTC_LOG_ERROR, IOTC_LOG_RECON_FAILED, f, 3);
@@ -232,8 +229,9 @@ static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t le
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
         log_message(r, IOTC_LOG_RECON_SENT, type, len, status == IOTC_OK);
     }
-    if (status == IOTC_E_TOO_LARGE && iotc_module_over_server(r->c, &msg)) {
-        server_too_small(r, len);
+    uint32_t limit = 0;
+    if (status == IOTC_E_TOO_LARGE && iotc_module_over_server(r->c, &msg, &limit)) {
+        server_too_small(r, len, limit);
     }
     /* No room now: owed still. Anything else, such as a connection that
      * is gone, is a message lost, as QoS 0 allows: the resend covers it. */

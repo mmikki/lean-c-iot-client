@@ -210,9 +210,15 @@ iotc_status_t iotc_module_check_publish(const iotc_t *c, const iotc_msg_t *m)
     return status == IOTC_E_STATE ? IOTC_OK : status;   /* any state */
 }
 
-bool iotc_module_over_server(const iotc_t *c, const iotc_msg_t *m)
+bool iotc_module_over_server(const iotc_t *c, const iotc_msg_t *m, uint32_t *limit)
 {
-    return m != NULL && iotc_publish_over_server(c, m);
+    if (m == NULL || !iotc_publish_over_server(c, m)) {
+        return false;
+    }
+    if (limit != NULL) {
+        *limit = iotc_mqttv_server_max_packet(&c->mqtt);
+    }
+    return true;
 }
 
 /* --- For the client's own sections and domains (CFG-8, REG-10) --------------------- */
@@ -286,7 +292,6 @@ void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out)
     out->mqtt_version = IOTC_MQTT_V311 ? 4U : 5U;
     out->tls_version = iotc_transport_tls_version(&c->net);
     out->max_packet = IOTC_MQTT_BUFFER;
-    out->server_max_packet = c->state == IOTC_CONNECTED ? iotc_mqttv_server_max_packet(&c->mqtt) : 268435460U;
     out->server_receive_max = c->state == IOTC_CONNECTED ? iotc_mqttv_server_receive_max(&c->mqtt) : 0U;
     out->server_max_qos = c->state == IOTC_CONNECTED ? iotc_mqttv_server_max_qos(&c->mqtt) : 1U;
     out->server_retain = c->state != IOTC_CONNECTED || iotc_mqttv_server_retain(&c->mqtt);
