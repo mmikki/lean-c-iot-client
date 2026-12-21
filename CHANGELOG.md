@@ -68,6 +68,15 @@ the public API.
   before reads the same. Code that builds these events itself, such as
   a test double, should set it. `IOTC_PUB_FAILED` keeps its value.
 
+### Fixed
+
+- **The reference application's log lines can't be cut short:** each goes
+  to stderr in one write, as the PAL's own lines do. stdio wrote a line
+  longer than 128 bytes in several pieces, so a device killed between
+  them left half a line, which breaks the log contract. It showed in CI
+  once `app.subscribed` grew past 128 bytes with `why`
+  (`test_reference_app.py`).
+
 ## [0.4.0] - 2026-12-19
 
 The registration is the cloud's checkpoint: the cloud can hold a
