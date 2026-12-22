@@ -1,6 +1,7 @@
 #include "fake_pal.h"
 
 #include <dlfcn.h>
+#include <p11-kit/pkcs11.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,10 +185,10 @@ void pal_unlock(iotc_pal_t *p)
  * use SoftHSM2's. */
 iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **functions)
 {
-    typedef unsigned long (*get_list_fn)(void **list);
     static void *lib;
     static char loaded[256];
-    get_list_fn get_list;
+    CK_C_GetFunctionList get_list;
+    CK_FUNCTION_LIST_PTR list = NULL;
 
     *functions = NULL;
     if (module_path == NULL || strlen(module_path) >= sizeof(loaded)) {
@@ -205,12 +206,13 @@ iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **function
         memcpy(loaded, module_path, strlen(module_path) + 1U);   /* fits: checked above */
         p->pkcs11_loads++;
     }
-    /* dlsym() gives an object pointer; POSIX allows the cast. */
+    /* dlsym() gives an object pointer; POSIX allows the cast. Called
+     * through PKCS#11's own type, as the Linux PAL calls it. */
     *(void **)(&get_list) = dlsym(lib, "C_GetFunctionList");
-    if (get_list == NULL || get_list(functions) != 0U) {
-        *functions = NULL;
+    if (get_list == NULL || get_list(&list) != CKR_OK) {
         return IOTC_E_NOT_FOUND;
     }
+    *functions = list;
     if (p->pkcs11_wrap != NULL) {
         *functions = p->pkcs11_wrap(*functions);
     }

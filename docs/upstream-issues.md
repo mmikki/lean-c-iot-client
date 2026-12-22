@@ -252,6 +252,89 @@ with UP-4.
 - **Test:** `poc/spike`, finding 14: `test_restartable_ecc_splits_the_chain_check`
   (firmware) and `tests/test_restartable_ecc.py` (Linux).
 
+### UP-16: the pool's blocks are aligned for a 32-bit device only
+
+- **Status:** to report, to TF-PSA-Crypto, which now holds
+  `platform/memory_buffer_alloc.c`. Found by the sanitizer build's unit
+  tests (docs/test-strategy.md, section 6; 2026-12-22). Checked on
+  2026-12-22 against TF-PSA-Crypto's main (`feec5b0099`): the default is
+  still 4, and no issue or pull request names it. The closest,
+  [TF-PSA-Crypto#743](https://github.com/Mbed-TLS/TF-PSA-Crypto/pull/743)
+  (merged), silences `-Wcast-align` on the same casts as
+  "alignment-safe at runtime", which holds only when
+  `MBEDTLS_MEMORY_ALIGN_MULTIPLE` covers the header's alignment.
+- **What happens:** `memory_buffer_alloc.h` defaults
+  `MBEDTLS_MEMORY_ALIGN_MULTIPLE` to 4. Each block's header holds
+  `size_t`s and pointers, and the block after it whatever Mbed TLS keeps
+  there, 64-bit big-number limbs among them. On a 64-bit target, any
+  request whose rounded size is 4 more than a multiple of 8 leaves the
+  next header, and every block after it, 4 bytes off its alignment: the
+  first `mbedtls_calloc(1, 12)` does. The undefined behaviour sanitizer
+  stops at `memory_buffer_alloc.c` line 301 (`new->size = ...`).
+  x86-64 and AArch64 accept misaligned ordinary loads, so nothing has
+  failed outright, but it is undefined behaviour that a compiler may turn
+  into instructions that assume the alignment.
+- **Our workaround:** `src/tls/config/trim/tf-psa-crypto-user.h` sets
+  it to 8 on 64-bit builds; 32-bit devices keep 4.
+- **Proposed upstream:** default it to the platform's largest alignment
+  (`sizeof(void *)` at least, or `_Alignof(max_align_t)` with C11), or
+  refuse a smaller value at build time with a static assertion.
+- **Test:** `scripts/check.sh sanitizers` (`test_identity`, `test_tls`),
+  and a stand-alone reproduction in the draft below.
+
+**Draft for TF-PSA-Crypto** (not posted):
+
+> **memory_buffer_alloc: the default MBEDTLS_MEMORY_ALIGN_MULTIPLE (4)
+> misaligns block headers on 64-bit targets**
+>
+> `include/mbedtls/memory_buffer_alloc.h` defaults
+> `MBEDTLS_MEMORY_ALIGN_MULTIPLE` to 4. `memory_header` holds `size_t`
+> and pointer members, 8-byte aligned on LP64, and blocks are rounded
+> up to multiples of 4 only. So on a 64-bit target, after any
+> allocation whose rounded length is 4 mod 8, the next header and the
+> blocks after it are misaligned. Seen with TF-PSA-Crypto as in Mbed TLS
+> 4.1.2, and the default is unchanged on main (`feec5b0099`).
+>
+> Reproduction, x86-64 Linux, clang 19, `MBEDTLS_PLATFORM_MEMORY` and
+> `MBEDTLS_MEMORY_BUFFER_ALLOC_C` set:
+>
+> ```c
+> static unsigned char pool[4096] __attribute__((aligned(16)));
+>
+> int main(void)
+> {
+>     mbedtls_memory_buffer_alloc_init(pool, sizeof(pool));
+>     void *a = mbedtls_calloc(1, 12);
+>     uint64_t *b = mbedtls_calloc(1, sizeof(uint64_t));
+>     *b = 1;
+>     mbedtls_free(b);
+>     mbedtls_free(a);
+>     mbedtls_memory_buffer_alloc_free();
+>     return 0;
+> }
+> ```
+>
+> Built with `-fsanitize=alignment -fno-sanitize-recover=all`, the first
+> `mbedtls_calloc()` stops with:
+>
+> ```
+> platform/memory_buffer_alloc.c:301:10: runtime error: member access
+> within misaligned address 0x...37c for type 'memory_header' (aka
+> 'struct _memory_header'), which requires 8 byte alignment
+> ```
+>
+> x86-64 and AArch64 tolerate misaligned ordinary loads, so this rarely
+> shows, but it is undefined behaviour, and the blocks handed out
+> (bignum limbs, for one) are misaligned too. #743 describes these
+> casts as alignment-safe at runtime; that holds only when the multiple
+> covers `memory_header`'s alignment.
+>
+> Possible fixes: default the multiple to the platform's maximum
+> alignment (at least `sizeof(void *)`, or `_Alignof(max_align_t)`), or
+> reject a value below `_Alignof(memory_header)` at build time. Setting
+> `MBEDTLS_MEMORY_ALIGN_MULTIPLE` to 8 in the user configuration works
+> around it.
+
 ## c-ares 1.34.9
 
 Tag `v1.34.9` (commit `bc91829cce983a35ec01f5dbc05465858a3df469`,

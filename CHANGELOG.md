@@ -11,6 +11,13 @@ the public API.
 
 ### Added
 
+- **The sanitizers on every change:** `scripts/check.sh sanitizers`, and
+  CI's job `sanitizers` beside `check` and `emqx`, build with the
+  address, leak and undefined behaviour sanitizers (presets `asan`,
+  `asan311`, `asan-fwd`), and run every unit test and the system tests,
+  for both MQTT versions and the forwarder, on those builds. A report
+  about the device fails the test that ran it (docs/test-strategy.md,
+  section 6).
 - **The test strategy** ([docs/test-strategy.md](docs/test-strategy.md)):
   five levels, each defined by what it proves, from the build to the
   hardware bench, with every check at the lowest level that can prove it,
@@ -162,6 +169,16 @@ the public API.
   new header.
 
 ### Fixed
+
+- **Mbed TLS's pool is aligned for 64-bit devices,** such as the
+  Raspberry Pi: Mbed TLS's default alignment, 4 bytes, fits a 32-bit
+  device only, and on a 64-bit one its block headers and blocks could be
+  4 bytes off, undefined behaviour that x86-64 and AArch64 happened to
+  accept. Found by the sanitizers; 32-bit devices are unchanged
+  (upstream-issues.md, UP-16).
+- **The Linux PAL calls the token's `C_GetFunctionList` through
+  PKCS#11's own type,** not a look-alike: calling a function through
+  another type is undefined behaviour, which the sanitizers refuse.
 
 - **A kept QoS 1 publish dropped at its resend no longer costs a place
   for the rest of the session** (issue #7): when a resumed session's

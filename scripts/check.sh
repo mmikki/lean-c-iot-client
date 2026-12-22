@@ -22,10 +22,16 @@
 # emqx against EMQX instead of Mosquitto (IOTC_BROKER=emqx, docs/api-design.md,
 # section 27), for both MQTT versions: CI runs it as a job of its own, and it
 # is run before a release.
+# The step sanitizers, not among the default ones either, builds with the
+# address, leak and undefined behaviour sanitizers (presets asan, asan311,
+# asan-fwd), and runs the unit tests and the system tests on those builds:
+# a report about the device fails the test that ran it
+# (docs/test-strategy.md, section 6). CI runs it as a job of its own.
 # Run on the host; it uses the containers.
 #   scripts/check.sh            all default steps
 #   scripts/check.sh unit api   only these
 #   scripts/check.sh emqx       the system tests against EMQX
+#   scripts/check.sh sanitizers the unit and system tests under the sanitizers
 set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
@@ -58,6 +64,7 @@ for s in $steps; do
     tidy)     step tidy $run sh -c 'for p in clang clang311; do skip=""; [ $p = clang311 ] && skip="-path src/fwd -prune -o -path tests/fuzz -prune -o -name test_local_leg.c -prune -o -name test_rules.c -prune -o -name test_fwd.c -prune -o -name test_fwd_linux.c -prune -o"; cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -path pal/freertos -prune -o $skip -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done; scripts/firmware.sh --configure && clang-tidy -p build/fw --quiet --checks=-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling --extra-arg=--target=arm-none-eabi --extra-arg=-isystem/usr/lib/arm-none-eabi/include pal/freertos/*.c pal/freertos/token/*.c firmware/*.c app/freertos/*.c boards/mps2-an386/*.c' ;;
     system)   step system $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset fwd >/dev/null && cmake --build --preset fwd >/dev/null && IOTC_REF=build/fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
     emqx)     step emqx $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v IOTC_BROKER=emqx TTH_JOURNAL=build/system-emqx-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done' ;;
+    sanitizers) step sanitizers $run sh -c 'san=/work/build/san; rm -rf $san && mkdir -p $san; env="ASAN_OPTIONS=log_path=$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=$san"; for p in asan asan311; do v=0; [ $p = asan311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && ctest --preset $p && env $env IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset asan-fwd >/dev/null && cmake --build --preset asan-fwd >/dev/null && env $env IOTC_REF=build/asan-fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-asan-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
     tpm)      step tpm $run sh -c 'cmake --preset gcc >/dev/null && cmake --build --preset gcc >/dev/null && IOTC_REF=build/gcc/iotc-ref IOTC_TOKEN=tpm TTH_JOURNAL=build/system-tpm.db python3 -m pytest -p no:cacheprovider -q tests/system' ;;
     firmware) step firmware $run sh -c 'scripts/firmware.sh && TTH_JOURNAL=build/firmware.db python3 -m pytest -p no:cacheprovider -q tests/firmware' ;;
     *) echo "unknown step $s" >&2; exit 2 ;;

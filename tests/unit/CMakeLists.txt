@@ -9,6 +9,7 @@ target_include_directories(unity PUBLIC ${THIRD}/unity/src)
 add_library(fake_pal STATIC fake_pal.c)
 target_link_libraries(fake_pal PUBLIC iotc_core iotc_json iotc_log_names ${CMAKE_DL_LIBS})
 target_include_directories(fake_pal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(fake_pal SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
 target_compile_options(fake_pal PRIVATE ${IOTC_WARNINGS})
 
 # The plain transport, without TLS: for tests only (src/core/transport.h,
