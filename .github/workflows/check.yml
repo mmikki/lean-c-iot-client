@@ -1,11 +1,17 @@
 # Every check a change must pass: scripts/check.sh, in the same container
-# as on a developer's machine (README.md, "Building and checking"). The job
-# check runs its default steps: the builds, unit tests, static analysis, the
-# system tests against Mosquitto, and the firmware tests in QEMU (TEST-1,
-# TEST-2). The job emqx, beside it, runs its step emqx: the system tests
-# marked emqx against EMQX (docs/api-design.md, section 27). The job
-# sanitizers runs its step sanitizers: the unit and system tests on builds
-# with the address, leak and undefined behaviour sanitizers
+# as on a developer's machine (README.md, "Building and checking"). Its
+# default steps are split over three jobs that run at the same time, so a
+# change waits for the slowest, not their sum:
+# - check: the contract, the builds, unit tests, coverage, fuzzing, size
+#   and static analysis (TEST-1);
+# - system: the system tests against Mosquitto, for both MQTT versions and
+#   the forwarder (TEST-2);
+# - device: the system tests with the key in a software TPM, and the
+#   firmware tests in QEMU.
+# Beside them, the job emqx runs the step emqx: the system tests marked
+# emqx against EMQX (docs/api-design.md, section 27); and the job
+# sanitizers the step sanitizers: the unit and system tests on builds with
+# the address, leak and undefined behaviour sanitizers
 # (docs/test-strategy.md, section 6). None cancels another when it fails.
 #
 # The repository uses SHA-256 object IDs, which actions/checkout doesn't
@@ -38,7 +44,11 @@ jobs:
       matrix:
         include:
           - name: check
-            steps: ""
+            steps: api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy
+          - name: system
+            steps: system
+          - name: device
+            steps: tpm firmware
           - name: emqx
             steps: emqx
           - name: sanitizers
@@ -54,6 +64,16 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='%H %s'
+
+      - name: Every default step runs in one of the jobs
+        if: matrix.name == 'check'
+        run: |
+          want=$(sed -n 's/^steps=\${\*:-\(.*\)}$/\1/p' scripts/check.sh)
+          have=" $(sed -n 's/^ *steps: //p' .github/workflows/check.yml | tr '\n' ' ') "
+          [ -n "$want" ] || { echo "::error::no default steps found in scripts/check.sh"; exit 1; }
+          for s in $want; do
+              case "$have" in *" $s "*) ;; *) echo "::error::the default step $s runs in no job"; exit 1 ;; esac
+          done
 
       - name: Restore the container image
         id: image

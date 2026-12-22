@@ -13,8 +13,9 @@ sections 2 and 3.
 ## This repository
 
 - **Its checks:** `scripts/check.sh` runs on the host and starts the
-  container itself; never run two at once. CI runs it as the jobs `check`
-  and `emqx` (`scripts/check.sh emqx`). `scripts/podman.sh` runs a
+  container itself; never run two at once. CI runs its default steps as the jobs
+  `check`, `system` and `device`, at the same time, beside the jobs
+  `emqx` and `sanitizers` (`scripts/check.sh emqx`, `sanitizers`). `scripts/podman.sh` runs a
   command in the container, with the repository at `/work`; temporary
   files go under `build/`.
 - **Never commit** `.vscode/`, `crash-*` files, or
