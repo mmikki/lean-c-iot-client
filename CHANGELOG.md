@@ -52,6 +52,11 @@ the public API.
 
 ### Changed
 
+- **The tour is easier to follow,** with tiny-test-harness 0.12.0: its
+  sequence diagram opens on the messages, with the device's log events
+  behind a checkbox, "Device log events", and shows CBOR bodies, such as
+  the state reports and configuration changes, decoded, with the bytes as
+  sent below them.
 - **The reference applications answer commands as a device would**
   (`app/ref_commands.h`), on Linux and FreeRTOS alike: `{"do":"ping",
   "id":...}` gets the ID back with the device's `uptime_s`; a command they
