@@ -104,6 +104,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x010C | `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |
 | 0x010D | `mqtt.resubscribed` | info | `subs`: the subscriptions the server granted again; `ms`: the time since the CONNACK | Once a connection that found the session lost, when every subscription made again has its answer (MQTT-6). Until then a message to one of them is lost: it is when commands can reach the device again (cloud-interop.md, question 10). A refusal is said apart, as `mqtt.refused` and the application's event. |
 | 0x010E | `mqtt.gated` | warn | `topic_len`; `qos`; `retain` | A message arrived on the application's or the forwarder's subscription while the gate was shut: before the registration was answered `stored`, or while held or refused. Acknowledged and dropped (REG-15); a subscription marked `while_held` passes while held. The topic isn't logged: it may name the device's data. |
+| 0x010F | `mqtt.server_reference` | warn | `reason_code`: the CONNACK's or DISCONNECT's | The server named another server to use (MQTT 5's Server Reference). Never followed: the device reconnects to its configured host after the normal backoff. The reference's text, the server's, isn't logged (CONN-11; cloud-interop.md, question 6). Many devices told at once point at a broker being evacuated, or one that shouldn't be trusted. |
 
 `ms` is the time spent in the state the event ends.
 

@@ -52,6 +52,12 @@ the public API.
 
 ### Changed
 
+- **A server can't move the device** (CONN-11, cloud-interop.md
+  question 6): a Server Reference in a CONNACK or DISCONNECT is never
+  followed, as before, now by decision. The device reconnects to its
+  configured host and logs the new `mqtt.server_reference` (0x010F),
+  with the reason code but not the reference's text. Any support for
+  following one needs a security design of its own first.
 - **A stall that changes cause keeps each cause's time** (FWD-21,
   cloud-interop.md question 5): each cause's time within a stall goes
   to its own `stalled_ms`, rather than all of it to the last cause. The

@@ -241,6 +241,41 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
    followed. AWS IoT Core doesn't use it, as far as we know; EMQX may.
    Should the client follow it, and how would that fit the identity's
    server name and the TLS checks?
+
+   **Decided by the owner on 2026-12-21: never followed, by design
+   (CONN-11).** The device connects only where the integrator
+   configured it, with the trust configured. A reference, in a CONNACK
+   or a DISCONNECT, is logged once (`mqtt.server_reference`, with the
+   reason code but not the text, which is the server's), and the device
+   reconnects to its configured host after the normal backoff.
+
+   | Option | What it means | A server in an attacker's hands can |
+   |---|---|---|
+   | **A, chosen: never follow** | As before, now decided, logged and tested | only make the device reconnect to its configured host |
+   | B: follow within a local allowlist | The integrator lists the hosts; TLS checks the configured name or the listed one; nothing kept past the connection | move devices between the listed hosts, with code and configuration added to the security core for little gain |
+   | C: follow freely, TLS checking the referenced name | MQTT 5's full behaviour | send the device, its identity, its control and its data to any host with a certificate the trust anchors accept |
+
+   - **Following one opens questions with no safe default:** which
+     name TLS checks (the referenced one accepts anyone the trust
+     anchors accept, which with a public CA is almost anyone; the
+     configured one only works within one cluster, which a load
+     balancer already covers); whether a "server moved" is kept, which
+     lets a server outlive its control, as questions 2 to 5 and RCN-22
+     guard against, or not, which makes it pointless; where the
+     device's certificate and serial are shown; and how loops end.
+   - **The new server would run the device:** the cloud is
+     authoritative for its configuration (RCN-21), and whatever server
+     the device reaches answers its registration and sends its rules
+     and domains. One redirect done wrong could hand an integrator's
+     whole fleet to someone else, for good.
+   - **So any implementation needs a careful security design of its
+     own first,** one that weighs each of these with the integrator's
+     safety, and the fleet's, as its measure, and is decided by the
+     owner; not a change to the connection code alone.
+   - **Not needed:** EMQX's node evacuation and rebalancing work without
+     it, when the device's host is the cluster's load-balanced name: the
+     device reconnects there and reaches another node. The cloud guide
+     says so.
 7. **A server too small for the device's own messages.** A
    registration or a reconciled report larger than the server's Maximum
    Packet Size can never go on that connection; registration says

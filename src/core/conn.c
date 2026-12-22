@@ -70,8 +70,8 @@ bool iotc_retry_helps(uint8_t code)
     case 0x8B:   /* server shutting down */
     case 0x8D:   /* keep alive timeout */
     case 0x98:   /* administrative action */
-    case 0x9C:   /* use another server */
-    case 0x9D:   /* server moved */
+    case 0x9C:   /* use another server: never followed (CONN-11) */
+    case 0x9D:   /* server moved: never followed (CONN-11) */
         return true;
     default:
         return code < 0x80U;

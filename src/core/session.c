@@ -108,18 +108,20 @@ static void server_reason(const MQTTPacketInfo_t *packet, iotc_server_reason_t *
     }
 }
 #else
-/* The server's reason code and Reason String (MQTT-1).
+/* The server's reason code and Reason String (MQTT-1); true if it named
+ * another server (Server Reference), which is never followed (CONN-11).
  *
  * Workaround for coreMQTT 5.0.2 (docs/upstream-issues.md, UP-3): for an
  * incoming acknowledgement or DISCONNECT, the property buffer's end
  * (currentIndex) is left at 0, so the getters would see no properties. A
  * copy with its end set is read instead. */
-static void server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuilder_t *props,
+static bool server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuilder_t *props,
                           iotc_server_reason_t *out)
 {
     MQTTPropBuilder_t p;
     size_t index = 0;
     uint8_t type;
+    bool reference = false;
 
     memset(out, 0, sizeof(*out));
     if (info->pReasonCode != NULL && info->pReasonCode->reasonCode != NULL &&
@@ -127,25 +129,51 @@ static void server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuil
         out->code = info->pReasonCode->reasonCode[0];
     }
     if (props == NULL || props->pBuffer == NULL) {
-        return;
+        return false;
     }
     p = *props;
     if (p.currentIndex == 0U) {
         p.currentIndex = p.bufferLength;
     }
     while (MQTT_GetNextPropertyType(&p, &index, &type) == MQTTSuccess) {
+        MQTTStatus_t st;
+        const char *text = NULL;
+        size_t len = 0;
+
         if (type == MQTT_REASON_STRING_ID) {
-            const char *text = NULL;
-            size_t len = 0;
-            if (MQTTPropGet_ReasonString(&p, &index, &text, &len) == MQTTSuccess) {
+            st = MQTTPropGet_ReasonString(&p, &index, &text, &len);
+            if (st == MQTTSuccess && out->string == NULL) {
                 out->string = text;
                 out->string_len = (uint16_t)(len > UINT16_MAX ? UINT16_MAX : len);
             }
-            return;
+        } else if (type == MQTT_SERVER_REF_ID) {
+            st = MQTTPropGet_ServerRef(&p, &index, &text, &len);
+            reference = reference || st == MQTTSuccess;
+        } else {
+            st = MQTT_SkipNextProperty(&p, &index);
         }
-        if (MQTT_SkipNextProperty(&p, &index) != MQTTSuccess) {
-            return;
+        if (st != MQTTSuccess) {
+            break;
         }
+    }
+    return reference;
+}
+
+/* The server named another server, in its CONNACK or DISCONNECT: said,
+ * and not followed (CONN-11). The device connects only where the
+ * integrator configured it, with the trust configured: a server-given
+ * address, which TLS would check by its own name, could hand the device,
+ * its control and its data to whoever holds a certificate the trust
+ * anchors accept (cloud-interop.md, question 6). Its text, the server's,
+ * isn't logged. */
+static void server_named_another(iotc_t *c, uint8_t code)
+{
+    if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        const iotc_log_field_t f[1] = {
+            IOTC_F_U32(IOTC_KEY_REASON_CODE, code),
+        };
+
+        iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_SERVER_REFERENCE, f, 1);
     }
 }
 
@@ -392,7 +420,11 @@ bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
         }
         return true;
     }
-    server_reason(info, props, &server);
+    if (server_reason(info, props, &server) &&
+        (type == MQTT_PACKET_TYPE_CONNACK || type == MQTT_PACKET_TYPE_DISCONNECT)) {
+        /* coreMQTT gives a CONNACK's code only in its own record. */
+        server_named_another(c, type == MQTT_PACKET_TYPE_CONNACK ? iotc_mqtt_conn_reason_code(&c->conn) : server.code);
+    }
     on_ack(c, type, info->packetIdentifier, &server);
     return true;
 }

@@ -10,7 +10,7 @@ import ssl
 
 import pytest
 from conftest import (
-    BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS, SERIAL, TELEMETRY, V311,
+    BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS, SERIAL, TELEMETRY, V311, logged,
 )  # fmt: skip
 from connect_proxy import ConnectProxy  # pytest puts this directory on sys.path
 from tiny_test_harness.mqtt_codec import Packet
@@ -110,6 +110,26 @@ def test_looks_the_broker_up_at_its_own_dns_server(device, link, broker, dns):
     device.wait_connected()
     assert {"host": "broker.test", "type": "A", "answered": True} in dns.queries()
     assert link.wait_for_client_hello().server_name == "broker.test"
+
+
+@pytest.mark.skipif(V311, reason="MQTT 5's Server Reference")
+def test_a_server_reference_is_said_and_not_followed(device, link, broker, dns, mqtt_proxy, journal):
+    """CONN-11, cloud-interop.md question 6: a server can't move the device.
+    Told to use another server, the device logs that it was, without the
+    name, and reconnects to the host it was configured with, after the
+    normal backoff: the other name is never even looked up."""
+    device.start("--host", "broker.test", "--dns-server", f"127.0.0.1:{dns.port}")
+    device.wait_connected()
+    mark = journal.last_seq
+
+    mqtt_proxy.inject(Packet("DISCONNECT", {"reason_code": 0x9C, "properties": {"server_reference": "evil.test"}}))
+    said = logged(journal, "mqtt.server_reference", mark, reason_code=0x9C)
+    assert "evil" not in str(said.attributes)  # the server's text isn't logged
+    failed = logged(journal, "conn.failed", mark, reason="server_disconnect").attributes
+    assert failed.get("delay_ms") <= BACKOFF_BASE_MS and not failed.get("refusals")
+    logged(journal, "dns.resolved", mark, timeout=10, host="broker.test")
+    logged(journal, "mqtt.connack", mark, timeout=10, reason_code=0)
+    assert all(q["host"] != "evil.test" for q in dns.queries())
 
 
 def test_a_refused_connack_waits_the_refused_delay(device, link, mqtt_proxy):

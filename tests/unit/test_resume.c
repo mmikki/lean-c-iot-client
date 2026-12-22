@@ -354,6 +354,67 @@ static void test_the_servers_disconnect_reports_its_reason(void)
     TEST_ASSERT_EQUAL_UINT32(0x87, fake_pal_log_field(&pal, fake_pal_find_log(&pal, "conn.failed"), "reason_code")->v.u32);
 }
 
+/* CONN-11, cloud-interop.md question 6: a server can't move the device. A
+ * Server Reference is said, without its text, and not followed: the next
+ * attempt resolves the configured host, after the normal backoff. */
+static void assert_not_followed(uint8_t code)
+{
+    int i = fake_pal_find_log(&pal, "mqtt.server_reference");
+
+    TEST_ASSERT_TRUE(i >= 0);
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_WARN, pal.log[i < 0 ? 0 : i].e.level);
+    TEST_ASSERT_EQUAL_UINT32(code, fake_pal_log_field(&pal, i, "reason_code")->v.u32);
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log_from(&pal, "mqtt.server_reference", i + 1));
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);   /* not a refusal */
+    memset(pal.resolving, 0, sizeof(pal.resolving));
+    pal.rx_closed = false;
+    pal.now_ms = client.deadline_ms;
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING("broker.test", pal.resolving);
+}
+
+static void test_a_server_reference_in_a_disconnect_is_said_and_not_followed(void)
+{
+    /* Use another server, to "evil.example:8883", then a Reason String:
+     * read past the reference. */
+    static const uint8_t disconnect[] = {
+        0xE0, 0x1D, 0x9C, 0x1B,
+        0x1C, 0x00, 0x11, 'e', 'v', 'i', 'l', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e', ':', '8', '8', '8', '3',
+        0x1F, 0x00, 0x04, 'm', 'o', 'v', 'e',
+    };
+    const iotc_event_t *e;
+
+    connected();
+    fake_pal_server_sends(&pal, disconnect, sizeof(disconnect));
+    (void)settle();
+    e = last_event(IOTC_EV_DISCONNECTED);
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_SERVER_DISCONNECT, e->u.disconnected.reason);
+    TEST_ASSERT_EQUAL_UINT8(0x9C, e->u.disconnected.server.code);
+    TEST_ASSERT_EQUAL_UINT16(4, e->u.disconnected.server.string_len);
+    TEST_ASSERT_EQUAL_MEMORY("move", e->u.disconnected.server.string, 4);
+    assert_not_followed(0x9C);
+}
+
+static void test_a_server_reference_in_a_connack_is_said_and_not_followed(void)
+{
+    /* Server moved, to "evil.example". */
+    static const uint8_t connack[] = {
+        0x20, 0x12, 0x00, 0x9D, 0x0F,
+        0x1C, 0x00, 0x0C, 'e', 'v', 'i', 'l', '.', 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+    };
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    (void)settle();
+    fake_pal_server_sends(&pal, connack, sizeof(connack));
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_CONNACK_REFUSED, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
+    assert_not_followed(0x9D);
+}
+
 static void test_a_server_going_down_is_retried_with_the_normal_backoff(void)
 {
     connected();
@@ -1270,6 +1331,8 @@ int main(void)
     RUN_TEST(test_a_refused_subscription_is_reported_as_refused);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_the_servers_disconnect_reports_its_reason);
+    RUN_TEST(test_a_server_reference_in_a_disconnect_is_said_and_not_followed);
+    RUN_TEST(test_a_server_reference_in_a_connack_is_said_and_not_followed);
     RUN_TEST(test_a_server_going_down_is_retried_with_the_normal_backoff);
 #endif
 #if IOTC_MQTT_V311

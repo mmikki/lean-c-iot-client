@@ -643,6 +643,14 @@ damage that can be undone.
 
 So the cloud must not have, or build, capabilities such as:
 
+- **Moving devices to another server** by MQTT 5's Server Reference.
+  The device never follows one (CONN-11; cloud-interop.md, question 6):
+  it reconnects to the host the integrator configured, and logs
+  `mqtt.server_reference`. Give that host as the broker cluster's
+  load-balanced name, so evacuating or rebalancing a node, as EMQX can,
+  moves devices without one. Following a server's word on where to
+  connect could hand the fleet to whoever runs, or takes over, a server;
+  supporting it would need a security design of its own first.
 - **Configuration that can cut the device off:** a server address,
   keep-alive or reconnect delay that keeps the device away, or rules
   that stop it from reporting. The client's own `mqtt` domain has
