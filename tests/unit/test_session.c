@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "../abi/event_layout.h"
 #include "fixture.h"
 #include "iotc/iotc_module.h"
 #include "iotc_time.h"
@@ -768,33 +769,9 @@ static void test_a_subscription_the_transport_fails_says_send(void)
 
 /* The reason sits in what was padding: no field of the event moves, and
  * it keeps its size, so an application built before it reads the same
- * (MQTT-11). The structs as they were: */
-struct old_published {
-    uint32_t id;
-    iotc_pub_result_t result;
-    iotc_server_reason_t server;
-};
-struct old_subscription {
-    iotc_sub_t *sub;
-    bool ok;
-    uint8_t granted_qos;
-    iotc_server_reason_t server;
-};
-struct old_disconnected {
-    iotc_reason_t reason;
-    iotc_server_reason_t server;
-    int32_t tls_error;
-    uint32_t retry_in_ms;
-};
-union old_u {
-    struct old_disconnected disconnected;
-    struct old_published published;
-    struct old_subscription subscription;
-};
-
-/* Where field f of the event's member m is, from the union's start. */
-#define AT(m, f) (offsetof(iotc_event_t, u.m.f) - offsetof(iotc_event_t, u))
-
+ * (MQTT-11). event_layout.h holds the structs as they were, and checks it
+ * when compiled, here for the host and in the firmware build for the
+ * Cortex-M4; this test says so where the tests are read. */
 static void test_the_reason_moves_no_field_and_keeps_the_events_size(void)
 {
     TEST_ASSERT_EQUAL_size_t(sizeof(union old_u), sizeof(((iotc_event_t *)0)->u));
