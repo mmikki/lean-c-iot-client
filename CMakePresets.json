@@ -16,7 +16,10 @@
     { "name": "measure", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_BUILD_TYPE": "MinSizeRel", "IOTC_BUILD_TESTS": "OFF", "IOTC_MEASURE": "ON" } },
     { "name": "fwd", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "IOTC_FWD": "ON", "IOTC_BUILD_TESTS": "OFF", "IOTC_CONFIG_FILE": "${sourceDir}/config/iotc_fwd_config.h" } },
     { "name": "cov", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "IOTC_FWD": "ON", "CMAKE_C_FLAGS": "--coverage -O0" } },
-    { "name": "fuzz", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_BUILD_TYPE": "RelWithDebInfo", "IOTC_FWD": "ON", "IOTC_FUZZ": "ON", "CMAKE_C_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined" } }
+    { "name": "fuzz", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_BUILD_TYPE": "RelWithDebInfo", "IOTC_FWD": "ON", "IOTC_FUZZ": "ON", "CMAKE_C_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined" } },
+    { "name": "asan", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_FWD": "ON", "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer", "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined" } },
+    { "name": "asan311", "inherits": "base", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "IOTC_MQTT_V311": "ON", "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer", "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined" } },
+    { "name": "asan-fwd", "inherits": "fwd", "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer", "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined" } }
   ],
   "buildPresets": [
     { "name": "gcc", "configurePreset": "gcc" },
@@ -27,12 +30,17 @@
     { "name": "measure", "configurePreset": "measure", "targets": ["iotc-ref"] },
     { "name": "fwd", "configurePreset": "fwd", "targets": ["iotc-ref"] },
     { "name": "cov", "configurePreset": "cov" },
-    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg", "fuzz_rules", "fuzz_recon", "fuzz_licence", "fuzz_reg"] }
+    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg", "fuzz_rules", "fuzz_recon", "fuzz_licence", "fuzz_reg"] },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "asan311", "configurePreset": "asan311" },
+    { "name": "asan-fwd", "configurePreset": "asan-fwd", "targets": ["iotc-ref"] }
   ],
   "testPresets": [
     { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },
     { "name": "clang", "configurePreset": "clang", "output": { "outputOnFailure": true } },
     { "name": "gcc311", "configurePreset": "gcc311", "output": { "outputOnFailure": true } },
-    { "name": "cov", "configurePreset": "cov", "output": { "outputOnFailure": true } }
+    { "name": "cov", "configurePreset": "cov", "output": { "outputOnFailure": true } },
+    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
+    { "name": "asan311", "configurePreset": "asan311", "output": { "outputOnFailure": true } }
   ]
 }

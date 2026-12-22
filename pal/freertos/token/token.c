@@ -105,7 +105,18 @@ bool iotc_token_add(const uint8_t *base, size_t size)
 #include <stdlib.h>
 
 /* Test only: one slot for each file in $IOTC_TOKEN_AREAS, a directory,
- * read once and kept. */
+ * read once and kept while the library is loaded. */
+static uint8_t *files[IOTC_TOKEN_SLOTS];
+static unsigned int n_files;
+
+/* When a test unloads the library, what it read goes with it. */
+__attribute__((destructor)) static void drop_files(void)
+{
+    while (n_files > 0U) {
+        free(files[--n_files]);
+    }
+}
+
 static void add_files(void)
 {
     const char *dir = getenv("IOTC_TOKEN_AREAS");
@@ -126,6 +137,8 @@ static void add_files(void)
             buf = malloc((size_t)size);
             if (buf != NULL && (fread(buf, 1, (size_t)size, fp) != (size_t)size || !iotc_token_add(buf, (size_t)size))) {
                 free(buf);
+            } else if (buf != NULL) {
+                files[n_files++] = buf;   /* a slot each: at most IOTC_TOKEN_SLOTS */
             }
         }
         (void)fclose(fp);

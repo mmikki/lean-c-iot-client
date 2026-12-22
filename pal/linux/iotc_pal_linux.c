@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <p11-kit/pkcs11.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -239,8 +240,8 @@ void pal_unlock(iotc_pal_t *p)
 
 iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **functions)
 {
-    typedef unsigned long (*get_list_fn)(void **list);
-    get_list_fn get_list;
+    CK_C_GetFunctionList get_list;
+    CK_FUNCTION_LIST_PTR list = NULL;
 
     *functions = NULL;
     if (module_path == NULL) {
@@ -253,12 +254,14 @@ iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **function
     if (p->pkcs11 == NULL) {
         return IOTC_E_NOT_FOUND;
     }
-    /* dlsym() gives an object pointer; POSIX allows the cast. */
+    /* dlsym() gives an object pointer; POSIX allows the cast. The call is
+     * through PKCS#11's own type: calling a function through another is
+     * undefined, which the sanitizers refuse. */
     *(void **)(&get_list) = dlsym(p->pkcs11, "C_GetFunctionList");
-    if (get_list == NULL || get_list(functions) != 0UL) {
-        *functions = NULL;
+    if (get_list == NULL || get_list(&list) != CKR_OK) {
         return IOTC_E_NOT_FOUND;
     }
+    *functions = list;
     return IOTC_OK;
 }
 

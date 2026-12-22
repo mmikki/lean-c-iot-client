@@ -136,6 +136,29 @@ LIMITED_EMQX_RULES = [
 ]
 
 
+SANITIZER_LOGS = os.environ.get("IOTC_SANITIZER_LOGS")
+
+
+@pytest.fixture(autouse=True)
+def sanitizers() -> Iterator[None]:
+    """With the sanitizer build (scripts/check.sh sanitizers), what the
+    address, leak and undefined behaviour sanitizers report about the device
+    fails the test that ran it. ASAN_OPTIONS and UBSAN_OPTIONS give them
+    IOTC_SANITIZER_LOGS, a directory, for a file each. Autouse, so it is
+    set up first and torn down last: after the device has stopped, and the
+    leak sanitizer has looked at its exit."""
+    if not SANITIZER_LOGS:
+        yield
+        return
+    logs = Path(SANITIZER_LOGS)
+    before = set(logs.iterdir())
+    yield
+    reports = sorted(set(logs.iterdir()) - before)
+    if reports:
+        text = "\n".join(f"--- {r.name}\n" + "\n".join(r.read_text(errors="replace").splitlines()[:60]) for r in reports)
+        pytest.fail(f"the sanitizers reported on the device:\n{text}", pytrace=False)
+
+
 def pytest_report_header() -> str:
     return f"device: {IOTC_REF} (MQTT {'3.1.1' if V311 else '5'}, token: {TOKEN}, broker: {BROKER})"
 

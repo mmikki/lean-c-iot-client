@@ -29,7 +29,7 @@ This has three consequences:
 | Level | What it proves | Linux | FreeRTOS | Runs |
 |---|---|---|---|---|
 | **1. Static and build** | The code builds with both compilers, without warnings, in every configuration and at every log level. Its size is within MEM-2, its layout holds on the device's ABI, and static analysis finds nothing. | x86-64 container | Cortex-M4 cross-build | Every change |
-| **2. Unit** | Each module's logic, on a fake platform layer: the edge cases, each file's lines and branches to its coverage floor, the forwarder's parsers fuzzed, and the store and the fuzzers under the sanitizers | x86-64 | (shared) | Every change |
+| **2. Unit** | Each module's logic, on a fake platform layer: the edge cases, each file's lines and branches to its coverage floor, the forwarder's parsers fuzzed, and every unit test again under the sanitizers | x86-64 | (shared) | Every change |
 | **3. System, on the build host** | The client's behaviour as a whole: real TCP, TLS and MQTT, against Mosquitto and EMQX, with faults injected by tiny-test-harness's proxies. Also the Linux platform layer, and the key in a PKCS#11 token: SoftHSM2, or tpm2-pkcs11 on a software TPM | x86-64, done. arm64, planned | (none) | Every change |
 | **4. The device, emulated** | The device's own software: its platform layer, network stack, token and storage, its memory figures, and the tests that need the firmware's exit code | QEMU aarch64 virtual machine, planned | QEMU `mps2-an386`, done | Every change (FreeRTOS); nightly (Linux) |
 | **5. The device itself** | The board port (drivers, clocks, flash), real timings, the key store's hardware, physical inputs and outputs, and long runs | Raspberry Pi 5 with a TPM 2.0 module, planned | NUCLEO-C5A3ZG, planned | Pushes to main, nightly, and before a release |
@@ -275,7 +275,8 @@ flowchart LR
 | Two devices with one identity | Each waits the refused delay, so they don't take the session from each other in a fast loop; with MQTT 3.1.1, connections closed early count as refused (R-17) | 2: `test_resume.c` |
 | Attempts on the key | Through whole handshakes, the token is opened read-only, the key only signs, and calls that would write to the token or export a key are refused and counted (ID-3, ID-4) | 2: `p11_watch.c`, `test_token.c`; 3: `test_security.py` |
 | Secrets in the logs | The harness's journal knows the secrets and marks any record that held one: neither the proxy's credentials, nor the token's PIN, nor the local broker's password, nor a payload reaches anything the device writes (LOG-4) | 3: `test_connection.py`, `test_forwarder.py` |
-| Resource leaks over time | 1,000 dropped connections leave Mbed TLS's pool, its peak and FreeRTOS's heap as they were after the second (MEM-4); opening the identity 200 times stays within the fixed pool; the store runs under the sanitizers | 2: `test_identity.c`, `test_store_lfs.c`; 4: `test_memory.py` |
+| Resource leaks over time | 1,000 dropped connections leave Mbed TLS's pool, its peak and FreeRTOS's heap as they were after the second (MEM-4); opening the identity 200 times stays within the fixed pool | 2: `test_identity.c`; 4: `test_memory.py` |
+| Memory errors, leaks and undefined behaviour | Every unit test, and the whole system suite for both MQTT versions and the forwarder, run again on builds with the address, leak and undefined behaviour sanitizers. A report about the device, at any point or at its exit, fails the test that ran it. Their first run found two faults, both fixed: Mbed TLS's pool misaligned on 64-bit devices (upstream-issues.md, UP-16), and the token library called through the wrong function type | 2 and 3: `scripts/check.sh sanitizers`, CI's job `sanitizers` |
 | A power cut in the middle of a write | At every flash operation, the device comes back to what the cloud wants (CFG-6) | 4: `test_recon.py` |
 
 **Planned, to make the evidence stronger:**
@@ -289,10 +290,6 @@ flowchart LR
 - **Servers that stall or trickle.** Each connection state has a
   deadline (CONN-4). A server that stalls or sends one byte at a time at
   each step of the connection shows that the deadlines hold.
-- **The sanitizers under the system tests.** The reference application
-  built with the address, leak and undefined behaviour sanitizers, under
-  the level 3 suite, hostile scenarios included, and every unit test
-  under the sanitizers, not only the store's.
 - **A revoked server certificate,** refused through a certificate
   revocation list.
 

@@ -17,6 +17,17 @@
 #define MBEDTLS_PLATFORM_MEMORY
 #define MBEDTLS_MEMORY_BUFFER_ALLOC_C
 
+/* The pool's blocks aligned for the pointers and size_t in its headers and
+ * in what Mbed TLS keeps in them. Mbed TLS's default, 4, fits a 32-bit
+ * device only: on a 64-bit one, such as the Raspberry Pi, every header and
+ * block could be 4 bytes off, which the undefined behaviour sanitizer
+ * refuses (upstream-issues.md, UP-16). 32-bit devices keep 4, and the pool
+ * the same size. */
+#include <stdint.h>
+#if UINTPTR_MAX > 0xFFFFFFFFU
+#define MBEDTLS_MEMORY_ALIGN_MULTIPLE 8
+#endif
+
 /* --- Algorithms: what TLS needs for the suites in mbedtls-user.h ---------- */
 #undef PSA_WANT_ALG_CBC_NO_PADDING
 #undef PSA_WANT_ALG_CBC_PKCS7

@@ -3,13 +3,15 @@
 # check runs its default steps: the builds, unit tests, static analysis, the
 # system tests against Mosquitto, and the firmware tests in QEMU (TEST-1,
 # TEST-2). The job emqx, beside it, runs its step emqx: the system tests
-# marked emqx against EMQX (docs/api-design.md, section 27). Neither cancels
-# the other when it fails.
+# marked emqx against EMQX (docs/api-design.md, section 27). The job
+# sanitizers runs its step sanitizers: the unit and system tests on builds
+# with the address, leak and undefined behaviour sanitizers
+# (docs/test-strategy.md, section 6). None cancels another when it fails.
 #
 # The repository uses SHA-256 object IDs, which actions/checkout doesn't
 # handle, so the job checks out with git. The container image and the
 # pinned libraries are cached, keyed on the files that define them; when
-# the Containerfile changes, both jobs build the image, and the first to
+# the Containerfile changes, every job builds the image, and the first to
 # finish saves it.
 name: check
 
@@ -39,6 +41,8 @@ jobs:
             steps: ""
           - name: emqx
             steps: emqx
+          - name: sanitizers
+            steps: sanitizers
     steps:
       - name: Check out
         env:
