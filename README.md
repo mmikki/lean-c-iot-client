@@ -38,6 +38,7 @@ sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 | [docs/config-reconciliation.md](docs/config-reconciliation.md) | The configuration model, the default: local edits the cloud reconciles, by each domain's state |
 | [docs/config-simple.md](docs/config-simple.md) | The simple configuration model, kept for teaching |
 | [docs/configuration-models.md](docs/configuration-models.md) | The two models side by side, for students: the same tasks, what each costs |
+| [docs/test-strategy.md](docs/test-strategy.md) | How it is tested: five levels, each defined by what it proves, from the build to the hardware bench, and how a product can be tested the same way |
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
