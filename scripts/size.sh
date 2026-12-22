@@ -4,7 +4,8 @@
 # tls12+recon adds the registration module with the reconciled
 # configuration model, and tls12+reg with the simple one, on their own
 # line (REG-1); fwd
-# measures the forwarding module's (FWD-1).
+# measures the forwarding module's (FWD-1). MEM-2's configuration, tls12,
+# fails when over its budgets (mapsize.py --check; check.sh's step size).
 # In the container, which has arm-none-eabi-gcc and newlib-nano:
 #   scripts/podman.sh scripts/size.sh
 set -eu
@@ -35,5 +36,7 @@ for config in ${1:-tls12 tls13 tls12+recon tls12+reg}; do
         -DCMAKE_TOOLCHAIN_FILE="$PWD/tests/size/arm-none-eabi.cmake" >/dev/null
     cmake --build "$dir" --target iotc-size.elf >/dev/null
     echo "Cortex-M4, -Os, $config (bytes):"
-    python3 tests/size/mapsize.py "$dir/iotc-size.map"
+    check=""
+    [ "$config" = tls12 ] && check=--check
+    python3 tests/size/mapsize.py "$dir/iotc-size.map" $check
 done
