@@ -18,19 +18,33 @@ device fails the case (conftest.py, `sanitizers`).
 The packets are built with the harness's codec, which encodes any flags,
 lengths and bodies (harness MQTT-10); bytes it can't express as a packet
 follow a valid empty PUBLISH in the same write (`after_publish`).
+
+Beyond the named cases (harness MQTT-16):
+- random mutation: the proxy changes the server's packets as they pass,
+  from a seed, while commands flow. `IOTC_HOSTILE_SEEDS` says how many
+  seeds, and `IOTC_HOSTILE_SEED_BASE` the first (default 4 from 0; the
+  nightly run takes many more, from a new base each night). A failing
+  seed is in the test's name, and the journal's `fault.mqtt_mutated`
+  records hold each packet's bytes before and after;
+- a slow server: its bytes trickle in one at a time, or stop partway
+  through a packet with the connection open.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import struct
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import pytest
 
 from conftest import BACKOFF_MAX_MS, COMMAND, REPLY, SERIAL, V311, ping, pong
+from tiny_test_harness import ExpectationFailed
 from tiny_test_harness.mqtt_codec import Packet
+from tiny_test_harness.mqtt_proxy import any_mutation
 
 NOISE = f"c2d/{SERIAL}/noise"   # a topic the device didn't subscribe to
 KEEP_ALIVE_S = 5   # the shortest the broker allows for a ping timeout (conftest.py)
@@ -299,7 +313,7 @@ def test_a_server_that_breaks_every_connection_is_backed_off_from(device, link, 
     for _ in range(80):
         try:
             held = rule.wait(timeout=0.1)
-        except Exception:  # noqa: BLE001 - the harness's timeout: no CONNACK in this tenth
+        except ExpectationFailed:  # no CONNACK in this tenth of a second
             continue
         connacks += 1
         body = b"\x00\x00" + (b"" if V311 else b"\x00")
@@ -318,4 +332,115 @@ def test_a_server_that_breaks_every_connection_is_backed_off_from(device, link, 
     else:
         assert max(delays) <= BACKOFF_MAX_MS, delays
     device.wait_connected(timeout=15)
+    assert device.stop().code == 0
+
+
+# --- A server whose packets are mutated at random ---------------------------------------------
+
+SEEDS = int(os.environ.get("IOTC_HOSTILE_SEEDS", "4"))
+SEED_BASE = int(os.environ.get("IOTC_HOSTILE_SEED_BASE", "0"))
+MUTATION_RATE = 0.3   # of the server's packets: enough get through for the session to go on
+MUTATION_S = 6.0
+
+
+@pytest.mark.parametrize("seed", range(SEED_BASE, SEED_BASE + SEEDS))
+def test_a_server_whose_packets_are_mutated_at_random(seed, device, link, mqtt_proxy, cloud):
+    """For 6 s, a third of what the server sends is changed: bits flipped,
+    bodies cut or lengthened, lengths broken, packets repeated. Commands
+    flow meanwhile. Whatever the device makes of it, it doesn't crash or
+    leak, connects at most as its backoff allows, and once the server is
+    honest again, it answers."""
+    device.start("--keep-alive", KEEP_ALIVE_S)
+    device.wait_for_log("app.subscribed", ok=True)
+    connects = len(mqtt_proxy.packets("CONNECT", sender="client"))
+    mutation = mqtt_proxy.mutate(any_mutation, sender="server", rate=MUTATION_RATE, seed=seed)
+    end = time.monotonic() + MUTATION_S
+    n = 0
+    while time.monotonic() < end:
+        cloud.publish(COMMAND, ping(f"m{n}"), qos=1)
+        n += 1
+        time.sleep(0.2)
+    mutation.cancel()
+
+    assert mutation.records, "nothing was mutated"
+    connects = len(mqtt_proxy.packets("CONNECT", sender="client")) - connects
+    assert connects <= 15, f"{connects} connections in {MUTATION_S:g} s: a loop"
+    answers_ping_in_the_end(cloud, timeout=6 * KEEP_ALIVE_S)
+    assert device.stop().code == 0
+
+
+def answers_ping_in_the_end(cloud, timeout: float) -> None:
+    """The device answers a ping within `timeout`, asked again every 5 s.
+    After a hostile spell it may be reconnecting, or stalled on a length
+    until its keep-alive ends the connection. And replies whose PUBACKs
+    were mangled fill its queue of unacknowledged messages, so it drops
+    new replies (`app.not_published`, IOTC_E_FULL) until the server
+    acknowledges the old ones."""
+    asked: set[str] = set()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        ident = f"after-{len(asked)}"
+        asked.add(ident)
+        cloud.publish(COMMAND, ping(ident), qos=1)
+        until = time.monotonic() + 5
+        while (left := until - time.monotonic()) > 0:
+            try:
+                reply = cloud.wait_for_publish(REPLY, timeout=left)
+            except ExpectationFailed:
+                break
+            if reply.json().get("id") in asked:
+                return
+    pytest.fail(f"no answer to {len(asked)} pings in {timeout:g} s")
+
+
+# --- A slow server ----------------------------------------------------------------------------
+
+def test_a_server_that_trickles_its_bytes_is_still_served(device, link, mqtt_proxy, cloud):
+    """One byte each 5 ms, each its own TLS record: slow, but within every
+    limit, so the device stays connected and answers."""
+    mqtt_proxy.pace("server", chunk=1, interval=0.005)
+    device.start("--keep-alive", KEEP_ALIVE_S)
+    device.wait_for_log("app.subscribed", ok=True, timeout=15)
+    answers_ping(cloud, "slow")
+    assert not device.log_events("conn.failed")
+    assert device.stop().code == 0
+
+
+def test_a_server_that_stalls_inside_its_connack_is_timed_out(device, link, mqtt_proxy, cloud):
+    """Two bytes of the CONNACK, then nothing, with the connection open: the
+    device gives up when its CONNACK timeout ends, not never."""
+    stall = mqtt_proxy.stall("server", after=2)
+    device.start("--keep-alive", KEEP_ALIVE_S)
+    device.wait_for_log("conn.failed", reason="connack_timeout", state="mqtt_connecting", timeout=15)
+    stall.cancel()
+    device.wait_connected(timeout=15)
+    device.wait_for_log("app.subscribed", ok=True)
+    answers_ping(cloud, "after")
+    assert device.stop().code == 0
+
+
+def test_a_server_that_stalls_inside_a_packet_is_timed_out(device, link, mqtt_proxy, cloud):
+    """Three bytes of a command, then nothing, with the connection open: the
+    PINGRESP never comes either, so the keep-alive ends the connection."""
+    device.start("--keep-alive", KEEP_ALIVE_S)
+    device.wait_for_log("app.subscribed", ok=True)
+    stall = mqtt_proxy.stall("server", after=3)
+    cloud.publish(COMMAND, ping("stalled"), qos=1)
+    device.wait_for_log("conn.failed", reason="ping_timeout", state="connected", timeout=4 * KEEP_ALIVE_S)
+    stall.cancel()
+    device.wait_connected(timeout=15)
+    answers_ping(cloud, "after")
+    assert device.stop().code == 0
+
+
+def test_a_server_that_stalls_in_the_tls_handshake_is_timed_out(device, link, mqtt_proxy, cloud):
+    """The server takes the ClientHello and answers nothing, with the
+    connection open: the device gives up when its TLS deadline ends
+    (IOTC_TLS_TIMEOUT_MS, 10 s), not never."""
+    link.hold("to_client")
+    device.start("--keep-alive", KEEP_ALIVE_S)
+    device.wait_for_log("conn.failed", reason="tls", state="tls_handshake", detail="timeout", timeout=15)
+    link.release()
+    device.wait_for_log("app.subscribed", ok=True, timeout=20)
+    answers_ping(cloud, "after")
     assert device.stop().code == 0

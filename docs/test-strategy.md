@@ -270,6 +270,8 @@ flowchart LR
 | A hostile or broken server's packets | 42 named packets a server mustn't send, injected by the harness's proxy in a live session: acknowledgements for nothing sent, a second CONNACK, reserved types and flags, QoS 3, lengths too long, too short and in 5 bytes, a 256 MiB length, unknown and repeated properties, unset topic aliases, topics with a NUL, a wildcard or invalid UTF-8, malformed commands, and floods of 2,000 messages. Each is kept, with nothing malformed reaching the application, or closed and backed off from, or, when the packet never ends, ended by the keep-alive; then the device answers a ping and exits cleanly | 3: `test_hostile_server.py` |
 | A hostile CONNACK | Values MQTT 5 forbids (Receive Maximum 0, Maximum Packet Size 0, Maximum QoS 2), reserved flags and CONNACKs larger than the buffer end the attempt; odd but allowed limits are followed within the device's own; a Maximum Packet Size of 1 and a Maximum QoS of 0 refuse at the device what the server can't take, and keep the connection | 3: `test_hostile_server.py` |
 | A server that breaks every connection | Noise after every CONNACK for 8 s: no loop, each attempt waits its backoff, and with MQTT 3.1.1 the early closes count as refused (R-17) | 3: `test_hostile_server.py` |
+| A server whose packets are mutated at random | For 6 s of a live session with commands flowing, a third of the server's packets are changed by the harness's proxy: bits flipped, bodies cut or lengthened, lengths broken, packets repeated, CONNACKs and acknowledgements included. Each change comes from a seed, and the journal keeps the bytes before and after, so a failure replays. The device doesn't crash or leak, reconnects no faster than its backoff, and answers once the server is honest again. Four seeds on every change, for each MQTT version; 60 new ones each night on the sanitizer builds | 3: `test_hostile_server.py`; `scripts/check.sh hostile`, the workflow `nightly` |
+| A server that stalls or trickles | One byte at a time, each its own TLS record, is still served; a TLS handshake the server never answers ends at the TLS deadline, a CONNACK that stops after two bytes at the CONNACK timeout, and a packet that stops after three bytes at the keep-alive, with the connection held open (CONN-4) | 3: `test_hostile_server.py` |
 | A server that tries to move the device | A DISCONNECT with a Server Reference to `evil.test` is reported and not followed (CONN-11) | 3: `test_connection.py` |
 | A server that refuses, kicks or limits the device | Every CONNACK and DISCONNECT refusal code has its delay, checked against a table written apart from the code; a kick is retried at once and a refusal after it waits, and a refused device waits longer each time (CONN-9, CONN-10) | 2: `test_resume.c`; 3: `test_authorization.py`, `test_connection.py` |
 | A server that stops answering | A lost PINGRESP ends the connection; a lost PUBACK is resent with DUP; a broker that is gone is backed off from and reconnected to | 3: `test_messages.py`, `test_connection.py` |
@@ -283,15 +285,6 @@ flowchart LR
 | A power cut in the middle of a write | At every flash operation, the device comes back to what the cloud wants (CFG-6) | 4: `test_recon.py` |
 
 **Planned, to make the evidence stronger:**
-- **Random mutation of the server's packets.** Beyond the named cases:
-  bit flips, truncations and length changes on every packet of a live
-  session, from a seed the journal records so a failure replays, in
-  volume nightly. coreMQTT and Mbed TLS are fuzzed upstream; this tests
-  them as the client uses them. It needs a mutation hook in the
-  harness's proxy.
-- **Servers that stall or trickle.** Each connection state has a
-  deadline (CONN-4). A server that stalls or sends one byte at a time at
-  each step of the connection shows that the deadlines hold.
 - **A revoked server certificate,** refused through a certificate
   revocation list.
 

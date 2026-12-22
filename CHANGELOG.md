@@ -25,6 +25,13 @@ the public API.
   malformed reaching the application, or closes it and backs off; then
   it answers a ping and exits cleanly. On the sanitizer build, the leak
   sanitizer checks that exit (docs/test-strategy.md, section 6).
+- **A hostile server at random, and a slow one** (tiny-test-harness
+  0.13.0's MQTT-16): the proxy mutates a third of the server's packets
+  for 6 s of a live session, from a seed that replays a failure; four
+  seeds run on every change, and `scripts/check.sh hostile` runs many
+  more, as the new workflow `nightly` does each night from a new base. A
+  server that trickles one byte at a time is still served, and one that
+  stalls in the TLS handshake, or partway through a CONNACK or a packet, is timed out.
 - **The test strategy** ([docs/test-strategy.md](docs/test-strategy.md)):
   five levels, each defined by what it proves, from the build to the
   hardware bench, with every check at the lowest level that can prove it,

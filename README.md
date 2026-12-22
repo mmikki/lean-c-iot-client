@@ -83,6 +83,7 @@ runs:
 | `tpm` | The system tests again, with the IDevID in a tpm2-pkcs11 token on a software TPM (swtpm and tpm2-abrmd; `IOTC_TOKEN=tpm`), as on the Raspberry Pi. MQTT 5 only |
 | `emqx` | Not among the default steps: the system tests marked `emqx` (connecting, messages, the access rules, reconciliation) against EMQX instead of Mosquitto (`IOTC_BROKER=emqx`), for both MQTT versions. CI runs it as a job of its own, `emqx`; `scripts/check.sh emqx` runs it locally |
 | `sanitizers` | Not among the default steps: the unit tests and the system tests again, on builds with the address, leak and undefined behaviour sanitizers (presets `asan`, `asan311` and `asan-fwd`); a report about the device fails the test that ran it. CI runs it as a job of its own, `sanitizers` |
+| `hostile` | Not among the default steps: the hostile server's random mutations (`tests/system/test_hostile_server.py`) on the sanitizer builds, for `IOTC_HOSTILE_SEEDS` seeds (50) from `IOTC_HOSTILE_SEED_BASE` (0), for both MQTT versions. The workflow `nightly` runs 60 from a new base each night |
 | `firmware` | The reference firmware for QEMU's mps2-an386, and its tests (`tests/firmware`) |
 
 The builds, the unit tests, `levels` and the static analysis run twice:

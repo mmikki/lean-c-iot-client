@@ -27,17 +27,26 @@
 # asan-fwd), and runs the unit tests and the system tests on those builds:
 # a report about the device fails the test that ran it
 # (docs/test-strategy.md, section 6). CI runs it as a job of its own.
+# The step hostile, not among the default ones, runs the hostile server's
+# random mutations (tests/system/test_hostile_server.py) on the sanitizer
+# builds for many seeds: IOTC_HOSTILE_SEEDS of them (50 by default) from
+# IOTC_HOSTILE_SEED_BASE (0). The nightly workflow runs it from a new base
+# each night; every change already runs four seeds in the system tests.
 # Run on the host; it uses the containers.
 #   scripts/check.sh            all default steps
 #   scripts/check.sh unit api   only these
 #   scripts/check.sh emqx       the system tests against EMQX
 #   scripts/check.sh sanitizers the unit and system tests under the sanitizers
+#   scripts/check.sh hostile    many seeds of the hostile server's mutations
 set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
 asyncapi_cli=docker.io/asyncapi/cli:6.3.0
 steps=${*:-api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy system tpm firmware}
 fuzz_s=${IOTC_FUZZ_SECONDS:-30}   # each target's run
+seeds=${IOTC_HOSTILE_SEEDS:-50}   # the step hostile's, for each MQTT version
+seed_base=${IOTC_HOSTILE_SEED_BASE:-0}
+case "$seeds$seed_base" in *[!0-9]*) echo "IOTC_HOSTILE_SEEDS and IOTC_HOSTILE_SEED_BASE are numbers" >&2; exit 2 ;; esac
 scripts/fetch.sh
 
 failed=""
@@ -65,6 +74,7 @@ for s in $steps; do
     system)   step system $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset fwd >/dev/null && cmake --build --preset fwd >/dev/null && IOTC_REF=build/fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
     emqx)     step emqx $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v IOTC_BROKER=emqx TTH_JOURNAL=build/system-emqx-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done' ;;
     sanitizers) step sanitizers $run sh -c 'san=/work/build/san; rm -rf $san && mkdir -p $san; env="ASAN_OPTIONS=log_path=$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=$san"; for p in asan asan311; do v=0; [ $p = asan311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && ctest --preset $p && env $env IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset asan-fwd >/dev/null && cmake --build --preset asan-fwd >/dev/null && env $env IOTC_REF=build/asan-fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-asan-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
+    hostile)  step hostile $run sh -c "san=/work/build/san; rm -rf \$san && mkdir -p \$san; env=\"ASAN_OPTIONS=log_path=\$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=\$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=\$san\"; for p in asan asan311; do v=0; [ \$p = asan311 ] && v=1; cmake --preset \$p >/dev/null && cmake --build --preset \$p >/dev/null && env \$env IOTC_REF=build/\$p/iotc-ref IOTC_MQTT_V311=\$v IOTC_HOSTILE_SEEDS=$seeds IOTC_HOSTILE_SEED_BASE=$seed_base TTH_JOURNAL=build/hostile-\$p.db python3 -m pytest -p no:cacheprovider -q -k random tests/system/test_hostile_server.py || exit 1; done" ;;
     tpm)      step tpm $run sh -c 'cmake --preset gcc >/dev/null && cmake --build --preset gcc >/dev/null && IOTC_REF=build/gcc/iotc-ref IOTC_TOKEN=tpm TTH_JOURNAL=build/system-tpm.db python3 -m pytest -p no:cacheprovider -q tests/system' ;;
     firmware) step firmware $run sh -c 'scripts/firmware.sh && TTH_JOURNAL=build/firmware.db python3 -m pytest -p no:cacheprovider -q tests/firmware' ;;
     *) echo "unknown step $s" >&2; exit 2 ;;
