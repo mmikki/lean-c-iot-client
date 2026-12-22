@@ -197,6 +197,13 @@ target_include_directories(iotc_json PUBLIC include)
 target_link_libraries(iotc_json PRIVATE corejson)
 target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 
+# The reference applications' commands (app/ref_commands.h), shared by the
+# Linux and FreeRTOS ones, and unit-tested on their own.
+add_library(iotc_ref_commands STATIC app/ref_commands.c)
+target_include_directories(iotc_ref_commands PUBLIC app)
+target_link_libraries(iotc_ref_commands PUBLIC iotc_json)
+target_compile_options(iotc_ref_commands PRIVATE ${IOTC_WARNINGS})
+
 # The registration module (REG-1): optional, on the public API and the
 # module interface only (api-design.md, section 5). A configuration model
 # fills its config section; an application links one of the two.
@@ -265,9 +272,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # for each configuration model: iotc-ref, reconciled, the default, and
     # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
     add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c)
-    target_link_libraries(iotc-ref PRIVATE iotc_recon iotc iotc_pal_linux)
+    target_link_libraries(iotc-ref PRIVATE iotc_recon iotc iotc_pal_linux iotc_ref_commands)
     add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c)
-    target_link_libraries(iotc-ref-simple PRIVATE iotc_cfg_simple iotc iotc_pal_linux)
+    target_link_libraries(iotc-ref-simple PRIVATE iotc_cfg_simple iotc iotc_pal_linux iotc_ref_commands)
     foreach(app iotc-ref iotc-ref-simple)
         target_compile_options(${app} PRIVATE ${IOTC_WARNINGS})
         if(IOTC_MEASURE)

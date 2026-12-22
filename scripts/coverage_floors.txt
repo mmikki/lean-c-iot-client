@@ -8,6 +8,7 @@
 # all raised to their figures, rounded down, before 0.3.0, and again
 # before 0.4.0.
 
+app/ref_commands.c             100  93   # the reference applications' commands, measured since 2026-12-22
 pal/common/iotc_log_compact.c   94  73   # pal/common measured since 2026-12-15
 pal/common/iotc_log_json.c      95  91
 pal/common/iotc_log_names.c     90  87

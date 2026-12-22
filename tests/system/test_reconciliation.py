@@ -11,7 +11,7 @@ import sys
 import time
 
 import pytest
-from conftest import COMMAND, MAINT, RECONCILING, REPLY, ROOT, SERIAL, TELEMETRY, V311, logged
+from conftest import COMMAND, MAINT, RECONCILING, REPLY, ROOT, SERIAL, TELEMETRY, V311, logged, ping, pong
 from recon_bridge import Bridge, check, digest
 from tiny_test_harness.journal import ExpectationFailed
 from tiny_test_harness.mqtt_codec import Packet
@@ -178,7 +178,7 @@ def test_nothing_goes_before_the_registration_is_stored_on_every_connection(devi
     device.start(*RECONCILING, "--qos", 0, "--state-dir", tmp_path)
     first = handler.registration()
     device.wait_for_log("app.subscribed", filter=COMMAND)
-    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    cloud.publish(COMMAND, ping(1), qos=1)
     device.wait_for_log("mqtt.gated", topic_len=len(COMMAND), qos=1)  # dropped as it arrives (REG-15)
     device.expect_no_log("app.command", duration=0.1)
     cloud.expect_no_publish(STATE, duration=1.5)  # resent registrations, but no report
@@ -264,7 +264,7 @@ def test_a_command_queued_while_away_is_dropped_before_stored(device, link, hand
     device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
     away(link, device)
 
-    cloud.publish(COMMAND, {"do": "stale"}, qos=1)  # queued: the session outlives the connection
+    cloud.publish(COMMAND, ping("stale"), qos=1)  # queued: the session outlives the connection
     mark = journal.last_seq
     link.accept_connections()
     session = logged(journal, "mqtt.session", mark, timeout=10)
@@ -276,13 +276,13 @@ def test_a_command_queued_while_away_is_dropped_before_stored(device, link, hand
     handler.ack(registration["req"], "hold", "checking")
     device.wait_for_log("app.registration_held", reason="checking")
     mark = journal.last_seq
-    cloud.publish(COMMAND, {"do": "while held"}, qos=1)
+    cloud.publish(COMMAND, ping("while-held"), qos=1)
     logged(journal, "mqtt.gated", mark, topic_len=len(COMMAND), qos=1)
 
     handler.ack(registration["req"])  # released
     device.wait_for_log("app.registered")
-    cloud.publish(COMMAND, {"do": "now"}, qos=1)
-    assert cloud.wait_for_publish(REPLY).json() == {"do": "now"}
+    cloud.publish(COMMAND, ping("now"), qos=1)
+    pong(cloud.wait_for_publish(REPLY), "now")
     assert len(device.log_events("app.command")) == 1
 
 
@@ -302,7 +302,7 @@ def test_maintenance_reaches_a_held_device_and_not_a_refused_one(device, link, h
     mark = journal.last_seq
     cloud.publish(MAINT, {"op": "update", "version": "1.2.1"}, qos=1)
     logged(journal, "app.maintenance", mark, topic=MAINT)
-    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    cloud.publish(COMMAND, ping(2), qos=1)
     logged(journal, "mqtt.gated", mark, topic_len=len(COMMAND))
 
     handler.ack(registration["req"], "refused", "not served")
@@ -326,8 +326,8 @@ def test_an_expired_command_never_arrives(device, link, handler, cloud, journal,
     device.wait_for_log("app.registered")  # the device's log is read in order
     away(link, device)
 
-    cloud.publish(COMMAND, {"do": "expired"}, qos=1, message_expiry=1)
-    cloud.publish(COMMAND, {"do": "kept"}, qos=1)
+    cloud.publish(COMMAND, ping("expired"), qos=1, message_expiry=1)
+    cloud.publish(COMMAND, ping("kept"), qos=1)
     time.sleep(2)  # past the first one's expiry, while it is queued
     mark = journal.last_seq
     link.accept_connections()

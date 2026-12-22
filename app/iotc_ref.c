@@ -21,8 +21,9 @@
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
  *   (1 by default): without --register, every --publish-every ms; with it,
  *   as the cloud's telemetry domain says;
- * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
- *   its payload on d2c/{serial}/reply, at QoS 1;
+ * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command on
+ *   d2c/{serial}/reply, at QoS 1: ping, with its uptime, and a refusal of
+ *   any other (app/ref_commands.h);
  * - subscribes to c2d/{serial}/maint at QoS 1, marked for maintenance, and
  *   logs each message, app.maintenance: with --register, they pass while
  *   the cloud holds the device, and nothing else does (REG-15);
@@ -85,6 +86,7 @@
 #include "iotc/iotc_reg.h"
 #include "iotc_pal_linux.h"
 #include "ref.h"
+#include "ref_commands.h"
 #ifdef IOTC_REF_FWD
 #include "iotc/iotc_fwd_linux.h"
 #include "iotc_log_names.h"
@@ -275,12 +277,23 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
     s->busy = true;
 }
 
+static ref_uptime_t uptime;
+
+/* A command, answered on the reply topic (ref_commands.h). */
 static void on_command(void *ctx, const iotc_rx_msg_t *m)
 {
+    char reply[REF_REPLY_MAX];
+    size_t len = 0;
+    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), reply,
+                              sizeof(reply), &len);
+
     (void)ctx;
-    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"dup\":%s",
-            escaped(m->topic, m->topic_len), m->payload_len, m->qos, m->dup ? "true" : "false");
-    publish(reply_topic, m->payload, m->payload_len, 1);
+    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
+            escaped(m->topic, m->topic_len), m->payload_len, m->qos, m->dup ? "true" : "false",
+            ref_command_name(c));
+    if (len != 0U) {
+        publish(reply_topic, (const uint8_t *)reply, len, 1);
+    }
 }
 
 /* A product would update its software or restart here, having checked
@@ -743,9 +756,12 @@ int main(int argc, char **argv)
             sizeof(client), ref_model_name);
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
     next_publish = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
+    ref_uptime_start(&uptime, next_publish);
 
     for (;;) {
         uint32_t now = pal_now_ms(&pal);
+
+        (void)ref_uptime_s(&uptime, now);   /* at least every 49 days, for its clock's wrap */
 
         if (stop_asked != 0 && !stopping) {
             stopping = true;

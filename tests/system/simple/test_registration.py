@@ -5,7 +5,7 @@ domains kept across a restart with --state-dir."""
 
 from __future__ import annotations
 
-from conftest import COMMAND, REGISTER, REPLY, SERIAL, TELEMETRY, V311, logged
+from conftest import COMMAND, REGISTER, REPLY, SERIAL, TELEMETRY, V311, logged, ping
 
 ACK_TIMEOUT_MS = 1000
 
@@ -70,7 +70,7 @@ def test_publishes_wait_for_the_acknowledgement_on_every_connection(device, link
     device.start(*REGISTERING, "--qos", 0)
     first = handler.registration()
     device.wait_for_log("app.subscribed", filter=COMMAND)
-    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
+    cloud.publish(COMMAND, ping(1), qos=1)
     device.wait_for_log("mqtt.gated", topic_len=len(COMMAND), qos=1)
     device.expect_no_log("app.command", duration=0.5)
     cloud.expect_no_publish(REPLY, duration=0.5)

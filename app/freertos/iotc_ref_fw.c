@@ -15,8 +15,9 @@
  *   TAG_QOS (1 by default), from a task of its own: iotc_publish() from
  *   another task wakes the client's loop. Without TAG_REGISTER, every
  *   TAG_PUBLISH_EVERY ms; with it, as the cloud's telemetry domain says;
- * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command with
- *   its payload on d2c/{serial}/reply, at QoS 1;
+ * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command on
+ *   d2c/{serial}/reply, at QoS 1: ping, with its uptime, and a refusal of
+ *   any other (app/ref_commands.h);
  * - with TAG_REGISTER, registers, with the "app" section, and gives the
  *   telemetry domain to the configuration reconciliation module
  *   (docs/config-reconciliation.md), as iotc-ref --register: telemetry is
@@ -62,6 +63,7 @@
 #include "iotc_pal_freertos.h"
 #include "iotc_token.h"
 #include "recon_cbor.h"
+#include "ref_commands.h"
 #include "test_entropy.h"
 
 /* The settings area's tags (tests/firmware/area.py writes them). */
@@ -272,12 +274,24 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
     }
 }
 
+static ref_uptime_t uptime;
+
+/* A command, answered on the reply topic (ref_commands.h). It runs in the
+ * client's task, as the main loop that counts the uptime does. */
 static void on_command(void *ctx, const iotc_rx_msg_t *m)
 {
+    char reply[REF_REPLY_MAX];
+    size_t len = 0;
+    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), reply,
+                              sizeof(reply), &len);
+
     (void)ctx;
-    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"dup\":%s",
-            escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, m->dup ? "true" : "false");
-    publish(reply_topic, m->payload, m->payload_len, 1);
+    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
+            escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, m->dup ? "true" : "false",
+            ref_command_name(c));
+    if (len != 0U) {
+        publish(reply_topic, (const uint8_t *)reply, len, 1);
+    }
 }
 
 static void on_event(void *ctx, const iotc_event_t *e)
@@ -555,10 +569,13 @@ static void client_task(void *arg)
     app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%u,\"flash_ops\":%u", iotc_serial(&client),
             (unsigned int)sizeof(client), (unsigned int)flash.ops);
     running = true;
+    ref_uptime_start(&uptime, pal_now_ms(&pal));
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
 
     for (;;) {
         uint32_t now = pal_now_ms(&pal);
+
+        (void)ref_uptime_s(&uptime, now);   /* at least every 49 days, for its clock's wrap */
 
         if (stop_asked && !stopping) {
             stopping = true;

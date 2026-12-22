@@ -1,0 +1,136 @@
+/*
+ * The reference applications' commands (app/ref_commands.h): ping with
+ * its ID and uptime, a refusal of any other, and of what can't be read;
+ * the longest reply fits; the uptime across the clock's wrap.
+ */
+#include <string.h>
+
+#include "ref_commands.h"
+#include "unity.h"
+
+static char reply[REF_REPLY_MAX];
+static size_t reply_len;
+
+void setUp(void)
+{
+    memset(reply, 0, sizeof(reply));
+    reply_len = 0;
+}
+
+void tearDown(void)
+{
+}
+
+static ref_cmd_t run(const char *cmd, uint32_t uptime_s)
+{
+    ref_cmd_t c = ref_command((const uint8_t *)cmd, strlen(cmd), uptime_s, reply, sizeof(reply), &reply_len);
+
+    TEST_ASSERT_NOT_EQUAL_size_t(0, reply_len);
+    reply[reply_len < sizeof(reply) ? reply_len : sizeof(reply) - 1U] = '\0';
+    return c;
+}
+
+static void test_ping_is_answered_with_its_id_and_the_uptime(void)
+{
+    TEST_ASSERT_EQUAL_INT(REF_CMD_PING, run("{\"do\":\"ping\",\"id\":7}", 123));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"ping\",\"id\":7,\"uptime_s\":123}", reply);
+    TEST_ASSERT_EQUAL_INT(REF_CMD_PING, run("{\"id\":\"a-1:b_2.c\",\"do\":\"ping\",\"more\":[1]}", 0));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"ping\",\"id\":\"a-1:b_2.c\",\"uptime_s\":0}", reply);
+}
+
+static void test_ping_without_an_id_is_answered_without_one(void)
+{
+    TEST_ASSERT_EQUAL_INT(REF_CMD_PING, run("{\"do\":\"ping\"}", 4294967295U));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"ping\",\"uptime_s\":4294967295}", reply);
+}
+
+static void test_a_command_it_does_not_know_is_refused(void)
+{
+    TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run("{\"do\":\"reboot\",\"id\":\"x\"}", 5));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"reboot\",\"id\":\"x\",\"error\":\"unknown\"}", reply);
+    TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run("{\"do\":\"pin\"}", 5));
+    TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run("{\"do\":\"pings\"}", 5));
+}
+
+/* Nothing the device can't vouch for is repeated in its reply. */
+static void test_what_it_cannot_read_is_refused_without_repeating_it(void)
+{
+    static const char *const bad[] = {
+        "",
+        "not json",
+        "[\"ping\"]",
+        "{}",
+        "{\"do\":1}",
+        "{\"do\":\"\"}",
+        "{\"do\":\"p i n g\"}",
+        "{\"do\":\"pi\\\"ng\"}",
+        "{\"do\":\"ping\",\"id\":\"\"}",
+        "{\"do\":\"ping\",\"id\":\"has space\"}",
+        "{\"do\":\"ping\",\"id\":-1}",
+        "{\"do\":\"ping\",\"id\":1.5}",
+        "{\"do\":\"ping\",\"id\":4294967296}",
+        "{\"do\":\"ping\",\"id\":true}",
+        "{\"do\":\"ping\",\"id\":{}}",
+        "{\"do\":\"ping\",\"id\":\"123456789012345678901234567890123\"}",
+        "{\"do\":\"123456789012345678901234567890123\"}",
+        "{\"do\":\"ping\"",
+    };
+
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(REF_CMD_MALFORMED, run(bad[i], 1), bad[i]);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("{\"error\":\"malformed\"}", reply, bad[i]);
+    }
+}
+
+static void test_the_longest_reply_fits(void)
+{
+    const char *cmd = "{\"do\":\"abcdefghijklmnopqrstuvwxyz012345\",\"id\":\"abcdefghijklmnopqrstuvwxyz012345\"}";
+
+    TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run(cmd, 1));
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(REF_REPLY_MAX, reply_len);
+    TEST_ASSERT_EQUAL_INT(REF_CMD_PING, run("{\"do\":\"ping\",\"id\":\"abcdefghijklmnopqrstuvwxyz012345\"}",
+                                            4294967295U));
+}
+
+static void test_a_reply_that_does_not_fit_is_none(void)
+{
+    char small[8];
+    size_t len = 99;
+
+    (void)ref_command((const uint8_t *)"{\"do\":\"ping\"}", 13, 1, small, sizeof(small), &len);
+    TEST_ASSERT_EQUAL_size_t(0, len);
+}
+
+static void test_the_names_in_the_log(void)
+{
+    TEST_ASSERT_EQUAL_STRING("ping", ref_command_name(REF_CMD_PING));
+    TEST_ASSERT_EQUAL_STRING("unknown", ref_command_name(REF_CMD_UNKNOWN));
+    TEST_ASSERT_EQUAL_STRING("malformed", ref_command_name(REF_CMD_MALFORMED));
+}
+
+static void test_the_uptime_counts_on_across_the_clocks_wrap(void)
+{
+    ref_uptime_t u;
+
+    ref_uptime_start(&u, 4294966000U);   /* 1,296 ms before the wrap */
+    TEST_ASSERT_EQUAL_UINT32(0, ref_uptime_s(&u, 4294966999U));
+    TEST_ASSERT_EQUAL_UINT32(1, ref_uptime_s(&u, 4294967295U));
+    TEST_ASSERT_EQUAL_UINT32(3, ref_uptime_s(&u, 2000U));   /* 3,296 ms in all */
+    TEST_ASSERT_EQUAL_UINT32(3, ref_uptime_s(&u, 2000U));
+    TEST_ASSERT_EQUAL_UINT32(3, ref_uptime_s(&u, 2703U));   /* 3,999 */
+    TEST_ASSERT_EQUAL_UINT32(4, ref_uptime_s(&u, 2704U));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_ping_is_answered_with_its_id_and_the_uptime);
+    RUN_TEST(test_ping_without_an_id_is_answered_without_one);
+    RUN_TEST(test_a_command_it_does_not_know_is_refused);
+    RUN_TEST(test_what_it_cannot_read_is_refused_without_repeating_it);
+    RUN_TEST(test_the_longest_reply_fits);
+    RUN_TEST(test_a_reply_that_does_not_fit_is_none);
+    RUN_TEST(test_the_names_in_the_log);
+    RUN_TEST(test_the_uptime_counts_on_across_the_clocks_wrap);
+    return UNITY_END();
+}
