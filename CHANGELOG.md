@@ -11,6 +11,16 @@ the public API.
 
 ### Added
 
+- **The test strategy** ([docs/test-strategy.md](docs/test-strategy.md)):
+  five levels, each defined by what it proves, from the build to the
+  hardware bench, with every check at the lowest level that can prove it,
+  so the whole application is tested without hardware on every change.
+  Its section 6 sets out the evidence that the client stays safe under
+  pressure: a hostile server, a forged peer, malformed data and years of
+  running. Planned with it: a hostile-server suite and the sanitizers
+  under the system tests, the system tests on arm64, Linux in a QEMU
+  aarch64 virtual machine, and the reference application's sensor
+  interface.
 - **A watcher for the rules on GitHub:** `.github/workflows/settings.yml`
   compares the repository's settings and rulesets with
   `.github/settings-expected.json` every hour, and opens an issue for the

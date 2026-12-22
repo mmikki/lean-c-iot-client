@@ -657,14 +657,18 @@ The tests never set the STM32's read protection (RDP) or TrustZone
 (TZEN) option bytes: those can lock the chip so that only a person can
 recover it.
 
-**Security.** The repository is private, so only its collaborators can
-start jobs on the bench. If it ever becomes public, a pull request from a
-fork could run code on the Pi, inside the owner's network. Before that:
+**Security.** The repository is public, so a job started by a pull
+request could run a fork's code on the Pi, inside the owner's network.
+So:
 
-- run the `hw-bench` jobs only on pushes to main or when started by hand
-  (`workflow_dispatch`), never on `pull_request`;
-- require approval for workflows from outside contributors;
-- put the bench on a network segment of its own.
+- the `hw-bench` jobs run only on pushes to main, on a schedule, or when
+  started by hand (`workflow_dispatch`), never on `pull_request`;
+- workflows from outside contributors need approval;
+- the bench has a network segment of its own.
+
+The bench is level 5 of the test strategy
+([test-strategy.md](test-strategy.md)): it runs what only hardware shows,
+and a merge doesn't wait for it.
 
 **What remains manual:** the first setup (OS, runner, wiring, the TPM's
 token), and a Pi that neither its watchdog nor the power plug brings back.
