@@ -119,6 +119,12 @@ function(iotc_firmware name)
         --specs=nosys.specs -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${name}.map)
 endfunction()
 
+# MQTT-11's event layout on the devices' ABI, checked by compiling it
+# (tests/abi/event_layout.h); nothing of it is linked.
+add_library(event_layout OBJECT ${ROOT}/tests/abi/event_layout.c)
+target_link_libraries(event_layout PRIVATE iotc)
+target_compile_options(event_layout PRIVATE ${IOTC_WARNINGS})
+
 iotc_firmware(boot boot.c)
 target_link_libraries(boot.axf PRIVATE iotc_log_compact)
 
