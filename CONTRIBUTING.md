@@ -33,7 +33,8 @@ the owner included.
 - **Begin the description with `Intent:`**: one line on what the change
   is for, and the plan, issue or section it comes from. Then what changed,
   how you checked it, and any judgement call you made without asking.
-- **CI must pass**: the jobs `check` and `emqx`.
+- **CI must pass**: the jobs `check`, `system`, `device`, `emqx` and
+  `sanitizers`.
 - **The owner approves it,** after its last push; a push after the
   approval voids it. Once approved and green, GitHub merges it as one
   squashed commit, with the pull request's title and description as its

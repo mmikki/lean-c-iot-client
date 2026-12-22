@@ -83,6 +83,13 @@ the public API.
 
 ### Changed
 
+- **CI's checks run in parallel:** the job `check` ran every default step
+  in turn, and had grown to over 30 minutes. Its steps are now three jobs
+  at the same time: `check` (the contract, builds, unit tests, coverage,
+  fuzzing, size and static analysis), `system` and `device` (`tpm` and
+  `firmware`). A guard in `check` fails if a default step of
+  `scripts/check.sh` runs in none of them.
+
 - **The tour is easier to follow,** with tiny-test-harness 0.12.0: its
   sequence diagram opens on the messages, with the device's log events
   behind a checkbox, "Device log events", and shows CBOR bodies, such as

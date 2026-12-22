@@ -61,8 +61,12 @@ scripts/podman.sh cmake --preset gcc && scripts/podman.sh cmake --build --preset
 ```
 
 GitHub Actions runs `scripts/check.sh` in the same container on every push
-to main and every pull request ([.github/workflows/check.yml](.github/workflows/check.yml)),
-and keeps the step logs as the run's `check-logs` artifact.
+to main and every pull request ([.github/workflows/check.yml](.github/workflows/check.yml)).
+Its default steps are split over three jobs that run at the same time:
+`check` (the contract, builds, unit tests, coverage, fuzzing, size and
+static analysis), `system` (the system tests) and `device` (`tpm` and
+`firmware`); `emqx` and `sanitizers` run beside them. Each job keeps its
+step logs as the run's `<job>-logs` artifact.
 
 `scripts/check.sh` fetches the pinned libraries (`scripts/fetch.sh`), then
 runs:
