@@ -1,6 +1,8 @@
 """What a GNU ld map file kept, per part of the client: flash and static RAM.
 
-    python3 tests/size/mapsize.py build/m4-tls12/iotc-size.map [--json]
+    python3 tests/size/mapsize.py build/m4-tls12/iotc-size.map [--json] [--check]
+
+--check fails (exit 1) when MEM-2's two lines are over their budgets.
 
 Flash is code, constants and initialised data; static RAM is initialised
 and zeroed data, the client's state and Mbed TLS's pool among it. The stack
@@ -40,6 +42,14 @@ OURS = {CORE, TLS, TOKEN, LOG, "coreMQTT 5.0.2"}
 MBEDTLS = {"Mbed TLS: TLS", "Mbed TLS: X.509", "Mbed TLS: TF-PSA-Crypto"}
 STATE = "the application's iotc_t (size_main.c)"
 REGISTRATION = {REG, SIMPLE, RECON, JSON, "coreJSON", REG_STATE}
+
+# MEM-2's budgets (decided by the owner on 2026-12-22): 32 KiB for the
+# core, coreMQTT and PAL, 96 KiB for all of the client. The size program's
+# PAL is stubs, so the FreeRTOS PAL's measured code (api-design.md, section
+# 12, step 5) is added to both lines until a device's can be measured.
+PAL_FLASH = 1609
+CORE_BUDGET = 32 * 1024
+ALL_BUDGET = 96 * 1024
 
 
 def group_of(obj: str) -> str:
@@ -122,16 +132,23 @@ def main() -> None:
     for name in dict.fromkeys(order):
         if name in sizes:
             print(f"  {name:50} {sizes[name]['flash']:7} {sizes[name]['ram']:7}")
-    for label, members in (("core and coreMQTT (MEM-2: 24 KiB)", OURS),
-                           ("Mbed TLS", MBEDTLS),
-                           ("all of the client (MEM-2: 96 KiB)", OURS | MBEDTLS | {STATE}),
-                           ("registration and its model, beside MEM-2 (REG-1)", REGISTRATION)):
+    over = []
+    for label, members, pal, budget in (
+            ("core, coreMQTT and PAL (MEM-2: 32 KiB)", OURS, PAL_FLASH, CORE_BUDGET),
+            ("Mbed TLS", MBEDTLS, 0, None),
+            ("all of the client (MEM-2: 96 KiB)", OURS | MBEDTLS | {STATE}, PAL_FLASH, ALL_BUDGET),
+            ("registration and its model, beside MEM-2 (REG-1)", REGISTRATION, 0, None)):
         if label.startswith("registration") and not REGISTRATION & sizes.keys():
             continue
-        flash = sum(sizes[g]["flash"] for g in members if g in sizes)
+        flash = sum(sizes[g]["flash"] for g in members if g in sizes) + pal
         ram = sum(sizes[g]["ram"] for g in members if g in sizes)
         print(f"  {label:50} {flash:7} {ram:7}")
-
+        if budget is not None and flash > budget:
+            over.append(f"{label}: {flash} B, {flash - budget} B over")
+    print(f"  (the PAL's {PAL_FLASH} B, the FreeRTOS PAL's as measured, counted in MEM-2's lines)")
+    if "--check" in sys.argv and over:
+        print("over MEM-2's budget: " + "; ".join(over))
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

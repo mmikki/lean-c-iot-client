@@ -75,6 +75,7 @@ runs:
 | `coverage` | The unit tests again with gcc's coverage; each file's lines and branches against its floor in `scripts/coverage_floors.txt` |
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
+| `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
 | `fuzz` | libFuzzer on the forwarder's local leg and rules (`tests/fuzz`), with the sanitizers |
 | `cppcheck`, `tidy` | Static analysis |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
@@ -92,9 +93,10 @@ and `clang` builds for its unit tests. The `fwd` preset builds `iotc-ref`
 with the client sizes the forwarder's defaults need
 (`config/iotc_fwd_config.h`), and `iotc-ref --forwarder FILE` runs it.
 
-Memory and code size are measured apart from `check.sh`:
-`scripts/memory.sh firmware` (MEM-1, MEM-4, MEM-6, in QEMU) and
-`scripts/size.sh` (MEM-2, on a Cortex-M4 at `-Os`).
+Memory is measured apart from `check.sh`: `scripts/memory.sh firmware`
+(MEM-1, MEM-4, MEM-6, in QEMU). `scripts/size.sh` with no argument gives
+the code size of every configuration, TLS 1.3 and the registration module
+among them, beside MEM-2.
 
 A device built for a UART logs numbers only. To read its log:
 

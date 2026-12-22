@@ -52,6 +52,11 @@ the public API.
 
 ### Changed
 
+- **MEM-2's code budget for the core, coreMQTT and PAL is 32 KiB,** up
+  from 24 KiB, which the core had passed by 6.7 KB (R-11). Both of
+  MEM-2's budgets are now checked by every change: `scripts/size.sh
+  tls12` fails over either, and `scripts/check.sh` runs it as the new
+  step `size`. The FreeRTOS PAL's measured 1,609 B is counted in both.
 - **A server can't move the device** (CONN-11, cloud-interop.md
   question 6): a Server Reference in a CONNACK or DISCONNECT is never
   followed, as before, now by decision. The device reconnects to its

@@ -5,7 +5,8 @@
 # analysis (CODE-1, TEST-1, D-17); the unit tests' coverage of each source
 # file, against its floor in scripts/coverage_floors.txt (scripts/coverage.py,
 # MQTT 5 build only; its figures are in build/check-coverage.log); the core at every log level and the log
-# decoder (LOG-3); the fuzz targets, briefly, with libFuzzer (SEC-1;
+# decoder (LOG-3); the code size on a Cortex-M4 against MEM-2's budgets
+# (scripts/size.sh tls12); the fuzz targets, briefly, with libFuzzer (SEC-1;
 # IOTC_FUZZ_SECONDS each, 30 by default); the reconciliation's proof of
 # concept (poc/config-reconciliation), its model and the cloud the system
 # tests use, on its Python device and again on the client's C device;
@@ -29,7 +30,7 @@ set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
 asyncapi_cli=docker.io/asyncapi/cli:6.3.0
-steps=${*:-api asyncapi gcc clang unit coverage levels decoder fuzz poc cppcheck tidy system tpm firmware}
+steps=${*:-api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy system tpm firmware}
 fuzz_s=${IOTC_FUZZ_SECONDS:-30}   # each target's run
 scripts/fetch.sh
 
@@ -49,6 +50,7 @@ for s in $steps; do
     unit)     step unit $run sh -c 'for p in gcc gcc311; do cmake --preset $p && cmake --build --preset $p && ctest --preset $p || exit 1; done' ;;
     coverage) step coverage $run sh -c 'cmake --preset cov >/dev/null && cmake --build --preset cov && find build/cov -name "*.gcda" -delete && ctest --preset cov && python3 -I scripts/coverage.py build/cov' ;;
     levels)   step levels $run sh -c 'for v in 0 1; do m=coremqtt; [ $v = 1 ] && m=coremqtt3; for l in -1 0 1 2 3; do for f in src/core/*.c; do gcc -std=c99 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -DIOTC_MQTT_V311=$v -DIOTC_LOG_LEVEL=$l -Iinclude -Ipal/include -Isrc/core -Ithird_party/$m/source/include -Ithird_party/$m/source/interface -Isrc/coremqtt -c "$f" -o /dev/null || exit 1; done; done; done' ;;
+    size)     step size $run scripts/size.sh tls12 ;;
     fuzz)     step fuzz $run sh -c "cmake --preset fuzz >/dev/null && cmake --build --preset fuzz && for t in fuzz_local_leg fuzz_rules fuzz_recon fuzz_licence fuzz_reg; do mkdir -p build/fuzz/corpus/\$t && build/fuzz/tests/fuzz/\$t -max_total_time=$fuzz_s -timeout=5 -print_final_stats=1 build/fuzz/corpus/\$t tests/fuzz/corpus/\$t || exit 1; done" ;;
     poc)      step poc $run sh -c 'for d in py c; do RECON_DEVICE=$d python3 -m pytest -p no:cacheprovider -q poc/config-reconciliation || exit 1; done' ;;
     decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl' ;;

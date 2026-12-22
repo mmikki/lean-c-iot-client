@@ -108,26 +108,25 @@ static void server_reason(const MQTTPacketInfo_t *packet, iotc_server_reason_t *
     }
 }
 #else
-/* The server's reason code and Reason String (MQTT-1); true if it named
- * another server (Server Reference), which is never followed (CONN-11).
+/* A packet's properties the client reads, skipping the others (UP-3's
+ * workaround below): for an acknowledgement, CONNACK or DISCONNECT
+ * (server), its Reason String, the first kept, and a Server Reference; for
+ * a received PUBLISH (rx), those of FWD-13. True if it read a Server
+ * Reference (server) or one of FWD-13's (rx). Reading stops at the first
+ * property that can't be read. One walk for both, to keep the code small
+ * (MEM-2).
  *
  * Workaround for coreMQTT 5.0.2 (docs/upstream-issues.md, UP-3): for an
- * incoming acknowledgement or DISCONNECT, the property buffer's end
- * (currentIndex) is left at 0, so the getters would see no properties. A
- * copy with its end set is read instead. */
-static bool server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuilder_t *props,
-                          iotc_server_reason_t *out)
+ * incoming acknowledgement, DISCONNECT or PUBLISH, the property buffer's
+ * end (currentIndex) is left at 0, so the getters would see no
+ * properties. A copy with its end set is read instead. */
+static bool read_props(const MQTTPropBuilder_t *props, iotc_server_reason_t *server, iotc_props_t *rx)
 {
     MQTTPropBuilder_t p;
     size_t index = 0;
     uint8_t type;
-    bool reference = false;
+    bool found = false;
 
-    memset(out, 0, sizeof(*out));
-    if (info->pReasonCode != NULL && info->pReasonCode->reasonCode != NULL &&
-        info->pReasonCode->reasonCodeLength > 0U) {
-        out->code = info->pReasonCode->reasonCode[0];
-    }
     if (props == NULL || props->pBuffer == NULL) {
         return false;
     }
@@ -140,15 +139,25 @@ static bool server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuil
         const char *text = NULL;
         size_t len = 0;
 
-        if (type == MQTT_REASON_STRING_ID) {
+        if (server != NULL && type == MQTT_REASON_STRING_ID) {
             st = MQTTPropGet_ReasonString(&p, &index, &text, &len);
-            if (st == MQTTSuccess && out->string == NULL) {
-                out->string = text;
-                out->string_len = (uint16_t)(len > UINT16_MAX ? UINT16_MAX : len);
+            if (st == MQTTSuccess && server->string == NULL) {
+                server->string = text;
+                server->string_len = (uint16_t)(len > UINT16_MAX ? UINT16_MAX : len);
             }
-        } else if (type == MQTT_SERVER_REF_ID) {
+        } else if (server != NULL && type == MQTT_SERVER_REF_ID) {
             st = MQTTPropGet_ServerRef(&p, &index, &text, &len);
-            reference = reference || st == MQTTSuccess;
+            found = found || st == MQTTSuccess;
+        } else if (rx != NULL && type == MQTT_PAYLOAD_FORMAT_ID) {
+            st = MQTTPropGet_PayloadFormatIndicator(&p, &index, &rx->payload_format);
+            found = found || st == MQTTSuccess;
+        } else if (rx != NULL && type == MQTT_MSG_EXPIRY_ID) {
+            st = MQTTPropGet_MessageExpiryInterval(&p, &index, &rx->expiry_s);
+            found = found || st == MQTTSuccess;
+        } else if (rx != NULL && type == MQTT_CONTENT_TYPE_ID) {
+            st = MQTTPropGet_ContentType(&p, &index, &rx->content_type, &len);
+            rx->content_type_len = (uint16_t)(len > UINT16_MAX ? UINT16_MAX : len);
+            found = found || st == MQTTSuccess;
         } else {
             st = MQTT_SkipNextProperty(&p, &index);
         }
@@ -156,7 +165,20 @@ static bool server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuil
             break;
         }
     }
-    return reference;
+    return found;
+}
+
+/* The server's reason code and Reason String (MQTT-1); true if it named
+ * another server (Server Reference), which is never followed (CONN-11). */
+static bool server_reason(const MQTTDeserializedInfo_t *info, const MQTTPropBuilder_t *props,
+                          iotc_server_reason_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (info->pReasonCode != NULL && info->pReasonCode->reasonCode != NULL &&
+        info->pReasonCode->reasonCodeLength > 0U) {
+        out->code = info->pReasonCode->reasonCode[0];
+    }
+    return read_props(props, out, NULL);
 }
 
 /* The server named another server, in its CONNACK or DISCONNECT: said,
@@ -179,52 +201,6 @@ static void server_named_another(iotc_t *c, uint8_t code)
 
 #endif
 
-#if !IOTC_MQTT_V311
-/* A received PUBLISH's properties the client knows (FWD-13): true if it
- * has any. The others are skipped. As server_reason(), a copy is read,
- * with the buffer's end set if coreMQTT left it at 0 (UP-3). */
-static bool rx_props(const MQTTPropBuilder_t *props, iotc_props_t *out)
-{
-    MQTTPropBuilder_t p;
-    size_t index = 0;
-    uint8_t type;
-    bool any = false;
-
-    memset(out, 0, sizeof(*out));
-    if (props == NULL || props->pBuffer == NULL) {
-        return false;
-    }
-    p = *props;
-    if (p.currentIndex == 0U) {
-        p.currentIndex = p.bufferLength;
-    }
-    while (MQTT_GetNextPropertyType(&p, &index, &type) == MQTTSuccess) {
-        MQTTStatus_t status;
-
-        if (type == MQTT_PAYLOAD_FORMAT_ID) {
-            status = MQTTPropGet_PayloadFormatIndicator(&p, &index, &out->payload_format);
-        } else if (type == MQTT_MSG_EXPIRY_ID) {
-            status = MQTTPropGet_MessageExpiryInterval(&p, &index, &out->expiry_s);
-        } else if (type == MQTT_CONTENT_TYPE_ID) {
-            size_t len = 0;
-
-            status = MQTTPropGet_ContentType(&p, &index, &out->content_type, &len);
-            out->content_type_len = (uint16_t)(len > UINT16_MAX ? UINT16_MAX : len);
-        } else {
-            status = MQTT_SkipNextProperty(&p, &index);
-            if (status != MQTTSuccess) {
-                break;
-            }
-            continue;
-        }
-        if (status != MQTTSuccess) {
-            break;
-        }
-        any = true;
-    }
-    return any;
-}
-#endif
 
 /* A message the gate keeps out (REG-15): acknowledged, as coreMQTT does
  * when this returns, and not delivered. The topic isn't logged, as it may
@@ -416,7 +392,8 @@ bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
         if (info->pPublishInfo != NULL) {
             iotc_props_t rx;
 
-            on_publish(c, info->pPublishInfo, rx_props(props, &rx) ? &rx : NULL);
+            memset(&rx, 0, sizeof(rx));
+            on_publish(c, info->pPublishInfo, read_props(props, NULL, &rx) ? &rx : NULL);
         }
         return true;
     }
