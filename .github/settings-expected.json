@@ -61,11 +61,11 @@
           "do_not_enforce_on_create": false,
           "required_status_checks": [
             "check (app 15368)",
-            "system (app 15368)",
             "device (app 15368)",
             "emqx (app 15368)",
+            "evidence (app 15368)",
             "sanitizers (app 15368)",
-            "evidence (app 15368)"
+            "system (app 15368)"
           ]
         }
       }
