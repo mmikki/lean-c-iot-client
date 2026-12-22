@@ -18,6 +18,13 @@ the public API.
   for both MQTT versions and the forwarder, on those builds. A report
   about the device fails the test that ran it (docs/test-strategy.md,
   section 6).
+- **A hostile server's tests** (`tests/system/test_hostile_server.py`):
+  42 packets a server mustn't send, injected in a live session, 11
+  hostile CONNACKs, and a server that breaks every connection. Each
+  case says whether the device keeps the connection, with nothing
+  malformed reaching the application, or closes it and backs off; then
+  it answers a ping and exits cleanly. On the sanitizer build, the leak
+  sanitizer checks that exit (docs/test-strategy.md, section 6).
 - **The test strategy** ([docs/test-strategy.md](docs/test-strategy.md)):
   five levels, each defined by what it proves, from the build to the
   hardware bench, with every check at the lowest level that can prove it,
