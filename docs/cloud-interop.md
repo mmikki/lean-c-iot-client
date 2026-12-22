@@ -335,6 +335,51 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
    twins), which the client's layout (`d2c/{serial}/...`) doesn't
    match: a profile would have to map topics, not only limits. To check
    before planning it, as with its MQTT 5 support.
+
+   **Decided by the owner on 2026-12-22: postponed (D below).** MQTT 5
+   matters too much to the client to build on IoT Hub's MQTT 3.1.1, so
+   this is analysed again when IoT Hub's MQTT v5 connection profile is
+   generally available. What Microsoft's documentation said on
+   2026-12-22:
+   - **IoT Hub, classic profile:** MQTT 3.1.1 only, and only its own
+     topics ("it only supports the documented topic names and topic
+     filters"): telemetry on `devices/{id}/messages/events/`, messages
+     to the device on `devices/{id}/messages/devicebound/#`, at most
+     five subscriptions. The CONNECT carries the user name
+     `{hub}.azure-devices.net/{deviceId}/?api-version=2021-04-12` and
+     the device ID as client ID. It doesn't keep retained messages,
+     closes the connection on a QoS 2 publish, takes a keep-alive of at
+     most 1177 s, and messages of 256 KB up and 64 KB down. A device is
+     held to its own topics, but there is nothing finer, so the broker
+     can't hold a device to its registration until the cloud releases
+     it (CLOUD-7).
+   - **IoT Hub, MQTT v5 connection profile:** in preview, "shouldn't
+     be used for production", chosen only when a hub is created, in
+     five regions. Custom topics are publish only, from templates with
+     `{deviceId}`; a device can't subscribe to them, and the cloud
+     can't send it messages, only twins and direct methods. It
+     "doesn't support topic-level RBAC for devices": a device could
+     publish on another's topic, against CLOUD-6.
+   - **Azure Event Grid's MQTT broker** (Event Grid namespaces) is a
+     general MQTT broker, MQTT 5 and 3.1.1: QoS 0 and 1, retained
+     messages, messages of 1 MB, topics of 256 bytes and 15 levels, a
+     keep-alive of at most 1160 s, 50 subscriptions a session. Its
+     topic spaces grant topics per client
+     (`${client.authenticationName}`, `${client.attributes.x}`), and
+     its client groups are queries on attributes, so CLOUD-7's limited
+     and released devices could be two groups. It takes the client's
+     name from the certificate's subject DN or a SAN, not from the
+     subject's serialNumber alone.
+
+   | Option | What it means |
+   |---|---|
+   | A: Event Grid's MQTT broker as CLOUD-3's Azure | A profile of its limits and a cloud-guide section: the client's layout and security model as they are, CLOUD-3 reworded |
+   | B: IoT Hub classic, topics mapped | A mapping layer in the core, a user name, the 3.1.1 build only; CLOUD-7 held only by the backend, not the broker |
+   | C: IoT Hub's MQTT v5 profile | Not now: a preview, nothing sent to the device, no per-device topic authorization |
+   | **D, chosen: postponed** | These findings kept; analysed again when IoT Hub's MQTT v5 profile is generally available, with subscriptions and per-device authorization to check then |
+
+   A stays possible meanwhile, as CLOUD-1 already covers any MQTT 5
+   server; it wasn't chosen now because CLOUD-3 asks for IoT Hub.
 10. **The time between a reconnect and a subscription made again.**
     **Decided by the owner on 2026-12-16** (B and D below).
 

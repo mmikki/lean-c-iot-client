@@ -680,7 +680,7 @@ section 10.1; the owner picks what to take up, and in what order.
 | Item | What it is | Needs |
 |---|---|---|
 | **The STM32C5 build, without running it** | The Nucleo's board port as far as it compiles: ST's STM32C5 drivers, startup, linker script and clocks, its size measured. The Ethernet driver and anything only the chip shows wait for the board. | Little can be checked before the board comes. |
-| **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
+| **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. Postponed by the owner on 2026-12-22 until IoT Hub's MQTT v5 connection profile is generally available (cloud-interop.md, question 9). | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
 | **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | Done on Linux (api-design.md, section 19). FreeRTOS's store waits for the Nucleo. |
 
 **Done since:** FWD-13, MQTT 5's content type, payload format and
