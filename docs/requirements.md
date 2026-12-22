@@ -195,7 +195,7 @@ milestone 3, or the hardware reference devices).
 | TLS-7 | M | P | Hold several trust anchors, so a cloud service can change its root CA without a firmware update. AWS uses Amazon Root CA 1 (RSA) and Root CA 3 (ECC). | Done | `test_tls.c` |
 | TLS-8 | M | P | Have a defined policy for certificate dates when the device has no reliable time: for example, accept a time no earlier than the firmware's build date, until SNTP or the network provides one (Q-8). | Done | `test_tls.c` |
 | TLS-9 | S | P | Ask the server for smaller TLS records (record_size_limit or max_fragment_length), so the receive buffer can be smaller. Whether AWS IoT Core honours this must be tested (R-3). | Postponed | AWS IoT Core, milestone 3 (R-3) |
-| TLS-10 | C | P | Resume TLS sessions, to shorten reconnects. AWS IoT Core does not support session tickets. | Open |  |
+| TLS-10 | C | P | Resume TLS sessions, to shorten reconnects. AWS IoT Core does not support session tickets. | Postponed | Decided by the owner on 2026-12-22: until a cloud the client targets supports resumption and the reconnect times on hardware (PERF-1) show it worth its cost. The Mbed TLS configuration has no session tickets (architecture, D-15); resumption would add code against MEM-2, and keys to protect, and TLS 1.2's resumption gives up forward secrecy. |
 
 ### 4.5 Device identity and keys
 
