@@ -90,6 +90,21 @@ TELEMETRY = f"d2c/{SERIAL}/telemetry"
 REPLY = f"d2c/{SERIAL}/reply"
 COMMAND = f"c2d/{SERIAL}/cmd"
 MAINT = f"c2d/{SERIAL}/maint"  # the reference application's maintenance (REG-15)
+
+
+def ping(ident: int | str) -> dict:
+    """The reference application's ping command (app/ref_commands.h)."""
+    return {"do": "ping", "id": ident}
+
+
+def pong(reply, ident: int | str) -> dict:
+    """Check that a reply answers ping(ident): its ID back, and the device's
+    uptime in seconds. The reply's body, as a dict."""
+    body = reply.json()
+    assert body.keys() == {"do", "id", "uptime_s"}, body
+    assert body["do"] == "ping" and body["id"] == ident, body
+    assert isinstance(body["uptime_s"], int) and body["uptime_s"] >= 0, body
+    return body
 # iotc-ref with registration and the reconciled model, answers awaited 1 s.
 RECONCILING = ("--register", "--reg-ack-timeout", 1000)
 REGISTER = f"d2c/{SERIAL}/register"

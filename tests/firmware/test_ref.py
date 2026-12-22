@@ -8,7 +8,7 @@ from __future__ import annotations
 import ssl
 
 import pytest
-from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REFUSED_MS, REPLY, SERIAL, TELEMETRY
+from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REFUSED_MS, REPLY, SERIAL, TELEMETRY, ping, pong
 
 # How long the device may take to notice that this host closed its
 # connection. About 1 close in 100, QEMU's user network loses it, and the
@@ -79,8 +79,8 @@ def test_publishes_telemetry_and_answers_commands(device, link, broker, cloud):
 
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 0}
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 1}
-    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
-    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    cloud.publish(COMMAND, ping(1), qos=1)
+    pong(cloud.wait_for_publish(REPLY), 1)
     device.wait_for_log("app.command", topic=COMMAND, qos=1, dup=False)
     device.wait_for_log("app.published", result=1)
 

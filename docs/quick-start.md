@@ -109,13 +109,13 @@ Until the cloud has stored the registration, the **gate** is shut both
 ways: it refuses everything the device would send, at once
 (`IOTC_E_GATED`), and drops what arrives on the application's topics,
 such as an old command the broker kept for the device. The test shows
-it with a command sent too early: the device acknowledges it and drops
+it with a ping sent too early, valid as it is: the device acknowledges it and drops
 it (`mqtt.gated`), so the application never sees it and nothing comes
 back to the cloud.
 
 ```
   #50   +  0.537s <- cloud      mqtt.publish topic=d2c/SN-0001/register ... {"v":1,"req":"30c7c205","serial":"SN-0001",...
-  #56   +  0.540s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "early"}'
+  #56   +  0.540s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "ping", "id": 1}'
   #58   +  0.577s <- device     log.event   ... event=mqtt.gated topic_len=15 qos=1 retain=False
   #60   +  1.078s    device     expect.passed expected=no log event app.command
   #61   +  1.578s    cloud      expect.passed expected=no message on d2c/SN-0001/reply
@@ -178,13 +178,17 @@ there.
   #99   +  4.034s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":1}'
 ```
 
-**A command.** The cloud sends `{"do": "ping"}`, and the application
-answers with the same payload.
+**A command.** The cloud pings the device, `{"do": "ping", "id": 2}`, and
+the application answers with the ping's ID and how long it has run,
+`uptime_s`: the device is there, the round trip's time shows, and a
+restart shows as an uptime that went down. A command it doesn't know it
+refuses, `"error": "unknown"`, and one it can't read, `"error":
+"malformed"` ([app/ref_commands.h](../app/ref_commands.h)).
 
 ```
-  #80   +  4.063s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "ping"}'
-  #81   +  4.105s <- device     log.event   ... event=app.command topic=c2d/SN-0001/cmd bytes=14 qos=1 dup=False
-  #83   +  4.144s <- cloud      mqtt.publish topic=d2c/SN-0001/reply qos=1 ... body=b'{"do": "ping"}'
+  #103  +  4.043s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "ping", "id": 2}'
+  #104  +  4.043s <- device     log.event   ... event=app.command topic=c2d/SN-0001/cmd bytes=23 qos=1 dup=False command=ping
+  #106  +  4.084s <- cloud      mqtt.publish topic=d2c/SN-0001/reply qos=1 ... body=b'{"do":"ping","id":2,"uptime_s":3}'
 ```
 
 **Stopping.** On SIGTERM the device sends MQTT's DISCONNECT, closes TLS,
@@ -226,7 +230,8 @@ for (;;) {
   (`IOTC_PUB_SENT`: handed to TLS).
 - **Commands come in** through a callback the application
   registered when subscribing to `c2d/SN-0001/cmd`. `iotc-ref` answers
-  each with its payload on `d2c/SN-0001/reply`.
+  each on `d2c/SN-0001/reply`: a ping with its ID and uptime, any other
+  with a refusal.
 
 A product replaces the counter with its readings, and the topic with its
 own under `d2c/{serial}/`. [api-design.md](api-design.md), section 4, has

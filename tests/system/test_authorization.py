@@ -14,6 +14,7 @@ import time
 import pytest
 from conftest import (
     BACKOFF_BASE_MS, BROKER, COMMAND, MAINT, RECONCILING, REFUSED_MS, REPLY, SERIAL, TELEMETRY, V311, logged,
+    ping, pong,
 )  # fmt: skip
 from recon_bridge import Bridge
 from tiny_test_harness.mqtt_codec import Packet
@@ -47,7 +48,7 @@ def test_a_device_is_limited_until_released(device, link, policy, handler, cloud
     handler.ack(registration["req"])  # stored, but not released at the broker
     device.wait_for_log("app.registered")
     mark = journal.last_seq
-    cloud.publish(COMMAND, {"do": "early"}, qos=1)  # Mosquitto doesn't deliver it; EMQX does, and drops the reply
+    cloud.publish(COMMAND, ping("early"), qos=1)  # Mosquitto doesn't deliver it; EMQX does, and drops the reply
     cloud.expect_no_publish(TELEMETRY, duration=2.5)
     cloud.expect_no_publish(REPLY, duration=0.1)
     if not V311:  # with 3.1.1 the broker drops it unseen
@@ -55,8 +56,8 @@ def test_a_device_is_limited_until_released(device, link, policy, handler, cloud
 
     policy.release()
     cloud.wait_for_publish(TELEMETRY)
-    cloud.publish(COMMAND, {"do": "now"}, qos=1)
-    assert cloud.wait_for_publish(REPLY).json() == {"do": "now"}
+    cloud.publish(COMMAND, ping("now"), qos=1)
+    pong(cloud.wait_for_publish(REPLY), "now")
 
     policy.hold()  # narrowed again, on the live connection
     time.sleep(0.3)  # what was already on its way

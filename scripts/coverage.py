@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The unit tests' coverage of the client's own code (TEST-1), from the cov
 preset's build, after its tests ran: lines executed, and branch outcomes
-taken at least once, for each source file under src/ and pal/linux/.
+taken at least once, for each source file under src/ and pal/linux/, and
+the reference applications' commands, which read what the cloud sends.
 
 Each file has a floor in scripts/coverage_floors.txt; the run fails if a
 file falls below its floor, or if a file has none. A floor is raised by
@@ -23,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FLOORS = ROOT / "scripts/coverage_floors.txt"
-OURS = ("src/", "pal/linux/", "pal/common/")
+OURS = ("src/", "pal/linux/", "pal/common/", "app/ref_commands.c")
 
 
 def measure(build: Path) -> dict[str, tuple[float, float]]:

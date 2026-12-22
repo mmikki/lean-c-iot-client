@@ -52,6 +52,14 @@ the public API.
 
 ### Changed
 
+- **The reference applications answer commands as a device would**
+  (`app/ref_commands.h`), on Linux and FreeRTOS alike: `{"do":"ping",
+  "id":...}` gets the ID back with the device's `uptime_s`; a command they
+  don't know gets `"error":"unknown"`, and one they can't read
+  `"error":"malformed"`, rather than an echo of what was sent. Names and
+  string IDs are 1 to 32 characters of `[A-Za-z0-9._:-]`. `app.command`
+  gains `command`: `ping`, `unknown` or `malformed`. The tours ping the
+  device, and a ping sent too early shows the gate.
 - **MEM-2's code budget for the core, coreMQTT and PAL is 32 KiB,** up
   from 24 KiB, which the core had passed by 6.7 KB (R-11). Both of
   MEM-2's budgets are now checked by every change: `scripts/size.sh

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import BROKER, COMMAND, REPLY, TELEMETRY, V311
+from conftest import BROKER, COMMAND, REPLY, TELEMETRY, V311, ping, pong
 from tiny_test_harness.mqtt_codec import Packet
 
 
@@ -17,10 +17,18 @@ def test_publishes_telemetry_and_answers_commands(device, link, broker, cloud):
 
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 0}
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 1}
-    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
-    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
-    device.wait_for_log("app.command", topic=COMMAND, qos=1, dup=False)
+    cloud.publish(COMMAND, ping(1), qos=1)
+    pong(cloud.wait_for_publish(REPLY), 1)
+    device.wait_for_log("app.command", topic=COMMAND, qos=1, dup=False, command="ping")
     device.wait_for_log("app.published", result=1)
+
+    # A device says no to what it doesn't know or can't read, rather than
+    # echo it (app/ref_commands.h).
+    cloud.publish(COMMAND, {"do": "reboot", "id": 2}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "reboot", "id": 2, "error": "unknown"}
+    cloud.publish(COMMAND, b"not json", qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"error": "malformed"}
+    device.wait_for_log("app.command", command="malformed")
 
 
 def test_a_refused_subscription_is_reported(device, link, mqtt_proxy):
@@ -61,7 +69,7 @@ def test_a_subscription_to_another_devices_topic_gets_nothing(device, link, brok
         device.wait_for_log("mqtt.refused", operation="subscribe", reason_code=refused)
     else:
         assert subscribed.get("ok") is True
-    cloud.publish("c2d/SN-9999/cmd", {"do": "ping"}, qos=1)
+    cloud.publish("c2d/SN-9999/cmd", ping(4), qos=1)
     device.expect_no_log("app.command", duration=1)
     device.expect_no_log("conn.failed", duration=0.1)
 
@@ -85,8 +93,8 @@ def test_commands_arrive_again_after_the_server_restarts(device, link, broker, c
         assert session.get("session_present") is True
         device.expect_no_log("mqtt.resubscribed", duration=0.1)
     assert journal.wait(lambda r: r.channel == "cloud" and r.type == "mqtt.subscribed", after=restarted, timeout=10)
-    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
-    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    cloud.publish(COMMAND, ping(2), qos=1)
+    pong(cloud.wait_for_publish(REPLY), 2)
 
 
 @pytest.mark.emqx
@@ -165,6 +173,6 @@ def test_a_full_tls_record_too_large_for_the_buffer_is_dropped_on_the_same_conne
     device.wait_for_log("app.subscribed", ok=True)
     mqtt_proxy.inject(Packet("PUBLISH", {"topic": COMMAND, "payload": b"x" * (16384 - 64)}))
     device.wait_for_log("mqtt.dropped", timeout=10)
-    cloud.publish(COMMAND, {"do": "ping"}, qos=1)
-    assert cloud.wait_for_publish(REPLY).json() == {"do": "ping"}
+    cloud.publish(COMMAND, ping(3), qos=1)
+    pong(cloud.wait_for_publish(REPLY), 3)
     assert not device.log_events("conn.failed")
