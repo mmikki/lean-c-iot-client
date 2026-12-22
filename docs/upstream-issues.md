@@ -134,9 +134,19 @@ as its documentation shows.
 
 ### UP-15: a server's limits outlive its connection
 
-- **Status:** to check, and to report. Found by the core's unit tests in
-  step 16 (api-design.md, 27a; 2026-12-16), `core_mqtt.c` lines 4222
-  and 4566.
+- **Status:** half fixed upstream, the other half to report. Found by
+  the core's unit tests in step 16 (api-design.md, 27a; 2026-12-16),
+  `core_mqtt.c` lines 4222 and 4566. Checked on 2026-12-22 against
+  coreMQTT's main (`1d2a3ea`, 2026-11-25):
+  - **The QoS 1 records: fixed** by `859a919` ("Recompute
+    publish-record limits from configured values on each connect",
+    2026-07-06), which starts each connect from the counts given to
+    `MQTT_InitStatefulQoS()`. Not in a release yet: the latest is
+    v5.0.2, of 2026-04-28, the one the client pins.
+  - **The server's limits: still there.** `MQTT_InitConnect()` is
+    called only from `MQTT_Init()`, and the CONNACK's decoding sets only
+    the properties it carries. No issue or pull request on it was
+    found. To report, with the owner's approval.
 - **What happens:** `MQTT_Init()` sets the server's limits in
   `connectionProperties` to MQTT's defaults (`MQTT_InitConnect()`), and
   nothing sets them again. A CONNACK changes only the properties it

@@ -519,7 +519,8 @@ The work queue, in order. Each step needs the one before it.
      certificate, with the alert's description (spike, finding 2);
    - the smallest Mbed TLS pool that passes the system tests and MEM-4's
      reconnects (R-15);
-   - MEM-2 measured as the core grows, against the 2.8 KB left (R-11).
+   - MEM-2 measured as the core grows (R-11): since 2026-12-22 against
+     its 32 KiB budget, by `scripts/check.sh`'s step `size`.
 3. ~~**The FreeRTOS PAL in QEMU,**~~ Done on 2026-12-09 (api-design.md,
    section 17): with its PKCS#11 software token on PSA (Q-2), and name
    lookup in the loop with `FreeRTOS_gethostbyname_a()` (the spike's
