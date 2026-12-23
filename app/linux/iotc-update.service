@@ -1,0 +1,28 @@
+# iotc-update: installs the signed system versions that the cloud orders, and
+# marks a system that works as good (app/linux/iotc_update.c;
+# docs/api-design.md, section 38). It runs at each start of the system, ends
+# when there is nothing under way, and its socket starts it again.
+#
+# It runs as root: RAUC's service, the boot loader's state and the restart of
+# the system are root's. iotc-ref, which faces the network, has none of that.
+[Unit]
+Description=Signed updates of the system
+Requires=iotc-update.socket
+After=iotc-update.socket dbus.socket
+# Wanted, not required: a lost partition must not stop it.
+WantsMountsFor=/update /efi
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/iotc-update
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/update
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

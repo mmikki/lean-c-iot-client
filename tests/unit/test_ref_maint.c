@@ -147,9 +147,54 @@ static void test_storage_that_fails_is_told_and_keeps_the_order_before(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, ref_maint_done(&m, &pal, true));
 }
 
+static void test_an_update_is_noted_only_by_a_device_that_takes_them(void)
+{
+    static const char json[] = "{\"op\":\"update\",\"id\":\"u-42\",\"version\":\"1.3.0\"}";
+
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_UNKNOWN, order(json));
+    m.updates = true;
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_UPDATE, order(json));
+    TEST_ASSERT_TRUE(m.update);
+    TEST_ASSERT_FALSE(m.asked);
+    TEST_ASSERT_EQUAL_STRING("u-42", m.update_id);
+    TEST_ASSERT_EQUAL_STRING("1.3.0", m.version);
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_DONE, order(json));   /* one at a time */
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_RETAINED, ref_maint_order(&m, (const uint8_t *)json, strlen(json), true));
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, ref_maint_taken(&m, &pal));
+    TEST_ASSERT_FALSE(m.update);
+    TEST_ASSERT_EQUAL_STRING("u-42", m.last);
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_DONE, order(json));
+    TEST_ASSERT_FALSE(ref_maint_start(&m, &pal));   /* no restart of its own */
+    TEST_ASSERT_EQUAL_STRING("u-42", m.last);
+}
+
+static void test_a_restart_is_taken_while_an_update_is_under_way(void)
+{
+    m.updates = true;
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_UPDATE, order("{\"op\":\"update\",\"id\":\"u-42\",\"version\":\"1.3.0\"}"));
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_RESTART, order("{\"op\":\"restart\",\"id\":\"r-17\"}"));
+    TEST_ASSERT_TRUE(m.asked);
+    m.update = false;   /* and then no update more */
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_DONE, order("{\"op\":\"update\",\"id\":\"u-43\",\"version\":\"1.3.0\"}"));
+}
+
+static void test_an_update_without_a_good_version_is_malformed(void)
+{
+    m.updates = true;
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_MALFORMED, order("{\"op\":\"update\",\"id\":\"u-42\"}"));
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_MALFORMED, order("{\"op\":\"update\",\"id\":\"u-42\",\"version\":3}"));
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_MALFORMED, order("{\"op\":\"update\",\"id\":\"u-42\",\"version\":\"a/b\"}"));
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_MALFORMED, order("{\"op\":\"update\",\"id\":\"u-42\",\"version\":\"1 2\"}"));
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_MALFORMED, order("{\"op\":\"update\",\"version\":\"1.3.0\"}"));
+    TEST_ASSERT_EQUAL_INT(REF_ORDER_UNKNOWN, order("{\"op\":\"updatE\",\"id\":\"u-42\",\"version\":\"1.3.0\"}"));
+    TEST_ASSERT_FALSE(m.update);
+}
+
 static void test_the_names_in_the_log(void)
 {
     TEST_ASSERT_EQUAL_STRING("restart", ref_order_name(REF_ORDER_RESTART));
+    TEST_ASSERT_EQUAL_STRING("update", ref_order_name(REF_ORDER_UPDATE));
     TEST_ASSERT_EQUAL_STRING("done", ref_order_name(REF_ORDER_DONE));
     TEST_ASSERT_EQUAL_STRING("retained", ref_order_name(REF_ORDER_RETAINED));
     TEST_ASSERT_EQUAL_STRING("unknown", ref_order_name(REF_ORDER_UNKNOWN));
@@ -169,6 +214,9 @@ int main(void)
     RUN_TEST(test_the_longest_id_is_kept_whole);
     RUN_TEST(test_a_damaged_record_is_as_none);
     RUN_TEST(test_storage_that_fails_is_told_and_keeps_the_order_before);
+    RUN_TEST(test_an_update_is_noted_only_by_a_device_that_takes_them);
+    RUN_TEST(test_a_restart_is_taken_while_an_update_is_under_way);
+    RUN_TEST(test_an_update_without_a_good_version_is_malformed);
     RUN_TEST(test_the_names_in_the_log);
     return UNITY_END();
 }

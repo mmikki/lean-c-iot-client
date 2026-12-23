@@ -135,7 +135,7 @@ Examples from this project:
 | A lost PINGRESP ends the connection | 3 (`test_messages.py`) | Needs a real connection, with the fault injected by the harness's proxy |
 | The IDevID in a TPM's token | 3 (`tpm`) | tpm2-pkcs11 on a software TPM is the same token, without the Pi |
 | Memory not growing across reconnects (MEM-4) | 4 (`test_memory.py`) | Needs the device's own heap and stacks |
-| An ordered reboot, a crashed kernel reset by the watchdog, a full disk | 4 (`tests/linux_vm`) | Needs a whole system: a kernel, systemd and the shipped unit |
+| An ordered reboot, a crashed kernel reset by the watchdog, a full disk, a signed update | 4 (`tests/linux_vm`) | Needs a whole system: a kernel, systemd and the shipped unit |
 | Configuration kept across a restart and a power cut, on flash (CFG-6) | 4 (`test_recon.py`) | Needs the firmware's own storage, on QEMU's emulated flash |
 | The longest blocking call, such as the token's signature (EVT-4) | 5 | Only a real CPU gives real timings |
 | The time to connect, split into DNS, TCP, TLS and MQTT (PERF-1) | 5 | Same |
@@ -289,7 +289,8 @@ flowchart LR
 | Resource leaks over time | 1,000 dropped connections leave Mbed TLS's pool, its peak and FreeRTOS's heap as they were after the second (MEM-4); opening the identity 200 times stays within the fixed pool | 2: `test_identity.c`; 4: `test_memory.py` |
 | Memory errors, leaks and undefined behaviour | Every unit test, and the whole system suite for both MQTT versions and the forwarder, run again on builds with the address, leak and undefined behaviour sanitizers. A report about the device, at any point or at its exit, fails the test that ran it. Their first run found two faults, both fixed: Mbed TLS's pool misaligned on 64-bit devices (upstream-issues.md, UP-16), and the token library called through the wrong function type | 2 and 3: `scripts/check.sh sanitizers`, CI's job `sanitizers` |
 | A power cut in the middle of a write | At every flash operation, the device comes back to what the cloud wants (CFG-6); on Linux, cuts around an order and while the configuration changes | 4: `test_recon.py`, `tests/linux_vm` |
-| A device in a very bad state | A hung program is started again, a crashed kernel and a reboot that hangs are ended by the hardware watchdog, and a full disk prevents neither the ordered reboot nor the next connection | 4: `tests/linux_vm` |
+| A device in a very bad state | A hung program is started again, a crashed kernel and a reboot that hangs are ended by the hardware watchdog, and neither a full disk, a lost data partition nor a hung D-Bus prevents the ordered reboot and the next connection | 4: `tests/linux_vm` |
+| An update that goes wrong | Foreign, expired, too old or other software than ordered is refused. After a power cut, a stuck installation or a version that can't connect, the old system runs, byte for byte as built | 4: `tests/linux_vm/test_update.py` |
 
 **Planned, to make the evidence stronger:**
 - **A revoked server certificate,** refused through a certificate

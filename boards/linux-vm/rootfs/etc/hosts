@@ -1,3 +1,3 @@
 127.0.0.1 localhost
 # QEMU's user network has the host at its gateway.
-10.0.2.2  broker.test
+10.0.2.2  broker.test updates.test

@@ -22,13 +22,20 @@ Description=iotc-ref, the reference IoT client
 # Not network-online.target: without a network, systemd waits for it for up to
 # two minutes. The client waits by itself, and is watched meanwhile.
 After=network.target
+# Its folder's partition is waited for, but not required: if it can't be
+# mounted, the program still starts, connects and takes maintenance, and only
+# keeps nothing. (systemd 256 or later; before, name the mount unit in Wants=
+# and After=.)
+WantsMountsFor=/var/lib/iotc-ref
 # No limit on the number of starts: a service that gives up is a lost device.
 StartLimitIntervalSec=0
 
 [Service]
 Type=notify
 User=iotc
-StateDirectory=iotc-ref
+# Not StateDirectory=, which requires the partition: the device would be lost
+# with it. The folder is made at installation, owned by iotc, mode 0700.
+ReadWritePaths=-/var/lib/iotc-ref
 EnvironmentFile=/etc/iotc-ref/options
 ExecStart=/usr/bin/iotc-ref --state-dir /var/lib/iotc-ref $OPTIONS
 
@@ -45,8 +52,10 @@ TimeoutStopSec=10
 
 # The cloud ordered a restart: the program ends with 3, and systemd reboots
 # the system. The program itself has no right to ("+": run as root). To
-# restart only the program, remove the next line.
-ExecStopPost=+/bin/sh -c 'if [ "$EXIT_CODE" = exited ] && [ "$EXIT_STATUS" = 3 ]; then systemctl --no-block reboot; fi'
+# restart only the program, remove the next line. It starts reboot.target
+# itself, as "systemctl reboot" asks logind first, over D-Bus: more that
+# must work.
+ExecStopPost=+/bin/sh -c 'if [ "$EXIT_CODE" = exited ] && [ "$EXIT_STATUS" = 3 ]; then systemctl --no-block --job-mode=replace-irreversibly start reboot.target; fi'
 
 NoNewPrivileges=yes
 ProtectSystem=strict

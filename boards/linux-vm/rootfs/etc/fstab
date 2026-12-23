@@ -1,3 +1,15 @@
-/dev/vda  /              ext4  defaults  0 1
+# The system itself is read-only, so that it stays what its maker built
+# (docs/api-design.md, 38.6). What it writes goes to memory, or to the data
+# partition. "nofail": without the data or the boot loader's partition it
+# still starts, and can be repaired from afar.
+/dev/root          /                  auto   ro                                              0 0
+tmpfs              /tmp               tmpfs  nosuid,nodev,size=32M                           0 0
+tmpfs              /var/tmp           tmpfs  nosuid,nodev,size=32M                           0 0
+PARTLABEL=data     /data              ext4   nosuid,nodev,noexec,nofail,x-systemd.device-timeout=5  0 2
+/data/iotc-ref     /var/lib/iotc-ref  none   bind,nofail,x-systemd.requires-mounts-for=/data  0 0
+# RAUC's and iotc-update's records: a place of their own, so that full storage
+# can't stop an update.
+PARTLABEL=update   /update            ext4   nosuid,nodev,noexec,nofail,x-systemd.device-timeout=5  0 2
+PARTLABEL=esp      /efi               vfat   umask=0077,sync,nofail,x-systemd.device-timeout=5  0 0
 # What a factory leaves: options, token, trust anchor and PIN.
-/dev/vdb  /etc/iotc-ref  ext4  ro        0 0
+/dev/vdb           /etc/iotc-ref      ext4   ro                                              0 0

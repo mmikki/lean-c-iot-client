@@ -618,6 +618,16 @@ restart's reason. The reference applications restart on
 of its own, wait for the registration that names it, and tell a person if it
 doesn't come in time.
 
+The Linux reference application also takes an update,
+`{"op":"update","id":"u-42","version":"1.3.0"}`: a version, never an address.
+The registration then has what became of it:
+`"update":{"id":"u-42","version":"1.3.0","result":"trial"}`, and once it is confirmed
+`installed`. **Answer the registration on trial:** without your answer the
+device takes its new software for cut off, and goes back. `went_back`, `refused` and
+`failed` say that the old version runs. After `failed`, order again, with a new ID.
+After the others, find out why first. Update a few devices, wait
+for `installed`, and only then the rest.
+
 **Maintenance is the last thing that may fail.** A device that can't be
 updated or restarted from afar is lost. How to build the device's side, with
 few dependencies, a small interface and a way back, is in

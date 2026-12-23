@@ -21,7 +21,8 @@
 # pinned, from its release for Debian 13 on amd64, in /opt/emqx: since 5.9
 # under the Business Source License 1.1, which the project's use, running it
 # in its tests, neither distributing nor shipping it, is within (27.6).
-# For the Linux device in QEMU: QEMU for x86-64, and what makes its disk.
+# For the Linux device in QEMU: QEMU for x86-64, UEFI firmware, GRUB, RAUC,
+# and what makes its disk.
 # Run everything through scripts/podman.sh, which mounts the repository at
 # /work.
 FROM docker.io/library/debian:trixie-slim
@@ -34,6 +35,7 @@ RUN apt-get update \
        python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
        gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
        qemu-system-x86 qemu-utils mmdebstrap e2fsprogs \
+       ovmf grub-efi-amd64-bin grub-common fdisk dosfstools mtools rauc squashfs-tools \
        swtpm tpm2-tools libtpm2-pkcs11-1 libtpm2-pkcs11-tools libtss2-tcti-swtpm0t64 \
        tpm2-abrmd libtss2-tcti-tabrmd0 dbus-daemon \
     && rm -rf /var/lib/apt/lists/* \
@@ -62,7 +64,7 @@ RUN chmod a+r /opt/asyncapi/3.0.0-without-id.json
 # kernel for virtual machines, which scripts/linux-vm.sh makes a disk of.
 RUN mkdir /opt/linux-vm \
     && mmdebstrap --variant=minbase --skip=check/empty \
-       --include=systemd,systemd-sysv,udev,initramfs-tools,linux-image-cloud-amd64,libc-ares2,softhsm2 \
+       --include=systemd,systemd-sysv,udev,initramfs-tools,linux-image-cloud-amd64,libc-ares2,softhsm2,grub-common,e2fsprogs,dbus,rauc,rauc-service \
        trixie /opt/linux-vm/root \
     && rm -rf /opt/linux-vm/root/var/cache/apt /opt/linux-vm/root/var/lib/apt/lists
 

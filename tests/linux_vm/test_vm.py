@@ -16,10 +16,19 @@ from cloud import OK
 from recon import h
 
 
-def registered(device, handler, journal, mark: int, result: str = "stored") -> dict:
+def registered(device, handler, journal, mark: int, result: str = "stored", timeout: float = 60) -> dict:
     """The next registration, answered, with its subscriptions in place."""
-    registration = handler.registration(timeout=60 * SLOW)
+    registration = handler.registration(timeout=timeout * SLOW)
     logged(journal, "app.subscribed", mark, timeout=10 * SLOW, filter=MAINT, ok=True)
+    handler.ack(registration["req"], result, None if result == "stored" else "withdrawn")
+    logged(journal, "app.registered" if result == "stored" else "app.registration_held", mark, timeout=10 * SLOW)
+    return registration
+
+
+def registered_again(handler, journal, mark: int, result: str = "stored", timeout: float = 90) -> dict:
+    """The next registration of a program that connected again by itself: its
+    session, and so its subscriptions, are still there."""
+    registration = handler.registration(timeout=timeout * SLOW)
     handler.ack(registration["req"], result, None if result == "stored" else "withdrawn")
     logged(journal, "app.registered" if result == "stored" else "app.registration_held", mark, timeout=10 * SLOW)
     return registration
@@ -146,14 +155,23 @@ def test_a_reboot_that_hangs_is_ended_by_the_hardware_watchdog(device, link, han
     mark = journal.last_seq
     device.start()
     registered(device, handler, journal, mark)
-    device.sh("mkdir -p /usr/lib/systemd/system-shutdown && "
-              "printf '#!/bin/sh\\necho hangs > /dev/ttyS0\\nkill -STOP 1\\nsleep 1000\\n' > /usr/lib/systemd/system-shutdown/hang && "
-              "chmod +x /usr/lib/systemd/system-shutdown/hang")  # fmt: skip
+    device.sh("touch /run/test-hang")  # rootfs, system-shutdown/test-hang; gone after the reset
     mark = journal.last_seq
     cloud.publish(MAINT, order("r-17"), qos=1)
     assert registered(device, handler, journal, mark)["app"]["last_order"] == "r-17"
     assert "hangs" in device.console()
-    device.sh("rm /usr/lib/systemd/system-shutdown/hang")
+
+
+def test_a_hung_d_bus_does_not_prevent_the_reboot(device, link, handler, cloud, journal):
+    mark = journal.last_seq
+    device.start()
+    registered(device, handler, journal, mark)
+    boot, mark = device.boot_id(), journal.last_seq
+    device.sh("kill -STOP $(systemctl show -P MainPID dbus)")
+    began = time.monotonic()
+    cloud.publish(MAINT, order("r-17"), qos=1)
+    assert registered(device, handler, journal, mark)["app"]["last_order"] == "r-17"
+    assert device.boot_id() != boot and time.monotonic() - began < 25 * SLOW
 
 
 def test_a_full_disk_does_not_prevent_the_restart(device, link, handler, cloud, journal):
@@ -162,7 +180,8 @@ def test_a_full_disk_does_not_prevent_the_restart(device, link, handler, cloud, 
     registered(device, handler, journal, mark)
     boot = device.boot_id()
     device.sh("setpriv --reuid=iotc --regid=iotc --clear-groups "
-              "sh -c 'cat /dev/zero > /var/lib/iotc-ref/full' || true; sync", timeout=60)  # fmt: skip
+              "sh -c 'for size in 1M 1k; do dd if=/dev/zero bs=$size status=none >> /var/lib/iotc-ref/full; sync; done' || true",
+              timeout=60)  # fmt: skip
     mark = journal.last_seq
     cloud.publish(MAINT, order("r-17"), qos=1)
     logged(journal, "app.restarting", mark, order="r-17", kept=False)
@@ -177,7 +196,7 @@ def test_a_network_that_comes_late_is_waited_for(device, link, handler, cloud, j
     mark = journal.last_seq
     device.start()
     registered(device, handler, journal, mark)
-    device.sh("mv /etc/systemd/network/wired.network /root/; sync")  # synced: the power goes next
+    device.sh("touch /data/no-network; sync")  # synced: the power goes next
     boot, mark = device.boot_id(), journal.last_seq
     device.power_off()
     device.start()
@@ -187,7 +206,7 @@ def test_a_network_that_comes_late_is_waited_for(device, link, handler, cloud, j
     assert len([r for r in journal.records(mark) if r.attributes.get("event") == "app.started"]) == 1
     assert device.sh("systemctl show -P NRestarts iotc-ref").strip() == "0" and device.boot_id() != boot
     mark = journal.last_seq
-    device.sh("mv /root/wired.network /etc/systemd/network/ && systemctl restart systemd-networkd")
+    device.sh("rm /data/no-network && systemctl start systemd-networkd")
     registered(device, handler, journal, mark)
 
 
@@ -255,3 +274,82 @@ def test_the_unit_confines_the_program(device, link, handler, cloud, journal):
         assert said.strip().endswith("wrote" if writable else "refused"), (path, said)
     assert device.sh(f"{inside} setpriv --reuid=iotc --regid=iotc --clear-groups systemctl reboot 2>&1; echo $?"
                      ).strip().splitlines()[-1] != "0"  # fmt: skip
+
+
+# The boot loader and the partitions (api-design.md, section 38). The second
+# system's partition is empty until an update fills it.
+
+SYSTEM_A = "/dev/disk/by-partlabel/system-a"
+
+
+def system_hash(device) -> str:
+    """Of what is on the disk: the kernel's memory of a mounted partition differs."""
+    return device.sh(f"dd if={SYSTEM_A} bs=1M iflag=direct status=none | sha256sum", timeout=30).split()[0]
+
+
+def grubenv(device) -> dict[str, str]:
+    return dict(line.split("=", 1) for line in device.sh("grub-editenv /efi/grubenv list").splitlines())
+
+
+def marked_good(device) -> None:
+    device.sh("until grub-editenv /efi/grubenv list | grep -q '^A_TRY=0'; do sleep 0.05; done")
+
+
+def test_the_system_stays_as_built_whatever_happens_to_it(device, link, handler, cloud, journal):
+    """Byte for byte, over an order, power cuts and a full data partition:
+    the way back of an update has to be what its maker signed."""
+    mark = journal.last_seq
+    device.start()
+    registered(device, handler, journal, mark)
+    built = system_hash(device)
+    assert f"sha256={built}" in device.sh("cat /update/rauc/central.raucs")  # as the factory recorded it
+    assert device.sh("touch /usr/bin/x || echo refused").strip().endswith("refused")
+    mark = journal.last_seq
+    cloud.publish(MAINT, order("r-17"), qos=1)
+    registered(device, handler, journal, mark)
+    device.sh("cat /dev/zero > /data/full || true; sync", timeout=60)
+    for _ in range(2):
+        mark = journal.last_seq
+        device.power_off()
+        device.start()
+        registered(device, handler, journal, mark)
+    assert system_hash(device) == built
+    assert device.sh("systemctl --failed --plain --no-legend | cat") == ""
+
+
+def test_the_boot_loader_counts_a_start_until_it_is_marked_good(device, link, handler, cloud, journal):
+    mark = journal.last_seq
+    device.start()
+    registered(device, handler, journal, mark)
+    marked_good(device)
+    assert grubenv(device) == {"ORDER": "A B", "A_OK": "1", "A_TRY": "0", "B_OK": "0", "B_TRY": "0"}
+    assert "rauc.slot=A" in device.sh("cat /proc/cmdline")
+    # Every try used up, and no other system: it starts, all the same.
+    device.sh("grub-editenv /efi/grubenv set A_TRY=1; sync")
+    mark = journal.last_seq
+    device.power_off()
+    device.start()
+    registered(device, handler, journal, mark)
+    marked_good(device)
+    assert grubenv(device)["A_TRY"] == "0"
+
+
+@pytest.mark.parametrize("partition", ["data", "esp"])
+def test_a_device_that_lost_a_partition_is_still_in_reach(partition, device, link, handler, cloud, journal):
+    """Its data's, or the boot loader's while it runs: it registers and
+    takes maintenance."""
+    mark = journal.last_seq
+    device.start()
+    registered(device, handler, journal, mark)
+    mark = journal.last_seq
+    if partition == "data":
+        device.sh("umount -l /var/lib/iotc-ref /data; dd if=/dev/urandom of=/dev/disk/by-partlabel/data bs=1M count=16 conv=fsync")
+        device.power_off()
+        device.start()
+    else:
+        device.sh("umount /efi; systemctl restart iotc-update; systemctl restart iotc-ref")
+    registered(device, handler, journal, mark)
+    boot, mark = device.boot_id(), journal.last_seq
+    cloud.publish(MAINT, order("r-17"), qos=1)
+    registered(device, handler, journal, mark)
+    assert device.boot_id() != boot

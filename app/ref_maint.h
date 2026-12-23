@@ -13,6 +13,11 @@
  * which only notes the order, so the message is acknowledged; the main
  * loop then stops the application's work, calls ref_maint_done(), and
  * restarts, also if that fails.
+ *
+ * {"op":"update","id":"u-42","version":"1.3.0"} (section 38) is for an
+ * application that has said it can update, by ref_maint_t.updates. The version
+ * has the ID's characters: who installs it checks it further. The main loop hands
+ * it on, and calls ref_maint_taken().
  */
 #ifndef REF_MAINT_H
 #define REF_MAINT_H
@@ -28,6 +33,7 @@
 
 typedef enum {
     REF_ORDER_RESTART,      /* to do: ref_maint_t.asked */
+    REF_ORDER_UPDATE,       /* to do: ref_maint_t.update */
     REF_ORDER_DONE,         /* the last one done, again; or one is under way */
     REF_ORDER_RETAINED,
     REF_ORDER_UNKNOWN,      /* another "op" */
@@ -38,6 +44,10 @@ typedef struct {
     char last[REF_NAME_MAX + 1U];   /* the last order done, as read at the start; "": none */
     char next[REF_NAME_MAX + 1U];   /* the one asked for */
     bool asked;
+    bool updates;                   /* set after ref_maint_start(): this device takes updates */
+    bool update;                    /* one is asked for: */
+    char update_id[REF_NAME_MAX + 1U];
+    char version[REF_NAME_MAX + 1U];
 } ref_maint_t;
 
 /* At the start: the last order done, from storage. true if this is the
@@ -53,7 +63,11 @@ ref_order_t ref_maint_order(ref_maint_t *m, const uint8_t *order, size_t len, bo
  * why it was reset, and is spared a write. */
 iotc_status_t ref_maint_done(const ref_maint_t *m, iotc_pal_t *pal, bool mark);
 
-/* The order's name in the log: "restart", "done", "retained", "unknown" or
+/* The update asked for is handed on: keep it as the last order done. The
+ * same one again is then not taken, whatever becomes of it. */
+iotc_status_t ref_maint_taken(ref_maint_t *m, iotc_pal_t *pal);
+
+/* The order's name in the log: "restart", "update", "done", "retained", "unknown" or
  * "malformed". */
 const char *ref_order_name(ref_order_t o);
 

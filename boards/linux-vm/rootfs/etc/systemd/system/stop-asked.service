@@ -3,7 +3,7 @@
 Description=Shut down when the test asks
 
 [Service]
-ExecStart=/bin/sh -c 'while read -r line < /dev/hvc0; do [ "$line" = stop ] && exec systemctl poweroff; done'
+ExecStart=/bin/sh -c 'while read -r line < /dev/hvc0; do [ "$line" = stop ] && exec systemctl --no-block start poweroff.target; done'
 
 [Install]
 WantedBy=multi-user.target

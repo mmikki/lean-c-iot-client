@@ -31,6 +31,16 @@ the public API.
   and `iotc-ref`. Its tests order a reboot, hang and crash the program and the
   kernel, cut the power, fill the disk and bring the network up late
   (docs/api-design.md, section 36; docs/test-strategy.md, level 4).
+- **A signed update in the Linux reference application,** as an example:
+  `{"op":"update","id":"u-42","version":"1.3.0"}` on `c2d/{serial}/maint` installs
+  that version of the system with RAUC, if its maker signed it, and keeps
+  it only once it has registered and can be updated again. Otherwise the
+  old version comes back by itself. `iotc-ref --update-socket` hands the
+  order to a small root program, `iotc-update`; the registration has what became
+  of it, `update` (docs/api-design.md, section 38). The emulated Linux
+  device has two read-only system partitions, UEFI and GRUB for it.
+- **The guide to maintenance** compares when a signature still counts, and
+  whether going back is allowed (docs/maintenance-guide.md, section 6).
 - **The reason for the last start** can be given to both platform layers,
   `iotc_pal_linux_set_boot_reason()` and
   `iotc_pal_freertos_set_boot_reason()`, for the registration.

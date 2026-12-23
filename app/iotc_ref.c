@@ -17,7 +17,7 @@
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
  *            [--forwarder FILE] [--will TOPIC]
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
- *            [--io sim] [--io-fail-every N]
+ *            [--io sim] [--io-fail-every N] [--update-socket PATH]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
@@ -69,6 +69,14 @@
  * domains the device applies, and applies them again at the next start:
  * the reconciled model needs it with --register.
  *
+ * --update-socket PATH takes orders to update the system (app/ref_maint.h),
+ * and hands them to iotc-update (app/linux/iotc_update.c), whose socket this
+ * is. The registration's application section has what became of the last
+ * one, "update"; when that changes, the client connects again, to register it.
+ * Of a system on trial it tells iotc-update that it works, once the
+ * registration is answered and maintenance is subscribed to: then it can be
+ * updated again (docs/api-design.md, section 38).
+ *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
  * tests of a server that refuses it.
@@ -102,6 +110,7 @@
 #include "ref.h"
 #include "ref_commands.h"
 #include "ref_maint.h"
+#include "linux/ref_update.h"
 #include "linux/ref_notify.h"
 #ifdef IOTC_REF_FWD
 #include "iotc/iotc_fwd_linux.h"
@@ -113,7 +122,9 @@
 #define PAYLOAD_MAX 256
 #define STOP_MS 3000U
 #define EXIT_RESTART 3          /* ordered to restart: app/linux/iotc-ref.service reboots */
+#ifndef APP_VERSION             /* the tests of an update build another */
 #define APP_VERSION "1.0.0"     /* the application's own, for its section */
+#endif
 
 static iotc_pal_t pal;
 iotc_t client;
@@ -139,6 +150,10 @@ static ref_io_t sim_table;
 static ref_io_sim_t sim;
 static ref_button_t button;
 static ref_maint_t maint;
+static ref_update_t update;
+static bool maint_subscribed;   /* since the start */
+static bool reg_answered;       /* on this connection: stored or hold */
+static bool register_again;     /* the update's result changed */
 static bool registering;
 static bool gate_open;   /* no registration, or the cloud has stored it (REG-8) */
 static char event_topic[96];
@@ -372,7 +387,13 @@ static void on_event(void *ctx, const iotc_event_t *e)
                 "\"id\":%u,\"result\":%d,\"why\":%u,\"reason_code\":%u", e->u.published.id, (int)e->u.published.result,
                 e->u.published.why, e->u.published.server.code);
         break;
+    case IOTC_EV_DISCONNECTED:
+        reg_answered = false;
+        break;
     case IOTC_EV_SUBSCRIBED:
+        if (e->u.subscription.sub == &maint_sub) {
+            maint_subscribed = e->u.subscription.ok;
+        }
         app_log(e->u.subscription.ok ? "info" : "warn", "subscribed",
                 "\"filter\":\"%s\",\"ok\":%s,\"granted_qos\":%u,\"why\":%u,\"reason_code\":%u",
                 e->u.subscription.sub->filter,
@@ -391,7 +412,17 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
     (void)ctx;
     iotc_json_str(w, "version", APP_VERSION);
     if (maint.last[0] != '\0') {
-        iotc_json_str(w, "last_order", maint.last);   /* read at the start: it was carried out */
+        iotc_json_str(w, "last_order", maint.last);   /* carried out */
+    }
+    if (update.rec.state != UPD_NONE) {
+        iotc_json_obj(w, "update");
+        iotc_json_str(w, "id", update.rec.id);
+        iotc_json_str(w, "version", update.rec.version);
+        iotc_json_str(w, "result", upd_state_name(update.rec.state));
+        if (update.rec.old_changed) {
+            iotc_json_bool(w, "old_changed", true);
+        }
+        iotc_json_end(w);
     }
     return IOTC_OK;
 }
@@ -402,6 +433,7 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
     switch (e->type) {
     case IOTC_REG_EV_REGISTERED:
         gate_open = true;
+        reg_answered = true;
         app_log("info", "registered", "");
         break;
     case IOTC_REG_EV_REFUSED:
@@ -416,10 +448,50 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
         break;
     case IOTC_REG_EV_HELD:   /* a product stops its work here: the reference has its LED */
         gate_open = false;
+        reg_answered = true;
         ref_io_safe(io);
         app_log("warn", "registration_held", "\"reason\":\"%s\"",
                 e->reason != NULL ? escaped((const uint8_t *)e->reason, strlen(e->reason)) : "");
         break;
+    }
+}
+
+static uint32_t ms_now(void *ctx)
+{
+    return pal_now_ms(ctx);
+}
+
+/* The signed update's part of the main loop: hand on an order, see what
+ * became of it, and say that a system on trial works. */
+static void look_at_update(uint32_t now, uint32_t *next)
+{
+    if (maint.update && update.order[0] == '\0') {
+        ref_update_install(&update, maint.update_id, maint.version);
+    }
+    switch (ref_update_poll(&update, now, next)) {
+    case REF_UPD_TAKEN:
+        app_log("info", "updating", "\"order\":\"%s\",\"version\":\"%s\",\"kept\":%s", maint.update_id, maint.version,
+                ref_maint_taken(&maint, client.pal) == IOTC_OK ? "true" : "false");
+        break;
+    case REF_UPD_NOT_TAKEN:
+        app_log("warn", "update_not_taken", "\"order\":\"%s\"", maint.update_id);
+        maint.update = false;
+        break;
+    case REF_UPD_CHANGED:
+        app_log("info", "update", "\"order\":\"%s\",\"version\":\"%s\",\"result\":\"%s\"", update.rec.id,
+                update.rec.version, upd_state_name(update.rec.state));
+        if (update.rec.state == UPD_RESTART) {
+            memcpy(maint.next, update.rec.id, sizeof(maint.next));   /* as if ordered to restart */
+            maint.asked = true;
+        } else if (update.rec.state != UPD_INSTALLING) {
+            register_again = true;
+        }
+        break;
+    case REF_UPD_NOTHING:
+        break;
+    }
+    if (update.rec.state == UPD_TRIAL && maint_subscribed && reg_answered) {
+        ref_update_works(&update);
     }
 }
 
@@ -645,7 +717,8 @@ int main(int argc, char **argv)
         { "will", required_argument, NULL, 'W' }, { "proxy", required_argument, NULL, 'X' },
         { "proxy-auth-file", required_argument, NULL, 'U' }, { "state-dir", required_argument, NULL, 'D' },
         { "io", required_argument, NULL, 'I' }, { "io-fail-every", required_argument, NULL, 'E' },
-        { "storage-retry-ms", required_argument, NULL, 'G' }, { NULL, 0, NULL, 0 },
+        { "storage-retry-ms", required_argument, NULL, 'G' },
+        { "update-socket", required_argument, NULL, 'Y' }, { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -660,9 +733,11 @@ int main(int argc, char **argv)
     uint32_t feed_every = 0, next_feed = 0;   /* systemd's watchdog; 0: none */
     bool stopping = false;
     bool restarting = false;
+    bool reconnecting = false;
     bool every_given = false;
     const char *telemetry_serial = NULL;
     const char *command_serial = NULL;
+    const char *update_socket = NULL;
     const char *io_kind = NULL;
     uint32_t io_fail_every = 0;
     iotc_status_t status;
@@ -723,6 +798,7 @@ int main(int argc, char **argv)
         case 'U': proxy_auth_file = optarg; break;
         case 'D': pc.state_dir = optarg; break;
         case 'I': io_kind = optarg; break;
+        case 'Y': update_socket = optarg; break;
         case 'E': io_fail_every = number(optarg); break;
         case 'W':
             will.topic = optarg;
@@ -785,6 +861,8 @@ int main(int argc, char **argv)
     if (registering && ref_maint_start(&maint, &pal)) {
         iotc_pal_linux_set_boot_reason(&pal, "reset");   /* ordered; otherwise the program can't tell */
     }
+    ref_update_open(&update, registering ? update_socket : NULL, ms_now, &pal);
+    maint.updates = update.path != NULL;
     feed_every = ref_notify_open();
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal;   /* no SA_RESTART: the wait returns at once */
@@ -854,6 +932,15 @@ int main(int argc, char **argv)
             restarting = true;   /* kept or not: full storage may be what the restart is for */
             stop_asked = 1;
         }
+        if (register_again && !stopping && iotc_state(&client) != IOTC_IDLE && reg_answered) {
+            register_again = false;
+            reconnecting = true;
+            (void)iotc_disconnect(&client);
+        }
+        if (reconnecting && !stopping && iotc_state(&client) == IOTC_IDLE) {
+            reconnecting = false;
+            (void)iotc_connect(&client);
+        }
         if (stop_asked != 0 && !stopping) {
             stopping = true;
             stop_by = now + STOP_MS;
@@ -890,7 +977,10 @@ int main(int argc, char **argv)
         if (!stopping && io != NULL && every != 0U && (int32_t)(now + REF_BUTTON_POLL_MS - next) < 0) {
             next = now + REF_BUTTON_POLL_MS;   /* the button */
         }
-        if (maint.asked && !stopping) {
+        if (!stopping) {
+            look_at_update(now, &next);
+        }
+        if ((maint.asked || register_again || (reconnecting && iotc_state(&client) == IOTC_IDLE)) && !stopping) {
             next = now;   /* the step brought an order: at once */
         }
         pal_wait(&pal, next, iotc_wait_for(&client));
