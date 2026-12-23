@@ -352,6 +352,25 @@ static void test_a_start_whose_counters_cant_be_written_fails(void)
     TEST_ASSERT_EQUAL_INT(RECON_E_STORAGE, recon_init(&dev, &hooks, SERIAL));
 }
 
+static void test_a_start_that_storage_refuses_still_reads_what_it_has(void)
+{
+    uint8_t buf[sizeof(level3)];
+
+    start();
+    uint32_t life = dev.counts.life;
+    memset(&dev, 0, sizeof(dev));
+    fail_from = writes + 1;
+    TEST_ASSERT_EQUAL_INT(RECON_E_STORAGE, recon_init(&dev, &hooks, SERIAL));
+    TEST_ASSERT_EQUAL_UINT8(2, dev.count);
+    TEST_ASSERT_EQUAL_INT((long)sizeof(level3), recon_read_content(&dev, "alpha", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_MEMORY(level3, buf, sizeof(level3));
+
+    fail_from = 0;   /* the same start again, taken now */
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_init(&dev, &hooks, SERIAL));
+    TEST_ASSERT_EQUAL_HEX32(life, dev.counts.life);
+    TEST_ASSERT_EQUAL_UINT32(2, dev.counts.report_block);
+}
+
 static void test_adding_a_domain_refuses_a_bad_name_a_second_one_too_many_and_bad_content(void)
 {
     static const uint8_t not_cbor[] = { 0x18 };
@@ -1042,6 +1061,20 @@ static void test_damaged_counters_start_a_new_life(void)
     }
 }
 
+static void test_a_damaged_audit_event_that_cant_be_voided_or_counted_fails_the_start(void)
+{
+    for (unsigned k = 2; k <= 3; k++) {   /* after the counters: the void, then the count of the lost */
+        setUp();
+        start();
+        TEST_ASSERT_EQUAL_INT(RECON_OK, edit(level5, sizeof(level5), 1000));
+        flip(RECON_ID_EVENT(head_of("alpha")->edit_seq), offsetof(recon_event_t, at), 0x01);
+        memset(&dev, 0, sizeof(dev));
+        fail_only = writes + k;
+        TEST_ASSERT_EQUAL_INT(RECON_E_STORAGE, recon_init(&dev, &hooks, SERIAL));
+        TEST_ASSERT_EQUAL_UINT8(2, dev.count);   /* the domains are read all the same */
+    }
+}
+
 static void test_a_damaged_audit_event_is_counted_lost_once(void)
 {
     static const size_t offsets[] = { offsetof(recon_event_t, at), offsetof(recon_event_t, format) };
@@ -1079,6 +1112,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_a_new_device_takes_a_life_never_0_and_keeps_it);
     RUN_TEST(test_a_start_whose_counters_cant_be_written_fails);
+    RUN_TEST(test_a_start_that_storage_refuses_still_reads_what_it_has);
     RUN_TEST(test_adding_a_domain_refuses_a_bad_name_a_second_one_too_many_and_bad_content);
     RUN_TEST(test_reading_a_content_needs_its_domain_and_the_room_for_it);
     RUN_TEST(test_a_firmware_update_converts_a_domain_and_reports_where_it_came_from);
@@ -1107,6 +1141,7 @@ int main(void)
     RUN_TEST(test_a_domain_record_with_any_bit_flipped_is_dropped_and_counted);
     RUN_TEST(test_a_content_damaged_after_the_start_isnt_read);
     RUN_TEST(test_damaged_counters_start_a_new_life);
+    RUN_TEST(test_a_damaged_audit_event_that_cant_be_voided_or_counted_fails_the_start);
     RUN_TEST(test_a_damaged_audit_event_is_counted_lost_once);
     RUN_TEST(test_the_events_of_a_damaged_domain_are_counted_lost);
     return UNITY_END();

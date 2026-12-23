@@ -95,7 +95,8 @@ enum {
     TAG_FLASH_FILE,             /* TEST ONLY: the store's flash, a host file */
     TAG_FLASH_CUT,              /* u32: TEST ONLY, cut the power at that flash operation */
     TAG_IO,                     /* u32: 1 for simulated sensors, a button and an LED */
-    TAG_IO_FAIL_EVERY           /* u32 */
+    TAG_IO_FAIL_EVERY,          /* u32 */
+    TAG_FLASH_FAIL              /* u32: TEST ONLY, not 0: the flash refuses every program and erase */
 };
 
 #define MAX_ANCHORS 4
@@ -718,7 +719,8 @@ int main(void)
     setting(&settings, TAG_CLIENT_ID, client_id, sizeof(client_id), "client id");
     setting(&settings, TAG_MODEL, model, sizeof(model), "model");
     setting(&settings, TAG_FLASH_FILE, flash_path, sizeof(flash_path), "flash file");
-    if (flash_path[0] != '\0' && !flash_file_open(&flash, flash_path, area_u32(&settings, TAG_FLASH_CUT, 0))) {
+    if (flash_path[0] != '\0' && !flash_file_open(&flash, flash_path, area_u32(&settings, TAG_FLASH_CUT, 0),
+                                                   area_u32(&settings, TAG_FLASH_FAIL, 0) != 0U)) {
         config_error("flash file: the host refused it");
     }
     qos = (uint8_t)area_u32(&settings, TAG_QOS, 1);

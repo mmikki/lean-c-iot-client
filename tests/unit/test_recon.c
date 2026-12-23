@@ -335,6 +335,9 @@ static void test_a_configuration_that_cant_work_is_refused(void)
     rcfg.fallback_span_ms = 0x80000000U;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     rcfg.fallback_span_ms = 0;
+    rcfg.storage_retry_ms = IOTC_RECON_STORAGE_MAX_MS + 1U;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.storage_retry_ms = 0;
     app[0].refuse = true;   /* the initial content isn't valid in its schema */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     TEST_ASSERT_EQUAL_STRING("initial", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
@@ -342,13 +345,21 @@ static void test_a_configuration_that_cant_work_is_refused(void)
     TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "recon.started"));
 }
 
-static void test_without_storage_it_cant_start(void)
+/* The device can still be reached: it isn't the start that fails. */
+static void test_without_storage_it_starts_from_the_initial_contents_and_says_so(void)
 {
     defaults();
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
     pal.store.none = true;
-    TEST_ASSERT_EQUAL_INT(IOTC_E_INTERNAL, iotc_recon_init(&recon, &client, &rcfg));
-    TEST_ASSERT_EQUAL_STRING("storage", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_init(&recon, &client, &rcfg));
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+    TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));
+    TEST_ASSERT_EQUAL_UINT(1, app[1].applied);
+    TEST_ASSERT_EQUAL_HEX8(0xa0, app[1].content[0]);
+    int said = last_log("recon.failed");
+    TEST_ASSERT_EQUAL_STRING("storage", fake_pal_log_str(&pal, said, "recon_why"));
+    TEST_ASSERT_EQUAL_INT(IOTC_LOG_ERROR, log_level(said));
+    TEST_ASSERT_EQUAL_INT(-1, fake_pal_find_log(&pal, "recon.started"));
 }
 
 static void test_topics_or_messages_over_the_profile_s_limits_fail_at_start(void)
@@ -989,6 +1000,169 @@ static void test_a_firmware_with_a_later_schema_converts_the_content(void)
     TEST_ASSERT_EQUAL_UINT64(1, get_uint(get(display, "from"), "schema"));
 }
 
+/* --- Storage that refuses the start's writes ------------------------------------------------ */
+
+static void time_passes(uint32_t ms)
+{
+    pal.now_ms += ms;
+    (void)settle();
+}
+
+/* Connected and subscribed, while storage refuses writes: no report. */
+static void online_but_unkept(void)
+{
+    defaults();
+    after_init = attach;
+    connected();
+    suback();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_SUBSCRIBING, iotc_recon_state(&recon));
+}
+
+static void test_a_full_storage_keeps_the_module_silent_until_it_takes_the_start(void)
+{
+    uint64_t seq = online();
+    uint64_t life = recon.dev.counts.life;
+
+    change(1, 0, 0, level5, sizeof(level5));
+    restart();
+    pal.store.write_fails = IOTC_E_FULL;
+    online_but_unkept();
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));   /* as storage has it */
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+
+    /* Nothing that couldn't be kept: a change, an edit. */
+    change(2, 1, 0, level3, sizeof(level3));
+    TEST_ASSERT_EQUAL_STRING("not_online", fake_pal_log_str(&pal, last_log("recon.ignored"), "recon_why"));
+    TEST_ASSERT_EQUAL_INT(RECON_E_STORAGE, licensed_edit("display", level3, sizeof(level3)));
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+
+    /* Room again, just before the next try, and at it. */
+    pal.store.write_fails = IOTC_OK;
+    time_passes(IOTC_RECON_STORAGE_MIN_MS - 1000U);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(RECON_E_STORAGE, licensed_edit("display", level3, sizeof(level3)));   /* not yet */
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);
+    time_passes(1000);
+    recon_span_t report = sent_cbor(OUT("state"));   /* on the same connection */
+    TEST_ASSERT_EQUAL_HEX8(0xf5, get(report, "full").p[0]);
+    TEST_ASSERT_EQUAL_UINT64(life, get_uint(report, "life"));   /* the stored one: the cloud knows it */
+    TEST_ASSERT_TRUE(get_uint(report, "seq") > seq + 1U);
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "display"), "n"));
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
+    TEST_ASSERT_TRUE(last_log("recon.started") >= 0);
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_ONLINE, iotc_recon_state(&recon));
+    change(2, 1, 0, level3, sizeof(level3));
+    TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));
+}
+
+static void test_a_new_device_with_a_full_storage_adds_its_domains_once_there_is_room(void)
+{
+    pal.store.write_fails = IOTC_E_FULL;
+    online_but_unkept();
+    TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));
+    pal.store.write_fails = IOTC_OK;
+    time_passes(IOTC_RECON_STORAGE_MIN_MS);
+    recon_span_t report = sent_cbor(OUT("state"));
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "display"), "n"));
+    TEST_ASSERT_EQUAL_UINT64(0, get_uint(entry(report, "mqtt"), "n"));
+}
+
+/* Not read either at the start, as a flash that didn't answer: what it
+ * has is applied once it does. */
+static void test_storage_back_with_its_contents_applies_them(void)
+{
+    (void)online();
+    change(1, 0, 0, level5, sizeof(level5));
+    restart();
+    pal.store.none = true;
+    online_but_unkept();
+    TEST_ASSERT_EQUAL_MEMORY(level3, app[0].content, sizeof(level3));   /* the initial content, for now */
+    pal.store.none = false;
+    time_passes(IOTC_RECON_STORAGE_MIN_MS);
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(sent_cbor(OUT("state")), "display"), "n"));
+}
+
+static void test_storage_back_while_offline_is_reported_at_the_next_connection(void)
+{
+    pal.store.write_fails = IOTC_E_FULL;
+    online_but_unkept();
+    lose();
+    pal.store.write_fails = IOTC_OK;
+    pal.resolve_result = IOTC_PAL_WOULD_BLOCK;   /* no network for the while */
+    pal.now_ms += IOTC_RECON_STORAGE_MIN_MS;
+    (void)step();
+    TEST_ASSERT_TRUE(last_log("recon.started") >= 0);
+    TEST_ASSERT_EQUAL_INT(IOTC_RECON_OFFLINE, iotc_recon_state(&recon));
+}
+
+/* Any one of a start's writes refused: the start isn't kept, and the next
+ * try is as good as a first. */
+static void test_each_write_of_a_start_can_fail(void)
+{
+    for (unsigned int k = 1; k <= 5U; k++) {   /* the counters, then four domains */
+        restart();
+        memset(&pal.store, 0, sizeof(pal.store));
+        pal.store.fail_at = k;
+        online_but_unkept();
+        time_passes(IOTC_RECON_STORAGE_MIN_MS);
+        recon_span_t report = sent_cbor(OUT("state"));
+        TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "display"), "schema"));
+        TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "telemetry"), "schema"));
+        TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "debug"), "schema"));
+        TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "mqtt"), "schema"));
+    }
+}
+
+/* A failing flash isn't worn out by the tries. */
+static void test_the_tries_grow_apart_to_an_hour(void)
+{
+    uint32_t wait = IOTC_RECON_STORAGE_MIN_MS;
+
+    defaults();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    pal.store.write_fails = IOTC_E_INTERNAL;
+    attach();
+    for (int i = 0; i < 9; i++) {
+        unsigned int before = pal.store.writes;
+
+        pal.now_ms += wait - 1U;
+        (void)step();
+        TEST_ASSERT_EQUAL_UINT(before, pal.store.writes);
+        pal.now_ms += 1U;
+        (void)step();
+        TEST_ASSERT_TRUE(pal.store.writes > before);
+        wait = wait < IOTC_RECON_STORAGE_MAX_MS / 2U ? wait * 2U : IOTC_RECON_STORAGE_MAX_MS;
+    }
+    TEST_ASSERT_EQUAL_UINT32(IOTC_RECON_STORAGE_MAX_MS, wait);
+    TEST_ASSERT_EQUAL_UINT(1, app[0].applied);   /* the application isn't told again for nothing */
+}
+
+/* A content of an older schema can be converted only at a start: a try
+ * later leaves it as it is, and never puts the empty map in its place. */
+static void test_a_content_not_converted_for_want_of_storage_is_kept_for_the_next_start(void)
+{
+    (void)online();
+    change(1, 0, 0, level5, sizeof(level5));
+    restart();
+    pal.store.write_fails = IOTC_E_FULL;
+    display_schema = 2;   /* a new firmware's first start */
+    online_but_unkept();
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));   /* converted, for the application */
+    pal.store.write_fails = IOTC_OK;
+    time_passes(IOTC_RECON_STORAGE_MIN_MS);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
+
+    restart();
+    recon_span_t display = entry(online_report(), "display");
+    display_schema = 1;
+    TEST_ASSERT_EQUAL_UINT64(2, get_uint(display, "schema"));
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(display, "n"));
+    TEST_ASSERT_EQUAL_MEMORY(level5, app[0].content, sizeof(level5));
+}
+
 /* --- With the registration (2.11) --------------------------------------------------------- */
 
 static void attach_both(void)
@@ -1387,7 +1561,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_a_new_device_starts_each_domain_from_its_initial_content_and_applies_it);
     RUN_TEST(test_a_configuration_that_cant_work_is_refused);
-    RUN_TEST(test_without_storage_it_cant_start);
+    RUN_TEST(test_without_storage_it_starts_from_the_initial_contents_and_says_so);
     RUN_TEST(test_topics_or_messages_over_the_profile_s_limits_fail_at_start);
     RUN_TEST(test_a_start_takes_the_default_resend_time_and_a_life_without_a_random_source);
 #if !IOTC_MQTT_V311
@@ -1421,6 +1595,13 @@ int main(void)
     RUN_TEST(test_reports_carry_the_life_and_an_acknowledgement_of_another_clears_nothing);
     RUN_TEST(test_a_content_rejected_before_the_application_sees_it_is_logged_with_why);
     RUN_TEST(test_a_firmware_with_a_later_schema_converts_the_content);
+    RUN_TEST(test_a_full_storage_keeps_the_module_silent_until_it_takes_the_start);
+    RUN_TEST(test_a_new_device_with_a_full_storage_adds_its_domains_once_there_is_room);
+    RUN_TEST(test_storage_back_with_its_contents_applies_them);
+    RUN_TEST(test_storage_back_while_offline_is_reported_at_the_next_connection);
+    RUN_TEST(test_each_write_of_a_start_can_fail);
+    RUN_TEST(test_the_tries_grow_apart_to_an_hour);
+    RUN_TEST(test_a_content_not_converted_for_want_of_storage_is_kept_for_the_next_start);
     RUN_TEST(test_it_reports_once_registered_and_the_registration_announces_its_limits);
     RUN_TEST(test_the_state_digest_is_the_contracts_example);
     RUN_TEST(test_the_state_digest_follows_the_content);

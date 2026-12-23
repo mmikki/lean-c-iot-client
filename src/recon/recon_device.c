@@ -235,11 +235,11 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
         }
     }
     /* A new block of report numbers: the start's one write of the counters,
-     * so numbers rise across restarts without a write for each report. */
+     * so numbers rise across restarts without a write for each report. A
+     * write refused, here or below, ends nothing: what storage has is read
+     * all the same, for the application (2.5). */
     dev->counts.report_block++;
-    if (!write_counts(dev)) {
-        return RECON_E_STORAGE;
-    }
+    bool kept = write_counts(dev);
 #if RECON_AUDIT_EVENTS
     bool dropped[RECON_MAX_DOMAINS];   /* a domain damaged: its events can't be sent, so are lost */
     uint32_t lost = 0;
@@ -288,9 +288,7 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
             memset(&ev, 0, sizeof ev);
             ev.format = FORMAT;
             ev.is_void = 1;
-            if (!write_event_at(dev, 1u + RECON_MAX_DOMAINS + k, &ev)) {
-                return RECON_E_STORAGE;
-            }
+            kept = write_event_at(dev, 1u + RECON_MAX_DOMAINS + k, &ev) && kept;
             continue;
         }
         if (ev.lost > dev->counts.lost) {
@@ -310,21 +308,17 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
         if (i < 0 || dev->domains[i].head.edit_seq < ev.seq) {
             lost += i < 0 && ev.domain < RECON_MAX_DOMAINS && dropped[ev.domain];   /* it happened */
             ev.is_void = 1;
-            if (!write_event(dev, &ev)) {
-                return RECON_E_STORAGE;
-            }
+            kept = write_event(dev, &ev) && kept;
             continue;
         }
         dev->queued++;
     }
     if (lost > 0) {
         dev->counts.lost += lost;   /* the audit's next batch says so */
-        if (!write_counts(dev)) {
-            return RECON_E_STORAGE;
-        }
+        kept = write_counts(dev) && kept;
     }
 #endif
-    return RECON_OK;
+    return kept ? RECON_OK : RECON_E_STORAGE;
 }
 
 /* --- The factory and firmware updates --------------------------------------------------- */

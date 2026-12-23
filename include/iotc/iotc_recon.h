@@ -64,6 +64,7 @@ typedef struct {
     void *verify_ctx;
     uint32_t resend_ms;                     /* 0: IOTC_RECON_RESEND_MS */
     uint32_t fallback_span_ms;              /* 0: IOTC_MQTT_FALLBACK_SPAN_MS. Shorter only for tests */
+    uint32_t storage_retry_ms;              /* 0: IOTC_RECON_STORAGE_MIN_MS. Shorter only for tests */
 } iotc_recon_config_t;
 
 /* What isn't acknowledged goes again after this long (2.3). */
@@ -82,6 +83,16 @@ typedef struct {
 #ifndef IOTC_MQTT_FALLBACK_SPAN_MS
 #define IOTC_MQTT_FALLBACK_SPAN_MS 1800000U
 #endif
+#endif
+
+/* When storage refuses the start's writes, the start is tried again after
+ * the first, then after twice as long each time, up to the second: a
+ * failing flash is written at most 24 times a day. */
+#ifndef IOTC_RECON_STORAGE_MIN_MS
+#define IOTC_RECON_STORAGE_MIN_MS 60000U
+#endif
+#ifndef IOTC_RECON_STORAGE_MAX_MS
+#define IOTC_RECON_STORAGE_MAX_MS 3600000U
 #endif
 
 /* The longest of the module's topics: c2d/{serial}/cfg/audit/ack. */
@@ -120,15 +131,24 @@ typedef struct iotc_recon {
     bool owed;                          /* something couldn't be sent: again at retry_ms */
     bool too_small_said;                /* recon.failed server_too_small, on this connection */
     uint32_t retry_ms;
+    uint32_t storage_wait_ms;           /* storage refused the start's writes: the wait now; 0: it took them */
+    uint32_t storage_ms;                /* when the start is tried again */
     iotc_mqtt_settings_t builtin;       /* the client's, before the mqtt domain */
 } iotc_recon_t;
 
 /* After iotc_init(), before the first step. Checks the configuration
  * (IOTC_E_ARG) and that the topics and messages fit the client's buffers
  * and the profile (IOTC_E_TOO_LARGE); starts the device from the PAL's
- * storage (IOTC_E_INTERNAL if storage fails), adds the firmware's new
- * domains, converts those of an older schema, applies each, and attaches
- * itself as a module. */
+ * storage, adds the firmware's new domains, converts those of an older
+ * schema, applies each, and attaches itself as a module.
+ *
+ * Storage that refuses the writes, full or failing, doesn't fail the
+ * start, so the device can still be reached and repaired: each domain is
+ * applied as storage has it, or from its initial content, and
+ * recon.failed says `storage`. The module then reports nothing, takes no
+ * change and refuses local edits, as it couldn't keep them, and tries the
+ * start again (IOTC_RECON_STORAGE_MIN_MS); once storage takes it, each
+ * domain is applied again and the module goes on, without a restart. */
 iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_config_t *cfg);
 
 /* The registration's config section (REG-10, RCN-4): the device's

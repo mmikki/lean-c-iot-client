@@ -646,3 +646,42 @@ def test_a_device_whose_storage_was_wiped_gets_the_clouds_configuration_again(de
     bridge.take("state")
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
     assert bridge.record.status["telemetry"] == OK
+
+
+def test_a_storage_that_takes_no_writes_leaves_the_device_reachable_until_it_does(device, link, handler, cloud,
+                                                                                  tmp_path):  # fmt: skip
+    """A full or failing storage at a start: the device connects, with the
+    configuration storage has, registers and takes maintenance. It reports
+    nothing under a number it can't keep, and takes no change, until
+    storage works again; then it goes on by itself."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    seq = bridge.take("state")["seq"]
+    bridge.desire({"enabled": True, "interval_s": 1})
+    bridge.take("state")
+    assert device.stop().code == 0
+
+    blocked = tmp_path / "recon_c.tmp"  # where the store writes the counters first: a directory, so it can't
+    blocked.mkdir()
+    device.start(*RECONCILING, "--state-dir", tmp_path, "--storage-retry-ms", 2000)
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    device.wait_for_log("recon.failed", recon_why="storage", level="error")
+    bridge.registered(handler)
+    cloud.publish(MAINT, "{}", qos=1)
+    device.wait_for_log("app.maintenance")
+    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
+    raw_change(cloud, {"domain": "telemetry", "schema": 1, "n": 2, "expect": [1, 0], "content": EMPTY})
+    device.wait_for_log("recon.ignored", recon_why="not_online")
+    device.wait_for_log("recon.failed", recon_why="storage")  # tried again
+    device.expect_no_log("recon.sent", duration=1)
+
+    blocked.rmdir()
+    device.wait_for_log("recon.started", damaged=0, timeout=20)
+    report = bridge.take("state")
+    assert report["full"] is True and report["seq"] > seq
+    assert report["domains"]["telemetry"]["n"] == 1
+    assert bridge.record.status["telemetry"] == OK
+    bridge.desire({"enabled": True, "interval_s": 2})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=2000)
+    assert bridge.take("state")["domains"]["telemetry"]["n"] == 2

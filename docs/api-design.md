@@ -6100,3 +6100,69 @@ guide to safe maintenance ([maintenance-guide.md](maintenance-guide.md)).
   `io`, with system tests at levels 3 and 4 (`test_sensors.py`,
   `test_ref.py`), and the tour.
 - **34c,** with the boards: the Nucleo's and the Pi's.
+
+## 37. A start with storage that takes no writes
+
+Status: **decided** by the owner on 2026-12-23, and built. Sections 35 and
+36 are on branches of their own.
+
+### 37.1 The fault
+
+At each start the reconciliation module reserves a block of report numbers
+in storage (config-reconciliation.md, 2.3). When storage refused that
+write, `iotc_recon_init()` failed and the reference application exited.
+systemd started it again every 5 s, for good, and the device never
+connected. So a full disk locked the device out, with no way to order the
+restart or the update that would repair it. Found by the first test of a
+full disk on the emulated Linux device (section 36). The firmware runs the same
+code, on a flash that wears out.
+
+### 37.2 What the device does now
+
+- **It starts.** Each domain is applied as storage has it. One that storage
+  hasn't, or can't be read, is applied from its initial content.
+  `recon.failed` says `storage`, at level error.
+- **It connects and registers,** and maintenance arrives as always.
+- **It sends no report and takes no change or local edit.** A cloud's
+  change is ignored (`not_online`), and the cloud sends it again.
+- **It tries the start again** after a minute, then after twice as long
+  each time, up to an hour: at most 24 times a day in the long run, so that
+  the tries don't wear a failing flash out.
+- **Once storage takes the start,** each domain is applied again and the full
+  report goes, on the connection there is.
+
+One case waits for a restart: a content of an older schema, at the
+first start of a new firmware. Its conversion needs the client's buffer,
+which is free only before the first step. The converted content is applied, and
+storage keeps the old one untouched for the next start.
+
+### 37.3 Why not a temporary life
+
+The first proposal was to report under a random life kept only in RAM.
+Tried on the PoC's cloud with the C device, it fails. At the first start
+with room again, the device goes back to its stored life. The cloud has
+seen it before the temporary one, takes every report for a late copy, and
+never acknowledges one. The device's configuration would be stuck for good.
+
+### 37.4 Tests
+
+- **Unit** (`test_recon.c`, `test_recon_device.c`): a full storage on a new
+  and on a configured device, each write of a start refused in turn,
+  storage that comes back with its contents, the times between the tries,
+  the older schema, and the audit's writes.
+- **Level 3** (`test_reconciliation.py`): `iotc-ref` with storage blocked
+  registers, takes maintenance and sends telemetry; unblocked, it reports
+  without a restart. `--storage-retry-ms` shortens the wait, for tests.
+- **Level 4** (`tests/firmware/test_recon.py`): the firmware on a flash that
+  refuses every write (the setting `flash_fail`, TEST ONLY).
+
+### 37.5 What it costs
+
+346 bytes of flash and 8 of RAM (`scripts/size.sh tls12+recon`).
+
+### 37.6 What isn't fixed
+
+- An `mqtt` content on trial is taken back only if storage takes the write
+  (30.3). With a change the broker refuses, and storage that fills just after
+  it, the device keeps trying with the refused content.
+- The simple model, for teaching only, isn't changed.

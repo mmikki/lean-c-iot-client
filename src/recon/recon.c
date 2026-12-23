@@ -319,6 +319,151 @@ static void on_message(void *ctx, const iotc_rx_msg_t *m)
     recon_receive(&r->dev, t, m->payload, m->payload_len);
 }
 
+/* --- Starting from storage --------------------------------------------------------------- */
+
+static const uint8_t empty[] = { 0xa0 };   /* the empty map */
+
+/* What a domain starts with. */
+typedef enum {
+    CONTENT_KEPT,       /* what storage has, in the firmware's schema */
+    CONTENT_CONVERTED,  /* the same, from an older schema (2.7) */
+    CONTENT_NEW,        /* storage has none: a new device's */
+    CONTENT_UNREAD      /* a new device's, for now: storage has one, not read or not converted */
+} content_t;
+
+/* Domain i's content to start with, in r->dev.buf, the scratch buffer or
+ * a constant. */
+static const uint8_t *start_content(iotc_recon_t *r, size_t i, size_t *len, content_t *what)
+{
+    const iotc_recon_domain_t *d = domain_at(r, i);
+    const uint8_t *initial = d->initial != NULL ? d->initial : empty;
+    size_t initial_len = d->initial != NULL ? d->initial_len : sizeof(empty);
+    const recon_head_t *h = NULL;
+    long got;
+
+    for (int k = 0; k < r->dev.count; k++) {
+        if (strcmp(r->dev.domains[k].head.name, d->name) == 0) {
+            h = &r->dev.domains[k].head;
+        }
+    }
+    got = h != NULL ? iotc_recon_content(r, d->name, r->dev.buf, sizeof(r->dev.buf)) : -1;
+    if (h == NULL || got < 0) {
+        *what = h == NULL ? CONTENT_NEW : CONTENT_UNREAD;
+        *len = initial_len;
+        return initial;
+    }
+    if (h->schema == d->schema) {
+        *what = CONTENT_KEPT;
+        *len = (size_t)got;
+        return r->dev.buf;
+    }
+    *what = CONTENT_CONVERTED;
+    if (d->convert != NULL) {
+        size_t cap = 0;
+        uint8_t *scratch = iotc_module_scratch(r->c, &cap);
+
+        if (scratch == NULL) {
+            /* After the first step, the client's buffer is in use: the next
+             * start converts it. Never the empty map in its place. */
+            *what = CONTENT_UNREAD;
+            *len = initial_len;
+            return initial;
+        }
+        got = d->convert(ctx_at(r, i), h->schema, r->dev.buf, (size_t)got, scratch,
+                         cap < RECON_DOMAIN_BYTES ? cap : RECON_DOMAIN_BYTES);
+        if (got >= 0) {
+            *len = (size_t)got;
+            return scratch;
+        }
+    }
+    *len = sizeof(empty);
+    return empty;
+}
+
+/* The start from storage: a new block of report numbers, and the
+ * firmware's domains at their schemas, new ones added, older ones
+ * converted. IOTC_E_INTERNAL if storage refused a write or a read: then
+ * nothing may be reported or changed. IOTC_E_ARG for an initial content
+ * not valid in its schema, or too many domains. */
+static iotc_status_t start_from_storage(iotc_recon_t *r)
+{
+    bool kept = recon_init(&r->dev, &r->hooks, iotc_serial(r->c)) == RECON_OK;
+
+    for (size_t i = 0; i < domains(r); i++) {
+        const iotc_recon_domain_t *d = domain_at(r, i);
+        content_t what;
+        size_t len;
+        const uint8_t *content = start_content(r, i, &len, &what);
+        recon_result_t res = RECON_OK;
+
+        if (what == CONTENT_NEW) {
+            res = recon_add_domain(&r->dev, d->name, d->schema, content, len);
+        } else if (what == CONTENT_CONVERTED) {
+            res = recon_update_schema(&r->dev, d->name, d->schema, content, len);
+        } else if (what == CONTENT_UNREAD) {
+            res = RECON_E_STORAGE;
+        }
+        if (res == RECON_E_STORAGE) {
+            kept = false;   /* the others all the same */
+        } else if (res != RECON_OK) {
+            return IOTC_E_ARG;
+        }
+    }
+    (void)recon_trial(&r->dev, "mqtt");   /* the client's own; not there if storage refused it */
+    return kept ? IOTC_OK : IOTC_E_INTERNAL;
+}
+
+/* Each domain's content to the application, logged, as every content
+ * applied. */
+static void apply_all(iotc_recon_t *r)
+{
+    for (size_t i = 0; i < domains(r); i++) {
+        const iotc_recon_domain_t *d = domain_at(r, i);
+        content_t what;
+        size_t len;
+        const uint8_t *content = start_content(r, i, &len, &what);
+
+        apply(r, d->name, d->schema, content, len);
+    }
+}
+
+/* A warning if storage had damaged records: flash that fails. */
+static void log_started(iotc_recon_t *r)
+{
+    if (IOTC_LOG_ON(r->dev.damaged > 0U ? IOTC_LOG_WARN : IOTC_LOG_INFO)) {
+        const iotc_log_field_t f[3] = {
+            IOTC_F_U32(IOTC_KEY_DOMAINS, r->dev.count),
+            IOTC_F_U32(IOTC_KEY_BLOCK, r->dev.counts.report_block),
+            IOTC_F_U32(IOTC_KEY_DAMAGED, r->dev.damaged),
+        };
+
+        iotc_log(r->c, r->dev.damaged > 0U ? IOTC_LOG_WARN : IOTC_LOG_INFO, IOTC_LOG_RECON_STARTED, f, 3);
+    }
+}
+
+/* Storage refused the start's writes: again after wait_ms. */
+static void wait_for_storage(iotc_recon_t *r, uint32_t now, uint32_t wait_ms)
+{
+    r->storage_wait_ms = wait_ms;
+    r->storage_ms = now + wait_ms;
+    (void)failed(r, IOTC_RECON_WHY_STORAGE, IOTC_E_INTERNAL);
+}
+
+/* The start again. Storage takes it: the module goes on, with a full
+ * report on the connection there is, or on the next. */
+static void retry_storage(iotc_recon_t *r, uint32_t now)
+{
+    if (start_from_storage(r) != IOTC_OK) {
+        wait_for_storage(r, now,
+                         r->storage_wait_ms < IOTC_RECON_STORAGE_MAX_MS / 2U ? r->storage_wait_ms * 2U
+                                                                            : IOTC_RECON_STORAGE_MAX_MS);
+        return;
+    }
+    r->storage_wait_ms = 0;
+    apply_all(r);
+    log_started(r);
+}
+
 /* --- The module's hooks ------------------------------------------------------------- */
 
 static void subscribe(iotc_recon_t *r, uint32_t now)
@@ -480,6 +625,14 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
     iotc_recon_t *r = recon_of(m);
     uint32_t deadline = now + RECON_IDLE_MS;
 
+    if (r->storage_wait_ms != 0U) {
+        if ((int32_t)(now - r->storage_ms) >= 0) {
+            retry_storage(r, now);
+        }
+        if (r->storage_wait_ms != 0U) {
+            deadline = earlier(deadline, r->storage_ms);
+        }
+    }
     if (r->state == IOTC_RECON_OFFLINE) {
         return deadline;
     }
@@ -494,8 +647,10 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
     /* Once the cloud's answers can come, and it has answered the
      * registration, with the device's limits and state's digest, stored or
      * hold; or, without registration, once the gate is open: the full
-     * report. */
-    if (r->state == IOTC_RECON_SUBSCRIBING && iotc_module_subscribed(r->c, &r->sub) &&
+     * report. Not while storage refuses the start's writes: a report's
+     * number not kept would be used again, and the cloud drops it as a
+     * late copy. */
+    if (r->state == IOTC_RECON_SUBSCRIBING && r->storage_wait_ms == 0U && iotc_module_subscribed(r->c, &r->sub) &&
         (r->answered || iotc_module_gate_open(r->c))) {
         set_state(r, IOTC_RECON_ONLINE);
         recon_connect(&r->dev);
@@ -532,7 +687,8 @@ static bool name_ok(const char *name)
 static bool config_ok(const iotc_recon_config_t *cfg)
 {
     if (cfg->n_domains > RECON_MAX_DOMAINS - RECON_OWN_DOMAINS || (cfg->n_domains != 0U && cfg->domains == NULL) ||
-        cfg->resend_ms > INT32_MAX || cfg->fallback_span_ms > INT32_MAX) {
+        cfg->resend_ms > INT32_MAX || cfg->fallback_span_ms > INT32_MAX ||
+        cfg->storage_retry_ms > IOTC_RECON_STORAGE_MAX_MS) {
         return false;
     }
     for (size_t i = 0; i < cfg->n_domains; i++) {
@@ -593,60 +749,6 @@ static iotc_status_t sizes_ok(iotc_recon_t *r)
     return IOTC_OK;
 }
 
-/* The firmware's domains in storage, at their schemas: new ones added,
- * older ones converted (2.7). Then each applied. */
-static iotc_status_t start_domains(iotc_recon_t *r)
-{
-    static const uint8_t empty[] = { 0xa0 };   /* the empty map */
-    size_t scratch_len = 0;
-    uint8_t *scratch = iotc_module_scratch(r->c, &scratch_len);
-
-    for (size_t i = 0; i < domains(r); i++) {
-        const iotc_recon_domain_t *d = domain_at(r, i);
-        long len = iotc_recon_content(r, d->name, r->dev.buf, sizeof(r->dev.buf));
-        recon_result_t res = RECON_OK;
-
-        if (len < 0) {
-            res = recon_add_domain(&r->dev, d->name, d->schema, d->initial != NULL ? d->initial : empty,
-                                   d->initial != NULL ? d->initial_len : sizeof(empty));
-        } else {
-            uint32_t from = 0;
-
-            for (int k = 0; k < r->dev.count; k++) {
-                if (strcmp(r->dev.domains[k].head.name, d->name) == 0) {
-                    from = r->dev.domains[k].head.schema;
-                }
-            }
-            if (from != d->schema) {
-                long out = -1;
-
-                if (d->convert != NULL && scratch != NULL) {
-                    out = d->convert(ctx_at(r, i), from, r->dev.buf, (size_t)len, scratch,
-                                     scratch_len < RECON_DOMAIN_BYTES ? scratch_len : RECON_DOMAIN_BYTES);
-                }
-                res = out >= 0 ? recon_update_schema(&r->dev, d->name, d->schema, scratch, (size_t)out)
-                               : recon_update_schema(&r->dev, d->name, d->schema, empty, sizeof(empty));
-            }
-        }
-        if (res == RECON_E_STORAGE) {
-            return IOTC_E_INTERNAL;
-        }
-        if (res != RECON_OK) {
-            return IOTC_E_ARG;   /* an initial content not valid in its schema, or too many domains */
-        }
-    }
-    for (size_t i = 0; i < domains(r); i++) {
-        const iotc_recon_domain_t *d = domain_at(r, i);
-        long len = iotc_recon_content(r, d->name, r->dev.buf, sizeof(r->dev.buf));
-
-        if (len < 0) {
-            return IOTC_E_INTERNAL;
-        }
-        apply(r, d->name, d->schema, r->dev.buf, (size_t)len);   /* logged, as every content applied */
-    }
-    return IOTC_OK;
-}
-
 iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_config_t *cfg)
 {
     iotc_status_t status;
@@ -670,6 +772,9 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     if (r->cfg.fallback_span_ms == 0U) {
         r->cfg.fallback_span_ms = IOTC_MQTT_FALLBACK_SPAN_MS;
     }
+    if (r->cfg.storage_retry_ms == 0U) {
+        r->cfg.storage_retry_ms = IOTC_RECON_STORAGE_MIN_MS;
+    }
     status = sizes_ok(r);
     if (status != IOTC_OK) {
         return failed(r, IOTC_RECON_WHY_TOO_LARGE, status);
@@ -685,23 +790,15 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     r->hooks.write = write_record;
     r->hooks.random = random_bytes;
     r->hooks.rejected = rejected;
-    if (recon_init(&r->dev, &r->hooks, iotc_serial(c)) != RECON_OK) {
-        return failed(r, IOTC_RECON_WHY_STORAGE, IOTC_E_INTERNAL);   /* storage refused the start's write */
+    status = start_from_storage(r);
+    if (status == IOTC_E_ARG) {
+        return failed(r, IOTC_RECON_WHY_INITIAL, status);
     }
-    status = start_domains(r);
-    if (status != IOTC_OK) {
-        return failed(r, status == IOTC_E_ARG ? IOTC_RECON_WHY_INITIAL : IOTC_RECON_WHY_STORAGE, status);
-    }
-    (void)recon_trial(&r->dev, "mqtt");   /* the client's own: always there */
-    /* A warning if storage had damaged records: flash that fails. */
-    if (IOTC_LOG_ON(r->dev.damaged > 0U ? IOTC_LOG_WARN : IOTC_LOG_INFO)) {
-        const iotc_log_field_t f[3] = {
-            IOTC_F_U32(IOTC_KEY_DOMAINS, r->dev.count),
-            IOTC_F_U32(IOTC_KEY_BLOCK, r->dev.counts.report_block),
-            IOTC_F_U32(IOTC_KEY_DAMAGED, r->dev.damaged),
-        };
-
-        iotc_log(c, r->dev.damaged > 0U ? IOTC_LOG_WARN : IOTC_LOG_INFO, IOTC_LOG_RECON_STARTED, f, 3);
+    apply_all(r);
+    if (status == IOTC_OK) {
+        log_started(r);
+    } else {
+        wait_for_storage(r, pal_now_ms(iotc_module_pal(c)), r->cfg.storage_retry_ms);
     }
 
     r->sub.filter = r->filter;
@@ -769,7 +866,11 @@ iotc_status_t iotc_recon_announce(iotc_json_writer_t *w, void *ctx)
 recon_result_t iotc_recon_local_edit(iotc_recon_t *r, const char *domain, const uint8_t *content, size_t len,
                                      const uint8_t *licence, size_t licence_len, uint64_t now, int32_t reason)
 {
-    recon_result_t res = recon_local_edit(&r->dev, domain, content, len, licence, licence_len, now, reason);
+    recon_result_t res = RECON_E_STORAGE;   /* the start's writes refused: it couldn't be kept */
+
+    if (r->storage_wait_ms == 0U) {
+        res = recon_local_edit(&r->dev, domain, content, len, licence, licence_len, now, reason);
+    }
 
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
         const iotc_log_field_t f[2] = {

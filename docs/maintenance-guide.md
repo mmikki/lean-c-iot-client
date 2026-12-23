@@ -34,6 +34,7 @@ Mosquitto, it can never arrive.
 | An updater that needs the product's own services, database or containers | A small program that needs only the operating system, the network and the flash |
 | Writing the update where the product keeps its data | Space reserved for it, so that a full disk can't stop it |
 | Configuration that must be right before an update can run | An updater that works with built-in values |
+| A program that exits when it can't write its state | One that starts with what it has, connects, and says that its storage fails |
 
 The forwarder doesn't help here in any case: its traffic is stopped while a
 device is held (REG-15), which is when maintenance matters most.
@@ -221,6 +222,7 @@ version before.
 | The client | You |
 |---|---|
 | Delivers maintenance to a held device, if its subscription is marked `while_held`, and drops it before the registration is answered and while refused (REG-15) | What each order does |
+| Starts, connects and takes maintenance when storage takes no writes, and says so (RCN-14) | An application that does the same with its own state |
 | Keeps its memory bounded, whatever a server sends | Memory, flash and time reserved for the update |
 | Always tries again, at least once a day (CONN-9, CONN-10), and takes back `mqtt` settings that cut it off (RCN-22) | The same care with your own settings |
 | Reports the version and the reason for the last restart in the registration, from what the platform layer gives it | Watchdogs, the system monitor if you need one, the two places, the signature check and the way back |
