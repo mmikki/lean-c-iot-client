@@ -32,6 +32,11 @@ the public API.
   more, as the new workflow `nightly` does each night from a new base. A
   server that trickles one byte at a time is still served, and one that
   stalls in the TLS handshake, or partway through a CONNACK or a packet, is timed out.
+- **The hostile server against the firmware**
+  (`tests/firmware/test_hostile.py`): the same packets and CONNACKs,
+  two random seeds, and a server that trickles or stalls, on the
+  Cortex-M4 build in QEMU. `scripts/memory.sh firmware` runs them too,
+  and checks that they leave no memory behind.
 - **The test strategy** ([docs/test-strategy.md](docs/test-strategy.md)):
   five levels, each defined by what it proves, from the build to the
   hardware bench, with every check at the lowest level that can prove it,
