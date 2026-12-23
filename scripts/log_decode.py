@@ -43,6 +43,7 @@ class Contract:
         self.modules = {n: name for _, n, name, _ in lists["IOTC_LOG_MODULES"]}
         self.events = {n: name for _, n, name, _ in lists["IOTC_LOG_EVENTS"]}
         vocabs = {s: n for s, n, _, _ in lists["IOTC_LOG_VOCABS"]}
+        self.vocabs = {n: name for _, n, name, _ in lists["IOTC_LOG_VOCABS"]}
         self.keys = {n: (name, vocabs[v]) for _, n, name, v in lists["IOTC_LOG_KEYS"]}
         self.values = {(vocabs[s], n): name for s, n, name, _ in lists["IOTC_LOG_VALUES"]}
 

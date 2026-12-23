@@ -43,6 +43,25 @@ The first event after `iotc_init()` is `log.contract`, with the version
 of this contract the device was built with. The decoder warns when it
 differs from its own.
 
+## For programs
+
+[`log-events.toml`](log-events.toml) has the same events, levels, fields and
+values as this document, for a program to read. It also says which fields an
+event always has. It is a log contract of
+[tiny-test-harness](https://github.com/mmikki/tiny-test-harness), and the
+system tests, the firmware's and the Linux device's check every event against
+it: an event, a field or a value that it doesn't have fails the test. The
+harness checks a saved log too:
+
+```sh
+scripts/log_decode.py capture.txt > device.log   # only for compact records
+python3 -m tiny_test_harness.check_log docs/log-events.toml device.log --plain-lines
+```
+
+A change to an event is a change to this document, to `log-events.toml` and
+to `iotc_log_ids.h`. `scripts/check_log_contract.py`, in the step `decoder` of
+`scripts/check.sh`, checks that the three agree.
+
 ## Rules
 
 - **Event IDs** hold the module in their high byte. **Names** are

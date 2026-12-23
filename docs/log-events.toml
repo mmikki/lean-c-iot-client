@@ -1,0 +1,462 @@
+# The client's log contract, for programs: which events a device logs, and
+# each one's level, fields and values (LOG-2). log-events.md, beside it, says
+# what they mean, and pal/include/iotc_log_ids.h has the numbers: a change to
+# one of the three is a change to all, and scripts/check_log_contract.py checks
+# that they agree.
+#
+# The tests check every event of a device against this file. It is a log
+# contract of tiny-test-harness, whose src/tiny_test_harness/contract.py
+# describes the format, and which checks a saved log too:
+#
+#   python3 -m tiny_test_harness.check_log docs/log-events.toml device.log
+#
+# An event's `fields` are always in it, unless the record was cut short
+# (`truncated`); its `optional` ones only when they apply.
+
+[contract]
+name = "lean-c-iot-client"
+version = 1
+envelope = ["module"]
+# The reference application's own events are not the client's.
+others = ["app.*"]
+
+[fields]
+module = "log_module"
+version = "integer"
+state = "state"
+reason = "reason"
+detail = "detail"
+status = "mqtt_status"
+error = "integer"
+delay_ms = "integer"
+reason_code = "integer"
+stable = "boolean"
+host = "string"
+ms = "integer"
+bytes = "integer"
+clean_session = "boolean"
+session_present = "boolean"
+resend = "integer"
+republish = "integer"
+operation = "operation"
+topic_len = "integer"
+check = "id_check"
+key_bits = "integer"
+certs = "integer"
+limit = "integer"
+reg_state = "reg_state"
+req = "string"
+attempt = "integer"
+result = "reg_result"
+why = "reg_why"
+section = "string"
+domain = "string"
+cfg_result = "cfg_result"
+window = "integer"
+rules = "integer"
+rule_set = "string"
+rule = "string"
+fwd_why = "fwd_why"
+local_state = "local_state"
+local_why = "local_why"
+cause = "stall_cause"
+held = "integer"
+dir = "fwd_dir"
+fwd_drop = "fwd_drop"
+http_status = "integer"
+domains = "integer"
+block = "integer"
+recon_state = "recon_state"
+msg = "recon_msg"
+schema = "integer"
+recon_why = "recon_why"
+recon_result = "recon_result"
+queued = "boolean"
+damaged = "integer"
+max_qos = "integer"
+retain = "boolean"
+subs = "integer"
+refusals = "integer"
+fallback = "recon_fallback"
+rejected = "integer"
+qos = "integer"
+failures = "integer"
+last_cause = "stall_cause"
+
+[values]
+log_module = ["core", "identity", "reg", "fwd", "pal", "recon"]
+state = [
+    "idle", "resolving", "tcp_connecting", "tls_handshake", "mqtt_connecting", "connected",
+    "disconnecting", "backoff",
+]
+reason = [
+    "none", "resolve", "tcp", "tls", "tls_verify", "tls_alert", "identity", "connack_refused",
+    "connack_timeout", "lost", "ping_timeout", "server_disconnect", "refused", "app",
+    "tls_refused",
+]
+detail = [
+    "none", "timeout", "error", "start", "socket", "send", "handshake", "refused", "pingresp",
+    "disconnect", "puback_timeout", "suback_timeout", "unsuback_timeout", "app", "mqtt",
+    "early_close",
+]
+operation = ["publish", "subscribe", "unsubscribe"]
+mqtt_status = [
+    "MQTTSuccess", "MQTTBadParameter", "MQTTNoMemory", "MQTTSendFailed", "MQTTRecvFailed",
+    "MQTTBadResponse", "MQTTServerRefused", "MQTTNoDataAvailable", "MQTTIllegalState",
+    "MQTTStateCollision", "MQTTKeepAliveTimeout", "MQTTNeedMoreBytes", "MQTTEndOfProperties",
+    "MQTTStatusConnected", "MQTTStatusNotConnected", "MQTTStatusDisconnectPending",
+    "MQTTPublishStoreFailed", "MQTTPublishRetrieveFailed", "MQTTEventCallbackFailed",
+]
+id_check = [
+    "ok", "token_library", "token", "login", "key", "certificate", "parse", "key_type",
+    "key_mismatch", "too_large", "serial", "client_id", "crypto",
+]
+reg_state = ["offline", "subscribing", "registering", "registered", "refused", "held"]
+reg_result = ["stored", "refused", "hold"]
+reg_why = [
+    "other_request", "repeated", "invalid", "too_large", "section", "random",
+    "subscribe_refused", "not_registered", "config", "acks_full", "crc", "no_wildcards",
+    "server_too_small", "not_allowed",
+]
+cfg_result = ["applied", "applied_next_connection", "refused"]
+fwd_why = [
+    "invalid", "filter", "template", "placeholder", "overlap", "too_long", "too_many",
+    "duplicate", "namespace", "window", "memory", "message_size", "build",
+]
+local_state = ["idle", "connecting", "subscribing", "ready"]
+local_why = [
+    "none", "closed", "socket", "protocol", "refused", "too_large", "overrun", "timeout",
+    "server", "limits",
+]
+stall_cause = ["slots_full", "gated", "disconnected", "rate", "qos"]
+fwd_dir = ["up", "down"]
+fwd_drop = ["qos0_stall", "buffer_full", "no_rule", "bad_target", "too_large", "refused", "expired"]
+recon_state = ["offline", "subscribing", "online"]
+recon_msg = ["state", "state_ack", "audit", "audit_ack", "change", "fetch", "content"]
+recon_why = [
+    "config", "too_large", "storage", "initial", "not_online", "type", "invalid", "app",
+    "no_domain", "no_wildcards", "server_too_small", "not_allowed",
+]
+recon_result = [
+    "ok", "not_allowed", "clock", "domain", "signature", "device", "expired", "licence_id",
+    "invalid", "full", "storage",
+]
+recon_fallback = ["none", "before", "initial"]
+
+[events."log.contract"]
+id = 0x0101
+doc = "The client starts: the version of this contract that the device was built with."
+level = "info"
+fields = ["version"]
+
+[events."conn.state"]
+id = 0x0102
+doc = "The connection enters a state."
+level = "info"
+fields = ["state", "reason"]
+
+[events."conn.failed"]
+id = 0x0103
+doc = "A connection attempt, or a connection, failed."
+level = "warn"
+fields = [
+    "state", "reason", "detail", "status", "error", "delay_ms", "reason_code", "stable",
+    "refusals",
+]
+
+[events."conn.closed"]
+id = 0x0104
+doc = "The application ended the connection or the attempt."
+level = "info"
+fields = [
+    "state", "reason", "detail", "status", "error", "delay_ms", "reason_code", "stable",
+    "refusals",
+]
+
+[events."dns.resolved"]
+id = 0x0105
+doc = "The host name resolved."
+level = "info"
+fields = ["host", "ms"]
+
+[events."tcp.connected"]
+id = 0x0106
+doc = "The TCP connection is up."
+level = "info"
+fields = ["ms"]
+
+[events."mqtt.connect_sent"]
+id = 0x0107
+doc = "CONNECT was handed to the transport."
+level = "info"
+fields = ["bytes", "clean_session"]
+
+[events."mqtt.connack"]
+id = 0x0108
+doc = "CONNACK was read in full. A warning if it refuses."
+level = ["info", "warn"]
+fields = ["status", "reason_code", "session_present", "ms", "bytes"]
+
+[events."mqtt.session"]
+id = 0x0109
+doc = "Connected: what the session sends again."
+level = "info"
+fields = ["session_present", "resend", "republish"]
+
+[events."mqtt.refused"]
+id = 0x010A
+doc = "The server refused an operation."
+level = "warn"
+fields = ["operation", "reason_code"]
+
+[events."mqtt.dropped"]
+id = 0x010B
+doc = "A packet larger than the receive buffer was dropped."
+level = "warn"
+fields = ["bytes"]
+
+[events."mqtt.unmatched"]
+id = 0x010C
+doc = "A message matched no subscription."
+level = "warn"
+fields = ["topic_len"]
+
+[events."mqtt.resubscribed"]
+id = 0x010D
+doc = "After a lost session, every subscription made again has its answer."
+level = "info"
+fields = ["subs", "ms"]
+
+[events."mqtt.gated"]
+id = 0x010E
+doc = "A message arrived while the gate was shut, and was dropped."
+level = "warn"
+fields = ["topic_len", "qos", "retain"]
+
+[events."mqtt.server_reference"]
+id = 0x010F
+doc = "The server named another server to use, which is never followed."
+level = "warn"
+fields = ["reason_code"]
+
+[events."identity.opened"]
+id = 0x0201
+doc = "The token was opened, and every check of the identity passed."
+level = "info"
+fields = ["key_bits", "certs", "bytes", "limit"]
+
+[events."identity.failed"]
+id = 0x0202
+doc = "A check of the identity failed. `bytes` and `limit` with `too_large`."
+level = "error"
+fields = ["check", "error"]
+optional = ["bytes", "limit"]
+
+[events."reg.state"]
+id = 0x0301
+doc = "The registration module enters a state."
+level = "info"
+fields = ["reg_state"]
+
+[events."reg.sent"]
+id = 0x0302
+doc = "A registration was handed to the transport."
+level = "info"
+fields = ["req", "attempt", "bytes"]
+
+[events."reg.ack"]
+id = 0x0303
+doc = "The cloud's answer changes its word. A warning if `hold` or `refused`."
+level = ["info", "warn"]
+fields = ["result", "attempt", "ms"]
+
+[events."reg.ignored"]
+id = 0x0304
+doc = "An acknowledgement, or a configuration domain, that changes nothing."
+level = "warn"
+fields = ["why"]
+
+[events."reg.failed"]
+id = 0x0305
+doc = "The registration can't be made or sent. `section` when one is to blame; `bytes` and `limit` with `server_too_small`."
+level = "error"
+fields = ["why"]
+optional = ["section", "bytes", "limit"]
+
+[events."cfg.handled"]
+id = 0x0306
+doc = "A configuration domain was handled. A warning if refused."
+level = ["info", "warn"]
+fields = ["domain", "cfg_result"]
+
+[events."cfg.restored"]
+id = 0x0307
+doc = "A kept domain was applied, or erased with a warning. `why` when its record was damaged."
+level = ["info", "warn"]
+fields = ["domain", "cfg_result"]
+optional = ["why"]
+
+[events."cfg.store_failed"]
+id = 0x0308
+doc = "A domain was applied but couldn't be kept."
+level = "warn"
+fields = ["domain", "error"]
+
+[events."fwd.started"]
+id = 0x0401
+doc = "The forwarder accepted its configuration."
+level = "info"
+fields = ["window", "bytes", "limit"]
+
+[events."fwd.failed"]
+id = 0x0402
+doc = "The forwarder refused its configuration. `limit` with `window`, `message_size` and `memory`."
+level = "error"
+fields = ["fwd_why"]
+optional = ["limit"]
+
+[events."fwd.rules"]
+id = 0x0403
+doc = "A rule set was applied, or refused with a warning, `fwd_why`, and `rule` if one is to blame."
+level = ["info", "warn"]
+fields = ["rule_set", "rules", "cfg_result"]
+optional = ["fwd_why", "rule"]
+
+[events."fwd.local"]
+id = 0x0404
+doc = "The local connection enters a state. `session_present` in `ready`."
+level = ["info", "warn"]
+fields = ["local_state", "local_why"]
+optional = ["session_present"]
+
+[events."fwd.session_lost"]
+id = 0x0405
+doc = "The local broker no longer has the forwarder's session."
+level = "warn"
+
+[events."fwd.stall"]
+id = 0x0406
+doc = "Up forwarding stalled for longer than reported, and has gone on again."
+level = "info"
+fields = ["cause", "ms", "held", "last_cause"]
+
+[events."fwd.dropped"]
+id = 0x0407
+doc = "A message was dropped. `rule` is empty for `no_rule`."
+level = "debug"
+fields = ["dir", "fwd_drop", "rule", "bytes"]
+
+[events."fwd.window"]
+id = 0x0408
+doc = "The cloud allows fewer messages in flight than the window."
+level = "warn"
+fields = ["window", "limit"]
+
+[events."fwd.cloud_limits"]
+id = 0x0409
+doc = "The cloud takes no QoS 1, or no retained messages."
+level = "warn"
+fields = ["max_qos", "retain"]
+
+[events."fwd.over_server"]
+id = 0x040A
+doc = "The first up message of a connection that is over the server's limit: it waits."
+level = "warn"
+fields = ["rule", "bytes", "limit"]
+
+[events."fwd.too_large"]
+id = 0x040B
+doc = "The first up message of a connection that no connection takes: dropped."
+level = "error"
+fields = ["rule", "bytes", "limit"]
+
+[events."proxy.reply"]
+id = 0x0501
+doc = "The HTTP CONNECT proxy answered. A warning if not 200."
+level = ["info", "warn"]
+fields = ["http_status"]
+
+[events."sock.send_error"]
+id = 0x0502
+doc = "The FreeRTOS network stack failed a send."
+level = "warn"
+fields = ["error"]
+
+[events."sock.recv_error"]
+id = 0x0503
+doc = "The FreeRTOS network stack failed a receive."
+level = "warn"
+fields = ["error"]
+
+[events."store.formatted"]
+id = 0x0504
+doc = "The FreeRTOS store had no file system, and made one."
+level = "info"
+fields = ["bytes"]
+
+[events."store.failed"]
+id = 0x0505
+doc = "The FreeRTOS store couldn't be mounted, or its flash failed."
+level = "error"
+fields = ["error"]
+
+[events."recon.started"]
+id = 0x0601
+doc = "The reconciliation module started. A warning if records were damaged."
+level = ["info", "warn"]
+fields = ["domains", "block", "damaged"]
+
+[events."recon.failed"]
+id = 0x0602
+doc = "The module has no configuration for now. `bytes` and `limit` when a message is over the server's limit."
+level = "error"
+fields = ["recon_why"]
+optional = ["bytes", "limit"]
+
+[events."recon.state"]
+id = 0x0603
+doc = "The reconciliation module enters a state."
+level = "info"
+fields = ["recon_state"]
+
+[events."recon.received"]
+id = 0x0604
+doc = "A message from the cloud goes to the device."
+level = "info"
+fields = ["msg", "bytes"]
+
+[events."recon.sent"]
+id = 0x0605
+doc = "A message was handed to the client."
+level = "info"
+fields = ["msg", "bytes", "queued"]
+
+[events."recon.applied"]
+id = 0x0606
+doc = "The application was given a content to apply."
+level = "info"
+fields = ["domain", "schema", "bytes"]
+
+[events."recon.refused"]
+id = 0x0607
+doc = "A content was refused."
+level = "warn"
+fields = ["domain", "schema", "bytes", "recon_why"]
+
+[events."recon.ignored"]
+id = 0x0608
+doc = "A message from the cloud was dropped."
+level = "warn"
+fields = ["recon_why"]
+
+[events."recon.edit"]
+id = 0x0609
+doc = "A local edit was taken, or refused with a warning."
+level = ["info", "warn"]
+fields = ["domain", "recon_result"]
+
+[events."recon.fallback"]
+id = 0x060A
+doc = "The `mqtt` domain's content was taken back, after attempts the server didn't accept."
+level = "error"
+fields = ["domain", "fallback", "rejected", "failures", "reason", "ms"]

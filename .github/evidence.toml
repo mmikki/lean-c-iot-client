@@ -19,7 +19,7 @@ markers = ["process"]
 paths = ["CMakeLists.txt", "CMakePresets.json"]
 
 [areas.contract]
-paths = ["api/**", "include/iotc/**", "pal/include/iotc_log_ids.h"]
+paths = ["api/**", "include/iotc/**", "pal/include/iotc_log_ids.h", "docs/log-events.toml"]
 markers = ["api"]
 
 [areas.identity]

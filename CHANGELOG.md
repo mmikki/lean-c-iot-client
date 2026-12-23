@@ -11,6 +11,12 @@ the public API.
 
 ### Added
 
+- **The log contract for programs,** `docs/log-events.toml`: every event the
+  client logs, with its ID, level, fields and values, and which fields it
+  always has. The system, firmware and Linux device tests check every event
+  against it, with tiny-test-harness 0.17.0, which checks a saved log too.
+  `scripts/check.sh decoder` checks that it, `docs/log-events.md` and
+  `iotc_log_ids.h` agree. No event changes.
 - **Sensors, a button and an LED in the reference application,**
   simulated: `iotc-ref --io sim`, and the firmware's setting `io`. The
   telemetry then has a temperature and a supply voltage, `null` when a

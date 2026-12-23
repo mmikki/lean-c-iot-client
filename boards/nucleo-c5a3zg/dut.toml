@@ -19,7 +19,7 @@
 [dut]
 # A process, as QEMU's is: serial_run.py flashes with probe-rs, resets,
 # and decodes the compact log from the serial port into JSON lines on
-# stderr, which [dut.serial] can't do, as it has no decoder.
+# stderr.
 kind = "process"
 name = "device"
 id = "SN-0001"   # the IDevID's serial number, as QEMU's file has it
@@ -27,7 +27,8 @@ command = ["python3", "-I", "../../tests/firmware/serial_run.py", "--chip", "STM
 # Settings and token areas: written at their addresses before each start.
 # serial_run.py writes an image only if the flash doesn't have it yet.
 load = ["--load", "{firmware}@{address}"]
-log_contract = false
+contract = "../../docs/log-events.toml"
+plain_lines = true
 # exit: the exit line gives the firmware's exit code, as semihosting does
 # in QEMU. power: the harness kills and starts the runner; true power
 # cycling through uhubctl needs a board DUT and a decoder in the harness.
