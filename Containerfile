@@ -21,6 +21,8 @@
 # pinned, from its release for Debian 13 on amd64, in /opt/emqx: since 5.9
 # under the Business Source License 1.1, which the project's use, running it
 # in its tests, neither distributing nor shipping it, is within (27.6).
+# For the firmware's update: what MCUboot's imgtool needs, which signs its
+# images (third_party/mcuboot, docs/api-design.md, section 40).
 # For the Linux device in QEMU: QEMU for x86-64, UEFI firmware, GRUB, RAUC,
 # and what makes its disk.
 # Run everything through scripts/podman.sh, which mounts the repository at
@@ -38,6 +40,7 @@ RUN apt-get update \
        ovmf grub-efi-amd64-bin grub-common fdisk dosfstools mtools rauc squashfs-tools \
        swtpm tpm2-tools libtpm2-pkcs11-1 libtpm2-pkcs11-tools libtss2-tcti-swtpm0t64 \
        tpm2-abrmd libtss2-tcti-tabrmd0 dbus-daemon \
+       python3-intelhex python3-click python3-cbor2 \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 

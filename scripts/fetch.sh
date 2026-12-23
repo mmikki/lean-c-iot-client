@@ -20,6 +20,19 @@ fetch() { # repository tag dir [--recurse-submodules]
         "$1" "third_party/$3"
     echo "third_party/$3: $2"
 }
+fetch_commit() { # repository commit dir: for what has no tag
+    if [ -d "third_party/$3" ]; then
+        if [ "$(git -C "third_party/$3" rev-parse HEAD)" != "$2" ]; then
+            echo "third_party/$3 is not at $2: remove it and run again" >&2
+            exit 1
+        fi
+        return
+    fi
+    git init -q --object-format=sha1 "third_party/$3"
+    git -C "third_party/$3" fetch -q --depth 1 "$1" "$2"
+    git -C "third_party/$3" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    echo "third_party/$3: $2"
+}
 fetch https://github.com/ThrowTheSwitch/Unity.git v2.7.0 unity   # unit tests (api-design.md, section 11)
 fetch https://github.com/FreeRTOS/coreJSON.git v3.3.1 corejson   # reading JSON (REG-12)
 fetch https://github.com/FreeRTOS/coreMQTT.git v5.0.2 coremqtt   # MQTT 5 (D-3, MQTT-1)
@@ -28,6 +41,9 @@ fetch https://github.com/Mbed-TLS/mbedtls.git v4.1.2 mbedtls submodules   # TLS 
 fetch https://github.com/FreeRTOS/FreeRTOS-Kernel.git V11.3.3 freertos-kernel   # the firmware (step 7), the spike's
 fetch https://github.com/FreeRTOS/FreeRTOS-Plus-TCP.git V4.4.2 freertos-plus-tcp   # its network stack (PAL-4, MEM-6)
 fetch https://github.com/littlefs-project/littlefs.git v2.11.3 littlefs   # FreeRTOS's store (CFG-6, RCN-14; api-design.md, section 24)
+# The firmware's boot loader (api-design.md, section 40): 2.5.2, which has no
+# tag (2026-12-23), by the commit of its release notes. Take the tag when there is one.
+fetch_commit https://github.com/mcu-tools/mcuboot.git 8465473a2e3b0f07de46d62447b87538675e2065 mcuboot
 
 # PoC-1's change to TF-PSA-Crypto's driver dispatch, so the PKCS#11 driver
 # signs (D-5; docs/upstream-issues.md, UP-5).

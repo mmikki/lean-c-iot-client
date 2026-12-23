@@ -13,9 +13,10 @@ extern uint32_t _estack[], _sidata[], _sdata[], _edata[], _sbss[], _ebss[];
 extern int main(void);
 
 void Reset_Handler(void);
-void vPortSVCHandler(void);
-void xPortPendSVHandler(void);
-void xPortSysTickHandler(void);
+/* FreeRTOS's, when it is linked: the boot loader has none. */
+void vPortSVCHandler(void) __attribute__((weak, alias("Unexpected_Handler")));
+void xPortPendSVHandler(void) __attribute__((weak, alias("Unexpected_Handler")));
+void xPortSysTickHandler(void) __attribute__((weak, alias("Unexpected_Handler")));
 /* The Ethernet controller's interrupt: the network driver's, when it is
  * linked; otherwise an unexpected interrupt. */
 void EthernetISR(void) __attribute__((weak, alias("Unexpected_Handler")));

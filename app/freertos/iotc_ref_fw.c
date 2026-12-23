@@ -987,7 +987,7 @@ int main(void)
     setting(&settings, TAG_CLIENT_ID, client_id, sizeof(client_id), "client id");
     setting(&settings, TAG_MODEL, model, sizeof(model), "model");
     setting(&settings, TAG_FLASH_FILE, flash_path, sizeof(flash_path), "flash file");
-    if (flash_path[0] != '\0' && !flash_file_open(&flash, flash_path, area_u32(&settings, TAG_FLASH_CUT, 0),
+    if (flash_path[0] != '\0' && !flash_file_open(&flash, flash_path, FLASH_FILE_PAGES, area_u32(&settings, TAG_FLASH_CUT, 0),
                                                    area_u32(&settings, TAG_FLASH_FAIL, 0) != 0U)) {
         config_error("flash file: the host refused it");
     }

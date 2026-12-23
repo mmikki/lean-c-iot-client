@@ -9,6 +9,9 @@
 #   boot.axf      FreeRTOS starts, the log contract's first record, exit 0 (7a)
 #   test_pal.axf  the FreeRTOS PAL's Unity tests, over QEMU's network (7b)
 #   iotc_ref.axf  the reference firmware, iotc-ref on FreeRTOS (7d)
+#   bootloader.axf  MCUboot, which starts one of two signed images (section 40)
+#   boot_a.bin, boot_b.bin, iotc_ref_a.bin, iotc_ref_b.bin
+#                 the firmware for each of the two places, to be signed
 cmake_minimum_required(VERSION 3.20)
 project(iotc_firmware C)
 
@@ -66,6 +69,7 @@ target_compile_options(board PRIVATE -Wall -Wextra -Werror)
 add_library(flash_file STATIC ${BOARD}/flash_file.c)
 target_include_directories(flash_file PUBLIC ${BOARD} ${ROOT}/pal/include)
 target_link_libraries(flash_file PUBLIC board littlefs)
+target_sources(flash_file PRIVATE ${BOARD}/chip_flash.c)
 target_compile_options(flash_file PRIVATE ${IOTC_WARNINGS})
 
 add_library(board_net STATIC ${BOARD}/board_net.c)
@@ -119,6 +123,99 @@ function(iotc_firmware name)
         --specs=nosys.specs -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${name}.map)
 endfunction()
 
+# --- The boot loader and its images (firmware/bootloader, section 40) ----------------
+set(BOOT ${CMAKE_CURRENT_SOURCE_DIR}/bootloader)
+set(MCUBOOT ${ROOT}/third_party/mcuboot/boot/bootutil)
+set(PSA ${ROOT}/third_party/mbedtls/tf-psa-crypto)
+set(PSA_BUILT ${CMAKE_CURRENT_BINARY_DIR}/iotc/mbedtls/tf-psa-crypto)
+
+# The public keys it accepts, PEM, the first the release's and the second a
+# spare. None named: this build's own, for development and the tests.
+set(IOTC_BOOT_KEYS "" CACHE STRING "The boot loader's public keys, PEM files; empty: made in build/fw/keys")
+# The model that an image must be for: a UUID of the product's own.
+set(IOTC_BOOT_MODEL "2f0c9a4e-6d1b-4c55-9a37-5e1f0b7c8d21" CACHE STRING "The model's UUID")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+execute_process(COMMAND ${Python3_EXECUTABLE} ${BOOT}/make_keys.py ${CMAKE_CURRENT_BINARY_DIR}/keys ${IOTC_BOOT_KEYS}
+    COMMAND_ERROR_IS_FATAL ANY)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/keys/model ${IOTC_BOOT_MODEL})
+string(REPLACE "-" "" MODEL_BYTES ${IOTC_BOOT_MODEL})
+string(REGEX REPLACE "(..)" "0x\\1," MODEL_BYTES ${MODEL_BYTES})
+
+# The flash, the counter and the model, as MCUboot asks for them.
+set(BOOT_PORT ${BOOT}/flash_map.c ${BOOT}/counter.c ${BOOT}/model.c)
+set_source_files_properties(${BOOT}/model.c PROPERTIES COMPILE_DEFINITIONS "IOTC_BOOT_MODEL=${MODEL_BYTES}")
+
+# Its own PSA, as small as its work: not the client's.
+file(GLOB BOOT_CRYPTO ${PSA}/core/*.c ${PSA}/extras/*.c ${PSA}/platform/*.c ${PSA}/utilities/*.c
+    ${PSA}/drivers/builtin/src/*.c ${PSA}/drivers/p256-m/*.c ${PSA}/drivers/p256-m/p256-m/*.c)
+list(APPEND BOOT_CRYPTO ${PSA_BUILT}/core/psa_crypto_driver_wrappers_no_static.c)
+set_source_files_properties(${PSA_BUILT}/core/psa_crypto_driver_wrappers_no_static.c PROPERTIES GENERATED TRUE)
+add_library(boot_crypto STATIC ${BOOT_CRYPTO})
+add_dependencies(boot_crypto tfpsacrypto)   # which generates the drivers' dispatch
+target_compile_definitions(boot_crypto PUBLIC TF_PSA_CRYPTO_CONFIG_FILE="${BOOT}/crypto_config.h")
+target_include_directories(boot_crypto SYSTEM PUBLIC ${PSA}/include ${PSA_BUILT}/include
+    ${PSA}/drivers/builtin/include)
+target_include_directories(boot_crypto PRIVATE ${PSA_BUILT}/core ${PSA}/core ${PSA}/dispatch ${PSA}/extras
+    ${PSA}/platform ${PSA}/utilities ${PSA}/drivers/builtin/src ${PSA}/drivers/everest/include
+    ${PSA}/drivers/p256-m)
+
+add_library(boot_mcuboot STATIC ${MCUBOOT}/src/loader.c ${MCUBOOT}/src/bootutil_loader.c
+    ${MCUBOOT}/src/bootutil_misc.c ${MCUBOOT}/src/bootutil_area.c ${MCUBOOT}/src/bootutil_public.c
+    ${MCUBOOT}/src/bootutil_find_key.c ${MCUBOOT}/src/bootutil_img_hash.c
+    ${MCUBOOT}/src/bootutil_img_security_cnt.c ${MCUBOOT}/src/image_ecdsa.c ${MCUBOOT}/src/image_validate.c
+    ${MCUBOOT}/src/swap_misc.c ${MCUBOOT}/src/swap_scratch.c ${MCUBOOT}/src/tlv.c ${MCUBOOT}/src/fault_injection_hardening.c
+    ${CMAKE_CURRENT_BINARY_DIR}/keys/boot_keys.c)
+target_include_directories(boot_mcuboot SYSTEM PUBLIC ${MCUBOOT}/include)
+target_include_directories(boot_mcuboot PUBLIC ${BOOT}/include ${BOARD} PRIVATE ${MCUBOOT}/src)
+target_compile_definitions(boot_mcuboot PUBLIC IOTC_BOOTLOADER)
+target_link_libraries(boot_mcuboot PUBLIC boot_crypto)
+
+add_executable(bootloader.axf ${BOOT}/main.c ${BOOT_PORT})
+target_compile_options(bootloader.axf PRIVATE ${IOTC_WARNINGS})
+target_link_libraries(bootloader.axf PRIVATE boot_mcuboot boot_crypto area flash_file
+    -Wl,--whole-archive board -Wl,--no-whole-archive)
+# 64 KB is what the chip has for it (chip_flash.h).
+target_link_options(bootloader.axf PRIVATE -Wl,--defsym=iotc_flash_origin=0 -Wl,--defsym=iotc_flash_length=0x10000
+    -T${BOARD}/mps2-an386.ld -nostartfiles --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/bootloader.map)
+option(IOTC_BOOT_MEASURE "The boot loader says how much of its heap it used" OFF)
+if(IOTC_BOOT_MEASURE)
+    target_compile_definitions(boot_crypto PUBLIC IOTC_BOOT_MEASURE)
+endif()
+
+# What a firmware knows of its own image.
+add_library(running STATIC ${BOOT}/running.c)
+target_include_directories(running PUBLIC ${BOOT} PRIVATE ${BOARD} ${ROOT}/pal/include)
+target_include_directories(running SYSTEM PRIVATE ${MCUBOOT}/include)
+target_include_directories(running PRIVATE ${BOOT}/include)
+target_compile_options(running PRIVATE ${IOTC_WARNINGS})
+
+# A firmware for each place, as plain bytes for imgtool to sign: linked after
+# the image's header of 1 KB, which the Cortex-M33's vector table needs for
+# its alignment, and leaving the place's last page to MCUboot's trailer.
+set(CHIP_HEADER 0x400)
+function(iotc_firmware_images name)
+    get_target_property(sources ${name}.axf SOURCES)
+    get_target_property(libraries ${name}.axf LINK_LIBRARIES)
+    foreach(place a b)
+        set(at 0x10000)
+        if(place STREQUAL b)
+            set(at 0xA0000)
+        endif()
+        math(EXPR origin "${at} + ${CHIP_HEADER}" OUTPUT_FORMAT HEXADECIMAL)
+        math(EXPR length "0x50000 - ${CHIP_HEADER} - 0x2000" OUTPUT_FORMAT HEXADECIMAL)
+        set(image ${name}_${place})
+        add_executable(${image}.axf ${sources})
+        target_compile_options(${image}.axf PRIVATE ${IOTC_WARNINGS})
+        target_link_libraries(${image}.axf PRIVATE ${libraries})
+        target_link_options(${image}.axf PRIVATE -Wl,--defsym=iotc_flash_origin=${origin}
+            -Wl,--defsym=iotc_flash_length=${length} -T${BOARD}/mps2-an386.ld -nostartfiles --specs=nano.specs
+            --specs=nosys.specs -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${image}.map)
+        add_custom_command(TARGET ${image}.axf POST_BUILD
+            COMMAND ${CMAKE_OBJCOPY} -O binary ${image}.axf ${image}.bin BYPRODUCTS ${image}.bin)
+    endforeach()
+endfunction()
+
 # MQTT-11's event layout on the devices' ABI, checked by compiling it
 # (tests/abi/event_layout.h); nothing of it is linked.
 add_library(event_layout OBJECT ${ROOT}/tests/abi/event_layout.c)
@@ -126,7 +223,8 @@ target_link_libraries(event_layout PRIVATE iotc)
 target_compile_options(event_layout PRIVATE ${IOTC_WARNINGS})
 
 iotc_firmware(boot boot.c)
-target_link_libraries(boot.axf PRIVATE iotc_log_compact)
+target_link_libraries(boot.axf PRIVATE iotc_log_compact running)
+iotc_firmware_images(boot)
 
 iotc_firmware(test_pal test_pal.c)
 target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
@@ -134,6 +232,7 @@ target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_
 iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c)
 target_link_libraries(iotc_ref.axf PRIVATE iotc_recon iotc_reg iotc iotc_pal_freertos iotc_pal_freertos_mbedtls iotc_token
     test_entropy board_net area flash_file iotc_ref_commands)
+iotc_firmware_images(iotc_ref)
 if(IOTC_FW_MEASURE)
     target_compile_definitions(iotc_ref.axf PRIVATE IOTC_REF_MEASURE)
 endif()
