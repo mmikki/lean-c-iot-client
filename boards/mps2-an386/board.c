@@ -51,15 +51,9 @@ void board_write(const char *s, size_t len)
 
 /* CMSDK's APB watchdog, on the 25 MHz system clock. When its count ends it
  * raises the NMI, and starts again; at the next end it resets the board. */
-typedef struct {
-    volatile uint32_t load;
-    // cppcheck-suppress unusedStructMember ; the register's place
-    volatile uint32_t value;
-    volatile uint32_t ctrl;
-    volatile uint32_t intclr;
-} cmsdk_watchdog_t;
-
-#define WATCHDOG ((cmsdk_watchdog_t *)0x40008000UL)
+#define WATCHDOG_LOAD (*(volatile uint32_t *)0x40008000UL)
+#define WATCHDOG_CTRL (*(volatile uint32_t *)0x40008008UL)
+#define WATCHDOG_INTCLR (*(volatile uint32_t *)0x4000800CUL)
 #define WATCHDOG_LOCK (*(volatile uint32_t *)0x40008C00UL)
 #define WATCHDOG_UNLOCK 0x1ACCE551UL
 #define WATCHDOG_INT_AND_RESET 3U
@@ -121,15 +115,15 @@ _Noreturn void board_restart(void)
 void board_watchdog_start(uint32_t ms)
 {
     WATCHDOG_LOCK = WATCHDOG_UNLOCK;
-    WATCHDOG->load = ms * CLOCK_KHZ;
-    WATCHDOG->ctrl = WATCHDOG_INT_AND_RESET;
+    WATCHDOG_LOAD = ms * CLOCK_KHZ;
+    WATCHDOG_CTRL = WATCHDOG_INT_AND_RESET;
     WATCHDOG_LOCK = 0;   /* a stray write can't stop it */
 }
 
 void board_watchdog_feed(void)
 {
     WATCHDOG_LOCK = WATCHDOG_UNLOCK;
-    WATCHDOG->intclr = 1;   /* counts from the load again */
+    WATCHDOG_INTCLR = 1;   /* counts from the load again */
     WATCHDOG_LOCK = 0;
 }
 
