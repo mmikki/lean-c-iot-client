@@ -24,6 +24,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import secrets
+import ssl
 import sys
 import time
 from collections.abc import Iterator
@@ -56,7 +57,7 @@ sys.modules["system_conftest"] = system
 _spec.loader.exec_module(system)
 from system_conftest import (  # noqa: E402,F401  fixtures, found by name
     broker, broker_cert, broker_trusts_device, cloud, handler, link, manufacturer, mqtt_proxy, other_ca,
-    proxy_tls_max, server_ca,
+    policy, proxy_tls_max, server_ca,
     # What the system tests' modules take from their conftest, for those
     # imported here (test_hostile.py's test_hostile_server).
     BACKOFF_MAX_MS, COMMAND, REPLY, SERIAL, V311, ping, pong,
@@ -114,7 +115,9 @@ TAGS = {name: area.FIRST_OWN + n for n, name in enumerate((
     "publish_every", "qos", "backoff_base", "backoff_max", "backoff_refused", "dns_timeout", "dns_tries",
     "model", "register", "reg_ack_timeout", "unix_time", "flash_file", "flash_cut", "io",
     "io_fail_every", "watchdog", "hang", "flash_fail", "monitor_check", "monitor_restart", "monitor_longest",
+    "trial", "chip_cut",
 ))}  # fmt: skip
+TAGS |= {"boot_worn": 13, "boot_cut": 14, "chip_file": 15}  # the boot loader's (firmware/bootloader/main.c)
 PIN = "4321"
 
 
@@ -174,3 +177,24 @@ def device(dut, tmp_path, manufacturer, server_ca, link, dns) -> Iterator[Device
     device = Device(dut, tmp_path, settings, token)
     yield device
     device.check_starts()
+
+
+@pytest.fixture
+def pieces(broker, server_ca):
+    """The cloud's part of a download."""
+    from pieces import Pieces
+
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+    server_ca.configure_trust(context)
+    context.check_hostname = False
+    server_ca.issue_cert("cloud", common_name="cloud").configure_cert(context)
+    with Pieces(broker.port, context) as service:
+        yield service
+
+
+@pytest.fixture
+def updatable(device, handler, cloud, journal, tmp_path, pieces, link):
+    """A device as it left the factory, with a boot loader and 1.0.0 in place A."""
+    from updatable import Updatable
+
+    return Updatable(device, handler, cloud, journal, tmp_path, pieces)

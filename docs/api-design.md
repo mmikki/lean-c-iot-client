@@ -6788,13 +6788,9 @@ A device that connects again while it installs says `installing`, or `restart` w
 ### 38.9 FreeRTOS, in outline
 
 The same order, trial, report and tests, with [MCUboot](https://docs.mcuboot.com/) as the boot
-loader rather than one of our own. It checks the signature at each start, swaps two images, and goes back if
-the new one isn't confirmed. The firmware itself writes the image it receives.
-
-Open, for a design section of its own: the download without an HTTPS client in the firmware; a
-port to QEMU's board, whose program memory may not keep a new image over a reset;
-and downgrades, as MCUboot's check of the version number works only in the mode that
-overwrites the old image.
+loader rather than one of our own. It checks the signature at each start, and goes back if
+the new version isn't confirmed. The firmware itself writes the image it receives. **Section 40 is its design,** with the
+download, QEMU's board and downgrades, which were open here.
 
 **On the Raspberry Pi 5,** RAUC 1.13 has no support for the Pi's own boot loader. It takes a
 small script, which others have built and
@@ -6881,7 +6877,7 @@ version we take, and before the design for FreeRTOS. "Measured" is from the prob
 | The first install after a start fails without `dm-verity` loaded | Measured | Loaded at the start (38.3) |
 | No support for the Raspberry Pi's boot loader | Documented | A script, on the bench (38.9) |
 | It can't mark or switch systems when the boot loader's state is empty or overwritten | Measured | `iotc-update` repairs it first (38.6) |
-| Linux only | Documented | MCUboot for FreeRTOS (38.9) |
+| Linux only | Documented | MCUboot for FreeRTOS (section 40) |
 
 **The emulated firmware has a limit of its own** (measured 2026-12-23). UEFI's firmware in QEMU writes its settings as it
 starts. After a power cut in its first 0.6 s or so, the next start hung, and the one after it worked: four times out of four.
@@ -7095,3 +7091,341 @@ Agreed on all five, as proposed:
 - **39c, done (2026-12-23):** FreeRTOS.
 - **39d, done (2026-12-23):** the guides and the changelog. The Linux device's tests are no longer shared out beforehand: each of
   the four parts takes the next one, and a count at the end checks that all ran.
+
+## 40. A signed update on FreeRTOS
+
+Status: **decided** by the owner on 2026-12-23 (40.13), and built for QEMU's board (40.14). The Nucleo comes later. It follows section 38, which did the same
+for Linux, and says only what differs. It belongs to the applications (`app/`, `boards/`, `firmware/`). The client library doesn't change.
+
+### 40.1 The tool: MCUboot
+
+[MCUboot](https://docs.mcuboot.com/) is a small boot loader that never changes. At each start it checks the
+signature of the firmware it is about to run. Two places in flash hold two versions, so a new one is written beside the running one.
+
+| Choice | For | Against |
+|---|---|---|
+| **MCUboot** | Widely used, open, tested against power cuts by its own simulator; works with the crypto library we have | A port to each board; its faults are ours to follow (40.10) |
+| The chip maker's own | Ready for its chips | Ties the example to one maker, and can't run in QEMU |
+| Our own | Smallest | We would own the most dangerous code on the device |
+
+### 40.2 Measured before this design
+
+Two throwaway probes on the development machine. "Read" is from MCUboot's source and release notes.
+
+| Question | Answer |
+|---|---|
+| Can QEMU's board run firmware from a second place in its code memory? | Yes. It also outlives a reset, but not QEMU's end. The area QEMU loaded itself is loaded anew at each reset |
+| Does MCUboot build with our pinned Mbed TLS 4.1.2? | Yes, without changes, through the PSA interface |
+| How large is it, in the mode of 40.3? | 16 KB of code with the small P-256 code (p256-m), 29 KB with the general one; 9 KB of RAM, 8 KB of it a guess at the crypto's working memory. Without a real flash driver, watchdog or messages, and **not yet run**. As built in 40a: 20 KB, and 2.5 KB besides its stack |
+| How large is the firmware? | 198 KB |
+| Which release? | 2.5.0 is the newest with a tag. 2.5.1 and 2.5.2 are in the release notes on its main branch, without tags (2026-12-23). We need 2.5.1: it fixes two ways in which the mode of 40.3 could fail to start, or erase a good version, when a flash read fails |
+| Does the downgrade check work only when the old image is overwritten, as 38.9 first said? | Its documentation says so. Its source also checks before a swap. The hardware counter works in every mode (40.7) |
+
+### 40.3 Two places, and nothing is ever moved
+
+MCUboot can swap the two versions, so that the running one is always in the first place, or start
+either **where it lies** ("direct-xip").
+
+| | Swap | Start where it lies |
+|---|---|---|
+| The old version during an update | Moved in flash, twice if it goes back | **Not touched** |
+| A power cut while switching | Resumed from notes in flash | Nothing to resume: a flag of one flash row |
+| Files for each release | One | **Two,** one for each place, as firmware is built for its address |
+| Which one starts | The one marked | The higher version number, if it is valid |
+| Ordering an older version | Possible | Not possible: the higher number wins |
+
+**Proposed: start where it lies.** It is what the owner asked of the way back: the old
+software stays pristine in its totality. It also leaves out the code for swapping, where one of this
+year's published faults is, and part of another. The price is a second file for each release, which the build makes.
+
+The layout for the Nucleo, to be checked against its reference manual when the board port is made (1 MB, pages of 8 KB):
+
+| Address | Size | Content |
+|---|---|---|
+| 0 | 64 KB | MCUboot, write-protected |
+| 64 KB | 320 KB | Firmware, place A |
+| 384 KB | 256 KB | The store (section 24) |
+| 640 KB | 320 KB | Firmware, place B |
+| 960 KB | 64 KB | Settings, the token, the counter (40.7) |
+
+A and B lie in different halves of the flash, so one half should be able to run while the other is written. The
+firmware can grow by about 120 KB.
+
+### 40.4 The download
+
+The order is section 38's, `{"op":"update","id":"u-42","version":"1.3.0"}`, with a version of three numbers.
+The owner asked for special care here (2026-12-23): file transfers over MQTT tend to become too complex.
+
+**Why they do.** Most of them rebuild what TCP, TLS and the signature already do. MQTT over TLS never damages a message, or
+changes their order within a connection. What is left to solve is small: a message can be lost with its connection, and the
+device must not get more than it can write. The signature decides at the end whether the image is right.
+
+**So the download is a read, not a transfer:** "give me 512 bytes of this file, from here". It is the question of a file's `read()`, of
+an HTTP range request and of CoAP's [block-wise transfer](https://www.rfc-editor.org/rfc/rfc7959.html), which was made for firmware too and lets the server keep no state.
+
+```text
+d2c/{serial}/fw/get                {"version":"1.3.0","place":"B","at":65536,"len":512}
+c2d/{serial}/fw/1.3.0/B/65536      the bytes, and nothing else
+```
+
+```mermaid
+sequenceDiagram
+    participant D as Device
+    participant C as Cloud
+    C->>D: order: update to 1.3.0
+    D->>C: get 1.3.0, B, from 0
+    C->>D: fw/1.3.0/B/0: 512 bytes
+    Note over D: the header is right: erase, write
+    D->>C: get 1.3.0, B, from 512
+    Note over D,C: lost
+    D->>C: get 1.3.0, B, from 512
+    C->>D: fw/1.3.0/B/512: 512 bytes
+    Note over D,C: and so on
+    C->>D: fw/1.3.0/B/197632: 368 bytes, the last
+    Note over D: check the signature, restart
+```
+
+**The rules, all of them:**
+
+1. The device asks for one piece at a time, from where it has got to.
+2. The answer's topic says what it is. The device takes only the one it is waiting for, and drops any other.
+3. No answer: it asks again, after 5 s, then twice as long each time, up to a minute.
+4. A piece shorter than asked for is the last. An empty one at the start means that there is no such file.
+5. After an hour, or more bytes than the place holds, it has failed.
+
+**The device remembers one thing: how far it has got.** The cloud remembers nothing. Its part is one function: read the file named, from there,
+and publish what was read. If it takes much more than that, the design has gone wrong.
+
+**What is left out, on purpose:**
+
+| Often found | Why not here |
+|---|---|
+| A session: start, accept, finish, cancel | Each question stands alone. The result is in the registration (40.8) |
+| The cloud pushes, with windows and acknowledgements | It would have to track every device, and could send faster than flash is erased |
+| Lists or bitmaps of missing pieces | With one piece at a time, none are missing |
+| A request number to match answers with | The topic says what the piece is. A late answer to an earlier question is still the right bytes |
+| A checksum for each piece, and another for the file | TLS checks each message, the signature the file |
+| JSON with base64 | A third more data, and a decoder. MQTT carries bytes |
+| QoS 1 | Two mechanisms for repeating are worse than one. At QoS 0 a broker normally keeps nothing for a device that is away |
+| Going on after a reset | It would need a record that must be right. The download starts over, at a cost of minutes |
+| MQTT 5's response topic and correlation data | The same exchange works with 3.1.1 |
+
+**Held devices.** An update must reach a device that the cloud holds. It may receive then, but the client refuses the application's publishes (REG-8), so it couldn't ask.
+The download is therefore a **module** of the application's (`include/iotc/iotc_module.h`), whose publishes pass. That exists today, and the client doesn't change.
+The module must keep to the rule itself: it asks only once the registration is answered `stored` or `hold`, never before and never while refused.
+
+**The other place is erased late:** only once the first piece has arrived, and its header shows the version ordered, built for that place. The counter stands at the image's end, so it is checked there, with the signature. An order for
+a version that doesn't exist, or that nobody answers, leaves the rescue as it was, and doesn't wear the flash.
+
+**What it takes,** calculated for today's 198 KB, not measured:
+
+| Piece | Pieces | Data in both directions, with MQTT and TLS | Time, if an answer takes 0.1 s | 1 s |
+|---|---|---|---|---|
+| **512 bytes,** in the client's buffer of 1,024 | 387 | 268 KB | 39 s | 6.5 min |
+| 4,096 bytes, with a larger buffer | 49 | 210 KB | 5 s | 49 s |
+
+Erasing and writing come on top. If it is too slow, the answer is a larger buffer, not several pieces at a time.
+
+**What it costs in AWS** (calculated 2026-12-23 from [AWS's prices](https://aws.amazon.com/iot-core/pricing/); some are its examples for other regions, so check yours). For each piece, a rule starts a function that reads
+the file from storage: three messages at $1 a million, a rule and its action at $0.15 each, a function call of about $0.30 with its computing (assumed 128 MB for 50 ms), and
+a read at $0.40. That is $4.00 for a million pieces.
+
+| | One device | 1,000 | 100,000 |
+|---|---|---|---|
+| 512 bytes (387 pieces) | $0.0015 | $1.55 | $155 |
+| 4,096 bytes (49 pieces) | $0.0002 | $0.20 | $20 |
+| For comparison, HTTPS from storage, at $0.09 a GB | $0.00002 | $0.02 | $2 |
+
+So HTTPS is far cheaper, and both are small: one update is about 1,160 messages, fewer than a device sends in a day at one a minute. A message is billed in steps of 5 KB, so a larger
+piece costs no more up to there.
+
+**The limit that matters is the account's, not the device's:** 20,000 publishes a second by default, in some regions 2,000 ([quotas](https://docs.aws.amazon.com/general/latest/gr/iot-core.html)). At 0.1 s for an answer, a device
+causes 20 a second, so 1,000 devices at once would use it all up, telemetry's share too. **Order a fleet's update in waves.** 500 at a time update 100,000 devices in a little over two hours.
+What the broker drops over a limit is asked for again (rule 3). A connection's own limit is 100 a second, and a topic may have 7 slashes. We use 20 and 5.
+On a quicker link the device would pass 100, so it leaves a gap between its questions, 20 ms with AWS's profile.
+
+**Against HTTPS,** the usual way:
+
+| | Over the MQTT connection | HTTPS |
+|---|---|---|
+| New code on the device | The five rules | An HTTP client, and a second connection |
+| RAM | A position and a timer | A second TLS session: its pool is 36 KB today. Or MQTT is closed for the download |
+| Ways to be locked out | None new: the image comes the way the order came | An address, a trust anchor or a firewall rule that nobody has tested since the last update |
+| Load | On the broker, and on the service that answers | On a web server or a content network, made for it |
+| New to specify | This section | Nothing. That is its great advantage |
+
+**Proposed: over MQTT,** for firmware of this size. A product with images of many megabytes, a broker that charges by the message, or a web server it already
+depends on should take HTTPS. The code that asks for bytes is kept behind one function, so that a range request can replace it without touching the rest.
+
+### 40.5 Who does what
+
+```mermaid
+flowchart LR
+    C["Cloud"] -->|"order: version"| F
+    C -->|"pieces"| F
+    subgraph Device
+        F["Firmware<br/>writes the other place,<br/>says when it works"]
+        N["The other place"]
+        B["MCUboot<br/>never changes,<br/>checks every start"]
+        F -->|"writes"| N
+        B -->|"starts the newest<br/>valid one"| F
+        B --> N
+    end
+    K["Maker's key,<br/>kept offline"] -->|"signed images"| C
+```
+
+- **The firmware** writes the pieces into the other place, and then checks the whole with MCUboot's own code: signature,
+  model, version as ordered, and allowed. Only then does it write the last row, which makes the image one that MCUboot
+  will consider. So a bad image is refused without a restart.
+- **MCUboot** checks all but the order again. It has no connection, no console and no recovery over a serial port.
+- **There is no second program to keep the rights apart,** as `iotc-update` does on Linux. An attacker inside the firmware can write
+  the flash. What they write doesn't start unless the maker signed it, which is more than the Linux example can say.
+
+### 40.6 The trial, and the way back
+
+```mermaid
+stateDiagram-v2
+    [*] --> Confirmed
+    Confirmed --> Writing: order
+    Writing --> Confirmed: refused, failed or power cut
+    Writing --> Trial: checked, restart as in section 35
+    Trial --> Confirmed: registered and maintenance subscribed
+    Trial --> Back: any reset before that, or 15 minutes
+    Back --> Confirmed: the old version starts
+```
+
+- **The proof is section 38's:** the registration is answered, `stored` or `hold`, and maintenance is subscribed. Then the firmware
+  marks itself as confirmed.
+- **MCUboot notes the first start before it makes it.** Whatever resets the board before the proof, a crash, the
+  watchdog or a power cut, brings the old version back, and the new one is erased.
+- **The time limit is weaker than on Linux.** There, another program keeps it. Here it is in the loop that feeds the hardware watchdog:
+  after 15 minutes without proof it stops feeding. Firmware bad enough to feed the watchdog and forget the limit
+  isn't caught. A hardware timer that MCUboot starts would do it, if the board has one that long.
+- **If neither version is valid,** MCUboot resets the board after a pause and tries again. It never waits for anyone. The device needs a visit.
+
+### 40.7 Going back, or preventing it
+
+The owner's rule from 38.6 holds: **the new version decides.** Here it can be enforced better.
+
+- **Each image carries a counter,** signed with it. The device keeps the highest confirmed one, and MCUboot refuses to start any image
+  below it. It is raised at the first start after the version is confirmed, never during a trial. Until that start the old version could still be started.
+- **An ordinary release keeps the number:** the old version stays as a rescue, and starts by itself if the new one is damaged.
+- **A security fix raises it:** the old version never starts again. That is strict prevention, for the releases that need it.
+- **How strong it is depends on where the number is kept.** In ordinary flash, firmware that has been taken over could put it back. In memory that can only be
+  written once, or that is locked until the next reset, it couldn't. What the Nucleo offers is to be checked.
+- **An order for an older version is refused.** To go back on purpose, the maker signs the old software again with a higher number.
+- **Going back by someone at the device** isn't in the example. It would need a path into the boot loader that can't be repaired later. With the
+  Nucleo's debug port open, its flash can be written anyway; a product closes it.
+
+### 40.8 What the cloud sees
+
+The same `update` section in the registration, with the same results (38.7). `old_changed` isn't needed: MCUboot checked the old version's
+signature when it last started, and nothing has moved it. The cloud must have both files of a release, and answer
+requests for pieces. The tests' cloud and the cloud guide get an example.
+
+### 40.9 What it protects against, and what it doesn't
+
+| Who | Can | Can't |
+|---|---|---|
+| Someone who takes over the cloud | order any signed version that is newer; keep a device from its update | install their own software |
+| Someone inside the firmware | erase the other place, use the device until it is updated | make their own software start after a reset |
+| Someone who steals the signing key | sign for every device | be stopped by an update: the key is in the boot loader, which doesn't change |
+| Someone with the board in their hands | read and write the flash, if the debug port is open | see 40.7: closing it is the product's step |
+
+- **The stolen key is worse than on Linux.** Proposed: MCUboot holds **two** public keys, the second for a spare private key kept elsewhere.
+  Moving to the spare keeps updates coming, but the device goes on accepting the stolen one. Shutting that out takes keys that can be revoked in hardware.
+- **The image isn't encrypted.** Whoever sees the cloud's files or the flash can read it. It must hold no secrets.
+
+### 40.10 MCUboot's limits, for review
+
+As RAUC's (38.13): reviewed at the end of the work and at each new version we take.
+
+**First review, 2026-12-23:** all 16 advisories of November and December were read, and our pinned source compared with them.
+
+| Advisories | Do they touch us? |
+|---|---|
+| Two reads outside the image, in the records at its end and in its hash ([GHSA-4fp3](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-4fp3-3qw2-25jv), [GHSA-c7cx](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-c7cx-5pqv-x9m6)) | In code we use. Fixed in 2.5.0 |
+| A read outside a malformed signature, with PSA ([GHSA-rgg7](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-rgg7-2fx4-qpqg)) | In code we use. Its page names no fixed version, but the fix is in our pinned commit |
+| Checks that vanish in a release build ([GHSA-cr9j](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-cr9j-p626-pwcc)) | In swapping, which we don't build. Our build also keeps every such check |
+| The other twelve: serial recovery, swapping, encryption, measured boot, split images, and three chips' or systems' ports | In parts we leave out |
+
+- **There is still no tag after 2.5.0.** Main has 30 commits more than our pin. None changes how our configuration chooses, checks or starts an image; one lets it be a little larger. The pin stays.
+- **We depend on it staying this way:** switching on swapping, serial recovery or encryption would bring most of these back into question.
+
+| Limit | From | What we do |
+|---|---|---|
+| **It can't be updated in the field.** A fault in it stays for the device's life | By design | As little in it as possible: no swapping, no serial recovery, no encryption |
+| 16 faults were published in November and December 2026 | [Its advisories](https://github.com/mcu-tools/mcuboot/security/advisories) | Three are in code we use, and fixed in our pin. See the review above |
+| The fixes we need have no tagged release | Read, 2026-12-23 | Pin the commit of 2.5.2's notes (`8465473a2e`), and move to the tag when there is one. `scripts/fetch.sh` learns to pin a commit |
+| Its PSA support is called experimental in its source | Read | Our tests run it at every update. The older interface needs our Mbed TLS's private headers |
+| A power cut in the note of a trial's first start takes away the way back | Measured, 2.5.2 | Our boot loader ends that trial (40.14; [upstream-issues.md](upstream-issues.md), UP-17) |
+| Two files for each release | By design | The build makes both. A request says which place it is for |
+
+### 40.11 Tests, and what QEMU can show
+
+The slots' flash becomes a file on the host, as the store's is (section 24): the same pages, rows and
+power cuts. At its start the board copies it into the code memory, where the firmware runs.
+
+| Test, on QEMU at every change | What it shows |
+|---|---|
+| An update, in service and held, from A to B and back to A | The new version runs, is confirmed and reported |
+| Damaged, wrongly signed, for another model or place, older, another version than ordered | Refused without a restart, and reported |
+| The power cut at every flash operation of an update, a trial and a confirmation, chosen evenly to keep the time bounded | The old version or the new, and it registers |
+| Firmware that can't connect, that hangs, that crashes | The device goes back by itself, and says so |
+| Pieces lost, late, repeated, wrong, too long, never asked for, or without end | The image is right, or refused, and it ends |
+| An order for a version that doesn't exist, or that nobody answers | `failed`, and the rescue is still whole |
+| Held: the same update. Refused, or not yet answered: not one request | The module keeps to the client's rule |
+| A release with a raised counter, then the new version damaged | The old one never starts |
+| The running version damaged, with an ordinary release | The old one starts |
+| The store full, or refusing writes | The update works |
+| The boot loader alone, with random contents in both places | It never starts them, never stops trying |
+
+**Only the Nucleo can show:** real power cuts in the middle of a flash row, writing one half while running from the other, the
+time an erase takes, write protection, the closed debug port, and where the counter is safe. They join the bench's tests (level 5).
+
+The present firmware tests go on without the boot loader, so they stay as fast as they are.
+
+### 40.12 Costs and limits
+
+- **Flash:** 64 KB reserved for the boot loader, and a second place as large as the first. An update needs a chip with more than twice the firmware's size.
+- **The firmware** grows by the download, the check and the flag. Measured when built, with `scripts/size.sh`.
+- **One more pinned library,** and its signing tool, a Python program, in the container.
+- **The tests' keys** are made at each run. The repository holds none.
+- **CI's time:** the firmware tests are the longest already. The new ones run in parts at the same time, as the Linux device's do.
+
+### 40.13 The owner's answers (2026-12-23)
+
+1. **MCUboot, starting each version where it lies,** at the price of two files for each release: yes.
+2. **The image over the MQTT connection:** yes, as a read with five rules (40.4). The owner has seen such transfers become too complex, so it was thought
+   through again, and its cost in AWS checked first.
+3. **Downgrades: the counter in each release decides,** and an order for an older version is always refused: yes.
+4. **No way to go back by hand at the device,** in the example: yes. The guide describes the choice.
+5. **Two public keys in the boot loader,** one a spare: yes.
+6. **QEMU now, the Nucleo with its board port:** yes. 40.11's list stays open until the board has shown it.
+
+### 40.14 Sub-steps
+
+- **40a, done (2026-12-23):** MCUboot pinned and built for QEMU's board (`firmware/bootloader`), the two places as a host file, signed
+  images, and a start from either. 20 KB of flash and 2.5 KB of RAM besides its stack; the crypto's working memory uses 256 bytes. It starts the watchdog before the firmware,
+  so one that hangs at once is reset too. Found:
+  - **MCUboot never goes back after a power cut at one point** (2.5.2). It notes a trial's first start in one flash row. If the power
+    is cut in that write, the row can't be written again, and MCUboot starts the image anyway, every time. Our boot loader ends a trial without its note itself:
+    the old version starts, and the cloud can order the update again. Only if the flash refuses even the erase does the trial start, as a device that may work is
+    better than one that never does. [Reported to MCUboot](https://github.com/mcu-tools/mcuboot/issues/3066).
+  - **What outlives a reset needs one address in all versions.** The word that says why the board restarted lay wherever each firmware's
+    linker put it. It now has a place of its own.
+- **40b, done (2026-12-23):** the order, the download (`app/ref_fetch.c`, its rules alone), the check with MCUboot's own code and the report (`app/freertos/fw_update.c`), and the
+  confirmation. On QEMU an update goes from A to B and back to A, in service and held with the limited access rules. What is wrong is refused without a restart. Found:
+  - **The device must forget its registration's answer when the connection drops.** Otherwise it asks on the new connection before the cloud has answered there.
+  - **Whether a version is on trial is the boot loader's to say, not the record's.** The record may be missing or a step behind. So an update works even when storage refuses
+    every write. Only the order's ID is then lost, and reported as `-`.
+  - **An order must wake the client's loop.** The first question otherwise waited up to 10 s.
+- **40c, done (2026-12-23):** a version that isn't answered, can't connect, hangs at once, crashes or loses its power goes back by itself, says so, and the
+  next order works. The power was cut at ten operations of a download, the first, the last and some between, at the note of a trial's first start and at the
+  confirmation. The old version's place was never touched. Found:
+  - **A rescue must say that it is one.** When a confirmed version was damaged later, the old one started but still reported `installed`. It says `went_back` now.
+  - **A cut in the confirmation goes back,** as its row can't be written again. The cloud orders the version again.
+- **40d, done (2026-12-23):** the guides, the cloud guide with the access rules and the pieces, the changelog, and the first review (40.10).
+  The firmware's tests run in four parts at the same time, as the Linux device's do (`scripts/device-tests.sh`): 98 tests in 5 min 39 s on the
+  development machine.
+- **Later:** the Nucleo.

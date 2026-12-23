@@ -1,5 +1,5 @@
 /*
- * iotc-update's decisions (app/linux/update_rules.h): the requests, the
+ * iotc-update's decisions (app/update_rules.h): the requests, the
  * record, what a start means, versions, and what RAUC said.
  */
 #include <string.h>

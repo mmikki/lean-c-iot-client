@@ -1,0 +1,17 @@
+/* The boot loader's PSA: SHA-256, and checking ECDSA signatures with P-256,
+ * by p256-m, the small implementation that comes with TF-PSA-Crypto. */
+#define PSA_WANT_ALG_SHA_256 1
+#define PSA_WANT_ALG_ECDSA 1
+#define PSA_WANT_ECC_SECP_R1_256 1
+#define PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY 1
+
+#define MBEDTLS_PSA_CRYPTO_C
+#define MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG
+#define MBEDTLS_PSA_KEY_SLOT_COUNT 2
+#define MBEDTLS_PSA_P256M_DRIVER_ENABLED
+#define MBEDTLS_PLATFORM_C
+#define MBEDTLS_PLATFORM_MEMORY
+#define MBEDTLS_MEMORY_BUFFER_ALLOC_C
+#ifdef IOTC_BOOT_MEASURE
+#define MBEDTLS_MEMORY_DEBUG
+#endif

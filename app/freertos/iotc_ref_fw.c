@@ -32,6 +32,8 @@
  *   the LED off, its ID kept, DISCONNECT and the board's reset. The next
  *   registration has the ID, "last_order" in the "app" section, and why the
  *   board started: power_on, reset or watchdog;
+ * - takes an update the same way, if a boot loader started it (TAG_CHIP_FILE,
+ *   firmware/bootloader): fw_update.h (api-design.md, section 40);
  * - with TAG_MONITOR_CHECK, asks the cloud that often whether it still hears
  *   the device, as iotc-ref --monitor-check (app/ref_monitor.h), and resets the
  *   board after days without any answer: TAG_MONITOR_RESTART, then twice as
@@ -75,8 +77,11 @@
 #include "area.h"
 #include "board.h"
 #include "board_net.h"
+#include "chip_flash.h"
 #include "flash_file.h"
+#include "fw_update.h"
 #include "iotc/iotc.h"
+#include "iotc/iotc_module.h"
 #include "iotc/iotc_recon.h"
 #include "iotc/iotc_reg.h"
 #include "iotc_pal_freertos.h"
@@ -89,6 +94,7 @@
 
 /* The settings area's tags (tests/firmware/area.py writes them). */
 enum {
+    TAG_CHIP_FILE = 15,         /* TEST ONLY: the chip's flash, a host file: the boot loader's too */
     TAG_HOST = AREA_FIRST_OWN,  /* the broker's name or address */
     TAG_PORT,                   /* u32 */
     TAG_CA,                     /* a trust anchor, DER; repeated */
@@ -119,7 +125,9 @@ enum {
     TAG_FLASH_FAIL,             /* u32: TEST ONLY, not 0: the flash refuses every program and erase */
     TAG_MONITOR_CHECK,          /* u32, s, such as 43200; default 0: no system monitor */
     TAG_MONITOR_RESTART,        /* u32, s; default 3 days */
-    TAG_MONITOR_LONGEST         /* u32, s; default 14 days */
+    TAG_MONITOR_LONGEST,        /* u32, s; default 14 days */
+    TAG_TRIAL,                  /* u32, s; default 15 minutes: how long a new version has */
+    TAG_CHIP_CUT                /* u32: TEST ONLY, cut the power at that operation on the chip's flash */
 };
 
 #define MAX_ANCHORS 4
@@ -130,8 +138,7 @@ enum {
 #define HANG_CLIENT 1U
 #define HANG_TELEMETRY 2U
 #define CLOSE_MS 2000U          /* for DISCONNECT and close_notify to leave */
-#define APP_VERSION "1.0.0"
-#define FIRMWARE_VERSION "1.0.0"
+#define APP_VERSION "1.0.0"         /* without a boot loader: otherwise the signed header's */
 #define CLIENT_STACK_WORDS 1536U    /* 6 KiB: 2.6 KB used in 7e, with room for callbacks (MEM-5) */
 #define TELEMETRY_STACK_WORDS 1024U
 #define CONSOLE_STACK_WORDS 256U
@@ -140,6 +147,7 @@ enum {
 static iotc_pal_t pal;
 static flash_file_t flash;
 static char flash_path[128];
+static char chip_path[256];
 static iotc_t client;
 static iotc_reg_t reg;
 static SemaphoreHandle_t uart_lock;
@@ -200,6 +208,8 @@ static uint32_t monitor_random;         /* the same until the next start */
 static char check_topic[96];
 static char check_ack_topic[96];
 static iotc_sub_t check_sub;
+static bool reg_answered;               /* on this connection: `stored` or `hold` */
+static bool register_again;             /* an update's result has changed: tell the cloud */
 
 /* --- UART0: the client's log and the application's ---------------------------------- */
 
@@ -449,12 +459,15 @@ static void on_event(void *ctx, const iotc_event_t *e)
         subscribe(&cmd_sub);
         if (registering) {
             subscribe(&maint_sub);   /* without registration nothing keeps old orders out (REG-15) */
+            fw_update_connected();
         }
         if (monitor_every_s != 0U) {
             subscribe(&check_sub);
         }
         break;
     case IOTC_EV_DISCONNECTED:
+        reg_answered = false;
+        fw_update_answered(false);
         if (e->u.disconnected.reason == IOTC_REASON_TLS_REFUSED ||
             ((e->u.disconnected.reason == IOTC_REASON_CONNACK_REFUSED ||
               e->u.disconnected.reason == IOTC_REASON_SERVER_DISCONNECT) &&
@@ -551,10 +564,19 @@ static void telemetry_task(void *arg)
 
 static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
 {
+    const upd_record_t *last = fw_update_last();
+
     (void)ctx;
-    iotc_json_str(w, "version", APP_VERSION);
+    iotc_json_str(w, "version", fw_update_version(APP_VERSION));
     if (maint.last[0] != '\0') {
         iotc_json_str(w, "last_order", maint.last);   /* read at the start: it was carried out */
+    }
+    if (last != NULL) {
+        iotc_json_obj(w, "update");
+        iotc_json_str(w, "id", last->id);
+        iotc_json_str(w, "version", last->version);
+        iotc_json_str(w, "result", upd_state_name(last->state));
+        iotc_json_end(w);
     }
     if (monitor_rec.restarts != 0U) {
         iotc_json_obj(w, "monitor");
@@ -571,6 +593,8 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
     if (e->type != IOTC_REG_EV_UNREGISTERED) {
         heard();
     }
+    reg_answered = e->type == IOTC_REG_EV_REGISTERED || e->type == IOTC_REG_EV_HELD;
+    fw_update_answered(reg_answered);
     switch (e->type) {
     case IOTC_REG_EV_REGISTERED:
         gate_open = true;
@@ -693,7 +717,7 @@ static void look_at_monitor(uint32_t now, bool *reconnecting)
 {
     const uint32_t now_s = ref_uptime_s(&uptime, now);
     const uint32_t silent_s = now_s - check.heard_s;
-    ref_monitor_now_t m = { NULL, silent_s, monitor_random, false, dangerous_moment() };
+    ref_monitor_now_t m = { NULL, silent_s, monitor_random, fw_update_under_way(), dangerous_moment() };
     ref_monitor_rec_t next = monitor_rec;
     char question[REF_CHECK_MAX];
     size_t len;
@@ -731,6 +755,43 @@ static void look_at_monitor(uint32_t now, bool *reconnecting)
             (unsigned int)silent_s, kept ? "true" : "false");
     restarting = true;
     stop_asked = true;
+}
+
+/* The update's part of the loop: an order, its result, the restart into the
+ * new version, and the proof that this one can be updated again. true if
+ * there is something new for the client's step. */
+static bool look_at_update(uint32_t now, bool *reconnecting)
+{
+    bool ordered = false;
+
+    if (maint.update) {
+        ordered = fw_update_order(maint.update_id, maint.version);
+        if (ordered) {
+            app_log("info", "updating", "\"order\":\"%s\",\"version\":\"%s\",\"kept\":%s", maint.update_id,
+                    maint.version, ref_maint_taken(&maint, &pal) == IOTC_OK ? "true" : "false");
+        } else {
+            app_log("warn", "update_not_taken", "\"order\":\"%s\"", maint.update_id);
+            maint.update = false;
+        }
+    }
+    switch (fw_update_look(now, reg_answered && iotc_module_subscribed(&client, &maint_sub))) {
+    case FW_UPDATE_RESTART:
+        app_log("info", "restarting", "\"order\":\"%s\",\"kept\":true", fw_update_last()->id);
+        restarting = true;
+        stop_asked = true;
+        break;
+    case FW_UPDATE_REPORT:
+        register_again = true;
+        break;
+    case FW_UPDATE_NOTHING:
+        break;
+    }
+    if (register_again && !stop_asked && reg_answered && iotc_state(&client) == IOTC_CONNECTED) {
+        register_again = false;
+        *reconnecting = true;   /* a registration of its own: at the next connection */
+        (void)iotc_disconnect(&client);
+    }
+    return ordered;
 }
 
 /* The token's C_GetFunctionList(), as the PAL takes it. */
@@ -779,7 +840,7 @@ static void client_task(void *arg)
     pc.log_write = uart_write;
     pc.pkcs11_get_function_list = token_functions;
     pc.model = model[0] != '\0' ? model : NULL;
-    pc.firmware = FIRMWARE_VERSION;
+    pc.firmware = fw_update_version(APP_VERSION);
     pc.dns_timeout_ms = area_u32(settings, TAG_DNS_TIMEOUT, 0);
     pc.dns_tries = area_u32(settings, TAG_DNS_TRIES, 0);
     pc.flash = flash_path[0] != '\0' ? &flash.flash : NULL;
@@ -825,6 +886,10 @@ static void client_task(void *arg)
     }
     if (status == IOTC_OK && registering) {
         status = start_registration();
+    }
+    if (status == IOTC_OK && registering && chip_path[0] != '\0') {
+        status = fw_update_start(&client, &pal, area_u32(settings, TAG_TRIAL, FW_UPDATE_TRIAL_MS / 1000U) * 1000U, app_log);
+        maint.updates = status == IOTC_OK;
     }
     if (status != IOTC_OK) {
         app_log("error", "init_failed", "\"status\":\"%s\"", iotc_status_name(status));
@@ -885,7 +950,7 @@ static void client_task(void *arg)
             break;
         }
         (void)iotc_step(&client, now, &next);
-        if (telemetry_runs) {   /* after a step, never from a timer (EVT-8) */
+        if (telemetry_runs && !fw_update_trial_over(now)) {   /* after a step, never from a timer (EVT-8) */
             telemetry_runs = false;
             board_watchdog_feed();
         }
@@ -894,6 +959,9 @@ static void client_task(void *arg)
         }
         if (!stopping) {
             look_at_monitor(now, &reconnecting);
+            if (look_at_update(now, &reconnecting)) {
+                next = now;
+            }
         }
         if ((maint.asked || stop_asked || reconnecting) && !stopping) {
             next = now;   /* the step brought an order: at once */
@@ -987,7 +1055,11 @@ int main(void)
     setting(&settings, TAG_CLIENT_ID, client_id, sizeof(client_id), "client id");
     setting(&settings, TAG_MODEL, model, sizeof(model), "model");
     setting(&settings, TAG_FLASH_FILE, flash_path, sizeof(flash_path), "flash file");
-    if (flash_path[0] != '\0' && !flash_file_open(&flash, flash_path, area_u32(&settings, TAG_FLASH_CUT, 0),
+    setting(&settings, TAG_CHIP_FILE, chip_path, sizeof(chip_path), "chip file");
+    if (chip_path[0] != '\0' && !chip_flash_open(chip_path, area_u32(&settings, TAG_CHIP_CUT, 0), false)) {
+        config_error("chip file: the host refused it");
+    }
+    if (flash_path[0] != '\0' && !flash_file_open(&flash, flash_path, FLASH_FILE_PAGES, area_u32(&settings, TAG_FLASH_CUT, 0),
                                                    area_u32(&settings, TAG_FLASH_FAIL, 0) != 0U)) {
         config_error("flash file: the host refused it");
     }

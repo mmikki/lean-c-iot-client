@@ -1,0 +1,25 @@
+diff --git a/source/portable/NetworkInterface/MPS2_AN385/ether_lan9118/smsc9220_eth_drv.c b/source/portable/NetworkInterface/MPS2_AN385/ether_lan9118/smsc9220_eth_drv.c
+index 9562e3f..6d6ed88 100644
+--- a/source/portable/NetworkInterface/MPS2_AN385/ether_lan9118/smsc9220_eth_drv.c
++++ b/source/portable/NetworkInterface/MPS2_AN385/ether_lan9118/smsc9220_eth_drv.c
+@@ -374,11 +374,16 @@ static void empty_rx_fifo( const struct smsc9220_eth_dev_t * dev,
+         size_bytes -= 4;
+     }
+ 
+-    rx_data_port_tmp = register_map->rx_data_port;
+-
+-    for( uint32_t i = 0; i < remainder_bytes; i++ )
++    /* Only if a part of a word is left: otherwise this would take the first
++     * word of the next frame. */
++    if( remainder_bytes > 0 )
+     {
+-        data[ i ] = rx_data_port_tmp_ptr[ i ];
++        rx_data_port_tmp = register_map->rx_data_port;
++
++        for( uint32_t i = 0; i < remainder_bytes; i++ )
++        {
++            data[ i ] = rx_data_port_tmp_ptr[ i ];
++        }
+     }
+ }
+ 

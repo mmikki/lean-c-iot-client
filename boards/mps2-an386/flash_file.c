@@ -8,14 +8,13 @@
 
 /* ARM semihosting's operations. */
 #define SYS_OPEN 0x01U
+#define SYS_CLOSE 0x02U
 #define SYS_WRITE 0x05U
 #define SYS_READ 0x06U
 #define SYS_SEEK 0x0aU
 #define SYS_FLEN 0x0cU
 #define MODE_RB_PLUS 3U   /* "r+b": an existing file */
 #define MODE_WB_PLUS 7U   /* "w+b": a new one */
-
-#define SIZE (FLASH_FILE_PAGE * FLASH_FILE_PAGES)
 
 static int semihost(uint32_t op, const volatile uint32_t *args)
 {
@@ -74,9 +73,9 @@ static bool fill(const flash_file_t *f, uint32_t at, uint32_t len, const uint8_t
     return true;
 }
 
-static bool in_range(uint32_t page, uint32_t off, uint32_t len)
+static bool in_range(const iotc_flash_t *flash, uint32_t page, uint32_t off, uint32_t len)
 {
-    return page < FLASH_FILE_PAGES && off % FLASH_FILE_ROW == 0U && len % FLASH_FILE_ROW == 0U && len > 0U &&
+    return page < flash->pages && off % FLASH_FILE_ROW == 0U && len % FLASH_FILE_ROW == 0U && len > 0U &&
            off <= FLASH_FILE_PAGE && len <= FLASH_FILE_PAGE - off;
 }
 
@@ -92,7 +91,7 @@ static int flash_read(const iotc_flash_t *flash, uint32_t page, uint32_t off, vo
 {
     const flash_file_t *f = file_of(flash);
 
-    if (!in_range(page, off, len)) {
+    if (!in_range(flash, page, off, len)) {
         return LFS_ERR_INVAL;
     }
     return file_read(f, page * FLASH_FILE_PAGE + off, buf, len) ? 0 : LFS_ERR_IO;
@@ -104,7 +103,7 @@ static int flash_prog(const iotc_flash_t *flash, uint32_t page, uint32_t off, co
     uint8_t row[FLASH_FILE_ROW];
     uint32_t at = page * FLASH_FILE_PAGE + off;
 
-    if (!in_range(page, off, len)) {
+    if (!in_range(flash, page, off, len)) {
         return LFS_ERR_INVAL;
     }
     if (f->failing) {
@@ -131,7 +130,7 @@ static int flash_erase(const iotc_flash_t *flash, uint32_t page)
 {
     flash_file_t *f = file_of(flash);
 
-    if (page >= FLASH_FILE_PAGES) {
+    if (page >= flash->pages) {
         return LFS_ERR_INVAL;
     }
     if (f->failing) {
@@ -143,7 +142,7 @@ static int flash_erase(const iotc_flash_t *flash, uint32_t page)
     return fill(f, page * FLASH_FILE_PAGE, FLASH_FILE_PAGE, erased) ? 0 : LFS_ERR_IO;
 }
 
-bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at, bool failing)
+bool flash_file_open(flash_file_t *f, const char *path, uint32_t pages, uint32_t cut_at, bool failing)
 {
     volatile uint32_t args[3] = { (uint32_t)path, MODE_RB_PLUS, (uint32_t)strlen(path) };
     volatile uint32_t len_args[1];
@@ -153,7 +152,7 @@ bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at, bool fa
     f->cut_at = cut_at;
     f->failing = failing;
     f->flash.page_size = FLASH_FILE_PAGE;
-    f->flash.pages = FLASH_FILE_PAGES;
+    f->flash.pages = pages;
     f->flash.row_size = FLASH_FILE_ROW;
     f->flash.read = flash_read;
     f->flash.prog = flash_prog;
@@ -168,8 +167,15 @@ bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at, bool fa
         }
     }
     len_args[0] = (uint32_t)f->handle;
-    if (semihost(SYS_FLEN, len_args) != (int)SIZE) {
-        return fill(f, 0, SIZE, erased);   /* erased, as from the factory */
+    if (semihost(SYS_FLEN, len_args) != (int)(pages * FLASH_FILE_PAGE)) {
+        return fill(f, 0, pages * FLASH_FILE_PAGE, erased);   /* erased, as from the factory */
     }
     return true;
+}
+
+void flash_file_close(const flash_file_t *f)
+{
+    const volatile uint32_t args[1] = { (uint32_t)f->handle };
+
+    (void)semihost(SYS_CLOSE, args);
 }

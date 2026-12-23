@@ -412,6 +412,31 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
   timeout, as the client's own resolve timeout would have it
   (`test_an_unknown_name_fails`).
 
+### UP-18: the MPS2 network driver takes a word of the next frame
+
+- **Status:** to report. In the main branch too, and no issue about it
+  found (2026-12-23).
+- **What happens:** `empty_rx_fifo()`
+  (`source/portable/NetworkInterface/MPS2_AN385/ether_lan9118/smsc9220_eth_drv.c`)
+  reads the whole words of a frame, and then always one more for the bytes
+  that are left, also when none are. When the length, with its checksum, is
+  a multiple of four and the next frame is already in the card's buffer,
+  that read takes the next frame's first word. The next frame then arrives
+  shifted by four bytes, and the stack drops it. A TCP acknowledgement
+  without data is such a frame: 64 bytes.
+- **Measured:** in QEMU 10.0, four downloads of an update, each in a
+  container with half a processor: the server repeated 13 of about 3,460
+  frames with data, after 1.1 to 1.5 s each. With the fix, none of about
+  3,430.
+- **Why it matters:** only for this driver, so for our tests and not for a
+  product: the firmware's update tests ran out of time in CI.
+- **Our workaround:** `patches/freertos-plus-tcp-4.4.2.patch`, the fix,
+  applied by `scripts/fetch.sh`: the last read only when bytes are left.
+- **Test:** none that fails each time without the fix, as it depends on
+  timing. `test_pieces_lost_late_repeated_and_wrong`
+  (`tests/firmware/test_update.py`) sends five messages at once, which
+  makes it likely; QEMU's `filter-dump` shows the repeated frames.
+
 ## LittleFS v2.11.3
 
 Tag `v2.11.3` (https://github.com/littlefs-project/littlefs). Found by
@@ -443,3 +468,25 @@ section 24.6, which has the traces). 2.11.3 is the version
   then takes the shifted id for the moved one.
 - **Workaround:** `iotc_store_lfs.c` calls `lfs_fs_mkconsistent()` after
   each mount, before anything reads.
+
+## MCUboot 2.5.2
+
+Commit `8465473a2e3b0f07de46d62447b87538675e2065`
+(https://github.com/mcu-tools/mcuboot). Found by the FreeRTOS update's
+power cuts ([api-design.md](api-design.md), section 40.14).
+
+### UP-17: a power cut in the note of a trial's first start takes away the way back
+
+- **Status:** reported on 2026-12-23, https://github.com/mcu-tools/mcuboot/issues/3066.
+- **What happens:** with `MCUBOOT_DIRECT_XIP_REVERT`, MCUboot writes `copy_done`
+  before it starts an image for the first time, and goes back at the next start
+  if the image isn't confirmed. If the power is cut in that write, the flag can be neither
+  blank nor set (`BOOT_FLAG_BAD`). MCUboot then tries to write it again. Flash that
+  programs a row only once refuses, and MCUboot starts the image all the same, at every start.
+  An image that doesn't work is never replaced by the old one. The same follows if
+  the row looks blank but can't be written.
+- **Seen on** our emulated flash and in MCUboot's own simulator, in its main of 2026-12-23 (`c06775a7`) too. Not yet on hardware.
+- **Workaround:** `end_trial_without_note()` in `firmware/bootloader/main.c` checks the note after MCUboot has
+  chosen. Without it, it erases the last page of the image and restarts, so the old version starts.
+- **Tests:** `test_a_power_cut_at_any_write_of_the_boot_loader` and
+  `test_a_trial_whose_note_can_not_be_written_is_over` (`tests/firmware/test_bootloader.py`).

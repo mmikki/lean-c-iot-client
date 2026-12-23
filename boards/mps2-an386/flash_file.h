@@ -2,7 +2,7 @@
  * The store's flash on QEMU's mps2-an386, which has none to keep: a file
  * on the host, through semihosting, so what the firmware stores outlives
  * QEMU (api-design.md, section 24). It has the STM32C5's pages of 8 KB
- * and rows of 16 B, 32 pages as the Nucleo's store will have, and the
+ * and rows of 16 B, as many pages as it is opened with, and the
  * chip's rules: a page is erased whole, to 0xff; a row is programmed once
  * between erases. TEST ONLY.
  *
@@ -23,7 +23,7 @@
 #include "iotc_flash.h"
 
 #define FLASH_FILE_PAGE 8192U
-#define FLASH_FILE_PAGES 32U
+#define FLASH_FILE_PAGES 32U   /* the store's, as the Nucleo's will have */
 #define FLASH_FILE_ROW 16U
 #define FLASH_FILE_CUT_EXIT 75   /* the exit code of a cut */
 
@@ -36,8 +36,10 @@ typedef struct {
     uint32_t refused;   /* programs the chip would refuse: a row not erased */
 } flash_file_t;
 
-/* Open the file at path, the host's, as f's flash: a new one is made,
- * erased. false if the host refuses it. */
-bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at, bool failing);
+/* Open the file at path, the host's, as f's flash of so many pages: a new
+ * one is made, erased. false if the host refuses it. */
+bool flash_file_open(flash_file_t *f, const char *path, uint32_t pages, uint32_t cut_at, bool failing);
+/* Give it back to the host. */
+void flash_file_close(const flash_file_t *f);
 
 #endif /* FLASH_FILE_H */
