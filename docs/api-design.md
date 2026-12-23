@@ -6279,11 +6279,9 @@ source of random numbers.
 | 4. QEMU, FreeRTOS | The same orders, with a real reset in one QEMU. A hang in the client's task, and one in the telemetry task, each end in a watchdog's reset and a registration that says `watchdog`. A power cut around the storing of the ID |
 
 - **A test plays systemd** at level 3: it reads the exit code, starts the
-  program again and listens on the notification socket. The unit file itself is
-  only checked for errors, by hand (`systemd-analyze verify`), as the
-  container has no systemd. Its real behaviour,
-  a reboot included, needs Linux in QEMU, level 4 of the test strategy,
-  which doesn't exist yet. Until then the document says so.
+  program again and listens on the notification socket. The unit file's
+  real behaviour, a reboot included, is tested on Linux in QEMU
+  (section 36).
 - **The hang is a setting of the firmware,** TEST ONLY, and happens only on the
   first start.
 - **An unasked reset must not hide a fault:** the firmware tests fail if the
@@ -6325,10 +6323,177 @@ One pull request, built in this order:
 - **35d, done (2026-12-23):** the documents: section 10 of the guide, the cloud guide's
   example of a restart, and the changelog.
 
+## 36. The Linux device, emulated
+
+Status: **decided** by the owner on 2026-12-23 (36.8), and built (36.9). It
+carries out level 4 of [test-strategy.md](test-strategy.md) for Linux.
+
+### 36.1 What it is for
+
+On Linux, the tests today run `iotc-ref` as a program on the build host. What
+surrounds it on a device isn't there: an init system, a kernel that can hang,
+a disk that loses power, a hardware watchdog. So section 35's unit, which
+integrators will copy, is untested, and its reboot has never happened in a
+test.
+
+This level starts a whole Linux device in QEMU: a kernel, systemd, the unit
+and the program, with the same broker, proxies and cloud as every other
+test. It is also what the signed update needs, the next maintenance example.
+
+### 36.2 Measured before this design
+
+A minimal Debian 13 (237 MB, built in 16 s) in QEMU 10.0, on the
+development machine. The probe isn't kept.
+
+| Question | Answer |
+|---|---|
+| From QEMU's start to the service's | 2.2 s with KVM, 12.6 s without |
+| Does exit code 3 reboot the system, through the unit's `ExecStopPost`? | Yes, and the service runs again 2.6 s later with KVM, 17 s without |
+| Is a hung service killed and started again? | Yes, by `WatchdogSec` |
+| Does the hardware watchdog reset a kernel that has crashed? | Yes, by QEMU's emulated i6300ESB, which systemd feeds |
+| Does the real `iotc-ref`, with SoftHSM2, run under the shipped unit's restrictions? | Yes: it opens its identity and starts a TLS handshake with a server on the host. SoftHSM2 logs that it can't write to its token, and goes on |
+
+### 36.3 Which processor
+
+The test strategy planned aarch64, nightly, because emulating it on x86-64
+is slow. **Proposed instead: x86-64, on every change.**
+
+- What this level alone can show, the unit, the reboot, the watchdogs and
+  the power cuts, doesn't depend on the processor.
+- On the same processor as the host, QEMU can use KVM, about six times
+  faster here. Emulated aarch64 can't, on the x86-64 machines we have.
+- What is particular to aarch64, the build and the data's layout, is shown
+  better by the arm64 runner at level 3, which stays planned, and by the
+  Raspberry Pi at level 5.
+
+A test that runs nightly finds a mistake after it is merged. One that runs on every
+change prevents it.
+
+**If a runner has no KVM,** the same tests run without it, only slower. GitHub's
+hosted runners are expected to have it; 36b checks that first.
+
+### 36.4 The device
+
+```mermaid
+flowchart LR
+    subgraph Host["The test's container"]
+        T["pytest, tiny-test-harness"]
+        B["broker, cloud, proxies"]
+        R["the runner, vm_run.py"]
+    end
+    subgraph VM["QEMU: the device"]
+        K["kernel"] --- S["systemd"]
+        S -->|"iotc-ref.service, as shipped"| P["iotc-ref"]
+        W["i6300ESB watchdog"] -.->|resets| K
+        S -->|feeds| W
+        D["disk: a layer for each test"]
+        C["test shell, TEST ONLY"]
+    end
+    T --> R
+    R <-->|"console: the journal, with the log"| S
+    R <-->|"second port"| C
+    P <-->|"TLS, over QEMU's network"| B
+```
+
+- **The system** is a minimal Debian 13, as the container is, with systemd
+  and Debian's small kernel for virtual machines. It is built with the
+  container image, so a test downloads nothing.
+- **The program and the unit** are copied into it after each build. **The unit
+  is the shipped file, unchanged.** For that, its command line moves to a file, in
+  the example as well: `EnvironmentFile=/etc/iotc-ref/options`. An
+  integrator then needn't edit the unit to set a broker either.
+- **What differs in each test,** the token, the trust anchor, the PIN and the
+  options, is a small second disk, mounted read-only at `/etc/iotc-ref`: as a
+  factory leaves it, and as the firmware's areas are.
+- **Each test starts from the same disk,** with a layer of its own on top, so
+  that nothing is copied and nothing leaks from one test to the next.
+- **The log** goes through systemd's journal to the console. The runner takes
+  the JSON lines out of it, as `qemu_run.py` does for the firmware.
+- **To the tests it is a device like the others:** a DUT file,
+  `boards/linux-vm/dut.toml`, so that they start it, stop it and cut its
+  power as they do the firmware's.
+- **A test shell on a second port,** TEST ONLY, lets a test do what a
+  fault does: stop a process, crash the kernel, fill the disk. It isn't on the
+  network, and only this image has it.
+
+### 36.5 Tests
+
+Not the whole system suite again: it would show nothing new, slowly. Only
+what needs a whole system:
+
+| Test | What it shows |
+|---|---|
+| The order to restart, in service and held | The whole system reboots, once, and the next registration has `last_order` and the reason `reset` |
+| `iotc-ref` stopped with SIGSTOP | systemd kills it and starts it again, without a reboot, and it registers |
+| The program ends or crashes, again and again | It is started each time, never given up |
+| The kernel crashes | The hardware watchdog resets the system, and the device registers |
+| The reboot itself hangs, on a service that won't stop | It still ends, by systemd's time limits |
+| The power is cut while the order is stored, and at random moments of an exchange of configuration | The device starts, with the old or the new record, and registers |
+| The disk is full | The order still restarts it |
+| The network is there late, or not at all, at the start | The device waits and connects, and doesn't restart for that |
+| The unit's restrictions | The program runs without root and can't write outside its own directory |
+
+**A power cut** is QEMU killed. What the kernel had not yet written to the disk is
+lost, as on a device. What the disk itself held in its cache isn't: that is
+for real storage, at level 5.
+
+**Later, with their own steps:** the kernel's TPM, with swtpm behind
+QEMU, which the strategy also places here; and the signed update, which will need
+two system partitions and a boot loader. Here QEMU starts the kernel directly.
+
+### 36.6 Where it runs
+
+`scripts/check.sh linux`, a step like the others. In CI it joins the job
+`device`, so the required checks stay the same.
+
+**The container needs `/dev/kvm`,** which `scripts/podman.sh` passes in only for
+this step, and only if the machine has it. It gives the container the
+right to run virtual machines, not to reach the host's disk or
+network.
+
+### 36.7 What it costs
+
+- **The container image** grows by QEMU for x86-64 (12 MB of packages) and
+  the system (about 240 MB before compression).
+- **Time:** 13 tests in about 3 minutes with KVM on the development machine.
+  Without it, a sample took about six times as long.
+- **Upkeep:** a kernel and a systemd that follow Debian 13's updates, as the
+  container's other packages do.
+- The client, its size and the firmware aren't touched.
+
+**What the tests found:**
+- **The unit waited for the network.** With `network-online.target`, the
+  program hadn't started 20 s after a start without a network. It is
+  `network.target` now: the client waits by itself.
+- **A full disk locked the device out** at its next start, in the client's
+  own code (section 37).
+
+### 36.8 The owner's answers (2026-12-23)
+
+All four as proposed.
+
+1. **x86-64 instead of aarch64?** Proposed: yes (36.3). It changes the test
+   strategy, which is updated with it.
+2. **On every change instead of nightly?** Proposed: yes, if KVM works on
+   GitHub's runners. Without it, nightly, as planned.
+3. **`/dev/kvm` in the container for this step?** Proposed: yes, for the time
+   it saves. The tests run without it too.
+4. **The unit's command line in a file,** in the shipped example? Proposed:
+   yes, so that the tested unit is the shipped one, to the byte.
+
+### 36.9 Sub-steps
+
+- **36a, done (2026-12-23):** the system in the container image, the runner, the DUT file and the
+  first test: it starts, registers and stops.
+- **36b, done (2026-12-23):** the step `linux`, in CI's job `device`, with KVM if the runner
+  has it.
+- **36c, done (2026-12-23):** the tests of 36.5. What section 35, the unit and
+  the guide said about being untested is corrected.
+- **Later:** the kernel's TPM.
+
 ## 37. A start with storage that takes no writes
 
-Status: **decided** by the owner on 2026-12-23, and built. Section 36 is on a
-branch of its own.
+Status: **decided** by the owner on 2026-12-23, and built.
 
 ### 37.1 The fault
 

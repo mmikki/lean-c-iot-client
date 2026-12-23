@@ -1,0 +1,16 @@
+# A whole Linux device in QEMU as tiny-test-harness's device under test
+# (docs/api-design.md, section 36): Debian with systemd, iotc-ref.service as
+# shipped, and iotc-ref. scripts/linux-vm.sh builds its disk. Relative
+# paths are this folder's.
+[dut]
+kind = "process"
+name = "device"
+id = "SN-0001"
+# vm_run.py runs QEMU, passes on the device's log, and shuts the system
+# down on SIGTERM. The firmware is the system's disk.
+command = ["python3", "-I", "vm_run.py", "{firmware}"]
+# At address 0: the settings' disk, as a factory leaves it.
+load = ["{firmware}"]
+# Lines of the system's own aren't log records.
+log_contract = false
+capabilities = ["ethernet"]

@@ -65,8 +65,8 @@ GitHub Actions runs `scripts/check.sh` in the same container on every push
 to main and every pull request ([.github/workflows/check.yml](.github/workflows/check.yml)).
 Its default steps are split over three jobs that run at the same time:
 `check` (the contract, builds, unit tests, coverage, fuzzing, size and
-static analysis), `system` (the system tests) and `device` (`tpm` and
-`firmware`); `emqx` and `sanitizers` run beside them. Each job keeps its
+static analysis), `system` (the system tests) and `device` (`tpm`,
+`firmware` and `linux`); `emqx` and `sanitizers` run beside them. Each job keeps its
 step logs as the run's `<job>-logs` artifact.
 
 `scripts/check.sh` fetches the pinned libraries (`scripts/fetch.sh`), then
@@ -90,6 +90,7 @@ runs:
 | `sanitizers` | Not among the default steps: the unit tests and the system tests again, on builds with the address, leak and undefined behaviour sanitizers (presets `asan`, `asan311` and `asan-fwd`); a report about the device fails the test that ran it. CI runs it as a job of its own, `sanitizers` |
 | `hostile` | Not among the default steps: the hostile server's random mutations (`tests/system/test_hostile_server.py`) on the sanitizer builds, for `IOTC_HOSTILE_SEEDS` seeds (50) from `IOTC_HOSTILE_SEED_BASE` (0), for both MQTT versions. The workflow `nightly` runs 60 from a new base each night |
 | `firmware` | The reference firmware for QEMU's mps2-an386, and its tests (`tests/firmware`) |
+| `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk. MQTT 5 only. Several times slower on a machine without KVM |
 
 The builds, the unit tests, `levels` and the static analysis run twice:
 for MQTT 5, the default (presets `gcc` and `clang`), and for the MQTT 3.1.1
@@ -130,17 +131,18 @@ src/cfg_simple/   the simple configuration model, for teaching
 src/json/         the JSON writer, and the reader on coreJSON
 src/fwd/          the forwarding module: the local leg, rules, the forwarder, its Linux part
 app/              the reference application, for Linux (iotc-ref, iotc-ref-simple) and FreeRTOS
-firmware/, boards/  the reference firmware, and its boards: QEMU's mps2-an386; the NUCLEO's harness file
+firmware/, boards/  the reference firmware, and its boards: QEMU's mps2-an386; the NUCLEO's harness file; the Linux device in QEMU
 config/           build-time settings for a product: the forwarder's build
 patches/          the change TF-PSA-Crypto needs for the PKCS#11 driver (UP-5)
 api/              the device–cloud contract
 tests/unit/       unit tests, and the fake platform layer
 tests/system/     system tests with tiny-test-harness, on Linux
 tests/firmware/   the firmware's tests and measurements, in QEMU
+tests/linux_vm/   the Linux device's tests, in QEMU
 tests/fuzz/       fuzz targets and their seeds
 tests/size/       the code-size build (MEM-2)
 tests/log/        a compact log and its decoding
-scripts/          check.sh, tour.sh, fetch.sh, podman.sh, memory.sh, size.sh, coverage.py, log_decode.py
+scripts/          check.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py
 ```
 
 [docs/architecture.md](docs/architecture.md), section 3, has the full

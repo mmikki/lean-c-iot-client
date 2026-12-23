@@ -255,9 +255,15 @@ An update path that is tested only when all is well isn't tested. At least:
 | The reason, and the order, in the next registration | the same; [api-design.md](api-design.md), section 35 |
 
 On Linux, the program that faces the network has no right to reboot: it ends
-with exit code 3, and its systemd unit reboots the system. The program's part is
-tested, with a test in systemd's place. **The unit's real behaviour, the
-reboot included, isn't tested yet:** try it on your system.
+with exit code 3, and its systemd unit reboots the system. Both are tested
+on a whole Linux system in QEMU ([api-design.md](api-design.md), section 36):
+the order, a hung or crashing program, a crashed kernel, a reboot that hangs,
+power cuts, a full disk and a network that comes late. **Your system's own
+watchdog and services still need your own test.**
+
+**Don't make the unit wait for the network** (`network-online.target`). In that
+test, systemd held the program back for as long as the network was missing, for
+up to two minutes. The client waits by itself, and is watched meanwhile.
 
 **Not an example yet.** Any other order, an update included, is only logged. Planned, each
 with a design of its own first:

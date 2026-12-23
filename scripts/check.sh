@@ -15,9 +15,12 @@
 # tests/system), and again with the IDevID in a tpm2-pkcs11 token on a
 # software TPM (R-5); the firmware for QEMU's mps2-an386 and its tests
 # (tests/firmware), whose own code (pal/freertos, firmware, boards) cppcheck
-# and clang-tidy read from its build's compile commands. Each build and check
-# is run for MQTT 5 and for the MQTT 3.1.1 build (MQTT-2), except the TPM's
-# and the forwarder's (IOTC_FWD), which are MQTT 5 only.
+# and clang-tidy read from its build's compile commands; and the Linux device
+# in QEMU, a whole system with the shipped systemd unit (tests/linux_vm;
+# docs/api-design.md, section 36), with KVM if the machine has it, or several
+# times slower. Each build and check
+# is run for MQTT 5 and for the MQTT 3.1.1 build (MQTT-2), except the TPM's,
+# the Linux device's and the forwarder's (IOTC_FWD), which are MQTT 5 only.
 # The step emqx, not among the default ones, runs the system tests marked
 # emqx against EMQX instead of Mosquitto (IOTC_BROKER=emqx, docs/api-design.md,
 # section 27), for both MQTT versions: CI runs it as a job of its own, and it
@@ -42,7 +45,7 @@ set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
 asyncapi_cli=docker.io/asyncapi/cli:6.3.0
-steps=${*:-api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy system tpm firmware}
+steps=${*:-api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy system tpm firmware linux}
 fuzz_s=${IOTC_FUZZ_SECONDS:-30}   # each target's run
 seeds=${IOTC_HOSTILE_SEEDS:-50}   # the step hostile's, for each MQTT version
 seed_base=${IOTC_HOSTILE_SEED_BASE:-0}
@@ -77,6 +80,7 @@ for s in $steps; do
     hostile)  step hostile $run sh -c "san=/work/build/san; rm -rf \$san && mkdir -p \$san; env=\"ASAN_OPTIONS=log_path=\$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=\$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=\$san\"; for p in asan asan311; do v=0; [ \$p = asan311 ] && v=1; cmake --preset \$p >/dev/null && cmake --build --preset \$p >/dev/null && env \$env IOTC_REF=build/\$p/iotc-ref IOTC_MQTT_V311=\$v IOTC_HOSTILE_SEEDS=$seeds IOTC_HOSTILE_SEED_BASE=$seed_base TTH_JOURNAL=build/hostile-\$p.db python3 -m pytest -p no:cacheprovider -q -k random tests/system/test_hostile_server.py || exit 1; done" ;;
     tpm)      step tpm $run sh -c 'cmake --preset gcc >/dev/null && cmake --build --preset gcc >/dev/null && IOTC_REF=build/gcc/iotc-ref IOTC_TOKEN=tpm TTH_JOURNAL=build/system-tpm.db python3 -m pytest -p no:cacheprovider -q tests/system' ;;
     firmware) step firmware $run sh -c 'scripts/firmware.sh && TTH_JOURNAL=build/firmware.db python3 -m pytest -p no:cacheprovider -q tests/firmware' ;;
+    linux)    step linux env IOTC_KVM=1 $run sh -c 'cmake --preset gcc >/dev/null && cmake --build --preset gcc >/dev/null && scripts/linux-vm.sh && TTH_JOURNAL=build/linux-vm.db python3 -m pytest -p no:cacheprovider -q tests/linux_vm' ;;
     *) echo "unknown step $s" >&2; exit 2 ;;
     esac
 done

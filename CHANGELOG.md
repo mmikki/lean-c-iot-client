@@ -23,8 +23,14 @@ the public API.
   done once. The next registration has the order, `last_order`, and the
   reason. On Linux `iotc-ref` ends with exit code 3, on which the new example unit,
   `app/linux/iotc-ref.service`, reboots the system, and feeds systemd's
-  watchdog; the firmware resets its board, and always runs its
+  watchdog. The unit's command line is in `/etc/iotc-ref/options`, so the
+  file is used unchanged. The firmware resets its board, and always runs its
   hardware watchdog (docs/api-design.md, section 35).
+- **The Linux device, emulated:** `scripts/check.sh linux`, in CI's job
+  `device`, runs a whole small Debian in QEMU with systemd, the shipped unit
+  and `iotc-ref`. Its tests order a reboot, hang and crash the program and the
+  kernel, cut the power, fill the disk and bring the network up late
+  (docs/api-design.md, section 36; docs/test-strategy.md, level 4).
 - **The reason for the last start** can be given to both platform layers,
   `iotc_pal_linux_set_boot_reason()` and
   `iotc_pal_freertos_set_boot_reason()`, for the registration.

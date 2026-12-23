@@ -6,8 +6,8 @@
 #   and static analysis (TEST-1);
 # - system: the system tests against Mosquitto, for both MQTT versions and
 #   the forwarder (TEST-2);
-# - device: the system tests with the key in a software TPM, and the
-#   firmware tests in QEMU.
+# - device: the system tests with the key in a software TPM, and the two
+#   emulated devices in QEMU, the firmware and the Linux system.
 # Beside them, the job emqx runs the step emqx: the system tests marked
 # emqx against EMQX (docs/api-design.md, section 27); and the job
 # sanitizers the step sanitizers: the unit and system tests on builds with
@@ -48,7 +48,7 @@ jobs:
           - name: system
             steps: system
           - name: device
-            steps: tpm firmware
+            steps: tpm firmware linux
           - name: emqx
             steps: emqx
           - name: sanitizers
@@ -117,6 +117,17 @@ jobs:
         with:
           path: third_party
           key: ${{ steps.libs.outputs.cache-primary-key }}
+
+      # The Linux device in QEMU is about six times faster with it. The
+      # runner is a virtual machine of its own, thrown away after the job.
+      - name: Let the Linux device use KVM
+        if: matrix.name == 'device'
+        run: |
+          if [ -e /dev/kvm ]; then
+              sudo chmod 666 /dev/kvm
+          else
+              echo "::notice::no /dev/kvm: the Linux device runs emulated, several times slower"
+          fi
 
       - name: Run the checks
         run: scripts/check.sh ${{ matrix.steps }}

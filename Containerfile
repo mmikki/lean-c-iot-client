@@ -21,6 +21,7 @@
 # pinned, from its release for Debian 13 on amd64, in /opt/emqx: since 5.9
 # under the Business Source License 1.1, which the project's use, running it
 # in its tests, neither distributing nor shipping it, is within (27.6).
+# For the Linux device in QEMU: QEMU for x86-64, and what makes its disk.
 # Run everything through scripts/podman.sh, which mounts the repository at
 # /work.
 FROM docker.io/library/debian:trixie-slim
@@ -32,6 +33,7 @@ RUN apt-get update \
        pkg-config libp11-kit-dev softhsm2 opensc openssl python3-cryptography libc-ares-dev mosquitto \
        python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
        gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
+       qemu-system-x86 qemu-utils mmdebstrap e2fsprogs \
        swtpm tpm2-tools libtpm2-pkcs11-1 libtpm2-pkcs11-tools libtss2-tcti-swtpm0t64 \
        tpm2-abrmd libtss2-tcti-tabrmd0 dbus-daemon \
     && rm -rf /var/lib/apt/lists/* \
@@ -54,6 +56,15 @@ RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[
 ADD https://raw.githubusercontent.com/asyncapi/spec-json-schemas/v6.11.1/schemas/3.0.0-without-%24id.json \
     /opt/asyncapi/3.0.0-without-id.json
 RUN chmod a+r /opt/asyncapi/3.0.0-without-id.json
+
+# The system of the Linux device that tests run in QEMU (boards/linux-vm,
+# docs/api-design.md, section 36): a minimal Debian with systemd and the small
+# kernel for virtual machines, which scripts/linux-vm.sh makes a disk of.
+RUN mkdir /opt/linux-vm \
+    && mmdebstrap --variant=minbase --skip=check/empty \
+       --include=systemd,systemd-sysv,udev,initramfs-tools,linux-image-cloud-amd64,libc-ares2,softhsm2 \
+       trixie /opt/linux-vm/root \
+    && rm -rf /opt/linux-vm/root/var/cache/apt /opt/linux-vm/root/var/lib/apt/lists
 
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /work

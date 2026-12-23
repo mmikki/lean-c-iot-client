@@ -1,0 +1,14 @@
+# TEST ONLY: root's shell on a port that only the test's container has. It is how a
+# test does what a fault would: stop a process, crash the kernel, fill the
+# disk. A product must have nothing like it.
+[Unit]
+Description=The test's shell
+Requires=dev-virtio\x2dports-test.device
+After=dev-virtio\x2dports-test.device
+
+[Service]
+# A shell ends whenever the test closes its end.
+ExecStart=/bin/sh -c 'exec 3<>/dev/virtio-ports/test; while :; do sh <&3 >&3 2>&3; sleep 0.1; done'
+
+[Install]
+WantedBy=multi-user.target

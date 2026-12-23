@@ -31,11 +31,11 @@ This has three consequences:
 | **1. Static and build** | The code builds with both compilers, without warnings, in every configuration and at every log level. Its size is within MEM-2, its layout holds on the device's ABI, and static analysis finds nothing. | x86-64 container | Cortex-M4 cross-build | Every change |
 | **2. Unit** | Each module's logic, on a fake platform layer: the edge cases, each file's lines and branches to its coverage floor, the forwarder's parsers fuzzed, and every unit test again under the sanitizers | x86-64 | (shared) | Every change |
 | **3. System, on the build host** | The client's behaviour as a whole: real TCP, TLS and MQTT, against Mosquitto and EMQX, with faults injected by tiny-test-harness's proxies. Also the Linux platform layer, and the key in a PKCS#11 token: SoftHSM2, or tpm2-pkcs11 on a software TPM | x86-64, done. arm64, planned | (none) | Every change |
-| **4. The device, emulated** | The device's own software: its platform layer, network stack, token and storage, its memory figures, and the tests that need the firmware's exit code | QEMU aarch64 virtual machine, planned | QEMU `mps2-an386`, done | Every change (FreeRTOS); nightly (Linux) |
+| **4. The device, emulated** | The device's own software: its platform layer, network stack, token and storage, its memory figures, and the tests that need the firmware's exit code | QEMU x86-64 virtual machine, with systemd and the shipped unit, done | QEMU `mps2-an386`, done | Every change |
 | **5. The device itself** | The board port (drivers, clocks, flash), real timings, the key store's hardware, physical inputs and outputs, and long runs | Raspberry Pi 5 with a TPM 2.0 module, planned | NUCLEO-C5A3ZG, planned | Pushes to main, nightly, and before a release |
 
-Status on 2026-12-22: levels 1 to 4 run on every change, except
-Linux's level 4 and the arm64 runner, which are planned. The hardware
+Status on 2026-12-23: levels 1 to 4 run on every change, except the
+arm64 runner, which is planned. The hardware
 bench, level 5, is planned in [architecture.md](architecture.md),
 section 10.3.
 
@@ -57,7 +57,7 @@ flowchart LR
     subgraph L4["4. The device, emulated"]
         direction TB
         QEMU["FreeRTOS firmware<br/>in QEMU mps2-an386"]
-        VM["Linux in a QEMU aarch64 VM:<br/>kernel TPM, restarts,<br/>power cuts"]
+        VM["Linux in a QEMU x86-64 VM:<br/>systemd, watchdogs, restarts,<br/>power cuts"]
     end
     subgraph L5["5. The device itself"]
         direction TB
@@ -67,7 +67,7 @@ flowchart LR
     L1 --> L2 --> L3 --> L4 --> L5
 
     classDef planned stroke-dasharray: 5 5
-    class Pi,Nucleo,VM,ARM planned
+    class Pi,Nucleo,ARM planned
 ```
 
 Dashed boxes are planned. The others run on every change today.
@@ -135,6 +135,7 @@ Examples from this project:
 | A lost PINGRESP ends the connection | 3 (`test_messages.py`) | Needs a real connection, with the fault injected by the harness's proxy |
 | The IDevID in a TPM's token | 3 (`tpm`) | tpm2-pkcs11 on a software TPM is the same token, without the Pi |
 | Memory not growing across reconnects (MEM-4) | 4 (`test_memory.py`) | Needs the device's own heap and stacks |
+| An ordered reboot, a crashed kernel reset by the watchdog, a full disk | 4 (`tests/linux_vm`) | Needs a whole system: a kernel, systemd and the shipped unit |
 | Configuration kept across a restart and a power cut, on flash (CFG-6) | 4 (`test_recon.py`) | Needs the firmware's own storage, on QEMU's emulated flash |
 | The longest blocking call, such as the token's signature (EVT-4) | 5 | Only a real CPU gives real timings |
 | The time to connect, split into DNS, TCP, TLS and MQTT (PERF-1) | 5 | Same |
@@ -152,11 +153,12 @@ flowchart LR
     subgraph Tests
         Sys["tests/system"]
         Fw["tests/firmware"]
+        Vm["tests/linux_vm"]
     end
     subgraph Linux
         X86["x86-64 container<br/>(level 3)"]
         Arm["arm64 runner<br/>(level 3)"]
-        VM["QEMU aarch64 VM<br/>(level 4)"]
+        VM["boards/linux-vm<br/>(level 4)"]
         Pi["Raspberry Pi 5<br/>(level 5)"]
     end
     subgraph FreeRTOS
@@ -165,7 +167,8 @@ flowchart LR
     end
     Sys --> X86
     Sys -.-> Arm
-    Sys -.-> VM
+    Vm --> VM
+    Vm -.-> Pi
     Sys -.-> Pi
     Fw --> QEMU
     Fw -.-> Nucleo
@@ -191,20 +194,22 @@ flowchart LR
     PR["Pull request"] --> Hosted["GitHub-hosted runners:<br/>levels 1 to 4,<br/>required to merge a PR"]
     Main["Push to main"] --> Hosted
     Main -.-> Bench["Hardware bench:<br/>level 5"]
-    Night["Nightly"] -.-> VMJob["Linux VM: level 4"]
-    Night -.-> Bench
+    Night["Nightly"] -.-> Bench
     Hand["Started by hand,<br/>before a release"] -.-> Bench
 ```
 
 - **Every pull request** runs levels 1 to 4 on GitHub's hosted runners,
-  as `scripts/check.sh` (the `check` and `emqx` jobs), and must pass them
+  as `scripts/check.sh` (five jobs at the same time), and must pass them
   to merge. They need no hardware, so a change never waits for the bench.
 - **The bench** runs level 5 on pushes to main, nightly, and by hand
   before a release. Its result doesn't block a merge: one bench serves
   every change, and a bench that is down shouldn't stop the work.
-- **The Linux VM** runs nightly. aarch64 emulated on x86-64 is several
-  times slower than native, and its tests (the kernel's TPM, restarts,
-  power cuts) change seldom.
+- **The Linux VM** runs on every change too. It is x86-64, as the runners
+  are, so QEMU can use their processor directly (KVM), about six times faster
+  than emulating it. What it shows, the unit, reboots, watchdogs and power
+  cuts, doesn't depend on the processor; what is particular to aarch64 is
+  for the arm64 runner and the Raspberry Pi. It runs only the tests that
+  need a whole system ([api-design.md](api-design.md), section 36).
 
 **Never on a pull request.** The repository is public. A job on the bench
 started by a pull request could run a fork's code on the Pi, inside the
@@ -283,7 +288,8 @@ flowchart LR
 | Secrets in the logs | The harness's journal knows the secrets and marks any record that held one: neither the proxy's credentials, nor the token's PIN, nor the local broker's password, nor a payload reaches anything the device writes (LOG-4) | 3: `test_connection.py`, `test_forwarder.py` |
 | Resource leaks over time | 1,000 dropped connections leave Mbed TLS's pool, its peak and FreeRTOS's heap as they were after the second (MEM-4); opening the identity 200 times stays within the fixed pool | 2: `test_identity.c`; 4: `test_memory.py` |
 | Memory errors, leaks and undefined behaviour | Every unit test, and the whole system suite for both MQTT versions and the forwarder, run again on builds with the address, leak and undefined behaviour sanitizers. A report about the device, at any point or at its exit, fails the test that ran it. Their first run found two faults, both fixed: Mbed TLS's pool misaligned on 64-bit devices (upstream-issues.md, UP-16), and the token library called through the wrong function type | 2 and 3: `scripts/check.sh sanitizers`, CI's job `sanitizers` |
-| A power cut in the middle of a write | At every flash operation, the device comes back to what the cloud wants (CFG-6) | 4: `test_recon.py` |
+| A power cut in the middle of a write | At every flash operation, the device comes back to what the cloud wants (CFG-6); on Linux, cuts around an order and while the configuration changes | 4: `test_recon.py`, `tests/linux_vm` |
+| A device in a very bad state | A hung program is started again, a crashed kernel and a reboot that hangs are ended by the hardware watchdog, and a full disk prevents neither the ordered reboot nor the next connection | 4: `tests/linux_vm` |
 
 **Planned, to make the evidence stronger:**
 - **A revoked server certificate,** refused through a certificate
