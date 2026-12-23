@@ -3,6 +3,7 @@
 /build/
 __pycache__/
 .vscode/
+# A marker that older versions of scripts/podman.sh left behind.
 /.containerfile-built
 # tiny-test-harness's journal, when a test run doesn't set TTH_JOURNAL
 harness.db

@@ -44,19 +44,17 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/image.tar.zst
-          key: image-${{ hashFiles('Containerfile') }}
+          key: image-${{ hashFiles('Containerfile', 'scripts/podman.sh') }}
 
       - name: Build or load the container image
         run: |
           if [ -f ~/image.tar.zst ]; then
               zstd -dc ~/image.tar.zst | podman load -q
           else
-              podman build -q -t lean-iotc-dev -f Containerfile .
-              podman save -q -o ~/image.tar lean-iotc-dev
+              image=$(scripts/podman.sh --image)
+              podman save -q -o ~/image.tar "$image"
               zstd -q -T0 --rm ~/image.tar -o ~/image.tar.zst
           fi
-          # scripts/podman.sh rebuilds when Containerfile is newer than this.
-          touch .containerfile-built
 
       - name: Save the container image
         if: steps.image.outputs.cache-hit != 'true'
