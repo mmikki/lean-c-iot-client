@@ -136,7 +136,19 @@ class Device:
 
 
 @pytest.fixture
-def device(dut, tmp_path, token, link, server_ca) -> Iterator[Device]:
+def more_options() -> str:
+    """iotc-ref's options besides the usual ones: a module's own to replace."""
+    return ""
+
+
+@pytest.fixture
+def more_settings() -> dict[str, str]:
+    """Files on the settings' disk, besides the usual ones: the same."""
+    return {}
+
+
+@pytest.fixture
+def device(dut, tmp_path, token, link, server_ca, more_options, more_settings) -> Iterator[Device]:
     if not (VM / "disk.img").exists():
         pytest.fail(f"{VM}/disk.img not built: scripts/linux-vm.sh")
     files = tmp_path / "settings"
@@ -151,7 +163,10 @@ def device(dut, tmp_path, token, link, server_ca) -> Iterator[Device]:
                f"--token {token.label} --key idevid --pin-file /etc/iotc-ref/pin --register --reg-ack-timeout 60000 "
                f"--backoff-base {system.BACKOFF_BASE_MS} --backoff-max {system.BACKOFF_MAX_MS} "
                f"--backoff-refused {system.REFUSED_MS} --session-expiry 3600 --io sim "
-               "--update-socket /run/iotc-update.sock")
+               f"--update-socket /run/iotc-update.sock {more_options}")
+    for name, text in more_settings.items():
+        (files / name).parent.mkdir(parents=True, exist_ok=True)
+        (files / name).write_text(text)
     (files / "options").write_text(f"SOFTHSM2_CONF=/etc/iotc-ref/softhsm2.conf\nOPTIONS={options}\n")
     for path in (files, *files.rglob("*")):
         os.chown(path, 0, GID)

@@ -1,0 +1,21 @@
+# iotc-monitor: looks once whether the cloud still answers this device
+# (app/linux/iotc_monitor.c; docs/api-design.md, section 39).
+# iotc-monitor.timer starts it.
+[Unit]
+Description=Does the cloud still answer?
+# Wanted, not required: without its record it waits the longest time.
+WantsMountsFor=/update
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/iotc-monitor
+TimeoutStartSec=60
+# What it did since the start of the system.
+RuntimeDirectory=iotc-monitor
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/update
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes

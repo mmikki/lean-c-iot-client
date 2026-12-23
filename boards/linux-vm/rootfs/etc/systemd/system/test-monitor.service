@@ -1,0 +1,13 @@
+# TEST ONLY: the system monitor is off as shipped. A test that wants it leaves its
+# shorter times on the settings' disk, which outlives a restart, and this
+# enables it with them.
+[Unit]
+Description=The system monitor, with the test's times
+ConditionPathExists=/etc/iotc-ref/monitor
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mkdir -p /run/systemd/system && cp -r /etc/iotc-ref/monitor/units/. /run/systemd/system/ && systemctl daemon-reload && systemctl --no-block start iotc-monitor.timer'
+
+[Install]
+WantedBy=multi-user.target

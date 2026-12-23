@@ -18,6 +18,7 @@
  *            [--forwarder FILE] [--will TOPIC]
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
  *            [--io sim] [--io-fail-every N] [--update-socket PATH]
+ *            [--monitor-check S] [--monitor-record PATH]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
@@ -34,7 +35,7 @@
  *   registration says so: "last_order" in the application's section, and
  *   the reason "reset". Each order logs app.maintenance. Without
  *   --register none is carried out;
- * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
+ * - on SIGTERM or SIGINT, switches the LED off, disconnects (DISCONNECT, then close_notify) and
  *   exits 0, waiting at most 3 s;
  * - feeds systemd's watchdog for the service, if it has one, from its main
  *   loop (app/linux/ref_notify.h).
@@ -77,6 +78,14 @@
  * registration is answered and maintenance is subscribed to: then it can be
  * updated again (docs/api-design.md, section 38).
  *
+ * --monitor-check S asks the cloud every S seconds whether it still hears
+ * the device: {"id":"5f3a90c1"} on d2c/{serial}/check, answered with the same on
+ * c2d/{serial}/check/ack (app/ref_monitor.h). It leaves the time of the last answer
+ * for iotc-monitor (app/linux/iotc_monitor.c), which restarts what is silent
+ * for days, and whose record --monitor-record names: after such a restart the
+ * registration's application section has it, "monitor". Needs --register
+ * (docs/api-design.md, section 39).
+ *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
  * tests of a server that refuses it.
@@ -110,6 +119,8 @@
 #include "ref.h"
 #include "ref_commands.h"
 #include "ref_maint.h"
+#include "ref_monitor.h"
+#include "linux/ref_heard.h"
 #include "linux/ref_update.h"
 #include "linux/ref_notify.h"
 #ifdef IOTC_REF_FWD
@@ -154,6 +165,11 @@ static ref_update_t update;
 static bool maint_subscribed;   /* since the start */
 static bool reg_answered;       /* on this connection: stored or hold */
 static bool register_again;     /* the update's result changed */
+static ref_check_state_t check;         /* --monitor-check: does the cloud still answer? */
+static ref_monitor_rec_t monitored;     /* iotc-monitor's restarts, until an answer */
+static char check_topic[96];
+static char check_ack_topic[96];
+static iotc_sub_t check_sub;
 static bool registering;
 static bool gate_open;   /* no registration, or the cloud has stored it (REG-8) */
 static char event_topic[96];
@@ -357,6 +373,35 @@ static void on_maintenance(void *ctx, const iotc_rx_msg_t *m)
             escaped(m->topic, m->topic_len), m->payload_len, m->qos, order);
 }
 
+static uint32_t random_number(void)
+{
+    uint32_t r = 0;
+
+    (void)pal_random(&pal, (uint8_t *)&r, sizeof(r));
+    return r;
+}
+
+/* The cloud answered this device, whatever it said. */
+static void heard(void)
+{
+    if (check.every_s != 0U) {
+        ref_check_heard(&check, ref_uptime_s(&uptime, pal_now_ms(&pal)), random_number());
+        ref_heard_now();
+        memset(&monitored, 0, sizeof(monitored));
+    }
+}
+
+static void on_check_ack(void *ctx, const iotc_rx_msg_t *m)
+{
+    const bool ok = ref_check_answer(&check, m->payload, m->payload_len, m->retain);
+
+    (void)ctx;
+    app_log("info", ok ? "check_answered" : "check_ignored", "");
+    if (ok) {
+        heard();
+    }
+}
+
 static void on_event(void *ctx, const iotc_event_t *e)
 {
     (void)ctx;
@@ -365,9 +410,9 @@ static void on_event(void *ctx, const iotc_event_t *e)
         /* Subscribing is only for a connection. A subscription the client
          * already holds, from an earlier one, it makes again itself on a new
          * session (MQTT-6): then the call says IOTC_E_STATE. */
-        iotc_sub_t *const subs[2] = { &cmd_sub, &maint_sub };
+        iotc_sub_t *const subs[3] = { &cmd_sub, &maint_sub, &check_sub };
 
-        for (size_t i = 0; i < 2U; i++) {
+        for (size_t i = 0; i < (check.every_s != 0U ? 3U : 2U); i++) {
             iotc_status_t status = iotc_subscribe(&client, subs[i]);
 
             if (status != IOTC_OK && status != IOTC_E_STATE) {
@@ -389,6 +434,12 @@ static void on_event(void *ctx, const iotc_event_t *e)
         break;
     case IOTC_EV_DISCONNECTED:
         reg_answered = false;
+        if (e->u.disconnected.reason == IOTC_REASON_TLS_REFUSED ||
+            ((e->u.disconnected.reason == IOTC_REASON_CONNACK_REFUSED ||
+              e->u.disconnected.reason == IOTC_REASON_SERVER_DISCONNECT) &&
+             ref_check_refusal(e->u.disconnected.server.code))) {
+            heard();   /* it has decided: a restart changes nothing */
+        }
         break;
     case IOTC_EV_SUBSCRIBED:
         if (e->u.subscription.sub == &maint_sub) {
@@ -424,12 +475,21 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
         }
         iotc_json_end(w);
     }
+    if (monitored.restarts != 0U) {
+        iotc_json_obj(w, "monitor");
+        iotc_json_u32(w, "restarts", monitored.restarts);
+        iotc_json_u32(w, "silent_s", monitored.silent_s);
+        iotc_json_end(w);
+    }
     return IOTC_OK;
 }
 
 static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 {
     (void)ctx;
+    if (e->type != IOTC_REG_EV_UNREGISTERED) {
+        heard();
+    }
     switch (e->type) {
     case IOTC_REG_EV_REGISTERED:
         gate_open = true;
@@ -493,6 +553,39 @@ static void look_at_update(uint32_t now, uint32_t *next)
     if (update.rec.state == UPD_TRIAL && maint_subscribed && reg_answered) {
         ref_update_works(&update);
     }
+}
+
+/* The system monitor's part of the main loop: ask, or connect again. true:
+ * connect again. */
+static bool look_at_check(uint32_t now, uint32_t *next)
+{
+    const bool connected = iotc_state(&client) == IOTC_CONNECTED;
+    const uint32_t now_s = ref_uptime_s(&uptime, now);
+    char question[REF_CHECK_MAX];
+    size_t len;
+
+    switch (ref_check_look(&check, now_s, connected, gate_open, random_number())) {
+    case REF_CHECK_ASK:
+        len = ref_check_message(&check, question, sizeof(question));
+        app_log("info", "check", "");
+        publish(check_topic, (const uint8_t *)question, len, 1);
+        break;
+    case REF_CHECK_RECONNECT:
+        app_log("warn", "check_reconnect", "\"silent_s\":%u", now_s - check.heard_s);
+        return true;
+    case REF_CHECK_NOTHING:
+        break;
+    }
+    if (check.every_s != 0U && connected) {
+        const uint32_t at = gate_open && check.ask_s < check.reconnect_s ? check.ask_s : check.reconnect_s;
+        uint32_t wait_s = at > now_s ? at - now_s : 0U;
+
+        wait_s = wait_s < 3600U ? wait_s : 3600U;
+        if ((int32_t)(now + wait_s * 1000U - *next) < 0) {
+            *next = now + wait_s * 1000U;
+        }
+    }
+    return false;
 }
 
 /* After the configuration model, whose config section it writes. */
@@ -718,7 +811,8 @@ int main(int argc, char **argv)
         { "proxy-auth-file", required_argument, NULL, 'U' }, { "state-dir", required_argument, NULL, 'D' },
         { "io", required_argument, NULL, 'I' }, { "io-fail-every", required_argument, NULL, 'E' },
         { "storage-retry-ms", required_argument, NULL, 'G' },
-        { "update-socket", required_argument, NULL, 'Y' }, { NULL, 0, NULL, 0 },
+        { "update-socket", required_argument, NULL, 'Y' }, { "monitor-check", required_argument, NULL, 'J' },
+        { "monitor-record", required_argument, NULL, 'O' }, { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -738,6 +832,9 @@ int main(int argc, char **argv)
     const char *telemetry_serial = NULL;
     const char *command_serial = NULL;
     const char *update_socket = NULL;
+    const char *monitor_record = NULL;
+    uint32_t check_every_s = 0;
+    bool asks = false;
     const char *io_kind = NULL;
     uint32_t io_fail_every = 0;
     iotc_status_t status;
@@ -799,6 +896,8 @@ int main(int argc, char **argv)
         case 'D': pc.state_dir = optarg; break;
         case 'I': io_kind = optarg; break;
         case 'Y': update_socket = optarg; break;
+        case 'J': check_every_s = number(optarg); asks = true; break;
+        case 'O': monitor_record = optarg; break;
         case 'E': io_fail_every = number(optarg); break;
         case 'W':
             will.topic = optarg;
@@ -813,6 +912,9 @@ int main(int argc, char **argv)
     }
     if ((io_kind != NULL && strcmp(io_kind, "sim") != 0) || (io_kind == NULL && io_fail_every != 0U)) {
         return config_error("--io: sim; --io-fail-every is for it");
+    }
+    if (asks && (check_every_s == 0U || !registering)) {
+        return config_error("--monitor-check: seconds, with --register");
     }
     if (io_kind != NULL) {
         ref_io_sim(&sim_table, &sim, io_fail_every, on_led);
@@ -860,6 +962,9 @@ int main(int argc, char **argv)
     }
     if (registering && ref_maint_start(&maint, &pal)) {
         iotc_pal_linux_set_boot_reason(&pal, "reset");   /* ordered; otherwise the program can't tell */
+    }
+    if (ref_heard_open(asks, monitor_record, &monitored)) {
+        iotc_pal_linux_set_boot_reason(&pal, "reset");
     }
     ref_update_open(&update, registering ? update_socket : NULL, ms_now, &pal);
     maint.updates = update.path != NULL;
@@ -909,6 +1014,11 @@ int main(int argc, char **argv)
     maint_sub.qos = 1;
     maint_sub.on_message = on_maintenance;
     maint_sub.while_held = true;
+    (void)snprintf(check_topic, sizeof(check_topic), "d2c/%s/check", iotc_serial(&client));
+    (void)snprintf(check_ack_topic, sizeof(check_ack_topic), "c2d/%s/check/ack", iotc_serial(&client));
+    check_sub.filter = check_ack_topic;
+    check_sub.qos = 1;
+    check_sub.on_message = on_check_ack;
     app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%zu,\"model\":\"%s\"", iotc_serial(&client),
             sizeof(client), ref_model_name);
     ref_notify_ready();
@@ -916,6 +1026,7 @@ int main(int argc, char **argv)
     next_publish = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
     next_feed = next_publish;
     ref_uptime_start(&uptime, next_publish);
+    ref_check_start(&check, check_every_s, 0U);
 
     for (;;) {
         uint32_t now = pal_now_ms(&pal);
@@ -944,6 +1055,7 @@ int main(int argc, char **argv)
         if (stop_asked != 0 && !stopping) {
             stopping = true;
             stop_by = now + STOP_MS;
+            ref_io_safe(io);   /* whoever stops it: soon nothing is in control */
             (void)iotc_disconnect(&client);
         }
         if (stopping && (iotc_state(&client) == IOTC_IDLE || (int32_t)(now - stop_by) >= 0)) {
@@ -979,6 +1091,11 @@ int main(int argc, char **argv)
         }
         if (!stopping) {
             look_at_update(now, &next);
+            if (look_at_check(now, &next)) {
+                reconnecting = true;
+                (void)iotc_disconnect(&client);
+                next = now;
+            }
         }
         if ((maint.asked || register_again || (reconnecting && iotc_state(&client) == IOTC_IDLE)) && !stopping) {
             next = now;   /* the step brought an order: at once */

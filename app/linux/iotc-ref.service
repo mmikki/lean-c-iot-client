@@ -36,6 +36,10 @@ User=iotc
 # Not StateDirectory=, which requires the partition: the device would be lost
 # with it. The folder is made at installation, owned by iotc, mode 0700.
 ReadWritePaths=-/var/lib/iotc-ref
+# In memory, for iotc-monitor (iotc-monitor.timer): when the cloud last answered.
+# It stays when the program ends.
+RuntimeDirectory=iotc-ref
+RuntimeDirectoryPreserve=yes
 EnvironmentFile=/etc/iotc-ref/options
 ExecStart=/usr/bin/iotc-ref --state-dir /var/lib/iotc-ref $OPTIONS
 

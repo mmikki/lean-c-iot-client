@@ -718,6 +718,7 @@ static void client_task(void *arg)
         if (stop_asked && !stopping) {
             stopping = true;
             stop_by = now + STOP_MS;
+            ref_io_safe(io);   /* whoever stops it: soon nothing is in control */
             (void)iotc_disconnect(&client);
         }
         if (stopping && (iotc_state(&client) == IOTC_IDLE || (int32_t)(now - stop_by) >= 0)) {

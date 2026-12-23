@@ -6887,3 +6887,200 @@ version we take, and before the design for FreeRTOS. "Measured" is from the prob
 starts. After a power cut in its first 0.6 s or so, the next start hung, and the one after it worked: four times out of four.
 The tests therefore give it new settings at each power-on, and **don't show what a power cut inside a
 board's firmware does.** The guide's section 10 says what a device needs against it.
+
+## 39. A system monitor in the reference applications
+
+Status: **decided** (39.10), and being built (39.11). The last of the three examples in
+[maintenance-guide.md](maintenance-guide.md), section 10. It carries out that guide's section 5, and is
+off by default.
+
+### 39.1 What it is for
+
+A device can run for years with every watchdog fed, and yet be out of the cloud's
+reach. Then no order to restart or update it arrives either. The monitor notices
+that the cloud has stopped answering, tries small cures first, and restarts the
+device as the last one.
+
+**The danger is the monitor itself.** One that restarts devices because the cloud is down does more harm than
+the fault it is for. So most of this design is about when it does nothing.
+
+### 39.2 One rule: an answer is an answer
+
+The monitor knows one thing: **how long ago the cloud last answered this device.** These count:
+
+| Answer | Why |
+|---|---|
+| To the check (39.3) | The cloud's application heard the device, and the device heard it |
+| To a registration: `stored`, `hold` or `refused` | The same, whatever it says |
+| A refusal of this device by the server: its certificate, its identity or its access | The cloud has decided. A restart changes nothing |
+
+Not counted: a connection, a keep-alive's reply, or an acknowledgement of a publish. They come from the broker,
+which can work while everything behind it is down. Nor a server that is busy or unavailable.
+
+**So a held or refused device never restarts for that.** A held one asks again at least every 5
+minutes (REG-14) and gets its answer. The client tells the application only the first `hold` in a row, though, so
+after a day without a word the second step of 39.5 connects again, and the new connection's first `hold` counts. That is one more
+connection a day for a held device, and needs no change in the client. One that is shut out tries at least once a day (CONN-10), and is
+refused again. This is simpler than the guide's rule, "while held it doesn't count silence", and safer:
+a held device whose connection is really broken is cured as well.
+
+### 39.3 The check
+
+Only while registered. With `--monitor-check S`, `iotc-ref` publishes every `S` seconds, twice a day by default,
+with a random part so that a fleet spreads out:
+
+```text
+d2c/{serial}/check       {"id":"5f3a90c1"}
+c2d/{serial}/check/ack   {"id":"5f3a90c1"}
+```
+
+- **The ID is new and random each time.** An old, repeated or retained answer doesn't count.
+- **The answer says nothing else.** Anything more in it is ignored: what the device shall do comes as
+  maintenance.
+- **Without an answer** it asks again each hour (a twelfth of the interval), and connects again after a day (twice the interval).
+- **A registration's answer counts too,** so a device that reconnects often seldom asks.
+
+**The simpler way, not chosen:** connect again once a day, as the registration then asks the same question without
+a new message. But it gives up a connection that works, to see whether another can be made.
+
+### 39.4 Who does what, on Linux
+
+```mermaid
+flowchart LR
+    C["Cloud"] <-->|"check, answer"| R
+    subgraph Device
+        R["iotc-ref<br/>asks; reconnects"]
+        H["/run/iotc-ref/heard<br/>when the last answer came"]
+        T["systemd timer,<br/>every 10 minutes"]
+        M["iotc-monitor<br/>small, root,<br/>looks and ends"]
+        N["/update/monitor<br/>restarts in a row"]
+        R -->|writes| H
+        T -->|starts| M
+        H --> M
+        M <--> N
+        M -->|"restarts iotc-ref and the network,<br/>or the system"| S["systemd"]
+    end
+```
+
+- **`iotc-ref`** asks, and writes down when an answer came: in memory, so nothing wears out.
+- **`iotc-monitor`** is a small C program of its own. systemd's timer starts it. It looks once, decides, and ends,
+  so it can't hang for years. It needs no network, no D-Bus and nothing of the client.
+- **It works even if `iotc-ref` doesn't:** a program that crashes at each start writes nothing, and that is silence.
+  systemd starts it again for ever, so only the monitor would ever restart the system.
+- **Time** is counted from the system's start by a clock that only runs forward. The date isn't used.
+- **`iotc-ref` without `--monitor-check`** writes `off` there at its start, and the monitor does nothing. Otherwise
+  a timer switched on by mistake would restart healthy devices.
+- **An attacker inside `iotc-ref`** can keep the monitor quiet, or clear its count, so that it restarts the system every 3
+  days at most. They could already restart it, by ending with exit code 3 (section 35).
+
+### 39.5 The steps, and their limits
+
+| No answer for | Done by | Step |
+|---|---|---|
+| one check | `iotc-ref` | Ask again, each hour |
+| 1 day | `iotc-ref` | Close the connection, and connect again |
+| 2 days | `iotc-monitor` | Restart `iotc-ref` and the network service, once |
+| 3 days | `iotc-monitor` | Restart the system |
+
+```mermaid
+stateDiagram-v2
+    [*] --> Heard
+    Heard --> Silent: a check without an answer
+    Silent --> Heard: any answer, and the count is cleared
+    Silent --> Restart: 3 days, then 6, 12, 14, 14, ...
+    Restart --> Silent: count + 1, stored first
+```
+
+- **Each restart that didn't help doubles the wait,** up to 14 days. In a year of silence that is about 27
+  restarts, of which 3 in the first month.
+- **A random part of up to 6 hours** is added to each wait, new at each start.
+- **The count is stored before the restart,** on the update's small partition, which full storage doesn't reach. Only
+  an answer clears it.
+- **If the count can't be stored,** the monitor always waits the longest time, 14 days. So a
+  broken disk can't turn it into a loop, and it still acts.
+- **Not while an update is under way** (section 38): that has its own time limits.
+- **It never goes back to the older system version.** Silence doesn't show that the version is at fault, and going
+  back is a downgrade.
+- **Every time is a setting.** The third step must be longer than the cloud's longest thinkable outage.
+
+**What an attacker gains** by blocking the answers: these restarts, and no more. They could already keep
+the device from the cloud.
+
+### 39.6 The restart itself
+
+As section 35's: `reboot.target`, started without D-Bus, with the hardware watchdog behind it.
+
+**A gap found while writing this:** when systemd stops `iotc-ref`, it doesn't put the outputs in their safe state. It does so
+only for a restart that the cloud orders. The restarts that `iotc-update` makes by itself (38.6) have the same gap.
+39a corrects that: every stop makes the outputs safe first.
+
+**What a product adds:** a reason to wait, such as a low battery or a dangerous moment, for a limited time. The
+example has one place for it: while the product's own program keeps the file `/run/iotc-monitor.wait`, the restart waits, at most a day longer.
+
+### 39.7 What the cloud sees, and its part
+
+The first registration after such a restart has, in the application's section:
+
+```json
+"app": { "version": "1.3.0", "monitor": { "restarts": 2, "silent_s": 777600 } }
+```
+
+It is there only after a restart by the monitor, until an answer clears the count.
+
+**The cloud's part,** in the cloud guide and in the tests' cloud:
+
+- **Answer from the application, not from a broker rule.** An answer that comes when the back end is down hides
+  the fault.
+- **Report a device whose check doesn't come** to a person, after a day and a half: before the device acts by itself.
+- **Tell one silent device from many.** Many at once is the cloud's fault, or the network's.
+- **Count `monitor.restarts` over the fleet.** A rise means that something is wrong, though each device came back.
+
+### 39.8 FreeRTOS
+
+The same rules, in the same code (`app/ref_monitor.h`), with unit tests of their own. A task apart from the client's looks each
+minute. It resets the board. The count is in the firmware's storage, and the word for the reason in RAM, as in section 35.
+There is no second step: the firmware has no program or network service to restart by itself.
+
+### 39.9 Tests
+
+| Test | Level |
+|---|---|
+| A simulated year of silence: when each step comes, and how many restarts | 1, unit |
+| Answers that are old, repeated, retained, for another ID or malformed: none counts | 1 |
+| The count damaged, or storage that takes no writes: the longest wait | 1, and 4 |
+| Only the cloud's application is silent, the broker works: the steps in order, then the count in the registration | 4, Linux and FreeRTOS |
+| Held, refused and shut out for longer than every limit: no restart | 3 and 4 |
+| `iotc-ref` crashes at each start: the system restarts at the third step | 4, Linux |
+| The network of the device broken by hand: the second step repairs it, without a restart of the system | 4, Linux |
+| The date jumps by years: nothing happens | 4, Linux |
+| An update under way during silence: no restart by the monitor | 4, Linux |
+| The outputs are safe before every restart | 3 and 4 |
+| A device with the monitor off: no check, no restart | 3 |
+
+The times are settings, so that days take seconds in the tests. The eight tests on the emulated Linux device take
+about a minute and a half, in four parts at the same time.
+
+**What it costs:** two small messages each way a day for each device; one more small program on Linux, and one more
+task on FreeRTOS. Measured when built. With the monitor off, nothing runs.
+
+### 39.10 The owner's answers (2026-12-23)
+
+Agreed on all five, as proposed:
+
+1. **One rule, any answer counts,** also while held or refused, rather than the guide's rule that doesn't count
+   silence while held? Proposed: yes, and the guide is changed with it.
+2. **A check message of its own,** rather than a new connection each day? Proposed: a message. It costs the cloud a
+   small new part.
+3. **A judge apart from `iotc-ref`** on Linux, started by systemd's timer? Proposed: yes. It is one more root program,
+   but the only thing that helps when `iotc-ref` can't start at all.
+4. **The times:** a check twice a day; steps after 1, 2 and 3 days; then 6, 12 and 14 days between restarts? Proposed: yes,
+   as settings.
+5. **FreeRTOS in the same piece of work?** Proposed: yes, as with the restart. The rules are shared, and the firmware's
+   part is small.
+
+### 39.11 Sub-steps
+
+- **39a, done (2026-12-23):** the outputs safe at every stop; the rules in `app/ref_monitor.h`, with unit tests and the simulated year.
+- **39b, done (2026-12-23):** Linux: the check in `iotc-ref`, `iotc-monitor`, its unit and timer, and the tests' cloud.
+- **39c:** FreeRTOS.
+- **39d:** the guides, the changelog, and the maintenance guide's section 10: all three examples done.
