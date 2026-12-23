@@ -162,15 +162,23 @@ restart a week or so, not a device kept from its work.
 - **Send the check over the connection the device really uses,** through the
   client. A connection of its own would test something else, and two
   connections with one identity push each other out.
-- **Let something else judge it:** a small program, or on FreeRTOS a task,
-  that needs only the time of the last answer. It still works when the
-  client hangs. The software watchdog watches the monitor itself.
-- **A registration's answer counts as well:** `stored` or `hold` comes from
-  your back end. The monitor matters for the connection that then stays up
-  for months. A held device may publish only its registration and its
-  configuration (cloud-guide.md, section 2), so while held it doesn't send
-  checks or count silence.
+- **Let something that can't hang with the client judge it.** On Linux that is a small
+  program that a timer starts, and that needs only the time of the last answer. On
+  a microcontroller it may be the client's own loop, if the hardware
+  watchdog resets the device when that loop stops.
+- **One rule: any answer to this device counts,** whatever it says: a check's, a
+  registration's `stored`, `hold` or `refused`, and the server's refusal of the
+  device. Then a held or refused device never restarts for being that, and
+  one whose connection is truly broken is still cured. A server that is
+  busy is no answer.
+- **A held device may not publish a check** (cloud-guide.md, section 2). The client also
+  tells the application only the first `hold` in a row. So after a day without a new
+  answer it connects again, and the new connection's `hold` is one.
+- **If the count can't be stored, always wait the longest time.** Otherwise a broken
+  flash turns the monitor into a loop of restarts.
 - **Measure time with a clock that only runs forward,** not the date, which can jump.
+  Mind its wrap, too: in our tests a time read a few milliseconds too early counted
+  as 49 days of silence, and restarted a healthy device.
 - **In the cloud, the same check works the other way:** a device whose check
   doesn't come is reported to a person, before the device acts by itself.
   Run the answering part as reliably as the broker, and tell many silent
@@ -309,7 +317,7 @@ An update path that is tested only when all is well isn't tested. At least:
   and count the restarts. Then hold and refuse the device: it never restarts for
   that. And break only the device's side: it comes back.
 
-## 10. The reference applications: two parts of three
+## 10. The reference applications
 
 **The restart is an example to copy,** on Linux and FreeRTOS:
 
@@ -366,10 +374,22 @@ RAUC, GRUB and two system partitions:
 The tests are section 9's list (`tests/linux_vm/test_update.py`). **It isn't secure boot,** and
 your boot loader, disk and key handling are your own to test.
 
+**The system monitor is an example to copy,** on Linux and FreeRTOS, and **off by default**
+([api-design.md](api-design.md), section 39). Read section 5 before you switch it on.
+
+| What this guide asks | Where |
+|---|---|
+| The check, any answer counts, and rare restarts (section 5) | `app/ref_monitor.h`, for both, with a simulated year of silence in its unit tests |
+| Something that can't hang judges it | Linux: `app/linux/iotc_monitor.c`, its settings and its timer. FreeRTOS: the loop that feeds the watchdog |
+| The program and the network restarted before the system | Linux only: `services` in `iotc-monitor.conf` |
+| A dangerous moment puts a restart off, for a day at most (section 7) | Linux: the file `/run/iotc-monitor.wait`. FreeRTOS: `dangerous_moment()` |
+| Why it restarted, and how often in a row | `monitor` in the application's section ([cloud-guide.md](cloud-guide.md), section 5) |
+
+On Linux it takes two steps, `systemctl enable iotc-monitor.timer` and
+`--monitor-check 43200 --monitor-record /update/monitor` in the options. With only the first, nothing happens.
+
 **Not an example yet:**
 
-1. **The update on FreeRTOS,** with a design of its own first. The firmware only logs the order.
-2. **The system monitor** (section 5), and its counterpart in the test cloud,
-   as an option that is off by default.
+**The update on FreeRTOS,** with a design of its own first. The firmware only logs the order.
 
 Updating itself stays outside the client (requirements, "Out of scope").

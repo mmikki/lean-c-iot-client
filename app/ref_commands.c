@@ -142,6 +142,9 @@ uint32_t ref_uptime_s(ref_uptime_t *u, uint32_t now_ms)
 {
     uint32_t elapsed = now_ms - u->last_ms;   /* across a wrap too */
 
+    if (elapsed > (uint32_t)INT32_MAX) {
+        return u->s;   /* a time read before the last call's: not 49 days later */
+    }
     u->last_ms = now_ms;
     u->s += elapsed / 1000U;
     u->rem_ms += elapsed % 1000U;

@@ -550,6 +550,23 @@ takes (AWS IoT Core sets a quota for each account).
 Data from a device the database doesn't know, or doesn't know yet, should
 be ignored by the back end, not trusted.
 
+### Devices that ask whether you still hear them
+
+A device with a system monitor ([maintenance-guide.md](maintenance-guide.md), section 5) asks twice a
+day, and restarts itself if nothing answers it for days. The reference applications, with the
+monitor on, publish `{"id":"5f3a90c1"}` on `d2c/{serial}/check`, and expect the same on
+`c2d/{serial}/check/ack`. Your part:
+
+- **Answer from the application that handles the devices' data,** not with a rule in the broker. An
+  answer that comes while your back end is down hides the very fault.
+- **Answer at once, with that ID, not retained,** and with nothing else: orders are maintenance (section 7).
+- **Tell a person about a device whose check doesn't come** for a day and a half, before it
+  acts by itself. Many at once are your fault or the network's, not the devices'.
+- **Restore the answers before anything else after an outage.** Devices restart after three days of silence by default.
+- **Count the restarts over the fleet.** After one, the registration's application section has
+  `"monitor":{"restarts":2,"silent_s":777600}`: how many in a row, and the silence before them. A rise means
+  that something is wrong, though each device came back.
+
 ## 6. The forwarder's traffic
 
 A Linux device with the forwarding module also carries messages for

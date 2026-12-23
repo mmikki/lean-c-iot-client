@@ -46,6 +46,13 @@ the public API.
   of it, `update` (docs/api-design.md, section 38). The emulated Linux
   device has two read-only system partitions, UEFI and GRUB for it. A damaged
   state of the boot loader is repaired, and GRUB never stops at its prompt.
+- **A system monitor in the reference applications,** as an example, off by
+  default: the device asks the cloud twice a day whether it still hears it,
+  `d2c/{serial}/check`, and after days without any answer connects again,
+  restarts the services (Linux), and then the device, each time later than
+  the last. `iotc-ref --monitor-check` with the new small program
+  `iotc-monitor` and its timer; the firmware's setting `monitor_check`
+  (docs/api-design.md, section 39; docs/maintenance-guide.md, section 5).
 - **The guide to maintenance** compares when a signature still counts, and
   whether going back is allowed (docs/maintenance-guide.md, section 6).
 - **The reason for the last start** can be given to both platform layers,

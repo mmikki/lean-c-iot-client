@@ -32,6 +32,12 @@
  *   the LED off, its ID kept, DISCONNECT and the board's reset. The next
  *   registration has the ID, "last_order" in the "app" section, and why the
  *   board started: power_on, reset or watchdog;
+ * - with TAG_MONITOR_CHECK, asks the cloud that often whether it still hears
+ *   the device, as iotc-ref --monitor-check (app/ref_monitor.h), and resets the
+ *   board after days without any answer: TAG_MONITOR_RESTART, then twice as
+ *   long each time, up to TAG_MONITOR_LONGEST. The count is in the store, and in
+ *   the next registration, "monitor". The client's loop decides it: a loop
+ *   that doesn't run is the watchdog's to cure (api-design.md, section 39);
  * - runs the board's watchdog, always, which the client's task feeds after
  *   a step, if the telemetry task runs too;
  * - on a byte on UART0 (qemu_run.py sends one on SIGTERM), disconnects
@@ -78,6 +84,7 @@
 #include "recon_cbor.h"
 #include "ref_commands.h"
 #include "ref_maint.h"
+#include "ref_monitor.h"
 #include "test_entropy.h"
 
 /* The settings area's tags (tests/firmware/area.py writes them). */
@@ -109,7 +116,10 @@ enum {
     TAG_IO_FAIL_EVERY,          /* u32 */
     TAG_WATCHDOG,               /* u32, ms; default WATCHDOG_MS */
     TAG_HANG,                   /* u32: TEST ONLY, HANG_CLIENT or HANG_TELEMETRY, once registered */
-    TAG_FLASH_FAIL              /* u32: TEST ONLY, not 0: the flash refuses every program and erase */
+    TAG_FLASH_FAIL,             /* u32: TEST ONLY, not 0: the flash refuses every program and erase */
+    TAG_MONITOR_CHECK,          /* u32, s, such as 43200; default 0: no system monitor */
+    TAG_MONITOR_RESTART,        /* u32, s; default 3 days */
+    TAG_MONITOR_LONGEST         /* u32, s; default 14 days */
 };
 
 #define MAX_ANCHORS 4
@@ -179,6 +189,17 @@ static iotc_sub_t cmd_sub;
 static char maint_topic[96];
 static iotc_sub_t maint_sub;   /* while_held: a held device's maintenance (REG-15) */
 static ref_maint_t maint;
+/* The system monitor: the client's task only. */
+#define MONITOR_RECORD "ref_monitor"    /* in the PAL's storage */
+static ref_monitor_conf_t monitor_conf = REF_MONITOR_DEFAULTS;
+static uint32_t monitor_every_s;        /* 0: off */
+static ref_check_state_t check;
+static ref_monitor_rec_t monitor_rec;   /* as in storage */
+static bool monitor_known;              /* and it can be stored */
+static uint32_t monitor_random;         /* the same until the next start */
+static char check_topic[96];
+static char check_ack_topic[96];
+static iotc_sub_t check_sub;
 
 /* --- UART0: the client's log and the application's ---------------------------------- */
 
@@ -350,6 +371,61 @@ static void on_maintenance(void *ctx, const iotc_rx_msg_t *m)
             escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, ref_order_name(order));
 }
 
+static uint32_t random_number(void)
+{
+    uint32_t r = 0;
+
+    (void)pal_random(&pal, (uint8_t *)&r, sizeof(r));
+    return r;
+}
+
+static bool monitor_keep(const ref_monitor_rec_t *r)
+{
+    char text[REF_MONITOR_TEXT_MAX];
+    const iotc_blob_t part = { (const uint8_t *)text, ref_monitor_write(r, text, sizeof(text)) };
+
+    return pal_store_write(&pal, MONITOR_RECORD, &part, 1) == IOTC_OK;
+}
+
+static void monitor_start(void)
+{
+    char text[REF_MONITOR_TEXT_MAX];
+    size_t len = 0;
+    const iotc_status_t s = pal_store_read(&pal, MONITOR_RECORD, (uint8_t *)text, sizeof(text), &len);
+
+    /* None yet is no damage: whether it can be stored shows when it must be. */
+    monitor_known = s == IOTC_OK ? ref_monitor_read(&monitor_rec, text, len) : s == IOTC_E_NOT_FOUND;
+    monitor_random = random_number();
+    ref_check_start(&check, monitor_every_s, 0U);
+}
+
+/* The cloud answered this device, whatever it said. The store is written only
+ * after a restart by the monitor. */
+static void heard(void)
+{
+    static const ref_monitor_rec_t none = { 0, 0 };
+
+    if (monitor_every_s == 0U) {
+        return;
+    }
+    ref_check_heard(&check, ref_uptime_s(&uptime, pal_now_ms(&pal)), random_number());
+    if (monitor_rec.restarts != 0U || !monitor_known) {
+        monitor_known = monitor_keep(&none);
+        monitor_rec = none;
+    }
+}
+
+static void on_check_ack(void *ctx, const iotc_rx_msg_t *m)
+{
+    const bool ok = ref_check_answer(&check, m->payload, m->payload_len, m->retain);
+
+    (void)ctx;
+    app_log("info", ok ? "check_answered" : "check_ignored", "");
+    if (ok) {
+        heard();
+    }
+}
+
 static void subscribe(iotc_sub_t *sub)
 {
     /* A subscription the client already holds it makes again itself on
@@ -373,6 +449,17 @@ static void on_event(void *ctx, const iotc_event_t *e)
         subscribe(&cmd_sub);
         if (registering) {
             subscribe(&maint_sub);   /* without registration nothing keeps old orders out (REG-15) */
+        }
+        if (monitor_every_s != 0U) {
+            subscribe(&check_sub);
+        }
+        break;
+    case IOTC_EV_DISCONNECTED:
+        if (e->u.disconnected.reason == IOTC_REASON_TLS_REFUSED ||
+            ((e->u.disconnected.reason == IOTC_REASON_CONNACK_REFUSED ||
+              e->u.disconnected.reason == IOTC_REASON_SERVER_DISCONNECT) &&
+             ref_check_refusal(e->u.disconnected.server.code))) {
+            heard();   /* it has decided: a restart changes nothing */
         }
         break;
     case IOTC_EV_PUBLISHED:
@@ -469,12 +556,21 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
     if (maint.last[0] != '\0') {
         iotc_json_str(w, "last_order", maint.last);   /* read at the start: it was carried out */
     }
+    if (monitor_rec.restarts != 0U) {
+        iotc_json_obj(w, "monitor");
+        iotc_json_u32(w, "restarts", monitor_rec.restarts);
+        iotc_json_u32(w, "silent_s", monitor_rec.silent_s);
+        iotc_json_end(w);
+    }
     return IOTC_OK;
 }
 
 static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
 {
     (void)ctx;
+    if (e->type != IOTC_REG_EV_UNREGISTERED) {
+        heard();
+    }
     switch (e->type) {
     case IOTC_REG_EV_REGISTERED:
         gate_open = true;
@@ -584,6 +680,59 @@ static iotc_status_t start_registration(void)
 
 /* --- The client's task -------------------------------------------------------------- */
 
+/* A product's own reason to put a restart by the monitor off, for a day at
+ * most: a low battery, or a machine that moves. The reference has none. */
+static bool dangerous_moment(void)
+{
+    return false;
+}
+
+/* The system monitor's part of the loop, which runs at least every wake_ms:
+ * ask, connect again, or, after days, restart. */
+static void look_at_monitor(uint32_t now, bool *reconnecting)
+{
+    const uint32_t now_s = ref_uptime_s(&uptime, now);
+    const uint32_t silent_s = now_s - check.heard_s;
+    ref_monitor_now_t m = { NULL, silent_s, monitor_random, false, dangerous_moment() };
+    ref_monitor_rec_t next = monitor_rec;
+    char question[REF_CHECK_MAX];
+    size_t len;
+    bool kept;
+
+    if (monitor_every_s == 0U) {
+        return;
+    }
+    switch (ref_check_look(&check, now_s, iotc_state(&client) == IOTC_CONNECTED, gate_open, random_number())) {
+    case REF_CHECK_ASK:
+        len = ref_check_message(&check, question, sizeof(question));
+        app_log("info", "check", "");
+        publish(check_topic, (const uint8_t *)question, len, 1);
+        break;
+    case REF_CHECK_RECONNECT:
+        app_log("warn", "check_reconnect", "\"silent_s\":%u", (unsigned int)silent_s);
+        *reconnecting = true;
+        (void)iotc_disconnect(&client);
+        break;
+    case REF_CHECK_NOTHING:
+        break;
+    }
+    m.rec = monitor_known ? &monitor_rec : NULL;
+    if (ref_monitor_step(&monitor_conf, &m) != REF_MONITOR_RESTART) {
+        return;   /* REF_MONITOR_SERVICE: the board has nothing smaller to restart */
+    }
+    ref_monitor_count(&next, silent_s);
+    kept = monitor_keep(&next);   /* before the restart */
+    if (!kept && monitor_known) {
+        monitor_known = false;    /* one that can't count makes them as rare as they get */
+        app_log("warn", "monitor_not_kept", "");
+        return;
+    }
+    app_log("warn", "monitor_restarting", "\"restarts\":%u,\"silent_s\":%u,\"kept\":%s", (unsigned int)next.restarts,
+            (unsigned int)silent_s, kept ? "true" : "false");
+    restarting = true;
+    stop_asked = true;
+}
+
 /* The token's C_GetFunctionList(), as the PAL takes it. */
 static unsigned long token_functions(void **functions)
 {
@@ -619,6 +768,7 @@ static void client_task(void *arg)
     iotc_config_t cfg;
     iotc_status_t status;
     uint32_t next = 0, stop_by = 0;
+    bool reconnecting = false;
     size_t at = 4;
     uint16_t tag;
     const uint8_t *value;
@@ -666,6 +816,7 @@ static void client_task(void *arg)
                                                                             : "watchdog");
     if (registering) {
         (void)ref_maint_start(&maint, &pal);
+        monitor_start();
     }
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
@@ -691,6 +842,11 @@ static void client_task(void *arg)
     maint_sub.qos = 1;
     maint_sub.on_message = on_maintenance;
     maint_sub.while_held = true;
+    (void)snprintf(check_topic, sizeof(check_topic), "d2c/%s/check", iotc_serial(&client));
+    (void)snprintf(check_ack_topic, sizeof(check_ack_topic), "c2d/%s/check/ack", iotc_serial(&client));
+    check_sub.filter = check_ack_topic;
+    check_sub.qos = 1;
+    check_sub.on_message = on_check_ack;
     app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%u,\"flash_ops\":%u", iotc_serial(&client),
             (unsigned int)sizeof(client), (unsigned int)flash.ops);
     running = true;
@@ -715,6 +871,10 @@ static void client_task(void *arg)
             restarting = true;   /* kept or not: a full store may be what the restart is for */
             stop_asked = true;
         }
+        if (reconnecting && !stopping && iotc_state(&client) == IOTC_IDLE) {
+            reconnecting = false;
+            (void)iotc_connect(&client);
+        }
         if (stop_asked && !stopping) {
             stopping = true;
             stop_by = now + STOP_MS;
@@ -732,7 +892,10 @@ static void client_task(void *arg)
         if ((int32_t)(now + wake_ms - next) < 0) {
             next = now + wake_ms;
         }
-        if (maint.asked && !stopping) {
+        if (!stopping) {
+            look_at_monitor(now, &reconnecting);
+        }
+        if ((maint.asked || stop_asked || reconnecting) && !stopping) {
             next = now;   /* the step brought an order: at once */
         }
         pal_wait(&pal, next, iotc_wait_for(&client));
@@ -843,6 +1006,14 @@ int main(void)
         config_error("register: needs flash_file, the store");
     }
     reg_ack_timeout_ms = area_u32(&settings, TAG_REG_ACK_TIMEOUT, 0);
+    monitor_every_s = area_u32(&settings, TAG_MONITOR_CHECK, 0);
+    monitor_conf.restart_s = area_u32(&settings, TAG_MONITOR_RESTART, monitor_conf.restart_s);
+    monitor_conf.longest_s = area_u32(&settings, TAG_MONITOR_LONGEST, monitor_conf.longest_s);
+    monitor_conf.service_s = monitor_conf.restart_s / 3U * 2U;   /* not used here */
+    monitor_conf.spread_s = monitor_conf.restart_s / 12U;        /* 6 hours of 3 days */
+    if (monitor_every_s != 0U && (!registering || !ref_monitor_conf_ok(&monitor_conf))) {
+        config_error("monitor: with register, and longest not under restart");
+    }
     if (host[0] == '\0' || area_u32(&settings, TAG_PORT, 0) == 0U || area_u32(&settings, TAG_PORT, 0) > 65535U ||
         !area_get(&settings, TAG_CA, &seed, &seed_len) || key_label[0] == '\0' || qos > 1U) {
         config_error("host, port, a CA and the key are needed; qos is 0 or 1");

@@ -7037,9 +7037,18 @@ It is there only after a restart by the monitor, until an answer clears the coun
 
 ### 39.8 FreeRTOS
 
-The same rules, in the same code (`app/ref_monitor.h`), with unit tests of their own. A task apart from the client's looks each
-minute. It resets the board. The count is in the firmware's storage, and the word for the reason in RAM, as in section 35.
-There is no second step: the firmware has no program or network service to restart by itself.
+The same rules, in the same code (`app/ref_monitor.h`), with unit tests of their own. The step is the board's reset. The
+count is in the firmware's storage, and the word for the reason in RAM, as in section 35. There is no second step: the
+firmware has no program or network service to restart by itself.
+
+**The client's loop decides, not a task of its own,** as the draft had it. If that loop stops, the hardware watchdog
+resets the board (section 35), so a second task would add nothing but a stack. And only the client's task may use the
+storage, which the count is in.
+
+**A fault found by its test:** a held device restarted after a few seconds. The time of an answer was read a few
+milliseconds after the loop's own, and the loop's older time then counted as a wrap of the 32-bit clock: 49 days of silence.
+`ref_uptime_s()` now takes an older time for what it is, for all its callers. On Linux the same fault could only cause a
+needless new connection, as `iotc-monitor` has a clock of its own.
 
 ### 39.9 Tests
 
@@ -7049,7 +7058,8 @@ There is no second step: the firmware has no program or network service to resta
 | Answers that are old, repeated, retained, for another ID or malformed: none counts | 1 |
 | The count damaged, or storage that takes no writes: the longest wait | 1, and 4 |
 | Only the cloud's application is silent, the broker works: the steps in order, then the count in the registration | 4, Linux and FreeRTOS |
-| Held, refused and shut out for longer than every limit: no restart | 3 and 4 |
+| Held or refused for longer than the restart's limit: no restart | 4, Linux and FreeRTOS (held) |
+| A connection refused by the server counts as an answer, a busy server's doesn't | 1 and 3 |
 | `iotc-ref` crashes at each start: the system restarts at the third step | 4, Linux |
 | The network of the device broken by hand: the second step repairs it, without a restart of the system | 4, Linux |
 | The date jumps by years: nothing happens | 4, Linux |
@@ -7057,11 +7067,11 @@ There is no second step: the firmware has no program or network service to resta
 | The outputs are safe before every restart | 3 and 4 |
 | A device with the monitor off: no check, no restart | 3 |
 
-The times are settings, so that days take seconds in the tests. The eight tests on the emulated Linux device take
-about a minute and a half, in four parts at the same time.
+The times are settings, so that days take seconds in the tests. Eight run on the emulated Linux device, and four on
+the firmware. All 47 of the Linux device's tests take about 5 minutes, as 39 did before the four parts were balanced (39d);
+the firmware's four take 2 minutes.
 
-**What it costs:** two small messages each way a day for each device; one more small program on Linux, and one more
-task on FreeRTOS. Measured when built. With the monitor off, nothing runs.
+**What it costs:** two small messages each way a day for each device; one more small program on Linux. With the monitor off, nothing runs.
 
 ### 39.10 The owner's answers (2026-12-23)
 
@@ -7082,5 +7092,6 @@ Agreed on all five, as proposed:
 
 - **39a, done (2026-12-23):** the outputs safe at every stop; the rules in `app/ref_monitor.h`, with unit tests and the simulated year.
 - **39b, done (2026-12-23):** Linux: the check in `iotc-ref`, `iotc-monitor`, its unit and timer, and the tests' cloud.
-- **39c:** FreeRTOS.
-- **39d:** the guides, the changelog, and the maintenance guide's section 10: all three examples done.
+- **39c, done (2026-12-23):** FreeRTOS.
+- **39d, done (2026-12-23):** the guides and the changelog. The Linux device's tests are no longer shared out beforehand: each of
+  the four parts takes the next one, and a count at the end checks that all ran.
