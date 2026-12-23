@@ -133,7 +133,7 @@ src/fwd/          the forwarding module: the local leg, rules, the forwarder, it
 app/              the reference application, for Linux (iotc-ref, iotc-ref-simple) and FreeRTOS
 firmware/, boards/  the reference firmware, its boot loader (MCUboot), and its boards: QEMU's mps2-an386; the NUCLEO's harness file; the Linux device in QEMU
 config/           build-time settings for a product: the forwarder's build
-patches/          the change TF-PSA-Crypto needs for the PKCS#11 driver (UP-5)
+patches/          our fixes to the libraries, which scripts/fetch.sh applies (UP-5, UP-10, UP-18)
 api/              the device–cloud contract
 tests/unit/       unit tests, and the fake platform layer
 tests/system/     system tests with tiny-test-harness, on Linux

@@ -412,6 +412,31 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
   timeout, as the client's own resolve timeout would have it
   (`test_an_unknown_name_fails`).
 
+### UP-18: the MPS2 network driver takes a word of the next frame
+
+- **Status:** to report. In the main branch too, and no issue about it
+  found (2026-12-23).
+- **What happens:** `empty_rx_fifo()`
+  (`source/portable/NetworkInterface/MPS2_AN385/ether_lan9118/smsc9220_eth_drv.c`)
+  reads the whole words of a frame, and then always one more for the bytes
+  that are left, also when none are. When the length, with its checksum, is
+  a multiple of four and the next frame is already in the card's buffer,
+  that read takes the next frame's first word. The next frame then arrives
+  shifted by four bytes, and the stack drops it. A TCP acknowledgement
+  without data is such a frame: 64 bytes.
+- **Measured:** in QEMU 10.0, four downloads of an update, each in a
+  container with half a processor: the server repeated 13 of about 3,460
+  frames with data, after 1.1 to 1.5 s each. With the fix, none of about
+  3,430.
+- **Why it matters:** only for this driver, so for our tests and not for a
+  product: the firmware's update tests ran out of time in CI.
+- **Our workaround:** `patches/freertos-plus-tcp-4.4.2.patch`, the fix,
+  applied by `scripts/fetch.sh`: the last read only when bytes are left.
+- **Test:** none that fails each time without the fix, as it depends on
+  timing. `test_pieces_lost_late_repeated_and_wrong`
+  (`tests/firmware/test_update.py`) sends five messages at once, which
+  makes it likely; QEMU's `filter-dump` shows the repeated frames.
+
 ## LittleFS v2.11.3
 
 Tag `v2.11.3` (https://github.com/littlefs-project/littlefs). Found by

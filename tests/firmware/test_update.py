@@ -100,7 +100,7 @@ def test_pieces_lost_late_repeated_and_wrong(updatable):
         base, at = topic.rsplit("/", 1)
         if n in lost:
             return []
-        if n % 16 != 0:  # a burst can cost the emulated network a second
+        if n % 4 != 0:
             return [(topic, data)]
         return [
             (f"{base}/{int(at) + 512}", b"\x00" * 512),  # not asked for

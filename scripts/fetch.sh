@@ -60,3 +60,11 @@ if ! git -C third_party/coremqtt apply --reverse --check "$patch" 2>/dev/null; t
     git -C third_party/coremqtt apply "$patch"
     echo "third_party/coremqtt: patched (UP-10)"
 fi
+
+# The emulated board's network driver reads a word too many after some frames,
+# and so loses the next one (docs/upstream-issues.md, UP-18).
+patch=$PWD/patches/freertos-plus-tcp-4.4.2.patch
+if ! git -C third_party/freertos-plus-tcp apply --reverse --check "$patch" 2>/dev/null; then
+    git -C third_party/freertos-plus-tcp apply "$patch"
+    echo "third_party/freertos-plus-tcp: patched (UP-18)"
+fi
