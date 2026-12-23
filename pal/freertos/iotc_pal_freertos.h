@@ -59,6 +59,7 @@ typedef struct {
 /* The PAL's state. Its fields are the PAL's own. */
 struct iotc_pal {
     iotc_pal_freertos_config_t cfg;
+    const char *boot_reason;    /* or NULL */
     SemaphoreHandle_t lock;     /* pal_lock() */
     SemaphoreHandle_t log_lock; /* a line at a time */
     SocketSet_t set;
@@ -95,6 +96,12 @@ bool iotc_pal_freertos_closing(iotc_pal_t *p);
 /* The wall clock, as the firmware learns it (SNTP, a real-time clock):
  * pal_wall_time() counts on from it. Any task. */
 void iotc_pal_freertos_set_time(iotc_pal_t *p, int64_t unix_s);
+
+/* Why the device last started, for pal_device_info(): a reason of
+ * api/schemas/sections/platform.schema.json, such as "reset", kept by
+ * pointer; or NULL, the default, to leave it out. From the client's task,
+ * before iotc_connect(). */
+void iotc_pal_freertos_set_boot_reason(iotc_pal_t *p, const char *reason);
 
 /* The firmware's entropy source: len random bytes into buf. true on
  * success. */

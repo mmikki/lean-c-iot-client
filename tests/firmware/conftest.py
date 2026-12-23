@@ -26,6 +26,7 @@ import os
 import secrets
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -112,7 +113,7 @@ TAGS = {name: area.FIRST_OWN + n for n, name in enumerate((
     "host", "port", "ca", "token", "key", "pin", "client_id", "keep_alive", "clean", "session_expiry",
     "publish_every", "qos", "backoff_base", "backoff_max", "backoff_refused", "dns_timeout", "dns_tries",
     "model", "register", "reg_ack_timeout", "unix_time", "flash_file", "flash_cut", "io",
-    "io_fail_every",
+    "io_fail_every", "watchdog", "hang",
 ))}  # fmt: skip
 PIN = "4321"
 
@@ -125,6 +126,15 @@ class Device(Firmware):
         super().__init__(dut, "iotc_ref")
         self.tmp_path, self.settings = tmp_path, settings
         self.flash_area(tmp_path / "token.area", area.TOKEN_MAGIC, area.TOKEN_ADDR, token)
+
+    # Resets the test expects, of the firmware by itself. More would be a
+    # fault that the watchdog's reset hides.
+    expected_restarts = 0
+
+    def check_starts(self) -> None:
+        starts = len(self.dut.log.log_events("app.started"))
+        asked = len([r for r in self.dut.log.journal.records() if r.type == "dut.started"])
+        assert starts <= asked + self.expected_restarts, f"the firmware started {starts} times, asked to {asked}"
 
     def start(self, **settings: str | int | bytes) -> Record:
         items = {area.SEED: secrets.token_bytes(32)}
@@ -144,7 +154,7 @@ def dns(journal) -> DnsServer:
 
 
 @pytest.fixture
-def device(dut, tmp_path, manufacturer, server_ca, link, dns) -> Device:
+def device(dut, tmp_path, manufacturer, server_ca, link, dns) -> Iterator[Device]:
     idevid = manufacturer.idevid_ca.issue_idevid(system.SERIAL)
     chain = x509.load_pem_x509_certificates(idevid.chain_pem)
     scalar = load_pem_private_key(idevid.key_pem, None).private_numbers().private_value.to_bytes(32, "big")
@@ -161,4 +171,6 @@ def device(dut, tmp_path, manufacturer, server_ca, link, dns) -> Device:
         "backoff_base": system.BACKOFF_BASE_MS, "backoff_max": system.BACKOFF_MAX_MS,
         "backoff_refused": system.REFUSED_MS, "session_expiry": 3600, "unix_time": int(time.time()),
     }  # fmt: skip
-    return Device(dut, tmp_path, settings, token)
+    device = Device(dut, tmp_path, settings, token)
+    yield device
+    device.check_starts()

@@ -25,6 +25,7 @@
 #ifndef REF_COMMANDS_H
 #define REF_COMMANDS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -47,6 +48,9 @@ typedef enum {
  * if the reply doesn't fit cap, which REF_REPLY_MAX always does. */
 ref_cmd_t ref_command(const uint8_t *cmd, size_t len, uint32_t uptime_s, const ref_io_t *io, char *out,
                       size_t cap, size_t *out_len);
+
+/* 1 to REF_NAME_MAX characters of [A-Za-z0-9._:-]: none that JSON escapes. */
+bool ref_name_ok(const char *s, size_t len);
 
 /* Seconds since the start, from the PAL's 32-bit millisecond clock,
  * which wraps after 49 days: counted on, so the application calls

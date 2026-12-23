@@ -342,6 +342,21 @@ static void test_the_device_info_has_the_model(void)
     TEST_ASSERT_EQUAL_size_t(17, len);
 }
 
+static void test_the_device_info_has_the_boot_reason_once_told(void)
+{
+    char buf[96];
+    iotc_json_writer_t w;
+    size_t len;
+
+    iotc_pal_linux_set_boot_reason(&pal, "reset");
+    iotc_json_begin(&w, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_device_info(&pal, &w));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_finish(&w, &len));
+    TEST_ASSERT_EQUAL_size_t(43, len);
+    TEST_ASSERT_EQUAL_STRING_LEN("{\"model\":\"SX100\",\"boot\":{\"reason\":\"reset\"}}", buf, len);
+    iotc_pal_linux_set_boot_reason(&pal, NULL);
+}
+
 /* --- Storage (CFG-6) --------------------------------------------------------------- */
 
 static void test_without_a_state_dir_nothing_is_stored(void)
@@ -419,6 +434,7 @@ int main(void)
     RUN_TEST(test_the_token_library_is_loaded_by_path);
     RUN_TEST(test_the_log_is_a_json_line_on_its_fd);
     RUN_TEST(test_the_device_info_has_the_model);
+    RUN_TEST(test_the_device_info_has_the_boot_reason_once_told);
     RUN_TEST(test_without_a_state_dir_nothing_is_stored);
     RUN_TEST(test_a_record_is_a_file_written_whole_read_back_and_erased);
     return UNITY_END();

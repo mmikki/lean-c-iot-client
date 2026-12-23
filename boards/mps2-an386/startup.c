@@ -58,6 +58,7 @@ void UsageFault_Handler(void)
     fault("usage fault", 93);
 }
 
+void NMI_Handler(void);
 void Unexpected_Handler(void);
 void Unexpected_Handler(void)
 {
@@ -67,7 +68,7 @@ void Unexpected_Handler(void)
 __attribute__((section(".isr_vector"), used)) static void (*const vectors[])(void) = {
     (void (*)(void))_estack,
     Reset_Handler,
-    Unexpected_Handler,   /* NMI */
+    NMI_Handler,          /* the watchdog's (board.c) */
     HardFault_Handler,
     MemManage_Handler,
     BusFault_Handler,

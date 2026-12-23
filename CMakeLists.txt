@@ -198,10 +198,11 @@ target_link_libraries(iotc_json PRIVATE corejson)
 target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 
 # The reference applications' commands (app/ref_commands.h) and their
-# sensors, button and LED (app/ref_io.h), shared by the
+# sensors, button and LED (app/ref_io.h), and their maintenance
+# (app/ref_maint.h), shared by the
 # Linux and FreeRTOS ones, and unit-tested on their own.
-add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c)
-target_include_directories(iotc_ref_commands PUBLIC app)
+add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c app/ref_maint.c)
+target_include_directories(iotc_ref_commands PUBLIC app pal/include)
 target_link_libraries(iotc_ref_commands PUBLIC iotc_json)
 target_compile_options(iotc_ref_commands PRIVATE ${IOTC_WARNINGS})
 
@@ -273,9 +274,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The reference application (api-design.md, sections 14 and 25), one
     # for each configuration model: iotc-ref, reconciled, the default, and
     # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
-    add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c)
+    add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c app/linux/ref_notify.c)
     target_link_libraries(iotc-ref PRIVATE iotc_recon iotc iotc_pal_linux iotc_ref_commands)
-    add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c)
+    add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c app/linux/ref_notify.c)
     target_link_libraries(iotc-ref-simple PRIVATE iotc_cfg_simple iotc iotc_pal_linux iotc_ref_commands)
     foreach(app iotc-ref iotc-ref-simple)
         target_compile_options(${app} PRIVATE ${IOTC_WARNINGS})

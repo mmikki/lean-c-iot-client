@@ -427,6 +427,11 @@ void pal_log(iotc_pal_t *p, const iotc_log_event_t *e)
 
 /* --- The device (REG-10) ------------------------------------------------------------------ */
 
+void iotc_pal_freertos_set_boot_reason(iotc_pal_t *p, const char *reason)
+{
+    p->boot_reason = reason;
+}
+
 /* The signature is the PAL contract's, which other PALs need writable. */
 // cppcheck-suppress constParameterPointer
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
@@ -436,6 +441,11 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
     }
     if (p->cfg.firmware != NULL) {
         iotc_json_str(w, "fw", p->cfg.firmware);
+    }
+    if (p->boot_reason != NULL) {
+        iotc_json_obj(w, "boot");
+        iotc_json_str(w, "reason", p->boot_reason);
+        iotc_json_end(w);
     }
     return IOTC_OK;
 }

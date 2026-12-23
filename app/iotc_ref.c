@@ -25,12 +25,18 @@
  * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command on
  *   d2c/{serial}/reply, at QoS 1: ping, with its uptime, the LED, with
  *   --io, and a refusal of any other (app/ref_commands.h);
- * - subscribes to c2d/{serial}/maint at QoS 1, marked for maintenance, and
- *   only logs each message, app.maintenance (no example of how to do
- *   maintenance: docs/maintenance-guide.md): with --register, they pass while
- *   the cloud holds the device, and nothing else does (REG-15);
+ * - subscribes to c2d/{serial}/maint at QoS 1, marked for maintenance: with
+ *   --register, these messages pass while the cloud holds the device, and
+ *   nothing else does (REG-15). An order to restart (app/ref_maint.h) is
+ *   done once: the LED off, the order's ID kept, DISCONNECT, and exit code
+ *   3, on which app/linux/iotc-ref.service reboots the system. The next
+ *   registration says so: "last_order" in the application's section, and
+ *   the reason "reset". Each order logs app.maintenance. Without
+ *   --register none is carried out;
  * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
- *   exits 0, waiting at most 3 s.
+ *   exits 0, waiting at most 3 s;
+ * - feeds systemd's watchdog for the service, if it has one, from its main
+ *   loop (app/linux/ref_notify.h).
  *
  * --io sim gives it simulated sensors, a button and an LED (app/ref_io.h):
  * the telemetry then has its readings, and each press of the button goes to
@@ -94,6 +100,8 @@
 #include "iotc_pal_linux.h"
 #include "ref.h"
 #include "ref_commands.h"
+#include "ref_maint.h"
+#include "linux/ref_notify.h"
 #ifdef IOTC_REF_FWD
 #include "iotc/iotc_fwd_linux.h"
 #include "iotc_log_names.h"
@@ -103,6 +111,7 @@
 #define SLOTS 8                 /* messages the client holds at once (API-5) */
 #define PAYLOAD_MAX 256
 #define STOP_MS 3000U
+#define EXIT_RESTART 3          /* ordered to restart: app/linux/iotc-ref.service reboots */
 #define APP_VERSION "1.0.0"     /* the application's own, for its section */
 
 static iotc_pal_t pal;
@@ -128,6 +137,8 @@ static const ref_io_t *io;
 static ref_io_t sim_table;
 static ref_io_sim_t sim;
 static ref_button_t button;
+static ref_maint_t maint;
+static bool registering;
 static bool gate_open;   /* no registration, or the cloud has stored it (REG-8) */
 static char event_topic[96];
 static uint8_t qos = 1;
@@ -315,13 +326,18 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
     }
 }
 
-/* A product would update its software or restart here, having checked
- * what it was sent; the reference application only says what came. */
+/* A maintenance order (ref_maint.h). Only noted here: the client
+ * acknowledges the message when this returns, and the main loop restarts.
+ * Without registration nothing keeps old orders out (REG-15), so none is
+ * taken. */
 static void on_maintenance(void *ctx, const iotc_rx_msg_t *m)
 {
+    const char *order = registering ? ref_order_name(ref_maint_order(&maint, m->payload, m->payload_len, m->retain))
+                                    : "unregistered";
+
     (void)ctx;
-    app_log("info", "maintenance", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u", escaped(m->topic, m->topic_len),
-            m->payload_len, m->qos);
+    app_log("info", "maintenance", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"order\":\"%s\"",
+            escaped(m->topic, m->topic_len), m->payload_len, m->qos, order);
 }
 
 static void on_event(void *ctx, const iotc_event_t *e)
@@ -372,6 +388,9 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
 {
     (void)ctx;
     iotc_json_str(w, "version", APP_VERSION);
+    if (maint.last[0] != '\0') {
+        iotc_json_str(w, "last_order", maint.last);   /* read at the start: it was carried out */
+    }
     return IOTC_OK;
 }
 
@@ -434,7 +453,7 @@ static iotc_status_t count_item(void *ctx, size_t index, const iotc_json_t *valu
 /* The local file, with the options. With the registration module, the rules
  * are the cloud's to give (CFG-10, FWD-31): rules in the file are refused,
  * not quietly ignored. 0, or 1 when the file can't be used, 2 for rules. */
-static int load_forwarder(bool registering)
+static int load_forwarder(void)
 {
     iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
     iotc_json_t arr;
@@ -458,7 +477,7 @@ static int load_forwarder(bool registering)
  * domain. With registration, the forwarder starts with no rules, and
  * forwards nothing until the cloud's fwd domain arrives or a kept one is
  * applied (FWD-31). */
-static iotc_status_t start_forwarder(bool registering)
+static iotc_status_t start_forwarder(void)
 {
     iotc_fwd_why_t why = IOTC_FWD_WHY_INVALID;
     const char *rule = NULL;
@@ -636,8 +655,9 @@ int main(int argc, char **argv)
     const char *proxy_auth_file = NULL;
     char proxy_auth[256] = "";
     uint32_t next = 0, next_publish = 0, stop_by = 0;
+    uint32_t feed_every = 0, next_feed = 0;   /* systemd's watchdog; 0: none */
     bool stopping = false;
-    bool registering = false;
+    bool restarting = false;
     bool every_given = false;
     const char *telemetry_serial = NULL;
     const char *command_serial = NULL;
@@ -733,7 +753,7 @@ int main(int argc, char **argv)
     }
 #else
     if (forwarder != NULL) {
-        int e = load_forwarder(registering);
+        int e = load_forwarder();
 
         if (e != 0) {
             return e;
@@ -759,6 +779,10 @@ int main(int argc, char **argv)
     if (iotc_pal_linux_init(&pal, &pc) != IOTC_OK) {
         return 1;
     }
+    if (registering && ref_maint_start(&maint, &pal)) {
+        iotc_pal_linux_set_boot_reason(&pal, "reset");   /* ordered; otherwise the program can't tell */
+    }
+    feed_every = ref_notify_open();
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal;   /* no SA_RESTART: the wait returns at once */
     (void)sigaction(SIGTERM, &sa, NULL);
@@ -772,7 +796,7 @@ int main(int argc, char **argv)
 #endif
 #ifdef IOTC_REF_FWD
     if (status == IOTC_OK && forwarder != NULL) {
-        status = start_forwarder(registering);
+        status = start_forwarder();
     }
 #endif
     if (status == IOTC_OK && registering) {
@@ -806,8 +830,10 @@ int main(int argc, char **argv)
     maint_sub.while_held = true;
     app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%zu,\"model\":\"%s\"", iotc_serial(&client),
             sizeof(client), ref_model_name);
+    ref_notify_ready();
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
     next_publish = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
+    next_feed = next_publish;
     ref_uptime_start(&uptime, next_publish);
 
     for (;;) {
@@ -815,6 +841,16 @@ int main(int argc, char **argv)
 
         (void)ref_uptime_s(&uptime, now);   /* at least every 49 days, for its clock's wrap */
 
+        if (maint.asked && !stopping) {
+            iotc_status_t kept;
+
+            ref_io_safe(io);
+            kept = ref_maint_done(&maint, &pal, true);   /* before the restart: never twice */
+            app_log(kept == IOTC_OK ? "info" : "warn", "restarting", "\"order\":\"%s\",\"kept\":%s", maint.next,
+                    kept == IOTC_OK ? "true" : "false");
+            restarting = true;   /* kept or not: full storage may be what the restart is for */
+            stop_asked = 1;
+        }
         if (stop_asked != 0 && !stopping) {
             stopping = true;
             stop_by = now + STOP_MS;
@@ -836,11 +872,23 @@ int main(int argc, char **argv)
             look_at_button(now);
         }
         (void)iotc_step(&client, now, &next);
+        if (feed_every != 0U) {
+            if ((int32_t)(now - next_feed) >= 0) {
+                ref_notify_feed();   /* after a step, never from a timer (EVT-8) */
+                next_feed = now + feed_every;
+            }
+            if ((int32_t)(next_feed - next) < 0) {
+                next = next_feed;
+            }
+        }
         if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(next_publish - next) < 0) {
             next = next_publish;
         }
         if (!stopping && io != NULL && every != 0U && (int32_t)(now + REF_BUTTON_POLL_MS - next) < 0) {
             next = now + REF_BUTTON_POLL_MS;   /* the button */
+        }
+        if (maint.asked && !stopping) {
+            next = now;   /* the step brought an order: at once */
         }
         pal_wait(&pal, next, iotc_wait_for(&client));
     }
@@ -865,5 +913,5 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < cfg.trust.n_anchors; i++) {
         free((void *)(uintptr_t)anchors[i].data);
     }
-    return 0;
+    return restarting ? EXIT_RESTART : 0;
 }
