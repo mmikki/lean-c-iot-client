@@ -378,6 +378,26 @@ def test_a_retained_value_waits_for_a_server_that_keeps_it(forwarder, mqtt_proxy
     assert counts["no_retain"] >= 1 and counts["up_dropped"] == 0
 
 
+def test_a_cloud_that_takes_fewer_at_once_than_the_window_loses_nothing(forwarder, mqtt_proxy, sensor, cloud):
+    """FWD-35: a server's Receive Maximum is its word. Played by the proxy, a
+    CONNACK with one below the window: the forwarder says so, and never has
+    more in flight."""
+    device = forwarder
+    reconnect_with_connack(mqtt_proxy, receive_maximum=4)
+    device.wait_for_log("fwd.window", window=WINDOW, limit=4, level="warn")
+
+    puback = mqtt_proxy.intercept("PUBACK", sender="server")   # and so every later one
+    before = len(mqtt_proxy.packets("PUBLISH", sender="client"))
+    for i in range(30):
+        sensor.publish("cloud/out/sensors/w4/data", {"seq": i}, qos=1)
+    held = puback.wait(timeout=5)
+    time.sleep(0.5)
+    assert len(mqtt_proxy.packets("PUBLISH", sender="client")) - before == 4
+    held.forward()
+    assert receive(cloud, UP + "telemetry/w4", 30) == list(range(30))
+    assert stats(device)["up_dropped"] == 0
+
+
 def test_the_retain_flag_goes_only_where_a_rule_asks(forwarder, sensor, cloud):
     """FWD-12, end to end: the stats and config rules ask for it; the others
     don't."""
@@ -446,6 +466,21 @@ def test_a_restarted_local_broker_is_connected_again(forwarder, journal, local_b
         sensor.publish("cloud/out/sensors/r/data", {"seq": 7}, qos=1)
         assert receive(cloud, UP + "telemetry/r", 1) == [7]
     assert stats(device)["local_sessions_lost"] == 0
+
+
+def test_a_local_broker_that_lost_the_session_is_told_apart(forwarder, journal, local_broker, cloud):
+    """FWD-21: a broker that comes back without its database has none of what
+    it queued. The forwarder says so, subscribes again, and goes on."""
+    device = forwarder
+    local_broker.stop()
+    (local_broker.unix.parent / "mosquitto.db").unlink()
+    local_broker.start()
+    device.wait_for_log("fwd.session_lost", level="warn", timeout=10)
+    device.wait_for_log("fwd.local", local_state="ready", session_present=False, timeout=10)
+    with MqttClient(journal, "127.0.0.1", local_broker.port, name="sensor2", subscribe=["cloud/in/#"]) as sensor:
+        sensor.publish("cloud/out/sensors/l/data", {"seq": 8}, qos=1)
+        assert receive(cloud, UP + "telemetry/l", 1) == [8]
+    assert stats(device)["local_sessions_lost"] == 1
 
 
 def test_messages_published_while_the_forwarder_was_away_still_go(forwarder, sensor, cloud):

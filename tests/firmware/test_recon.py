@@ -154,6 +154,19 @@ def test_a_failing_flash_leaves_the_device_reachable_with_its_configuration(devi
     assert bridge.record.status["telemetry"] == OK
 
 
+def test_a_new_flash_that_takes_no_file_system_is_told_and_leaves_the_device_reachable(device, link, handler, cloud,
+                                                                                       tmp_path):  # fmt: skip
+    """The store can't be made, so the device has no records. It says so, and
+    still connects and registers, for the cloud to see."""
+    start(device, tmp_path / "flash.bin", flash_fail=1)
+    assert device.wait_for_log("store.failed", level="error").get("error") < 0  # LittleFS's
+    device.wait_for_log("recon.failed", recon_why="storage", level="error")
+    handler.register(timeout=20)
+    device.wait_for_log("app.registered")
+    device.expect_no_log("store.formatted", duration=0)
+    stop(device)
+
+
 @pytest.fixture
 def fresh_cloud(journal, broker, server_ca, other_ca):
     """A cloud of its own for each run, as the `cloud` fixture's: it sees
