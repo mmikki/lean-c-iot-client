@@ -8,6 +8,7 @@
 _Static_assert(CHIP_PAGE == FLASH_FILE_PAGE && CHIP_ROW == FLASH_FILE_ROW, "one chip, one kind of flash");
 
 static flash_file_t file;
+static uint32_t worn;   /* 0: nothing */
 
 /* The code memory at an address of the chip: they are the same here. */
 static uint8_t *memory(uint32_t page, uint32_t off)
@@ -30,10 +31,11 @@ static int chip_read(const iotc_flash_t *f, uint32_t page, uint32_t off, void *b
 
 static int chip_prog(const iotc_flash_t *f, uint32_t page, uint32_t off, const void *buf, uint32_t len)
 {
+    const uint32_t at = page * CHIP_PAGE + off;
     int rc;
 
     (void)f;
-    if (!writable(page)) {
+    if (!writable(page) || worn == CHIP_WORN_ALL || (worn >= at && worn < at + len)) {
         return -1;
     }
     rc = file.flash.prog(&file.flash, page, off, buf, len);
@@ -48,7 +50,7 @@ static int chip_erase(const iotc_flash_t *f, uint32_t page)
     int rc;
 
     (void)f;
-    if (!writable(page)) {
+    if (!writable(page) || worn == CHIP_WORN_ALL) {
         return -1;
     }
     rc = file.flash.erase(&file.flash, page);
@@ -79,6 +81,11 @@ bool chip_flash_open(const char *path, uint32_t cut_at, bool load)
         }
     }
     return true;
+}
+
+void chip_flash_worn(uint32_t at)
+{
+    worn = at;
 }
 
 void chip_flash_close(void)

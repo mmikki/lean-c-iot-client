@@ -452,13 +452,16 @@ power cuts ([api-design.md](api-design.md), section 40.14).
 
 ### UP-17: a power cut in the note of a trial's first start takes away the way back
 
-- **Status:** to report. A quick search of the tracker on 2026-12-23 found nothing like it.
+- **Status:** reported on 2026-12-23, https://github.com/mcu-tools/mcuboot/issues/3066.
 - **What happens:** with `MCUBOOT_DIRECT_XIP_REVERT`, MCUboot writes `copy_done`
   before it starts an image for the first time, and goes back at the next start
-  if the image isn't confirmed. If the power is cut in that write, the row is neither
-  blank nor set (`BOOT_FLAG_BAD`). MCUboot then tries to write it again, which the flash refuses, and starts the image all the same, at every start.
-  An image that doesn't work is never replaced by the old one.
-- **Seen on** our emulated flash, where a cut row reads as zeros. Not yet on hardware.
-- **Workaround:** `end_spoiled_trials()` in `firmware/bootloader/main.c` erases the last page of such
-  an image before MCUboot decides, so the old version starts.
-- **Test:** `test_a_power_cut_at_any_write_of_the_boot_loader` (`tests/firmware/test_bootloader.py`).
+  if the image isn't confirmed. If the power is cut in that write, the flag can be neither
+  blank nor set (`BOOT_FLAG_BAD`). MCUboot then tries to write it again. Flash that
+  programs a row only once refuses, and MCUboot starts the image all the same, at every start.
+  An image that doesn't work is never replaced by the old one. The same follows if
+  the row looks blank but can't be written.
+- **Seen on** our emulated flash and in MCUboot's own simulator, in its main of 2026-12-23 (`c06775a7`) too. Not yet on hardware.
+- **Workaround:** `end_trial_without_note()` in `firmware/bootloader/main.c` checks the note after MCUboot has
+  chosen. Without it, it erases the last page of the image and restarts, so the old version starts.
+- **Tests:** `test_a_power_cut_at_any_write_of_the_boot_loader` and
+  `test_a_trial_whose_note_can_not_be_written_is_over` (`tests/firmware/test_bootloader.py`).

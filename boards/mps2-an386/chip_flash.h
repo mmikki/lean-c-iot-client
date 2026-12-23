@@ -27,6 +27,10 @@
  * it holds of the places and the counter into the code memory; without, as
  * the firmware does that runs from there, leave that as it is. */
 bool chip_flash_open(const char *path, uint32_t cut_at, bool load);
+/* Worn out, for the tests: the row at this address can't be programmed, or
+ * with CHIP_WORN_ALL nothing can be programmed or erased. */
+#define CHIP_WORN_ALL 1U
+void chip_flash_worn(uint32_t at);
 /* Give the file back to the host. */
 void chip_flash_close(void);
 

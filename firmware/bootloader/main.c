@@ -28,6 +28,7 @@
 /* TEST ONLY: where QEMU's flash is (tests/firmware/conftest.py). */
 #define TAG_CHIP_FILE 15U
 #define TAG_BOOT_CUT 14U
+#define TAG_BOOT_WORN 13U   /* chip_flash_worn() */
 
 static void say(const char *s)
 {
@@ -82,26 +83,29 @@ static _Noreturn void start(uint32_t at, uint32_t stack, uint32_t reset)
 }
 
 /* MCUboot notes a trial's first start in one row before it makes it, and goes
- * back at the next start. If the power is cut in that write, the row is
- * neither blank nor the note, and can't be written again. MCUboot (2.5.2)
- * then starts the image all the same, every time, and never goes back. So
- * such a trial is over here: without its last page MCUboot erases the
- * image. The cloud can order it again. */
-static void end_spoiled_trials(void)
+ * back at the next start. If the power was cut in that write, or the row
+ * is worn out, the note can't be written any more. MCUboot (2.5.2, its issue
+ * 3066) then starts the image all the same, every time, and never goes
+ * back. So such a trial is over here: without its last page MCUboot erases
+ * the image at the next start. The cloud can order it again.
+ *
+ * If the flash refuses even that, the image starts: a device that may work is
+ * better than one that never does. Its signature was checked as always. */
+static void end_trial_without_note(uint32_t place)
 {
-    for (int slot = 0; slot < 2; slot++) {
-        const struct flash_area *fa;
-        struct boot_swap_state s;
+    const struct flash_area *fa;
+    struct boot_swap_state s;
 
-        if (flash_area_open((uint8_t)flash_area_id_from_image_slot(slot), &fa) == 0 &&
-            boot_read_swap_state(fa, &s) == 0 && s.magic == BOOT_MAGIC_GOOD && s.copy_done == BOOT_FLAG_BAD &&
-            s.image_ok != BOOT_FLAG_SET) {
-            say("boot: a trial without its note is over\n");
-            if (flash_area_erase(fa, CHIP_PLACE_SIZE - CHIP_PAGE, CHIP_PAGE) != 0) {
-                iotc_boot_stop("no flash");
-            }
-        }
+    if (flash_area_open(place == CHIP_PLACE_A ? 1 : 2, &fa) != 0 || boot_read_swap_state(fa, &s) != 0 ||
+        s.image_ok == BOOT_FLAG_SET || s.copy_done == BOOT_FLAG_SET) {
+        return;
     }
+    say("boot: a trial without its note is over\n");
+    if (flash_area_erase(fa, CHIP_PLACE_SIZE - CHIP_PAGE, CHIP_PAGE) == 0 && boot_read_swap_state(fa, &s) == 0 &&
+        s.magic != BOOT_MAGIC_GOOD) {
+        board_restart();
+    }
+    say("boot: the flash refuses, so it starts\n");
 }
 
 int main(void)
@@ -121,16 +125,17 @@ int main(void)
         !chip_flash_open(path, area_u32(&settings, TAG_BOOT_CUT, 0), true)) {
         iotc_boot_stop("no flash");
     }
+    chip_flash_worn(area_u32(&settings, TAG_BOOT_WORN, 0));
     mbedtls_memory_buffer_alloc_init(heap, sizeof(heap));
     if (psa_crypto_init() != PSA_SUCCESS) {
         iotc_boot_stop("no crypto");
     }
-    end_spoiled_trials();
     memset(&rsp, 0, sizeof(rsp));
     FIH_CALL(boot_go, rc, &rsp);
     if (FIH_NOT_EQ(rc, FIH_SUCCESS)) {
         iotc_boot_stop("nothing to start");
     }
+    end_trial_without_note(rsp.br_image_off);
 #ifdef IOTC_BOOT_MEASURE
     {
         size_t peak, blocks;

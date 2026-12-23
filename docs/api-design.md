@@ -7409,8 +7409,9 @@ The present firmware tests go on without the boot loader, so they stay as fast a
   images, and a start from either. 20 KB of flash and 2.5 KB of RAM besides its stack; the crypto's working memory uses 256 bytes. It starts the watchdog before the firmware,
   so one that hangs at once is reset too. Found:
   - **MCUboot never goes back after a power cut at one point** (2.5.2). It notes a trial's first start in one flash row. If the power
-    is cut in that write, the row can't be written again, and MCUboot starts the image anyway, every time. Our boot loader ends such a trial itself, before
-    MCUboot decides: the old version starts, and the cloud can order the update again. Not reported to MCUboot yet.
+    is cut in that write, the row can't be written again, and MCUboot starts the image anyway, every time. Our boot loader ends a trial without its note itself:
+    the old version starts, and the cloud can order the update again. Only if the flash refuses even the erase does the trial start, as a device that may work is
+    better than one that never does. [Reported to MCUboot](https://github.com/mcu-tools/mcuboot/issues/3066).
   - **What outlives a reset needs one address in all versions.** The word that says why the board restarted lay wherever each firmware's
     linker put it. It now has a place of its own.
 - **40b, done (2026-12-23):** the order, the download (`app/ref_fetch.c`, its rules alone), the check with MCUboot's own code and the report (`app/freertos/fw_update.c`), and the

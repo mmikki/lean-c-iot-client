@@ -9,7 +9,7 @@ import random
 
 import area
 import pytest
-from chip import COUNTER, PAGE, PLACE_SIZE, ROW, Chip, image
+from chip import COUNTER, PAGE, PLACE_SIZE, PLACES, ROW, Chip, image
 from conftest import FW, TAGS, Firmware, firmware
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -29,9 +29,9 @@ class Loader(Firmware):
     def image(self, place: str, version: str, **options) -> bytes:
         return image(FW, self.tmp_path, "boot", place, version, **options)
 
-    def power_on(self, cut: int = 0) -> None:
+    def power_on(self, cut: int = 0, worn: int = 0) -> None:
         self.flash_area(self.tmp_path / "settings.area", area.SETTINGS_MAGIC, area.SETTINGS_ADDR,
-                        {TAGS["boot_cut"]: cut, TAGS["chip_file"]: str(self.chip.path)})  # fmt: skip
+                        {TAGS["boot_cut"]: cut, TAGS["boot_worn"]: worn, TAGS["chip_file"]: str(self.chip.path)})  # fmt: skip
         self.start()
 
     def starts(self, place: str, version: str) -> None:
@@ -138,6 +138,29 @@ def test_it_never_starts_what_is_no_image_and_never_stops_trying(loader, content
         loader.chip.put(place, {"erased": b"\xff" * size, "zeros": bytes(size),
                                 "random": random.Random(n).randbytes(size)}[contents])  # fmt: skip
     loader.starts_nothing()
+
+
+def test_a_trial_whose_note_can_not_be_written_is_over(loader):
+    """The row looks blank and refuses all the same, as a worn one may."""
+    loader.put("A", "1.0.0", confirm=True)
+    loader.starts("A", "1.0.0")
+    before = loader.chip.place("A")
+    loader.put("B", "1.1.0")
+    loader.power_on(worn=PLACES["B"] + PLACE_SIZE - 3 * ROW)
+    loader.wait_for_line("boot: a trial without its note is over", timeout=10)
+    loader.wait_for_line("firmware: A 1.0.0", timeout=10)
+    loader.wait_for_exit(timeout=10, code=0)
+    assert loader.chip.place("A") == before
+    assert loader.chip.place("B") == b"\xff" * PLACE_SIZE
+
+
+def test_flash_that_refuses_every_write_still_starts_a_version(loader):
+    loader.put("A", "1.0.0", confirm=True)
+    loader.put("B", "1.1.0")
+    for _ in range(2):
+        loader.power_on(worn=1)
+        loader.wait_for_line("firmware: B 1.1.0", timeout=10)
+        loader.wait_for_exit(timeout=10, code=0)
 
 
 def test_a_power_cut_at_any_write_of_the_boot_loader(loader):
