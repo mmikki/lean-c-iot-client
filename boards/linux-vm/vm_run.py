@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Run the Linux device in QEMU, as the device under test (dut.toml).
+
+    vm_run.py DISK SETTINGS
+
+DISK is the system's, which scripts/linux-vm.sh builds beside its vmlinuz and
+initrd. It stays as it is: what the device writes goes to a layer beside
+SETTINGS, SETTINGS.qcow2, made at the first start and kept for the next, as a
+device's disk is. SETTINGS is mounted read-only at /etc/iotc-ref.
+
+The system's journal comes on its first console, this process's standard
+input and output. iotc-ref's JSON lines go to standard error, as
+tiny-test-harness reads a device's log; other lines pass through as text.
+The kernel's own console goes to SETTINGS.console, and SETTINGS.shell is
+the test shell's socket (rootfs, test-shell.service).
+
+SIGTERM shuts the system down, and QEMU then exits with 0. It is stopped if the
+system hasn't gone GRACE_S later, or at a second signal. SIGKILL is a power cut:
+what the system hadn't written to its disk is lost.
+
+With /dev/kvm the processor is the host's; without it, QEMU's own, several
+times slower.
+"""
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import threading
+
+GRACE_S = 60
+ASK_EVERY_S = 1.0  # early in its start, the system doesn't listen yet
+LOG = re.compile(r"\[ *\d+\.\d+\] iotc-ref\[\d+\]: (\{.*\})$")
+
+
+def command(disk: pathlib.Path, settings: pathlib.Path) -> list[str]:
+    layer = settings.with_name(settings.name + ".qcow2")
+    if not layer.exists():
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", str(disk), str(layer)], check=True)
+    return [
+        "qemu-system-x86_64", "-machine", "q35", "-accel", "kvm", "-accel", "tcg", "-cpu", "max", "-smp", "2", "-m", "512",
+        "-nodefaults", "-display", "none", "-kernel", str(disk.with_name("vmlinuz")), "-initrd", str(disk.with_name("initrd")),
+        "-append", "root=/dev/vda rw console=ttyS0 quiet systemd.show_status=0 panic=0",
+        "-drive", f"file={layer},if=virtio,format=qcow2",
+        "-drive", f"file={settings},if=virtio,format=raw,readonly=on",
+        "-nic", "user,model=virtio-net-pci",
+        "-device", "i6300esb", "-action", "watchdog=reset",
+        "-serial", f"file:{settings}.console",
+        "-device", "virtio-serial-pci",
+        "-chardev", "stdio,id=log,signal=off", "-device", "virtconsole,chardev=log",
+        "-chardev", f"socket,id=shell,path={settings}.shell,server=on,wait=off",
+        "-device", "virtserialport,chardev=shell,name=test",
+    ]  # fmt: skip
+
+
+def main(argv: list[str]) -> int:
+    disk, settings = (pathlib.Path(p).resolve() for p in argv[1:3])
+    qemu = subprocess.Popen(command(disk, settings), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert qemu.stdin is not None and qemu.stdout is not None
+    asked, gone = threading.Event(), threading.Event()
+
+    def ask() -> None:
+        while not gone.is_set():
+            try:
+                qemu.stdin.write(b"stop\n")
+                qemu.stdin.flush()
+            except (OSError, ValueError):
+                return
+            gone.wait(ASK_EVERY_S)
+
+    def stop(signum, frame) -> None:
+        if asked.is_set():
+            qemu.terminate()
+            return
+        asked.set()
+        for t in (threading.Thread(target=ask), threading.Timer(GRACE_S, qemu.terminate)):
+            t.daemon = True
+            t.start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    for raw in qemu.stdout:
+        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        record = LOG.search(line)
+        print(record.group(1) if record else line, file=sys.stderr, flush=True)
+    code = qemu.wait()
+    gone.set()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

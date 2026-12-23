@@ -1,0 +1,3 @@
+/dev/vda  /              ext4  defaults  0 1
+# What a factory leaves: options, token, trust anchor and PIN.
+/dev/vdb  /etc/iotc-ref  ext4  ro        0 0

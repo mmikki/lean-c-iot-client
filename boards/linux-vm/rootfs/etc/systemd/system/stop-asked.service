@@ -1,0 +1,9 @@
+# TEST ONLY: vm_run.py asks for a shutdown with a line on the console.
+[Unit]
+Description=Shut down when the test asks
+
+[Service]
+ExecStart=/bin/sh -c 'while read -r line < /dev/hvc0; do [ "$line" = stop ] && exec systemctl poweroff; done'
+
+[Install]
+WantedBy=multi-user.target
