@@ -11,6 +11,16 @@ the public API.
 
 ### Added
 
+- **Sensors, a button and an LED in the reference application,**
+  simulated: `iotc-ref --io sim`, and the firmware's setting `io`. The
+  telemetry then has a temperature and a supply voltage, `null` when a
+  reading fails; a press goes to `d2c/{serial}/event`, at most one a
+  second, counted, and one made while held is told when the hold ends; and `{"do":"led","on":true}` switches the LED. A device
+  that is held or refused switches it off by itself
+  (docs/api-design.md, section 34). The client doesn't change.
+- **What makes a message a command, configuration or maintenance**
+  (docs/cloud-guide.md, section 7), and a guide to updating and restarting
+  a device so that it can't be locked out (docs/maintenance-guide.md).
 - **The sanitizers on every change:** `scripts/check.sh sanitizers`, and
   CI's job `sanitizers` beside `check` and `emqx`, build with the
   address, leak and undefined behaviour sanitizers (presets `asan`,

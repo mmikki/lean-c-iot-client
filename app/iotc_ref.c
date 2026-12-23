@@ -16,19 +16,26 @@
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
  *            [--forwarder FILE] [--will TOPIC]
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
+ *            [--io sim] [--io-fail-every N]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
  *   (1 by default): without --register, every --publish-every ms; with it,
  *   as the cloud's telemetry domain says;
  * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command on
- *   d2c/{serial}/reply, at QoS 1: ping, with its uptime, and a refusal of
- *   any other (app/ref_commands.h);
+ *   d2c/{serial}/reply, at QoS 1: ping, with its uptime, the LED, with
+ *   --io, and a refusal of any other (app/ref_commands.h);
  * - subscribes to c2d/{serial}/maint at QoS 1, marked for maintenance, and
- *   logs each message, app.maintenance: with --register, they pass while
+ *   only logs each message, app.maintenance (no example of how to do
+ *   maintenance: docs/maintenance-guide.md): with --register, they pass while
  *   the cloud holds the device, and nothing else does (REG-15);
  * - on SIGTERM or SIGINT, disconnects (DISCONNECT, then close_notify) and
  *   exits 0, waiting at most 3 s.
+ *
+ * --io sim gives it simulated sensors, a button and an LED (app/ref_io.h):
+ * the telemetry then has its readings, and each press of the button goes to
+ * d2c/{serial}/event. Every --io-fail-every-th temperature reading fails.
+ * A device the cloud holds or refuses switches its LED off.
  *
  * With --register, the registration module and the binary's configuration
  * model (REG-1; api-design.md, sections 15 and 25): an application
@@ -116,6 +123,13 @@ static char cmd_topic[96];
 static iotc_sub_t cmd_sub;
 static char maint_topic[96];
 static iotc_sub_t maint_sub;   /* while_held: a held device's maintenance (REG-15) */
+/* The device's sensors, button and LED (ref_io.h): NULL without --io. */
+static const ref_io_t *io;
+static ref_io_t sim_table;
+static ref_io_sim_t sim;
+static ref_button_t button;
+static bool gate_open;   /* no registration, or the cloud has stored it (REG-8) */
+static char event_topic[96];
 static uint8_t qos = 1;
 static uint32_t seq;
 uint32_t every;                 /* ms between telemetry publishes; 0: none */
@@ -279,13 +293,18 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
 
 static ref_uptime_t uptime;
 
+static void on_led(bool on)
+{
+    app_log("info", "led", "\"on\":%s", on ? "true" : "false");
+}
+
 /* A command, answered on the reply topic (ref_commands.h). */
 static void on_command(void *ctx, const iotc_rx_msg_t *m)
 {
     char reply[REF_REPLY_MAX];
     size_t len = 0;
-    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), reply,
-                              sizeof(reply), &len);
+    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), io,
+                              reply, sizeof(reply), &len);
 
     (void)ctx;
     app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
@@ -361,16 +380,22 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
     (void)ctx;
     switch (e->type) {
     case IOTC_REG_EV_REGISTERED:
+        gate_open = true;
         app_log("info", "registered", "");
         break;
     case IOTC_REG_EV_REFUSED:
+        gate_open = false;
+        ref_io_safe(io);
         app_log("warn", "registration_refused", "\"reason\":\"%s\"",
                 escaped((const uint8_t *)e->reason, strlen(e->reason)));
         break;
     case IOTC_REG_EV_UNREGISTERED:
+        gate_open = false;
         app_log("info", "unregistered", "");
         break;
-    case IOTC_REG_EV_HELD:   /* a product would stop here; the reference has nothing to stop */
+    case IOTC_REG_EV_HELD:   /* a product stops its work here: the reference has its LED */
+        gate_open = false;
+        ref_io_safe(io);
         app_log("warn", "registration_held", "\"reason\":\"%s\"",
                 e->reason != NULL ? escaped((const uint8_t *)e->reason, strlen(e->reason)) : "");
         break;
@@ -544,6 +569,19 @@ static int config_error(const char *message)
     return 2;
 }
 
+/* A press of the button, if one is due, on the event topic. */
+static void look_at_button(uint32_t now)
+{
+    if (ref_button_look(&button, io, every != 0U, gate_open && iotc_state(&client) == IOTC_CONNECTED, now)) {
+        char body[REF_EVENT_MAX] = "";
+        size_t len = ref_button_event(button.n, body, sizeof(body));
+
+        if (len != 0U) {
+            publish(event_topic, (const uint8_t *)body, len, 1);
+        }
+    }
+}
+
 static uint32_t number(const char *s)
 {
     return (uint32_t)strtoul(s, NULL, 10);
@@ -585,6 +623,7 @@ int main(int argc, char **argv)
         { "command-serial", required_argument, NULL, 'C' }, { "forwarder", required_argument, NULL, 'F' },
         { "will", required_argument, NULL, 'W' }, { "proxy", required_argument, NULL, 'X' },
         { "proxy-auth-file", required_argument, NULL, 'U' }, { "state-dir", required_argument, NULL, 'D' },
+        { "io", required_argument, NULL, 'I' }, { "io-fail-every", required_argument, NULL, 'E' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
@@ -602,6 +641,8 @@ int main(int argc, char **argv)
     bool every_given = false;
     const char *telemetry_serial = NULL;
     const char *command_serial = NULL;
+    const char *io_kind = NULL;
+    uint32_t io_fail_every = 0;
     iotc_status_t status;
     int opt;
 
@@ -658,6 +699,8 @@ int main(int argc, char **argv)
         case 'X': pc.proxy = optarg; break;
         case 'U': proxy_auth_file = optarg; break;
         case 'D': pc.state_dir = optarg; break;
+        case 'I': io_kind = optarg; break;
+        case 'E': io_fail_every = number(optarg); break;
         case 'W':
             will.topic = optarg;
             cfg.will = &will;
@@ -669,6 +712,14 @@ int main(int argc, char **argv)
         cfg.identity.key_label == NULL || qos > 1U) {
         return config_error("--host, --port, --ca, --module and --key are needed; --qos is 0 or 1");
     }
+    if ((io_kind != NULL && strcmp(io_kind, "sim") != 0) || (io_kind == NULL && io_fail_every != 0U)) {
+        return config_error("--io: sim; --io-fail-every is for it");
+    }
+    if (io_kind != NULL) {
+        ref_io_sim(&sim_table, &sim, io_fail_every, on_led);
+        io = &sim_table;
+    }
+    gate_open = !registering;
     if (registering && every_given) {
         /* Telemetry is a capability: the cloud's telemetry domain enables it (CFG-10) */
         return config_error("--publish-every: not with --register, where the cloud's telemetry domain sets it");
@@ -741,6 +792,7 @@ int main(int argc, char **argv)
     }
     (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry",
                    telemetry_serial != NULL ? telemetry_serial : iotc_serial(&client));
+    (void)snprintf(event_topic, sizeof(event_topic), "d2c/%s/event", iotc_serial(&client));
     (void)snprintf(reply_topic, sizeof(reply_topic), "d2c/%s/reply", iotc_serial(&client));
     (void)snprintf(cmd_topic, sizeof(cmd_topic), "c2d/%s/cmd",
                    command_serial != NULL ? command_serial : iotc_serial(&client));
@@ -772,15 +824,23 @@ int main(int argc, char **argv)
             break;
         }
         if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(now - next_publish) >= 0) {
-            char body[32];
-            int len = snprintf(body, sizeof(body), "{\"seq\":%u}", seq++);
+            char body[REF_TELEMETRY_MAX] = "";
+            size_t len = ref_telemetry(io, seq++, body, sizeof(body));
 
-            publish(telemetry_topic, (const uint8_t *)body, (size_t)len, qos);
+            if (len != 0U) {
+                publish(telemetry_topic, (const uint8_t *)body, len, qos);
+            }
             next_publish = now + every;
+        }
+        if (!stopping) {
+            look_at_button(now);
         }
         (void)iotc_step(&client, now, &next);
         if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(next_publish - next) < 0) {
             next = next_publish;
+        }
+        if (!stopping && io != NULL && every != 0U && (int32_t)(now + REF_BUTTON_POLL_MS - next) < 0) {
+            next = now + REF_BUTTON_POLL_MS;   /* the button */
         }
         pal_wait(&pal, next, iotc_wait_for(&client));
     }

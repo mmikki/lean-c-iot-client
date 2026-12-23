@@ -18,6 +18,9 @@
  * - subscribes to c2d/{serial}/cmd at QoS 1, and answers each command on
  *   d2c/{serial}/reply, at QoS 1: ping, with its uptime, and a refusal of
  *   any other (app/ref_commands.h);
+ * - with TAG_IO, has simulated sensors, a button and an LED (app/ref_io.h),
+ *   as iotc-ref --io sim, and every TAG_IO_FAIL_EVERY-th temperature
+ *   reading fails;
  * - with TAG_REGISTER, registers, with the "app" section, and gives the
  *   telemetry domain to the configuration reconciliation module
  *   (docs/config-reconciliation.md), as iotc-ref --register: telemetry is
@@ -90,7 +93,9 @@ enum {
     TAG_REG_ACK_TIMEOUT,        /* u32, ms */
     TAG_UNIX_TIME,              /* u32: TEST ONLY, the wall clock at the start */
     TAG_FLASH_FILE,             /* TEST ONLY: the store's flash, a host file */
-    TAG_FLASH_CUT               /* u32: TEST ONLY, cut the power at that flash operation */
+    TAG_FLASH_CUT,              /* u32: TEST ONLY, cut the power at that flash operation */
+    TAG_IO,                     /* u32: 1 for simulated sensors, a button and an LED */
+    TAG_IO_FAIL_EVERY           /* u32 */
 };
 
 #define MAX_ANCHORS 4
@@ -120,6 +125,12 @@ static volatile bool running;       /* the PAL is up: pal_wake() may be called *
 /* The settings, NUL-terminated copies of the area's strings. */
 static char host[128], token_label[33], key_label[33], pin[64], client_id[64], model[32];
 static iotc_blob_t anchors[MAX_ANCHORS];
+/* The device's sensors, button and LED (ref_io.h): NULL without TAG_IO. */
+static const ref_io_t *io;
+static ref_io_t sim_table;
+static ref_io_sim_t sim;
+static ref_button_t button;
+static volatile bool gate_open;   /* no registration, or the cloud has stored it (REG-8) */
 static uint8_t qos = 1;
 static volatile uint32_t every;     /* ms between telemetry publishes; 0: none */
 static uint32_t reg_ack_timeout_ms;
@@ -137,6 +148,7 @@ typedef struct {
 static slot_t slots[SLOTS];
 static char telemetry_topic[96];
 static char reply_topic[96];
+static char event_topic[96];
 static char cmd_topic[96];
 static iotc_sub_t cmd_sub;
 
@@ -276,14 +288,19 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
 
 static ref_uptime_t uptime;
 
+static void on_led(bool on)
+{
+    app_log("info", "led", "\"on\":%s", on ? "true" : "false");
+}
+
 /* A command, answered on the reply topic (ref_commands.h). It runs in the
  * client's task, as the main loop that counts the uptime does. */
 static void on_command(void *ctx, const iotc_rx_msg_t *m)
 {
     char reply[REF_REPLY_MAX];
     size_t len = 0;
-    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), reply,
-                              sizeof(reply), &len);
+    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), io,
+                              reply, sizeof(reply), &len);
 
     (void)ctx;
     app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
@@ -334,6 +351,36 @@ static void on_event(void *ctx, const iotc_event_t *e)
     }
 }
 
+/* A press of the button, if one is due, on the event topic. */
+static void look_at_button(uint32_t now)
+{
+    if (ref_button_look(&button, io, every != 0U, gate_open && iotc_state(&client) == IOTC_CONNECTED, now)) {
+        char body[REF_EVENT_MAX] = "";
+        size_t len = ref_button_event(button.n, body, sizeof(body));
+
+        if (len != 0U) {
+            publish(event_topic, (const uint8_t *)body, len, 1);
+        }
+    }
+}
+
+/* Wait ms, or less when the telemetry domain changes the interval, and look
+ * at the button meanwhile. */
+static void wait_for_next(uint32_t ms)
+{
+    while (ms != 0U) {
+        uint32_t part = io != NULL && ms > REF_BUTTON_POLL_MS ? REF_BUTTON_POLL_MS : ms;
+
+        if (running && !stopping) {
+            look_at_button(pal_now_ms(&pal));
+        }
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(part)) != 0U) {
+            return;
+        }
+        ms -= part;
+    }
+}
+
 /* Telemetry from a task of its own, as a device's sensors would give it:
  * each publish wakes the client's loop (pal_wake()). */
 static void telemetry_task(void *arg)
@@ -345,17 +392,19 @@ static void telemetry_task(void *arg)
         uint32_t ms = every;
 
         if (!stopping && ms != 0U && iotc_state(&client) == IOTC_CONNECTED) {
-            char body[32];
-            int len = snprintf(body, sizeof(body), "{\"seq\":%u}", (unsigned int)seq++);
+            char body[REF_TELEMETRY_MAX] = "";
+            size_t len = ref_telemetry(io, seq++, body, sizeof(body));
 
-            publish(telemetry_topic, (const uint8_t *)body, (size_t)len, qos);
+            if (len != 0U) {
+                publish(telemetry_topic, (const uint8_t *)body, len, qos);
+            }
         }
         /* Until the next one, or sooner when the telemetry domain changes
          * the interval; while not connected, look again soon. */
         if (ms == 0U || iotc_state(&client) != IOTC_CONNECTED) {
             ms = 50U;
         }
-        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms));
+        wait_for_next(ms);
     }
 }
 
@@ -373,16 +422,22 @@ static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
     (void)ctx;
     switch (e->type) {
     case IOTC_REG_EV_REGISTERED:
+        gate_open = true;
         app_log("info", "registered", "");
         break;
     case IOTC_REG_EV_REFUSED:
+        gate_open = false;
+        ref_io_safe(io);
         app_log("warn", "registration_refused", "\"reason\":\"%s\"",
                 escaped((const uint8_t *)e->reason, strlen(e->reason)));
         break;
     case IOTC_REG_EV_UNREGISTERED:
+        gate_open = false;
         app_log("info", "unregistered", "");
         break;
-    case IOTC_REG_EV_HELD:   /* a product would stop here; the reference has nothing to stop */
+    case IOTC_REG_EV_HELD:   /* a product stops its work here: the reference has its LED */
+        gate_open = false;
+        ref_io_safe(io);
         app_log("warn", "registration_held", "\"reason\":\"%s\"",
                 e->reason != NULL ? escaped((const uint8_t *)e->reason, strlen(e->reason)) : "");
         break;
@@ -561,6 +616,7 @@ static void client_task(void *arg)
         board_exit(1);
     }
     (void)snprintf(telemetry_topic, sizeof(telemetry_topic), "d2c/%s/telemetry", iotc_serial(&client));
+    (void)snprintf(event_topic, sizeof(event_topic), "d2c/%s/event", iotc_serial(&client));
     (void)snprintf(reply_topic, sizeof(reply_topic), "d2c/%s/reply", iotc_serial(&client));
     (void)snprintf(cmd_topic, sizeof(cmd_topic), "c2d/%s/cmd", iotc_serial(&client));
     cmd_sub.filter = cmd_topic;
@@ -668,6 +724,11 @@ int main(void)
     qos = (uint8_t)area_u32(&settings, TAG_QOS, 1);
     every = area_u32(&settings, TAG_PUBLISH_EVERY, 0);
     registering = area_u32(&settings, TAG_REGISTER, 0) != 0U;
+    if (area_u32(&settings, TAG_IO, 0) != 0U) {
+        ref_io_sim(&sim_table, &sim, area_u32(&settings, TAG_IO_FAIL_EVERY, 0), on_led);
+        io = &sim_table;
+    }
+    gate_open = !registering;
     if (registering && every != 0U) {
         config_error("publish_every: not with register (CFG-10)");
     }

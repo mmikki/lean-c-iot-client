@@ -8,7 +8,7 @@ from __future__ import annotations
 import ssl
 
 import pytest
-from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, REFUSED_MS, REPLY, SERIAL, TELEMETRY, ping, pong
+from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, EVENT, REFUSED_MS, REPLY, SERIAL, TELEMETRY, ping, pong
 
 # How long the device may take to notice that this host closed its
 # connection. About 1 close in 100, QEMU's user network loses it, and the
@@ -83,6 +83,42 @@ def test_publishes_telemetry_and_answers_commands(device, link, broker, cloud):
     pong(cloud.wait_for_publish(REPLY), 1)
     device.wait_for_log("app.command", topic=COMMAND, qos=1, dup=False)
     device.wait_for_log("app.published", result=1)
+
+
+def test_sends_its_readings_a_press_and_switches_its_led(device, link, broker, cloud):
+    """As tests/system/test_sensors.py, on the device."""
+    device.start(publish_every=200, io=1, io_fail_every=4)
+    device.wait_for_log("app.subscribed", ok=True, timeout=20)
+    for seq, temp in enumerate([20000, 20250, 20500, None, 21000]):
+        assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": seq, "temp_mc": temp, "supply_mv": 3300}
+    assert cloud.wait_for_publish(EVENT).json() == {"button": "pressed", "n": 1}
+
+    cloud.publish(COMMAND, {"do": "led", "id": 8, "on": True}, qos=1)
+    device.wait_for_log("app.led", on=True)
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "led", "id": 8, "on": True}
+    cloud.publish(COMMAND, {"do": "led", "on": "off"}, qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == {"error": "malformed"}
+    assert [e.get("on") for e in device.log_events("app.led")] == [True]
+    assert device.stop(timeout=10).code == 0
+
+
+@pytest.mark.parametrize("word, event", [("hold", "app.registration_held"), ("refused", "app.registration_refused")])
+def test_a_device_taken_out_of_service_switches_its_led_off(word, event, device, link, handler, cloud, tmp_path):
+    """Its safe state, which it takes by itself (cloud-guide.md, section 7).
+    A command can't switch it on again."""
+    device.start(register=1, reg_ack_timeout=30000, flash_file=str(tmp_path / "flash.bin"), io=1)
+    registration = handler.registration(timeout=20)
+    handler.ack(registration["req"])
+    device.wait_for_log("app.registered")
+    cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+    device.wait_for_log("app.led", on=True)
+
+    handler.ack(registration["req"], word, "taken out of service")
+    device.wait_for_log("app.led", on=False)   # at once, before it logs why
+    device.wait_for_log(event)
+    cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+    device.wait_for_log("mqtt.gated")
+    device.expect_no_log("app.led", duration=0.5)
 
 
 def test_a_publish_from_another_task_wakes_the_loop_at_once(device, link, broker, cloud):

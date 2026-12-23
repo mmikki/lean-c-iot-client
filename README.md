@@ -42,6 +42,7 @@ sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
+| [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
 | [docs/cloud-interop.md](docs/cloud-interop.md) | What the client does with what a server tells it, how Mosquitto and EMQX differ, and the open questions |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); the schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |

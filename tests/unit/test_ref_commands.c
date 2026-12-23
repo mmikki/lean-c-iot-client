@@ -1,6 +1,6 @@
 /*
  * The reference applications' commands (app/ref_commands.h): ping with
- * its ID and uptime, a refusal of any other, and of what can't be read;
+ * its ID and uptime, the LED, a refusal of any other, and of what can't be read;
  * the longest reply fits; the uptime across the clock's wrap.
  */
 #include <string.h>
@@ -11,10 +11,28 @@
 static char reply[REF_REPLY_MAX];
 static size_t reply_len;
 
+static const ref_io_t *io;   /* what the device has: NULL, nothing */
+static bool led_works;
+static int led_is;           /* -1: never set */
+
+static bool led(void *ctx, bool on)
+{
+    (void)ctx;
+    if (led_works) {
+        led_is = on ? 1 : 0;
+    }
+    return led_works;
+}
+
+static const ref_io_t with_led = { NULL, NULL, NULL, led, NULL };
+
 void setUp(void)
 {
     memset(reply, 0, sizeof(reply));
     reply_len = 0;
+    io = NULL;
+    led_works = true;
+    led_is = -1;
 }
 
 void tearDown(void)
@@ -23,7 +41,7 @@ void tearDown(void)
 
 static ref_cmd_t run(const char *cmd, uint32_t uptime_s)
 {
-    ref_cmd_t c = ref_command((const uint8_t *)cmd, strlen(cmd), uptime_s, reply, sizeof(reply), &reply_len);
+    ref_cmd_t c = ref_command((const uint8_t *)cmd, strlen(cmd), uptime_s, io, reply, sizeof(reply), &reply_len);
 
     TEST_ASSERT_NOT_EQUAL_size_t(0, reply_len);
     reply[reply_len < sizeof(reply) ? reply_len : sizeof(reply) - 1U] = '\0';
@@ -50,6 +68,48 @@ static void test_a_command_it_does_not_know_is_refused(void)
     TEST_ASSERT_EQUAL_STRING("{\"do\":\"reboot\",\"id\":\"x\",\"error\":\"unknown\"}", reply);
     TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run("{\"do\":\"pin\"}", 5));
     TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run("{\"do\":\"pings\"}", 5));
+}
+
+static void test_the_led_is_set_and_then_answered(void)
+{
+    io = &with_led;
+    TEST_ASSERT_EQUAL_INT(REF_CMD_LED, run("{\"do\":\"led\",\"id\":8,\"on\":true}", 5));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"led\",\"id\":8,\"on\":true}", reply);
+    TEST_ASSERT_EQUAL_INT(1, led_is);
+    TEST_ASSERT_EQUAL_INT(REF_CMD_LED, run("{\"do\":\"led\",\"on\":false}", 5));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"led\",\"on\":false}", reply);
+    TEST_ASSERT_EQUAL_INT(0, led_is);
+    led_works = false;
+    TEST_ASSERT_EQUAL_INT(REF_CMD_LED, run("{\"do\":\"led\",\"id\":9,\"on\":true}", 5));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"led\",\"id\":9,\"error\":\"failed\"}", reply);
+}
+
+static void test_a_malformed_led_command_does_nothing(void)
+{
+    static const char *const bad[] = {
+        "{\"do\":\"led\"}",
+        "{\"do\":\"led\",\"on\":1}",
+        "{\"do\":\"led\",\"on\":\"true\"}",
+        "{\"do\":\"led\",\"on\":null}",
+        "{\"do\":\"led\",\"id\":\"has space\",\"on\":true}",
+    };
+
+    io = &with_led;
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(REF_CMD_MALFORMED, run(bad[i], 1), bad[i]);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("{\"error\":\"malformed\"}", reply, bad[i]);
+    }
+    TEST_ASSERT_EQUAL_INT(-1, led_is);
+}
+
+static void test_a_device_without_an_led_does_not_know_the_command(void)
+{
+    static const ref_io_t none = { NULL, NULL, NULL, NULL, NULL };
+
+    TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run("{\"do\":\"led\",\"on\":true}", 5));
+    io = &none;
+    TEST_ASSERT_EQUAL_INT(REF_CMD_UNKNOWN, run("{\"do\":\"led\",\"on\":true}", 5));
+    TEST_ASSERT_EQUAL_STRING("{\"do\":\"led\",\"error\":\"unknown\"}", reply);
 }
 
 /* Nothing the device can't vouch for is repeated in its reply. */
@@ -97,13 +157,14 @@ static void test_a_reply_that_does_not_fit_is_none(void)
     char small[8];
     size_t len = 99;
 
-    (void)ref_command((const uint8_t *)"{\"do\":\"ping\"}", 13, 1, small, sizeof(small), &len);
+    (void)ref_command((const uint8_t *)"{\"do\":\"ping\"}", 13, 1, NULL, small, sizeof(small), &len);
     TEST_ASSERT_EQUAL_size_t(0, len);
 }
 
 static void test_the_names_in_the_log(void)
 {
     TEST_ASSERT_EQUAL_STRING("ping", ref_command_name(REF_CMD_PING));
+    TEST_ASSERT_EQUAL_STRING("led", ref_command_name(REF_CMD_LED));
     TEST_ASSERT_EQUAL_STRING("unknown", ref_command_name(REF_CMD_UNKNOWN));
     TEST_ASSERT_EQUAL_STRING("malformed", ref_command_name(REF_CMD_MALFORMED));
 }
@@ -127,6 +188,9 @@ int main(void)
     RUN_TEST(test_ping_is_answered_with_its_id_and_the_uptime);
     RUN_TEST(test_ping_without_an_id_is_answered_without_one);
     RUN_TEST(test_a_command_it_does_not_know_is_refused);
+    RUN_TEST(test_the_led_is_set_and_then_answered);
+    RUN_TEST(test_a_malformed_led_command_does_nothing);
+    RUN_TEST(test_a_device_without_an_led_does_not_know_the_command);
     RUN_TEST(test_what_it_cannot_read_is_refused_without_repeating_it);
     RUN_TEST(test_the_longest_reply_fits);
     RUN_TEST(test_a_reply_that_does_not_fit_is_none);

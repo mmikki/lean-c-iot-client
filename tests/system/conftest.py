@@ -88,6 +88,7 @@ BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS = 200, 800, 500
 
 TELEMETRY = f"d2c/{SERIAL}/telemetry"
 REPLY = f"d2c/{SERIAL}/reply"
+EVENT = f"d2c/{SERIAL}/event"   # the button's presses (app/ref_io.h)
 COMMAND = f"c2d/{SERIAL}/cmd"
 MAINT = f"c2d/{SERIAL}/maint"  # the reference application's maintenance (REG-15)
 

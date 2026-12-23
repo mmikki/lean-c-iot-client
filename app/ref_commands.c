@@ -36,24 +36,23 @@ typedef struct {
     const char *id;
     size_t id_len;
     uint32_t id_number;
+    bool on;            /* the LED's */
 } command_t;
 
-static bool read_command(const uint8_t *cmd, size_t len, command_t *c)
+/* do and id: false if they can't be read. */
+static bool read_names(const iotc_json_t *j, command_t *c)
 {
-    iotc_json_t j;
     iotc_status_t s;
 
-    memset(c, 0, sizeof(*c));
-    if (iotc_json_parse(&j, (const char *)cmd, len) != IOTC_OK ||
-        iotc_json_get_str(&j, "do", &c->name, &c->name_len) != IOTC_OK || !name_ok(c->name, c->name_len)) {
+    if (iotc_json_get_str(j, "do", &c->name, &c->name_len) != IOTC_OK || !name_ok(c->name, c->name_len)) {
         return false;
     }
-    s = iotc_json_get_str(&j, "id", &c->id, &c->id_len);
+    s = iotc_json_get_str(j, "id", &c->id, &c->id_len);
     if (s == IOTC_OK) {
         c->has_id = true;
         return name_ok(c->id, c->id_len);
     }
-    if (s == IOTC_E_FORMAT && iotc_json_get_u32(&j, "id", &c->id_number) == IOTC_OK) {
+    if (s == IOTC_E_FORMAT && iotc_json_get_u32(j, "id", &c->id_number) == IOTC_OK) {
         c->has_id = true;
         c->id_is_number = true;
         return true;
@@ -61,8 +60,30 @@ static bool read_command(const uint8_t *cmd, size_t len, command_t *c)
     return s == IOTC_E_NOT_FOUND;
 }
 
-ref_cmd_t ref_command(const uint8_t *cmd, size_t len, uint32_t uptime_s, char *out, size_t cap,
-                      size_t *out_len)
+static bool is(const command_t *c, const char *name)
+{
+    return c->name_len == strlen(name) && memcmp(c->name, name, c->name_len) == 0;
+}
+
+static ref_cmd_t read_command(const uint8_t *cmd, size_t len, const ref_io_t *io, command_t *c)
+{
+    iotc_json_t j;
+
+    memset(c, 0, sizeof(*c));
+    if (iotc_json_parse(&j, (const char *)cmd, len) != IOTC_OK || !read_names(&j, c)) {
+        return REF_CMD_MALFORMED;
+    }
+    if (is(c, "ping")) {
+        return REF_CMD_PING;
+    }
+    if (is(c, "led") && io != NULL && io->led != NULL) {
+        return iotc_json_get_bool(&j, "on", &c->on) == IOTC_OK ? REF_CMD_LED : REF_CMD_MALFORMED;
+    }
+    return REF_CMD_UNKNOWN;
+}
+
+ref_cmd_t ref_command(const uint8_t *cmd, size_t len, uint32_t uptime_s, const ref_io_t *io, char *out,
+                      size_t cap, size_t *out_len)
 {
     iotc_json_writer_t w;
     command_t c;
@@ -70,11 +91,10 @@ ref_cmd_t ref_command(const uint8_t *cmd, size_t len, uint32_t uptime_s, char *o
 
     *out_len = 0;
     iotc_json_begin(&w, out, cap);
-    if (!read_command(cmd, len, &c)) {
-        kind = REF_CMD_MALFORMED;
+    kind = read_command(cmd, len, io, &c);
+    if (kind == REF_CMD_MALFORMED) {
         iotc_json_str(&w, "error", "malformed");
     } else {
-        kind = c.name_len == 4U && memcmp(c.name, "ping", 4U) == 0 ? REF_CMD_PING : REF_CMD_UNKNOWN;
         iotc_json_strn(&w, "do", c.name, c.name_len);
         if (c.has_id && c.id_is_number) {
             iotc_json_u32(&w, "id", c.id_number);
@@ -83,6 +103,12 @@ ref_cmd_t ref_command(const uint8_t *cmd, size_t len, uint32_t uptime_s, char *o
         }
         if (kind == REF_CMD_PING) {
             iotc_json_u32(&w, "uptime_s", uptime_s);
+        } else if (kind == REF_CMD_LED) {
+            if (io->led(io->ctx, c.on)) {
+                iotc_json_bool(&w, "on", c.on);
+            } else {
+                iotc_json_str(&w, "error", "failed");
+            }
         } else {
             iotc_json_str(&w, "error", "unknown");
         }
@@ -98,6 +124,8 @@ const char *ref_command_name(ref_cmd_t c)
     switch (c) {
     case REF_CMD_PING:
         return "ping";
+    case REF_CMD_LED:
+        return "led";
     case REF_CMD_UNKNOWN:
         return "unknown";
     case REF_CMD_MALFORMED:

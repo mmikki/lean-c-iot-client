@@ -316,9 +316,11 @@ Pi's pin and waits for the button's message at the broker, or sends the
 LED command and reads the pin back. That checks the whole path, from the
 pin through the firmware, the network and the cloud and back.
 
-Planned for the reference application: the interface, its simulated
-implementation, and readings in the telemetry. Today the reference
-application publishes a sequence number.
+The reference applications have the interface
+([app/ref_io.h](../app/ref_io.h)) and its simulated implementation, with
+a button and an LED too, tested at levels 2 to 4
+([api-design.md](api-design.md), section 34). The boards' own
+implementations come with the boards.
 
 ## 8. For integrators
 

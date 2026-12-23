@@ -569,7 +569,48 @@ programs on the device ([forwarder-guide.md](forwarder-guide.md)):
   `domain_bytes` of 16 KiB, which fits 64 short rules but fewer with
   very long topics.
 
-## 7. Messages to the device after a reconnect
+## 7. Messages to the device
+
+**Configuration, a command or maintenance?** The three differ in what
+they are for, not in how large a change they make:
+
+| | Configuration | A command | Maintenance |
+|---|---|---|---|
+| **Says** | how the device shall be, from now on | do this now, as part of your work | do this to yourself, so that you are fit to work |
+| **Examples** | the telemetry interval, a lamp that shall stay on | read a value now, open a valve, blink an LED | update the software, restart |
+| **Lasts** | until changed: compared at each connection, and sent again if it differs (section 4) | once | once |
+| **Topic** | `c2d/{serial}/cfg/...` | the application's, such as `c2d/{serial}/cmd` | `c2d/{serial}/maint` |
+| **Reaches a held device** | yes | no | yes, if its application asks for it |
+| **Reaches a refused device,** or one not yet answered | no: it waits for `stored` or `hold` (section 3) | no | no |
+| **Who may send it** | whoever is responsible for the settings | the service, or its users | the fewest: those who may change the device's software |
+
+**To tell a command from maintenance, ask: should a device you have
+taken out of service still do this?** Holding a device means that you
+don't trust it, for now, to do its work.
+
+- **If not, it is a command.** Whatever acts on the world around the
+  device is one, however small: a valve, a motor, a lamp. The hold must
+  stop it.
+- **If so, it is maintenance.** It works on the device itself, and is how
+  a held device becomes fit to release.
+
+So never put an action on the world on the maintenance topic to get it
+past a hold: a safe state is for the application to take by itself when
+it is held (section 3), not for a message to order. And don't send an
+update as a command, or the devices that need it most, those you hold for
+running the wrong software, never get it.
+
+A held device can't answer maintenance: the limited policy (section 2)
+lets it publish only its registration and its configuration. You see the
+result in its next registration, by the software's version and the
+restart's reason.
+
+**Maintenance is the last thing that may fail.** A device that can't be
+updated or restarted from afar is lost. How to build the device's side, with
+few dependencies, a small interface and a way back, is in
+[maintenance-guide.md](maintenance-guide.md).
+
+### After a reconnect
 
 A device may reconnect to a server that has lost its session. That
 happens when the server restarted without persistent sessions, or when

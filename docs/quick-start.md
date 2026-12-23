@@ -8,7 +8,7 @@ MQTT broker, and shows what happened. You see a device:
    the registration;
 3. stay quiet until the cloud enables its telemetry, then send it;
 4. take a new interval from the cloud;
-5. answer a command;
+5. answer a command, and switch an LED;
 6. disconnect cleanly.
 
 It takes a few seconds once the container is built.
@@ -155,7 +155,7 @@ state, which the cloud compares with what it wanted.
   #76   +  3.032s <- device     log.event   ... event=recon.applied domain=telemetry schema=1 bytes=22
   #77   +  3.032s <- device     log.event   ... event=app.recon_applied domain=telemetry every_ms=1000
   #78   +  3.032s <- cloud      mqtt.publish topic=d2c/SN-0001/cfg/state qos=0 ...
-  #84   +  3.034s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":0}'
+  #84   +  3.034s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":0,"temp_mc":20000,"supply_mv":3300}'
 ```
 
 The device keeps what it was given across reconnects and restarts, in
@@ -165,8 +165,9 @@ cloud sends a change only if it wants something else.
 [config-reconciliation.md](config-reconciliation.md) has the whole
 model, local edits and conflicts included.
 
-**Telemetry and a new interval.** The telemetry is a stand-in, a counter
-(see [where the telemetry comes from](#where-the-telemetry-comes-from)).
+**Telemetry and a new interval.** The telemetry is a counter and simulated
+readings, a temperature in thousandths of a degree and a supply voltage in
+millivolts (see [where the telemetry comes from](#where-the-telemetry-comes-from)).
 The cloud then wants it every 2 s: a second change. The message already
 scheduled still goes 1 s after the last; the new interval counts from
 there.
@@ -175,7 +176,7 @@ there.
   #87   +  3.036s -> cloud      mqtt.publish topic=c2d/SN-0001/cfg/change qos=0 ... body=b'...genabled\xf5jinterval_s\x02'
   #91   +  3.076s <- device     log.event   ... event=app.recon_applied domain=telemetry every_ms=2000
   #93   +  3.077s <- cloud      mqtt.publish topic=d2c/SN-0001/cfg/state qos=0 ...
-  #99   +  4.034s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":1}'
+  #99   +  4.034s <- cloud      mqtt.publish topic=d2c/SN-0001/telemetry qos=1 ... body=b'{"seq":1,"temp_mc":20250,"supply_mv":3300}'
 ```
 
 **A command.** The cloud pings the device, `{"do": "ping", "id": 2}`, and
@@ -191,13 +192,28 @@ refuses, `"error": "unknown"`, and one it can't read, `"error":
   #106  +  4.084s <- cloud      mqtt.publish topic=d2c/SN-0001/reply qos=1 ... body=b'{"do":"ping","id":2,"uptime_s":3}'
 ```
 
+**An LED.** The cloud then sends `{"do": "led", "id": 3, "on": true}`. The
+device switches its LED on, simulated too, and only then answers. It
+is a command, as whatever acts on the world around the device is: a device
+the cloud holds must not do it, and switches its LED off by itself
+([cloud-guide.md](cloud-guide.md), section 7).
+
+```
+  #109  +  4.090s -> cloud      mqtt.publish topic=c2d/SN-0001/cmd qos=1 ... body=b'{"do": "led", "id": 3, "on": true}'
+  #110  +  4.091s <- device     log.event   ... event=app.led on=True
+  #113  +  4.131s <- cloud      mqtt.publish topic=d2c/SN-0001/reply qos=1 ... body=b'{"do":"led","id":3,"on":true}'
+```
+
 **Stopping.** On SIGTERM the device sends MQTT's DISCONNECT, closes TLS,
 and exits 0.
 
 ## Where the telemetry comes from
 
-`iotc-ref` has no sensors. Its telemetry is a counter, `{"seq":N}`, that
-stands for what a product would measure. It shows the shape of a
+`iotc-ref` has no sensors of its own. Its telemetry is a counter,
+`{"seq":N}`, and with `--io sim`, as in the tour, simulated readings
+([app/ref_io.h](../app/ref_io.h)). They stand for what a product would
+measure: a table of functions, which a product fills with its own. It
+shows the shape of a
 product's code: the application owns the loop, and the client is one
 call in it. Shortened from [app/iotc_ref.c](../app/iotc_ref.c):
 
@@ -206,7 +222,7 @@ for (;;) {
     uint32_t now = pal_now_ms(&pal);
 
     if (every != 0 && now >= next_publish) {       /* as the telemetry domain says */
-        int len = snprintf(body, sizeof(body), "{\"seq\":%u}", seq++);
+        size_t len = ref_telemetry(io, seq++, body, sizeof(body));   /* with a reading taken now */
         publish(telemetry_topic, body, len, qos);  /* iotc_publish(), to d2c/SN-0001/telemetry */
         next_publish = now + every;
     }
@@ -233,7 +249,7 @@ for (;;) {
   each on `d2c/SN-0001/reply`: a ping with its ID and uptime, any other
   with a refusal.
 
-A product replaces the counter with its readings, and the topic with its
+A product fills the table with its own readings, and the topic with its
 own under `d2c/{serial}/`. [api-design.md](api-design.md), section 4, has
 the calls.
 
