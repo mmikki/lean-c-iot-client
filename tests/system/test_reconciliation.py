@@ -7,6 +7,7 @@ d2c/{serial}/cfg/<type> and c2d/{serial}/cfg/<type>, at QoS 0."""
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import time
 
@@ -530,7 +531,8 @@ def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler,
     broker.restart()  # the connection lost after its answer: not counted
     # Mosquitto 2.0.21 may end an MQTT 5 connection with a keep-alive over
     # its maximum at once ("exceeded timeout"), before its registration is
-    # answered: answer each connection's until one reports.
+    # answered: answer each connection's until one reports. Those the device
+    # sent meanwhile are passed over: it takes an answer only to its latest.
     for _ in range(IOTC_MQTT_FALLBACK_TRIES + 2):
         registration = handler.registration(timeout=30)
         bridge.cloud.registered(SERIAL, registration["config"])
@@ -539,7 +541,9 @@ def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler,
             report = bridge.take("state", timeout=3)
             break
         except ExpectationFailed:
-            continue
+            with contextlib.suppress(ExpectationFailed):
+                while True:
+                    handler.registration(timeout=0.05)
     else:
         pytest.fail("no connection was answered")
     if V311:
