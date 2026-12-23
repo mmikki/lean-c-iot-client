@@ -5960,3 +5960,143 @@ No setting that chooses the broker or what the device trusts, such as
 an endpoint, a trust anchor or credentials, may be taken back on endings
 a server can cause. Should the `mqtt` domain gain one, its fallback
 needs another design first (RCN-22).
+
+## 34. Sensors, a button and an LED in the reference application
+
+Status: **decided** by the owner on 2026-12-23 (34.8), being built (34.9). It
+carries out section 7 of [test-strategy.md](test-strategy.md).
+
+### 34.1 What it is for
+
+Today the reference application's telemetry is `{"seq":N}`. A device in
+the field reads something and acts on something. With readings, an input
+and an output, the same tests can follow a value from a pin to the cloud,
+and a command from the cloud to a pin, on Linux, in QEMU and on the boards.
+
+It belongs to the application (`app/`), not to the client. The client, its
+API and its size don't change, and a product brings its own sensors.
+
+### 34.2 The interface
+
+A table of functions, `app/ref_io.h`, chosen at the start:
+
+```c
+typedef struct {
+    bool (*temperature)(void *ctx, int32_t *mdeg_c);   /* false: no reading */
+    bool (*supply)(void *ctx, int32_t *mv);
+    bool (*button)(void *ctx, bool *pressed);
+    bool (*led)(void *ctx, bool on);                   /* false: not set */
+    void *ctx;
+} ref_io_t;
+```
+
+- **NULL for what the device hasn't.** A Raspberry Pi 5 may have no supply
+  reading, for example.
+- **No call blocks.** On Linux they run in the client's own loop (EVT-6). A
+  sensor that takes long to read is read elsewhere, and the call gives its
+  last value.
+- **Whole numbers,** in thousandths of a degree and in millivolts: no
+  floating point to format on a small device, and a test compares exactly.
+
+A table rather than functions chosen by the linker, because one `iotc-ref`
+then holds both the simulated and the real ones, and a Raspberry Pi can run
+the same tests with either.
+
+### 34.3 The messages
+
+| Topic | Message | When |
+|---|---|---|
+| `d2c/{serial}/telemetry` | `{"seq":7,"temp_mc":21750,"supply_mv":3300}` | As today: at the interval the cloud sets (CFG-10) |
+| `d2c/{serial}/event` | `{"button":"pressed","n":3}` | At a press |
+| `c2d/{serial}/cmd` | `{"do":"led","id":8,"on":true}` | From the cloud |
+| `d2c/{serial}/reply` | `{"do":"led","id":8,"on":true}` | The answer, once the LED is set |
+
+- **A reading that fails is `null`,** never an old value or 0: the cloud can
+  tell "no reading" from "0 degrees". One the device doesn't have is left
+  out.
+- **A press is counted (`n`),** also while offline, so the cloud sees if one
+  is missing. At most
+  one event goes out each second, with the latest count: a bouncing or stuck
+  button can't flood the cloud or fill the application's message slots.
+- **The button is a capability** (CFG-10), as telemetry is: it sends only
+  while telemetry is enabled.
+- **An LED command that can't be done** is answered
+  `{"do":"led","id":8,"error":"failed"}`; on a device without an LED,
+  `"error":"unknown"`; and without a true or false `on`,
+  `{"error":"malformed"}`. The LED is off at each start.
+- **The LED is a command, not maintenance.** It acts on the world around
+  the device, so a device the cloud holds must not do it; maintenance is
+  what is done to the device itself, so that it is fit to work
+  (cloud-guide.md, section 7). On a device that registers, the command
+  does nothing until the registration is stored (REG-15).
+
+**The shared contract doesn't change.** `api/asyncapi.yaml` has no telemetry
+or command message: they are each application's own. The messages above are
+documented here and in `app/ref_io.h`.
+
+### 34.4 The implementations
+
+| | Temperature | Supply | Button | LED |
+|---|---|---|---|---|
+| **Simulated** (levels 3 and 4) | From 20.000 °C up to 25.000 °C and back, 0.250 °C a reading | 3,300 mV | Pressed at every tenth reading | Remembered, and logged as `app.led` |
+| **Nucleo** (level 5) | The chip's own sensor | From the chip's voltage reference | The board's button | The board's LED |
+| **Raspberry Pi 5** (level 5) | The kernel's thermal zone | None | A GPIO, through the character device | Another GPIO |
+
+The simulated values follow the number of readings, not the clock, so a
+test knows each one whatever the timing. A setting makes every Nth
+temperature reading fail.
+
+**Off unless asked for.** `iotc-ref --io sim`, and the firmware's setting
+`io`, turn them on. Without it the telemetry stays `{"seq":N}`, so the tests
+that check exactly that stay as they are.
+
+### 34.5 Tests
+
+| Level | What it shows |
+|---|---|
+| 2. Unit | The messages, with a negative temperature, a failed reading and a missing sensor; the press count and its limit; each answer to an LED command, malformed ones included |
+| 3. System | The exact simulated values at the broker, a press, and an LED command followed to `app.led`. An LED command before the registration is stored does nothing. A press while held is told when the hold ends |
+| 4. QEMU | The same on the firmware |
+| 5. Hardware, later | A reading within a plausible range, and the pins driven and read by the bench |
+
+A device that is held or refused switches its LED off by itself: the safe
+state of section 34.3's rule, as a product would close its valve.
+
+### 34.6 What it costs
+
+The client's size (MEM-2) isn't touched. The reference firmware grows by
+948 bytes of flash (194,132 to 195,080) and 152 bytes of RAM, measured with
+`arm-none-eabi-size` on the QEMU build. A product doesn't carry the
+simulated part.
+
+### 34.7 What waits for the boards
+
+The Nucleo's and the Pi's implementations, their pins and the bench's
+wiring. How accurate the chips' sensors are isn't a goal: the tests check
+the path, not the thermometer.
+
+### 34.8 The owner's answers (2026-12-23)
+
+All four as proposed. The third made the difference between a command and
+maintenance a rule of its own (cloud-guide.md, section 7), and led to the
+guide to safe maintenance ([maintenance-guide.md](maintenance-guide.md)).
+
+1. **In the application only,** with nothing added to the client?
+   Proposed: yes.
+2. **The four:** temperature, supply voltage, a button and an LED?
+   Proposed: yes; more would show nothing new.
+3. **The LED as a command,** rather than maintenance? Proposed: yes, as a
+   held device must not act on the world around it.
+4. **Off unless asked for,** or on by default? Proposed: off, so no existing
+   test changes. The tour turns it on, so that a newcomer sees real-looking
+   readings.
+
+### 34.9 Sub-steps
+
+- **34a, done (2026-12-23):** the interface, the simulated implementation,
+  the messages and the LED command (`app/ref_io.h`, `app/ref_commands.h`),
+  with unit tests (`test_ref_io.c`, `test_ref_commands.c`).
+- **34b, done (2026-12-23):** `iotc-ref --io sim` and the firmware's setting
+  `io`, with system tests at levels 3 and 4 (`test_sensors.py`,
+  `test_ref.py`), and the tour.
+- **34c,** with the boards: the Nucleo's and the Pi's.

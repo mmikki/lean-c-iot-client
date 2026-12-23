@@ -197,9 +197,10 @@ target_include_directories(iotc_json PUBLIC include)
 target_link_libraries(iotc_json PRIVATE corejson)
 target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 
-# The reference applications' commands (app/ref_commands.h), shared by the
+# The reference applications' commands (app/ref_commands.h) and their
+# sensors, button and LED (app/ref_io.h), shared by the
 # Linux and FreeRTOS ones, and unit-tested on their own.
-add_library(iotc_ref_commands STATIC app/ref_commands.c)
+add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c)
 target_include_directories(iotc_ref_commands PUBLIC app)
 target_link_libraries(iotc_ref_commands PUBLIC iotc_json)
 target_compile_options(iotc_ref_commands PRIVATE ${IOTC_WARNINGS})

@@ -108,6 +108,8 @@ building much.
 | IDevID | Initial device identifier (IEEE 802.1AR): a certificate and private key the manufacturer installs. It stays valid for the device's whole life and cannot be changed. |
 | LDevID | Locally significant device identifier (IEEE 802.1AR): a certificate and key that the operator issues to the device later, usually after checking its IDevID. |
 | Token | The PKCS#11 key store that holds the private key: a secure element, a TPM, a TrustZone service or, in tests, SoftHSM2. |
+| Command | A message that asks the device to do something once, as part of its work, such as to open a valve. It never reaches a held device (REG-15; cloud-guide.md, section 7). |
+| Maintenance | A message that asks the device to do something to itself, so that it is fit to work, such as a software update or a restart. It reaches a held device too, if the application asks for it (REG-15). |
 | Registration | The message a device sends the cloud on each connection to say what it is, and the cloud's acknowledgement that it has stored it (section 4.10). |
 | Configuration domain | One part of the device's configuration that the cloud sets on its own, such as `debug` or `mqtt`. In the simple model (section 4.10): a name, a version and a JSON object. |
 | Reconciled domain | One part of the device's configuration in the reconciliation model (section 4.12): a name, a schema version, and a content in deterministic CBOR, with two counts, the cloud's changes `n` and the local edits `e`. |
