@@ -254,6 +254,17 @@ def test_the_domains_applied_are_kept_across_a_restart(device, link, mqtt_proxy,
     mqtt_proxy.wait_for_packet("CONNECT", sender="client", where={"keep_alive": 300})
 
 
+def test_a_domain_that_cant_be_kept_is_applied_all_the_same(device, link, handler, cloud, tmp_path):
+    """CFG-6: without its state directory, as on a file system gone bad."""
+    device.start(*REGISTERING, "--state-dir", tmp_path / "gone")
+    handler.register()
+    handler.configure("telemetry", "4", {"enabled": True, "interval_s": 1})
+
+    assert handler.config_ack("telemetry") == {"v": 1, "version": "4", "result": "applied"}
+    assert device.wait_for_log("cfg.store_failed", domain="telemetry", level="warn").get("error") != 0
+    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
+
+
 def test_a_damaged_record_is_erased_and_the_domain_sent_again_is_kept(device, link, handler, tmp_path):
     state = tmp_path / "state"
     state.mkdir()

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import ACL, SERIAL, TELEMETRY
+from conftest import ACL, SERIAL, TELEMETRY, TOKEN
 from recon_bridge import Bridge
 
 # TLS-6: ECDHE with AES-GCM, or ChaCha20-Poly1305; TLS 1.3's suites; the
@@ -35,6 +35,23 @@ def test_offers_only_tls_1_2_and_later_and_only_ecdhe_with_aead(device, link, br
     refused = [c for c in hello.ciphers if not suite_allowed(c)]
     assert not refused, f"offered: {refused}"
     device.wait_connected()
+
+
+@pytest.mark.parametrize(("option", "check"), [("--pin-file", "login"), ("--token", "token"), ("--key", "key")])
+def test_without_its_identity_it_says_which_check_failed_and_never_connects(device, link, tmp_path, option, check):
+    """ID-12: a wrong PIN, or no such token or key. The unit tests cover the
+    other checks (tests/unit/test_identity.c)."""
+    wrong = "no-such-thing"
+    if option == "--pin-file":
+        if TOKEN == "tpm":
+            pytest.skip("the TPM's library writes its own lines about a wrong PIN on the device's stderr")
+        wrong = tmp_path / "wrong-pin"
+        wrong.write_text("000000")
+    device.start(option, wrong)   # the later of two options counts
+
+    device.wait_for_log("identity.failed", check=check, level="error")
+    device.wait_for_exit(code=1)
+    assert not link.attempts()
 
 
 @pytest.mark.parametrize("broker_cert", ["client-only", "no-signature"], indirect=True)
