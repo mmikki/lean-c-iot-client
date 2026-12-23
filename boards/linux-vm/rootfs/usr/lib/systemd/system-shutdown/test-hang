@@ -1,0 +1,6 @@
+#!/bin/sh
+# TEST ONLY: hang systemd's very last step, if a test asked for it.
+[ -e /run/test-hang ] || exit 0
+echo hangs > /dev/ttyS0
+kill -STOP 1
+sleep 1000

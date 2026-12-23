@@ -202,6 +202,69 @@ Keep the way back open for what surrounds the software too: new trust
 anchors overlap the old ones (TLS-7), and stored data stays readable by the
 version before.
 
+### The way back must be pristine
+
+Going back by itself is only safe if the old software is **exactly what you
+signed, in its totality.** Otherwise the device goes back to something nobody has tested,
+or that an attacker has prepared.
+
+- **Never write to it while it runs:** a read-only system, with the data elsewhere.
+- **Keep all that decides its behaviour with it:** programs, start-up files, trust anchors. A script
+  or a setting on the data partition that replaces part of it breaks the promise.
+- **Check it before you rely on it,** against the hash recorded at its installation. Against an attacker with full
+  rights on the device, only a start that checks each step's signature helps (secure boot).
+- **Going back is a downgrade.** See the next part.
+
+### Going back, or preventing it?
+
+The same way back that rescues a device can bring back a version with a critical
+vulnerability. Interrupting the trial, or a few starts, may be enough. Both needs are real, and no
+setting serves both, so decide it for your product, and again as its threats change.
+
+| Choice | Gives | Costs |
+|---|---|---|
+| **The old version always stays** | The best rescue, also from faults that show late | Every old fault stays within an attacker's reach |
+| **The new version decides,** by the lowest version it allows; the reference application's planned way | A rescue after an ordinary update, none after a security fix | You must raise the minimum with each such fix. Someone with full rights on the device can undo it |
+| **Going back only by someone at the device,** with a local setting or a button | A rescue that no one can trigger from afar | A visit. Whoever can touch the device can use it too, so not below the minimum |
+| **Strict prevention:** a number in hardware that only goes up, checked at each verified start | An old version never starts again, whoever asks | A bad new version that passed its trial can only be replaced by a newer one. A number raised too early locks the device out for good |
+
+- **Raise the minimum only after the trial.** Until then the old version is the only way back, even
+  if it has the fault that the update repairs.
+- **The stricter the choice, the better the trial must be:** it is the last moment at which
+  a mistake can be undone.
+- **Expect to need more strictness over a long life.** If the hardware can count upwards safely,
+  choose it early, even if you don't use it at first.
+
+### When is a signature still valid?
+
+A signature shows who signed. Whether it should **still** count needs a notion of time, and a device
+often has no time it can trust. Choose by your own threats: the wrong choice
+opens an attack, or adds complexity and a new way to lock devices out, for little benefit.
+
+| Approach | Stops | Risk that stays | Complexity |
+|---|---|---|---|
+| **Signature and lowest allowed version,** no expiry | Foreign software, and old faults below the minimum | A stolen key signs until an update replaces it. A device can be kept on its version unnoticed, unless the cloud looks at what it reports | Low. No clock can lock the device out |
+| **Expiry, judged by the time of signing** | Also honest mistakes: signing with a certificate that has run out | The same: whoever has the key also writes the time | Low |
+| **Expiry, judged by an unprotected clock** (plain NTP, or a clock that resets) | A thief, only until they can set the clock | Whoever controls the network sets the date: back to revive an expired key, forward to block every update | Medium, for **little benefit: avoid it** |
+| **Expiry, judged by a secure clock** (battery-backed, set only from an authenticated source, never backwards) | A stolen key, once its certificate has run out | A flat battery or a late renewal locks devices out. It needs a way out that is tested | High: hardware, a time service, and renewals for the product's whole life |
+| **A list of revoked keys** | A stolen key, once the list arrives | Whoever controls the network can hold the list back. The list itself may expire, and then blocks updates | Medium to high |
+| **A short-lived signed statement of the current version,** bound to a number the device chose | Also an attacker who holds updates back or repeats an old answer, without a clock on the device | A signing service that is online and must be protected and kept running | High |
+
+**Which one?**
+
+- **A sensor in a network you control, with the key in an HSM:** the first or second. The effort
+  goes into protecting the key and into raising the lowest version.
+- **A device that others can reach, or one of a very large fleet:** the same, plus a rehearsed
+  replacement of the signing key by an update. Let the cloud raise an alarm when
+  devices stay behind.
+- **A device that affects safety, or is under rules that demand it** (medical, energy, payment): a
+  secure clock or the signed statement may be mandatory. Plan it into the hardware from the
+  start, as it is hard to add later.
+
+Whichever you choose, **test it with the clock at 1970, years ahead, and with a certificate that has
+run out.** Check the download too: an HTTPS client may refuse the server for a wrong date
+even if the signature's check doesn't care.
+
 ## 7. Safety and authority
 
 - **Restarting is an action on the world** if the device controls something.
@@ -231,7 +294,10 @@ version before.
 
 An update path that is tested only when all is well isn't tested. At least:
 
-- cut the power at every step of an update;
+- cut the power at every step of an update, and early in a start;
+- damage the boot loader's state;
+- compare the old software, byte for byte, before and after a trial;
+- update with the clock at 1970, and years ahead;
 - fill the storage, stop every other service, and then update;
 - hang the application, and then the operating system: does it come back?
 - offer a damaged, a wrongly signed, a too old and a wrong model's software;
@@ -243,7 +309,7 @@ An update path that is tested only when all is well isn't tested. At least:
   and count the restarts. Then hold and refuse the device: it never restarts for
   that. And break only the device's side: it comes back.
 
-## 10. The reference applications: one part of three
+## 10. The reference applications: two parts of three
 
 **The restart is an example to copy,** on Linux and FreeRTOS:
 
@@ -265,11 +331,44 @@ watchdog and services still need your own test.**
 test, systemd held the program back for as long as the network was missing, for
 up to two minutes. The client waits by itself, and is watched meanwhile.
 
-**Not an example yet.** Any other order, an update included, is only logged. Planned, each
-with a design of its own first:
+**Three more traps the tests found,** each of which would have cost devices:
 
-1. **Update,** with signed software, two places, a trial and the way back,
-   with section 9's list as its tests: first in QEMU, then on the boards.
+- **`StateDirectory=` in the unit requires the partition behind it.** With a damaged data partition,
+  systemd never started the program, and the device was out of reach. Wait for the
+  partition, but don't require it (`WantsMountsFor=`), and make the folder at installation.
+- **`systemctl reboot` asks logind first,** over D-Bus. With a broken logind the restart waited 25 s and
+  more. The unit starts `reboot.target` instead, and restarts also with D-Bus hung.
+- **A mounted partition read through the kernel isn't the disk's content,** also when it is
+  read-only. A check that the old system is unchanged must read the disk itself (`O_DIRECT`).
+
+**Two more, before Linux even runs:**
+
+- **A boot loader that stops at its prompt** needs a visit, and lets whoever has the serial port start anything.
+  Let it try every system that may start, then reset. Damage its state in every way you can think of, and test it.
+  Decide what it does when the state is lost: the example starts what it can, **which may be the older version.**
+  With strict downgrade prevention (section 6), refuse that instead, and accept that such a device needs a visit.
+- **The firmware below it can hang too.** The one in QEMU does, once, after a power cut early in its start. Only a hardware watchdog
+  that runs **from power-on, before any software,** ends that. One that Linux starts comes too late. Ask for it when you choose
+  the board, and cut the power there many times: our tests don't cover your firmware.
+
+**The signed update is an example to copy, on Linux** ([api-design.md](api-design.md), section 38), with
+RAUC, GRUB and two system partitions:
+
+| What this guide asks | Where |
+|---|---|
+| A version is ordered, never an address (section 3) | `app/ref_maint.h` |
+| The program that faces the network has no rights: a small one installs (sections 2 and 3) | `app/linux/iotc_update.c`, its unit and its socket |
+| Written beside the running system, signed, for this model, not too old, and what was ordered (section 6) | RAUC's `system.conf` in `boards/linux-vm`, and `iotc_update.c` |
+| On trial until it can be updated again, then back by itself (section 6) | `iotc_update.c`, `boards/linux-vm/grub.cfg` |
+| A pristine way back, retired after a security fix (section 6) | the same; the read-only system of `boards/linux-vm` |
+| What became of it, in the next registration | `update` in the application's section |
+
+The tests are section 9's list (`tests/linux_vm/test_update.py`). **It isn't secure boot,** and
+your boot loader, disk and key handling are your own to test.
+
+**Not an example yet:**
+
+1. **The update on FreeRTOS,** with a design of its own first. The firmware only logs the order.
 2. **The system monitor** (section 5), and its counterpart in the test cloud,
    as an option that is off by default.
 

@@ -1,0 +1,13 @@
+# iotc-update's local socket, which systemd keeps: iotc-update runs only while it is
+# needed (docs/api-design.md, section 38). Only iotc-ref's group may use it.
+[Unit]
+Description=Orders to update the system
+
+[Socket]
+ListenSequentialPacket=/run/iotc-update.sock
+SocketUser=root
+SocketGroup=iotc
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

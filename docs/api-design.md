@@ -6555,3 +6555,335 @@ never acknowledges one. The device's configuration would be stuck for good.
   (30.3). With a change the broker refuses, and storage that fills just after
   it, the device keeps trying with the refused content.
 - The simple model, for teaching only, isn't changed.
+
+## 38. A signed update in the reference applications
+
+Status: **decided** by the owner on 2026-12-23 (38.11), and built for Linux (38.12). The second of the three examples
+in [maintenance-guide.md](maintenance-guide.md), section 10. Linux first, on the
+emulated device of section 36; FreeRTOS in outline (38.9).
+
+### 38.1 What it is for
+
+The cloud orders a device to install a named version. The device takes it only if
+the maker signed it, tries it, and goes back by itself if the new version can't be
+updated again. An integrator should be able to copy how it is put together.
+
+**What this example is not:** a new update tool. Checking signatures, writing
+partitions and telling the boot loader are solved, and mistakes in them lock
+devices out. The example uses an existing tool, and shows what is left to
+the integrator: the order, the trial, the report, and who may do what.
+
+It belongs to the applications (`app/`, `boards/`). The client library doesn't change.
+
+### 38.2 The tool: RAUC
+
+[RAUC](https://rauc.readthedocs.io/) installs signed bundles into the one of two
+system partitions that isn't running. It is a separate program, packaged in Debian 13 (1.13).
+
+| Need (maintenance-guide.md, section 6) | RAUC 1.13 |
+|---|---|
+| Beside the running system | Two slots |
+| Signed by the maker, for this model | A signed manifest, checked before anything is written; `compatible` must match |
+| Not older than allowed | `min-bundle-version` |
+| No room needed for a download | Streams from an HTTPS server straight into the other partition |
+| Switch in one step, and go back | Through the boot loader: GRUB, U-Boot, barebox, EFI, or a script of your own |
+
+SWUpdate would do as well. Writing our own would mean owning the most
+dangerous code on the device.
+
+### 38.3 Measured before this design
+
+A throwaway probe: a Debian 13 like section 36's, started by UEFI firmware and GRUB
+in QEMU, with two system partitions of 700 MB and a data partition, on the
+development machine with KVM.
+
+| Question | Answer |
+|---|---|
+| A bundle of an older version, for another model, from another maker, or with an expired certificate? | Each refused in under 0.6 s, and the boot loader's state is unchanged |
+| How long does an install take? | 4.6 s for a bundle of 209 MB, from a server on the same machine |
+| Does it need room on the data partition? | No: it worked with that partition full |
+| The power cut halfway through the writing? | The old system starts. The other partition is never marked as good |
+| The new version isn't confirmed? | It ran once, and the next restart brought back the old one, by itself |
+| It is confirmed? | It stays, over the next restart |
+| A restart, from the reset to the test's shell, with the boot loader | 3.1 s |
+
+**Not checked by the probe:** that the old partition was still exactly what the maker
+signed when the device went back to it (38.6).
+
+**Three traps it showed,** which the example must handle:
+
+1. **The first install after every start failed,** until the kernel module
+   `dm-verity` was loaded beforehand. Nothing had been written, and a second try
+   worked. The device loads it at its start.
+2. **GRUB counts every start as a try,** also of a system that was confirmed long ago.
+   Unless each start is marked as good, two restarts in a row bring back the old
+   version. So a confirmed version is marked good at each start, without the cloud.
+   Only a version on trial waits for it.
+3. **RAUC's service must run:** Debian's package takes `rauc install` through D-Bus,
+   and refuses without its service (38.8).
+
+### 38.4 The order
+
+On `c2d/{serial}/maint`, also while held, with section 35's rules for the ID, a
+retained message and a malformed one:
+
+```json
+{"op":"update","id":"u-42","version":"1.3.0"}
+```
+
+- **It names a version, never an address.** The device has the server's address and
+  its trust anchor in its own system. Whoever takes over the cloud can choose
+  only among versions the maker has signed.
+- **The version** has 1 to 32 characters of `[A-Za-z0-9._-]`, with no `..`, as it becomes part of the
+  bundle's address: `https://updates.example/{model}/{version}.raucb`.
+- **What is installed must be what was ordered.** A server could offer another signed
+  version. The device compares the installed version with the order before it switches.
+- **The version already running** is done at once, and reported so.
+- **While one is under way,** another is not taken, and logged. An order to restart is.
+
+### 38.5 Who does what
+
+```mermaid
+flowchart LR
+    C["Cloud"] -->|"order: version"| P
+    subgraph Device
+        P["iotc-ref<br/>faces the network,<br/>no rights"]
+        U["iotc-update<br/>small, root,<br/>started when needed"]
+        R["RAUC"]
+        B["boot loader"]
+        P -->|"install 1.3.0<br/>works"| U
+        U --> R
+        R --> B
+    end
+    S["Update server<br/>needs no trust"] -->|"signed bundle"| R
+```
+
+- **`iotc-ref`** reads the order, and says when the new version works. It has no
+  right to install or to reboot.
+- **`iotc-update`** is new: a small C program that systemd starts when `iotc-ref` connects to its
+  local socket, and at each start of the system. It takes three requests, `install` with an ID and
+  a version, `works`, and `status`. It checks them again, as `iotc-ref` faces the network and may be taken over.
+  It then runs RAUC directly, never through a shell.
+- **No local broker, no database, and no room on the disk** is needed: the socket is
+  systemd's, and the bundle streams into the partition reserved for it.
+- **An attacker inside `iotc-ref`** could install another version the maker signed, not older than
+  allowed, or confirm a bad one. They can't install their own.
+
+### 38.6 The trial, and the way back
+
+```mermaid
+stateDiagram-v2
+    [*] --> Confirmed
+    Confirmed --> Installing: order
+    Installing --> Confirmed: refused, failed or power cut
+    Installing --> Trial: installed, compared, restart as in section 35
+    Trial --> Confirmed: registered and maintenance subscribed
+    Trial --> Back: no proof in 15 minutes, a hang or a power cut
+    Back --> Confirmed: the old version starts
+```
+
+- **The proof is that it can be updated again:** the registration is answered, `stored` or
+  `hold`, and the subscription to maintenance is in place. Only then does `iotc-ref` say `works`.
+- **A time limit of 15 minutes,** kept by `iotc-update`, not by the software on trial. Then the
+  system reboots, and the boot loader takes the old version.
+- **A crash or a hang needs nothing extra:** the watchdogs of section 35 reset the device,
+  and the boot loader has already counted its try.
+- **A cloud that is down** during the trial also sends the device back. That is the
+  safe side: the cloud orders it again.
+- **An installation that is stuck** for an hour (`install_s`) has failed, and `iotc-update` restarts the system:
+  what is stuck in the kernel can't be killed. RAUC itself gives up sooner on a server that
+  stops halfway: after 141 s if it closed the connections, 313 s if it went silent (measured).
+- **Its records have a small partition of their own,** so that full storage can't stop an update.
+- **The restart is section 35's:** outputs safe, a stop with a time limit, the ID stored. If
+  `iotc-ref` doesn't restart within a minute of the install, `iotc-update` reboots.
+
+**The way back is only as good as what it goes back to** (the owner's point). An old
+system that has changed since it was installed is untested software at best, and an
+attacker's at worst. So:
+
+- **The system partition is read-only** while it runs. The disk of section 36 is writable
+  today; 38a changes that. What must be written goes to memory or to the data partition.
+- **All that decides how a version behaves is inside its partition:** kernel, programs, units, trust
+  anchors, RAUC's settings. Nothing on the data partition replaces any of it. That holds only the
+  identity and the stored records, which the program checks as it reads them.
+- **`iotc-update` checks before each install** that the running partition still has the hash that RAUC
+  recorded when it was installed. It reads the disk itself (`O_DIRECT`): the kernel's memory of a mounted
+  partition differs from it, also of a read-only one, so the first version of the check always failed. If not, the update still goes ahead, as it may be the cure, and the
+  device reports `"old_changed": true`. Going back is then no worse than before the update.
+- **The check finds accidents and careless changes,** not someone with root rights, who can
+  change the recorded hash too. Only a verified start finds that (38.8).
+
+**Going back is also a downgrade.** Someone who can keep the device offline during the trial
+brings the old version back, with its known faults. They gain no more than the device had
+before the update, and the report shows it. After the trial it matters more: the old
+version stays on the disk, and a few interrupted starts would bring it back.
+**Decided by the owner (2026-12-23):** the new version's `min-bundle-version` decides. If it still allows the old
+version, that stays as a rescue. If not, as after a security fix, confirming the new version also
+marks the old one bad, and the boot loader never starts it again. The cost: from then
+on, a fault that shows only later has no second system to go back to.
+
+**The boot loader's state can be damaged too** (added 2026-12-23, from a test of nine kinds of damage). At first GRUB
+then stopped at its prompt: the device needed a visit, and whoever had the serial port could start
+anything. Now:
+
+- **GRUB never ends at its prompt.** Without a usable state it tries system A, then B. A system that
+  doesn't load gives way to the next that may start. If none loads, the device resets and tries again.
+- **`iotc-update` writes a damaged state anew** at its start, beside the old file and then renamed. Only the running system may
+  start then, or both during a trial. Without that, RAUC couldn't switch systems
+  or mark one as good again if the file was empty or overwritten (measured).
+- **The cost:** with the state lost, nobody knows which system was retired, so the older one may start, even
+  below the minimum. The example prefers that to a dead device. A product with strict
+  prevention must decide otherwise. While the state is readable, a retired system never starts, even if the other doesn't load.
+
+**What the example's way doesn't stop:** marking the old version bad is a note in the boot loader's
+own file. Someone with root rights or the disk in their hands can undo it. Strict prevention needs a
+number in hardware that only goes up, checked at each verified start. It depends on the board, and
+is left to the integrator, with the guide's comparison of the choices.
+
+**The data outlives both versions.** The new version may have converted a stored
+configuration to a newer schema, which the old one can't read. It would then start that domain
+from the empty map, and report that. The cloud sends its content again. A test shows it.
+
+### 38.7 What the cloud sees
+
+A held device can't answer, so the next registration tells, in the application's own section:
+
+```json
+"app": { "version": "1.3.0", "last_order": "u-42",
+         "update": { "id": "u-42", "version": "1.3.0", "result": "installed" } }
+```
+
+| `result` | Meaning |
+|---|---|
+| `trial` | It runs, and isn't confirmed yet: this registration is part of the proof |
+| `installed` | Confirmed |
+| `went_back` | It was tried, and the old version runs |
+| `refused` | The signature, the model or the version |
+| `failed` | Not reached, or not written. A new order tries again |
+
+Whenever the result changes without a restart, as after `refused`, `failed` and the end of a trial, `iotc-ref`
+closes its connection and connects again, which registers it. That needs no change to the client.
+`old_changed` is there, and true, only if the system that ran before wasn't as installed (38.6).
+A device that connects again while it installs says `installing`, or `restart` when that is next.
+
+### 38.8 What it protects against, and what it doesn't
+
+| Who | Can | Can't |
+|---|---|---|
+| Someone who takes over the cloud, or may publish maintenance | order any version the maker signed and that is still allowed; order again and again | install their own software |
+| Someone who takes over the update server, or the network | prevent an update | change one |
+| Someone who steals the signing key | sign for every device | be stopped by a certificate's expiry: the key must be replaced by an update |
+
+- **When a signature is valid** depends on the product's threats. The example goes by the time of
+  signing. The guide's section 6 compares the choices.
+- **The signing key stays off the cloud,** in an HSM or a token in a product: RAUC signs through PKCS#11. The
+  tests make their own keys at each run. The repository holds none.
+- **The system isn't verified at each start.** Someone with root rights or the disk in their hands can
+  change it. That takes secure boot with a verified root partition, which depends on
+  the board. Said plainly in the guide.
+- **D-Bus is one more dependency,** against the guide's advice to have few. It is part of the
+  system rather than of the product, and the restart (section 35) works
+  without it.
+
+### 38.9 FreeRTOS, in outline
+
+The same order, trial, report and tests, with [MCUboot](https://docs.mcuboot.com/) as the boot
+loader rather than one of our own. It checks the signature at each start, swaps two images, and goes back if
+the new one isn't confirmed. The firmware itself writes the image it receives.
+
+Open, for a design section of its own: the download without an HTTPS client in the firmware; a
+port to QEMU's board, whose program memory may not keep a new image over a reset;
+and downgrades, as MCUboot's check of the version number works only in the mode that
+overwrites the old image.
+
+**On the Raspberry Pi 5,** RAUC 1.13 has no support for the Pi's own boot loader. It takes a
+small script, which others have built and
+[described](https://bootlin.com/?p=19769). That comes with the bench.
+
+### 38.10 Tests
+
+On the emulated Linux device, on every change. They follow the guide's section 9:
+
+| Test | What it shows |
+|---|---|
+| An update, in service and held | The new version runs, is confirmed, and is reported |
+| Damaged, wrongly signed, too old, for another model, another version than ordered | Refused, reported, and nothing is switched |
+| The power cut at random moments: installing, switching, on trial, confirming | The old version or the new, never a mixture, and it registers |
+| Signed software that starts but can't connect; that hangs; that crashes | The device goes back by itself, and says so |
+| The cloud silent during the trial | It goes back, and the same version can be ordered again |
+| A full data partition | The update works |
+| The server unreachable, or stopping halfway | `failed`, and the running version isn't disturbed |
+| The same order twice, a retained one, and one while installing | Done once |
+| The running partition compared before and after a whole trial, with power cuts | Not one byte of the old system has changed |
+| A running partition changed on purpose | The update goes ahead, and `old_changed` is reported |
+| The clock years behind, or ahead | Known and written down: what is accepted, and whether the download works (38.13) |
+| A fix that no longer allows the old version, then interrupted starts | The old version never starts again |
+| The boot loader's state gone, empty, overwritten, cut short, without an order, or allowing no system | The device starts, the state is whole again, and an update works |
+| The system to start doesn't load | The other starts. If that is retired, the device resets and tries again, and never waits at a prompt |
+| Back over a newer configuration schema | The cloud and the device agree again |
+| `iotc-update` asked for nonsense by `iotc-ref`'s user | Refused |
+
+**What it costs** (development machine, KVM):
+
+- **One Linux device, not two:** section 36's tests run on the same disk.
+- **Time:** 39 tests in just under 5 minutes, in four parts at the same time. One after another they
+  would take about 13. The 13 of section 36 took 3.
+- **Building** the disk, the three systems and eight bundles: 14 s.
+- An update, from the order to the confirmed registration: about 10 s, of which the installation 2 s.
+- The client isn't touched. The firmware gets the longer order's fields, unused.
+
+### 38.11 The owner's answers (2026-12-23)
+
+All five as proposed, with these points:
+
+1. **RAUC,** rather than a tool of our own: yes. Its limits are noted and reviewed (38.13).
+2. **Debian's package, with D-Bus,** rather than building RAUC ourselves without it: Debian's. Its
+   security fixes come with the system's, and the dependency is stated.
+3. **An expired signing certificate** is judged by the time of signing (`use-bundle-signing-time`), in the
+   example. It isn't right for everyone: the integrator chooses by their own threats, with
+   the comparison in the guide's section 6.
+4. **15 minutes of trial,** as a setting. The way back needs an old system that is pristine
+   in its totality (38.6).
+5. **Linux now, FreeRTOS after it,** with a design of its own: what Linux shows then helps
+   to decide what is feasible there.
+
+### 38.12 Sub-steps
+
+- **38a, done (2026-12-23):** the disk with the boot loader and two read-only system partitions, and
+  section 36's tests on it. Found: the unit's `StateDirectory=` kept the program from starting with a
+  damaged data partition, and `systemctl reboot` depended on logind. Both fixed in
+  `app/linux/iotc-ref.service`.
+- **38b, done (2026-12-23):** `iotc-update`, the order and the report, with unit tests; the update and
+  the refusals.
+- **38c, done (2026-12-23):** the trial, the way back and the power cuts.
+- **38d, done (2026-12-23):** the guide, the cloud guide's example, the changelog, and the first review of
+  38.13.
+- **Later:** FreeRTOS; the Raspberry Pi, on the bench.
+
+### 38.13 RAUC's limits, for review
+
+None of these is a reason to choose another tool. Reviewed at the end of 38d, at each new RAUC
+version we take, and before the design for FreeRTOS. "Measured" is from the probe (38.3),
+"documented" from RAUC 1.13's documentation.
+
+| Limit | From | What we do |
+|---|---|---|
+| Debian's package needs its service on D-Bus | Measured | Accepted (38.11). Building it without the service stays possible |
+| The signer states the time of signing, so a stolen key can sign with any date | How such signatures work | Replace a stolen key by an update; the guide's section 6 |
+| A revocation list has an expiry of its own, and an expired one blocks updates | Documented | Not used in the example |
+| The download over HTTPS checks the server's certificate, by the device's clock | Measured | A clock at 1970 is no problem: systemd sets it to the system's date of building (`/usr/lib/clock-epoch`), as the client does (TLS-8). With one years ahead, or a server's certificate newer than the system on a device without time, the download fails, and is reported as `failed` |
+| `min-bundle-version` is in each system's own settings, so the old version keeps its old minimum | Documented | 38.6 |
+| Going back on purpose to an older version, below the minimum, needs a new bundle with a higher number | Documented | Said in the guide |
+| The hash of an installed system is recorded, and we found no check of it before going back | Measured | `iotc-update` checks it before each install (38.6) |
+| All its failures have one exit code | Measured | `iotc-update` reads its last message to tell `refused` from `failed`. If a new version words it differently, the tests fail |
+| It can stay stuck in the kernel, on its network block device, when it is killed during a download | Measured | It isn't killed: 38.6 |
+| With GRUB, each start counts as a try | Measured | Marked good at each start (38.3) |
+| The first install after a start fails without `dm-verity` loaded | Measured | Loaded at the start (38.3) |
+| No support for the Raspberry Pi's boot loader | Documented | A script, on the bench (38.9) |
+| It can't mark or switch systems when the boot loader's state is empty or overwritten | Measured | `iotc-update` repairs it first (38.6) |
+| Linux only | Documented | MCUboot for FreeRTOS (38.9) |
+
+**The emulated firmware has a limit of its own** (measured 2026-12-23). UEFI's firmware in QEMU writes its settings as it
+starts. After a power cut in its first 0.6 s or so, the next start hung, and the one after it worked: four times out of four.
+The tests therefore give it new settings at each power-on, and **don't show what a power cut inside a
+board's firmware does.** The guide's section 10 says what a device needs against it.

@@ -40,8 +40,9 @@ bool ref_maint_start(ref_maint_t *m, iotc_pal_t *pal)
 ref_order_t ref_maint_order(ref_maint_t *m, const uint8_t *order, size_t len, bool retained)
 {
     iotc_json_t j;
-    const char *op, *id;
-    size_t op_len, id_len;
+    const char *op, *id, *version = NULL;
+    size_t op_len, id_len, version_len = 0;
+    bool update;
 
     if (retained) {
         return REF_ORDER_RETAINED;
@@ -50,14 +51,25 @@ ref_order_t ref_maint_order(ref_maint_t *m, const uint8_t *order, size_t len, bo
         iotc_json_get_str(&j, "op", &op, &op_len) != IOTC_OK || !ref_name_ok(op, op_len)) {
         return REF_ORDER_MALFORMED;
     }
-    if (op_len != strlen("restart") || memcmp(op, "restart", op_len) != 0) {
+    update = m->updates && op_len == strlen("update") && memcmp(op, "update", op_len) == 0;
+    if (!update && (op_len != strlen("restart") || memcmp(op, "restart", op_len) != 0)) {
         return REF_ORDER_UNKNOWN;
     }
-    if (iotc_json_get_str(&j, "id", &id, &id_len) != IOTC_OK || !ref_name_ok(id, id_len)) {
+    if (iotc_json_get_str(&j, "id", &id, &id_len) != IOTC_OK || !ref_name_ok(id, id_len) ||
+        (update && (iotc_json_get_str(&j, "version", &version, &version_len) != IOTC_OK ||
+                    !ref_name_ok(version, version_len)))) {
         return REF_ORDER_MALFORMED;
     }
-    if (m->asked || (strlen(m->last) == id_len && memcmp(m->last, id, id_len) == 0)) {
+    if (m->asked || (update && m->update) || (strlen(m->last) == id_len && memcmp(m->last, id, id_len) == 0)) {
         return REF_ORDER_DONE;
+    }
+    if (update) {
+        memcpy(m->update_id, id, id_len);
+        m->update_id[id_len] = '\0';
+        memcpy(m->version, version, version_len);
+        m->version[version_len] = '\0';
+        m->update = true;
+        return REF_ORDER_UPDATE;
     }
     memcpy(m->next, id, id_len);
     m->next[id_len] = '\0';
@@ -70,11 +82,20 @@ iotc_status_t ref_maint_done(const ref_maint_t *m, iotc_pal_t *pal, bool mark)
     return keep(pal, m->next, mark);
 }
 
+iotc_status_t ref_maint_taken(ref_maint_t *m, iotc_pal_t *pal)
+{
+    m->update = false;
+    memcpy(m->last, m->update_id, sizeof(m->last));
+    return keep(pal, m->last, false);
+}
+
 const char *ref_order_name(ref_order_t o)
 {
     switch (o) {
     case REF_ORDER_RESTART:
         return "restart";
+    case REF_ORDER_UPDATE:
+        return "update";
     case REF_ORDER_DONE:
         return "done";
     case REF_ORDER_RETAINED:

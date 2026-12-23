@@ -8,6 +8,7 @@
 # all raised to their figures, rounded down, before 0.3.0, and again
 # before 0.4.0.
 
+app/linux/update_rules.c        100  94   # the decisions of iotc-update, since 2026-12-23
 app/ref_commands.c             100  96   # the reference applications' commands, measured since 2026-12-22
 app/ref_io.c                   100  98   # their sensors, button and LED, since 2026-12-23
 app/ref_maint.c                100  97   # their maintenance orders, since 2026-12-23

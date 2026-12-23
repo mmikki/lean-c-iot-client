@@ -90,7 +90,7 @@ runs:
 | `sanitizers` | Not among the default steps: the unit tests and the system tests again, on builds with the address, leak and undefined behaviour sanitizers (presets `asan`, `asan311` and `asan-fwd`); a report about the device fails the test that ran it. CI runs it as a job of its own, `sanitizers` |
 | `hostile` | Not among the default steps: the hostile server's random mutations (`tests/system/test_hostile_server.py`) on the sanitizer builds, for `IOTC_HOSTILE_SEEDS` seeds (50) from `IOTC_HOSTILE_SEED_BASE` (0), for both MQTT versions. The workflow `nightly` runs 60 from a new base each night |
 | `firmware` | The reference firmware for QEMU's mps2-an386, and its tests (`tests/firmware`) |
-| `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk. MQTT 5 only. Several times slower on a machine without KVM |
+| `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk, a signed update and its way back. In four parts at the same time. MQTT 5 only. Several times slower on a machine without KVM |
 
 The builds, the unit tests, `levels` and the static analysis run twice:
 for MQTT 5, the default (presets `gcc` and `clang`), and for the MQTT 3.1.1

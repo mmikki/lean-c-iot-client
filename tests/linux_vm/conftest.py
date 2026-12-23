@@ -25,9 +25,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from tiny_test_harness import Dut, Record
+from update_server import UpdateServer
 
 ROOT = Path(__file__).parents[2]
 sys.path.append(str(ROOT / "tests/system"))
+sys.path.append(str(ROOT / "tests/linux_vm"))
 VM = Path(os.environ.get("IOTC_VM", ROOT / "build/linux-vm")).resolve()
 KVM = os.access("/dev/kvm", os.R_OK | os.W_OK)
 SLOW = 1 if KVM else 6  # what a time limit takes without it
@@ -39,6 +41,15 @@ SETTINGS_ADDR = 0  # boards/linux-vm/dut.toml
 def pytest_configure(config: pytest.Config) -> None:
     if not config.option.tth_dut:
         config.option.tth_dut = str(ROOT / "boards/linux-vm/dut.toml")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """IOTC_PART=2/4: only the second of four parts, for scripts/linux-tests.sh."""
+    part, _, of = os.environ.get("IOTC_PART", "1/1").partition("/")
+    mine = items[int(part) - 1 :: int(of)]
+    config.hook.pytest_deselected(items=[i for i in items if i not in mine])
+    items[:] = mine
 
 
 def pytest_report_header() -> str:
@@ -79,6 +90,10 @@ class Device:
 
     def start(self) -> Record:
         return self.dut.start()
+
+    def clock(self, says: str) -> None:
+        """What its clock says at each start from now on."""
+        Path(f"{self.settings}.rtc").write_text(says)
 
     def stop(self) -> None:
         """Shut the system down, as its power button would."""
@@ -135,7 +150,8 @@ def device(dut, tmp_path, token, link, server_ca) -> Iterator[Device]:
     options = (f"--host broker.test --port {link.port} --ca /etc/iotc-ref/ca.der --module {token.module} "
                f"--token {token.label} --key idevid --pin-file /etc/iotc-ref/pin --register --reg-ack-timeout 60000 "
                f"--backoff-base {system.BACKOFF_BASE_MS} --backoff-max {system.BACKOFF_MAX_MS} "
-               f"--backoff-refused {system.REFUSED_MS} --session-expiry 3600 --io sim")
+               f"--backoff-refused {system.REFUSED_MS} --session-expiry 3600 --io sim "
+               "--update-socket /run/iotc-update.sock")
     (files / "options").write_text(f"SOFTHSM2_CONF=/etc/iotc-ref/softhsm2.conf\nOPTIONS={options}\n")
     for path in (files, *files.rglob("*")):
         os.chown(path, 0, GID)
@@ -146,3 +162,10 @@ def device(dut, tmp_path, token, link, server_ca) -> Iterator[Device]:
     yield device
     if device.running:
         device.stop()
+
+
+@pytest.fixture
+def updates() -> Iterator[UpdateServer]:
+    server = UpdateServer(VM / "updates", VM / "server/updates.test.pem", VM / "server/updates.test.key")
+    yield server
+    server.close()

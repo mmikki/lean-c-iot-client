@@ -3,8 +3,8 @@
 
     vm_run.py DISK SETTINGS
 
-DISK is the system's, which scripts/linux-vm.sh builds beside its vmlinuz and
-initrd. It stays as it is: what the device writes goes to a layer beside
+DISK is the device's, which scripts/linux-vm.sh builds beside its UEFI
+firmware. It stays as it is: what the device writes goes to a layer beside
 SETTINGS, SETTINGS.qcow2, made at the first start and kept for the next, as a
 device's disk is. SETTINGS is mounted read-only at /etc/iotc-ref.
 
@@ -23,6 +23,7 @@ times slower.
 """
 import pathlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -37,10 +38,19 @@ def command(disk: pathlib.Path, settings: pathlib.Path) -> list[str]:
     layer = settings.with_name(settings.name + ".qcow2")
     if not layer.exists():
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", str(disk), str(layer)], check=True)
+    # The firmware's own settings, new at each power-on. This firmware writes them as
+    # it starts, and after a power cut in its first 0.6 s it hangs at the next
+    # start, once. Nothing the tests need is in them.
+    uefi = settings.with_name(settings.name + ".uefi")
+    shutil.copy(disk.with_name("uefi-vars.fd"), uefi)
+    # TEST ONLY: what the device's clock says at the start, such as 1970-01-01T00:00:00.
+    clock = settings.with_name(settings.name + ".rtc")
+    rtc = ["-rtc", f"base={clock.read_text().strip()}"] if clock.exists() else []
     return [
         "qemu-system-x86_64", "-machine", "q35", "-accel", "kvm", "-accel", "tcg", "-cpu", "max", "-smp", "2", "-m", "512",
-        "-nodefaults", "-display", "none", "-kernel", str(disk.with_name("vmlinuz")), "-initrd", str(disk.with_name("initrd")),
-        "-append", "root=/dev/vda rw console=ttyS0 quiet systemd.show_status=0 panic=0",
+        "-nodefaults", "-display", "none",
+        "-drive", f"file={disk.with_name('uefi-code.fd')},if=pflash,format=raw,readonly=on",
+        "-drive", f"file={uefi},if=pflash,format=raw",
         "-drive", f"file={layer},if=virtio,format=qcow2",
         "-drive", f"file={settings},if=virtio,format=raw,readonly=on",
         "-nic", "user,model=virtio-net-pci",
@@ -49,7 +59,7 @@ def command(disk: pathlib.Path, settings: pathlib.Path) -> list[str]:
         "-device", "virtio-serial-pci",
         "-chardev", "stdio,id=log,signal=off", "-device", "virtconsole,chardev=log",
         "-chardev", f"socket,id=shell,path={settings}.shell,server=on,wait=off",
-        "-device", "virtserialport,chardev=shell,name=test",
+        "-device", "virtserialport,chardev=shell,name=test", *rtc,
     ]  # fmt: skip
 
 
