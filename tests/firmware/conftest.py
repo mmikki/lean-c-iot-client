@@ -24,6 +24,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import secrets
+import ssl
 import sys
 import time
 from collections.abc import Iterator
@@ -176,3 +177,24 @@ def device(dut, tmp_path, manufacturer, server_ca, link, dns) -> Iterator[Device
     device = Device(dut, tmp_path, settings, token)
     yield device
     device.check_starts()
+
+
+@pytest.fixture
+def pieces(broker, server_ca):
+    """The cloud's part of a download."""
+    from pieces import Pieces
+
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+    server_ca.configure_trust(context)
+    context.check_hostname = False
+    server_ca.issue_cert("cloud", common_name="cloud").configure_cert(context)
+    with Pieces(broker.port, context) as service:
+        yield service
+
+
+@pytest.fixture
+def updatable(device, handler, cloud, journal, tmp_path, pieces, link):
+    """A device as it left the factory, with a boot loader and 1.0.0 in place A."""
+    from updatable import Updatable
+
+    return Updatable(device, handler, cloud, journal, tmp_path, pieces)

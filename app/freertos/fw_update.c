@@ -254,6 +254,8 @@ static void look_back(void)
         keep(UPD_INSTALLED);
     } else if (open) {
         keep(u.rec.state == UPD_INSTALLING ? UPD_FAILED : UPD_WENT_BACK);
+    } else if (u.rec.state == UPD_INSTALLED && strcmp(u.rec.version, u.version) != 0) {
+        keep(UPD_WENT_BACK);   /* confirmed once, and damaged since: this is the rescue */
     }
 }
 

@@ -18,10 +18,12 @@ COUNTER = 0xF0000
 
 
 def image(fw: Path, tmp_path: Path, name: str, place: str, version: str, *, key: Path | None = None, counter: int = 0,
-          model: str | None = None, built_for: str | None = None, pad: bool = True, confirm: bool = False) -> bytes:  # fmt: skip
+          model: str | None = None, built_for: str | None = None, pad: bool = True, confirm: bool = False,
+          first: bytes | None = None) -> bytes:  # fmt: skip
     """The firmware `name` for `place`, signed as `version`. With pad, it has the
     trailer that makes MCUboot consider it, as the device writes after a
-    download, and with confirm it is no trial, as a factory leaves it."""
+    download, and with confirm it is no trial, as a factory leaves it. first: the
+    instructions it starts with instead of its own, for one that doesn't work."""
     built_for = built_for or place
     out = tmp_path / f"{name}-{place}-{version}.signed"
     command = [sys.executable, str(IMGTOOL), "sign", "--key", str(key or fw / "keys/release.pem"),
@@ -32,7 +34,14 @@ def image(fw: Path, tmp_path: Path, name: str, place: str, version: str, *, key:
         command.append("--pad")
     if confirm:
         command.append("--confirm")
-    done = subprocess.run([*command, str(fw / f"{name}_{built_for.lower()}.bin"), str(out)],
+    code = fw / f"{name}_{built_for.lower()}.bin"
+    if first is not None:
+        data = bytearray(code.read_bytes())
+        reset = int.from_bytes(data[4:8], "little") - 1 - PLACES[built_for] - 0x400
+        data[reset : reset + len(first)] = first
+        code = out.with_suffix(".code")
+        code.write_bytes(data)
+    done = subprocess.run([*command, str(code), str(out)],
                           capture_output=True, text=True, timeout=60, check=False)  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
     return out.read_bytes()

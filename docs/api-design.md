@@ -7308,7 +7308,7 @@ stateDiagram-v2
 The owner's rule from 38.6 holds: **the new version decides.** Here it can be enforced better.
 
 - **Each image carries a counter,** signed with it. The device keeps the highest confirmed one, and MCUboot refuses to start any image
-  below it. It is raised only when the version is confirmed, never during a trial.
+  below it. It is raised at the first start after the version is confirmed, never during a trial. Until that start the old version could still be started.
 - **An ordinary release keeps the number:** the old version stays as a rescue, and starts by itself if the new one is damaged.
 - **A security fix raises it:** the old version never starts again. That is strict prevention, for the releases that need it.
 - **How strong it is depends on where the number is kept.** In ordinary flash, firmware that has been taken over could put it back. In memory that can only be
@@ -7407,6 +7407,10 @@ The present firmware tests go on without the boot loader, so they stay as fast a
   - **Whether a version is on trial is the boot loader's to say, not the record's.** The record may be missing or a step behind. So an update works even when storage refuses
     every write. Only the order's ID is then lost, and reported as `-`.
   - **An order must wake the client's loop.** The first question otherwise waited up to 10 s.
-- **40c:** a trial that fails, the way back, the counter and the power cuts, over the whole update.
+- **40c, done (2026-12-23):** a version that isn't answered, can't connect, hangs at once, crashes or loses its power goes back by itself, says so, and the
+  next order works. The power was cut at ten operations of a download, the first, the last and some between, at the note of a trial's first start and at the
+  confirmation. The old version's place was never touched. Found:
+  - **A rescue must say that it is one.** When a confirmed version was damaged later, the old one started but still reported `installed`. It says `went_back` now.
+  - **A cut in the confirmation goes back,** as its row can't be written again. The cloud orders the version again.
 - **40d:** the guides, the changelog, and the first review of 40.10.
 - **Later:** the Nucleo.

@@ -4,90 +4,14 @@ report. The boot loader's own tests are test_bootloader.py's."""
 
 from __future__ import annotations
 
-import ssl
 import time
 
 import pytest
-from chip import PLACE_SIZE, Chip, image
-from conftest import FW, firmware
+from chip import PLACE_SIZE
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
-from pieces import Pieces
-from system_conftest import MAINT, logged
-
-OTHER = {"A": "B", "B": "A"}
-
-
-def order(version: str, id: str = "u-42") -> dict:
-    return {"op": "update", "id": id, "version": version}
-
-
-def report(version: str, result: str, id: str = "u-42") -> dict:
-    return {"id": id, "version": version, "result": result}
-
-
-@pytest.fixture
-def pieces(broker, server_ca):
-    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
-    server_ca.configure_trust(context)
-    context.check_hostname = False
-    server_ca.issue_cert("cloud", common_name="cloud").configure_cert(context)
-    with Pieces(broker.port, context) as service:
-        yield service
-
-
-class Updatable:
-    """A device as it left the factory, with 1.0.0 in place A."""
-
-    def __init__(self, device, handler, cloud, journal, tmp_path, pieces, place="A"):
-        self.device, self.handler, self.cloud, self.journal = device, handler, cloud, journal
-        self.tmp_path, self.pieces, self.runs = tmp_path, pieces, place
-        self.chip = Chip(tmp_path / "chip.bin")
-        self.chip.put(place, self.signed("1.0.0", place, confirm=True))
-        device.dut.flash(firmware("bootloader"))
-
-    def signed(self, version: str, place: str, **options) -> bytes:
-        return image(FW, self.tmp_path, "iotc_ref", place, version, **options)
-
-    def offer(self, version: str, **options) -> bytes:
-        """The cloud has this release for the place that doesn't run."""
-        place = OTHER[self.runs]
-        self.pieces.files[(version, place)] = data = self.signed(version, place, pad=False, **options)
-        return data
-
-    def begin(self, **settings) -> None:
-        self.mark = self.journal.last_seq
-        self.device.start(register=1, reg_ack_timeout=30000, flash_file=str(self.tmp_path / "flash.bin"),
-                          chip_file=str(self.chip.path), **settings)  # fmt: skip
-
-    def start(self, result: str = "stored", **settings) -> dict:
-        self.begin(**settings)
-        return self.registered(result)
-
-    def registered(self, result: str = "stored", timeout: float = 30) -> dict:
-        """The next registration, answered, with maintenance subscribed."""
-        registration = self.handler.registration(timeout)
-        self.handler.ack(registration["req"], result, None if result == "stored" else "withdrawn")
-        done = "app.registered" if result == "stored" else "app.registration_held"
-        self.mark = logged(self.journal, done, self.mark, timeout=10).seq
-        return registration["app"]
-
-    def order(self, version: str, id: str = "u-42") -> None:
-        self.cloud.publish(MAINT, order(version, id), qos=1)
-
-    def update(self, version: str, result: str = "stored", id: str = "u-42") -> None:
-        """Order it, and see it through its trial."""
-        self.device.expected_restarts += 1
-        self.order(version, id)
-        assert self.registered(result) == {"version": version, "last_order": id,
-                                           "update": report(version, "trial", id)}  # fmt: skip
-        assert self.registered(result)["update"] == report(version, "installed", id)
-        self.runs = OTHER[self.runs]
-
-
-@pytest.fixture
-def updatable(device, handler, cloud, journal, tmp_path, pieces, link) -> Updatable:
-    return Updatable(device, handler, cloud, journal, tmp_path, pieces)
+from system_conftest import logged
+from updatable import refused, report
 
 
 @pytest.mark.parametrize("result", ["stored", "hold"], ids=["in service", "held"])
@@ -118,12 +42,6 @@ def foreign_key(tmp_path):
     path.write_bytes(ec.generate_private_key(ec.SECP256R1()).private_bytes(
         ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))  # fmt: skip
     return path
-
-
-def refused(updatable, version: str, result: str = "refused", id: str = "u-42") -> None:
-    """Reported, without a restart, and the old one untouched."""
-    assert updatable.registered()["update"] == report(version, result, id)
-    assert updatable.device.running
 
 
 WRONG = {
