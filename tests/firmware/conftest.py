@@ -56,7 +56,7 @@ sys.modules["system_conftest"] = system
 _spec.loader.exec_module(system)
 from system_conftest import (  # noqa: E402,F401  fixtures, found by name
     broker, broker_cert, broker_trusts_device, cloud, handler, link, manufacturer, mqtt_proxy, other_ca,
-    proxy_tls_max, server_ca,
+    policy, proxy_tls_max, server_ca,
     # What the system tests' modules take from their conftest, for those
     # imported here (test_hostile.py's test_hostile_server).
     BACKOFF_MAX_MS, COMMAND, REPLY, SERIAL, V311, ping, pong,
@@ -114,6 +114,7 @@ TAGS = {name: area.FIRST_OWN + n for n, name in enumerate((
     "publish_every", "qos", "backoff_base", "backoff_max", "backoff_refused", "dns_timeout", "dns_tries",
     "model", "register", "reg_ack_timeout", "unix_time", "flash_file", "flash_cut", "io",
     "io_fail_every", "watchdog", "hang", "flash_fail", "monitor_check", "monitor_restart", "monitor_longest",
+    "trial", "chip_cut",
 ))}  # fmt: skip
 TAGS |= {"boot_cut": 14, "chip_file": 15}  # the boot loader's (firmware/bootloader/main.c)
 PIN = "4321"

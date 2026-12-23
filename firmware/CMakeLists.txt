@@ -194,6 +194,16 @@ target_compile_options(running PRIVATE ${IOTC_WARNINGS})
 # the image's header of 1 KB, which the Cortex-M33's vector table needs for
 # its alignment, and leaving the place's last page to MCUboot's trailer.
 set(CHIP_HEADER 0x400)
+# MCUboot's check, in the firmware, with the client's own PSA: a bad image is
+# refused before it costs a restart.
+add_library(mcuboot_check STATIC ${MCUBOOT}/src/bootutil_misc.c ${MCUBOOT}/src/bootutil_area.c
+    ${MCUBOOT}/src/bootutil_public.c ${MCUBOOT}/src/bootutil_find_key.c ${MCUBOOT}/src/bootutil_img_hash.c
+    ${MCUBOOT}/src/image_ecdsa.c ${MCUBOOT}/src/image_validate.c ${MCUBOOT}/src/tlv.c
+    ${MCUBOOT}/src/fault_injection_hardening.c ${CMAKE_CURRENT_BINARY_DIR}/keys/boot_keys.c ${BOOT_PORT})
+target_include_directories(mcuboot_check SYSTEM PUBLIC ${MCUBOOT}/include)
+target_include_directories(mcuboot_check PUBLIC ${BOOT}/include ${BOOT} ${BOARD} PRIVATE ${MCUBOOT}/src)
+target_link_libraries(mcuboot_check PUBLIC tfpsacrypto flash_file)
+
 function(iotc_firmware_images name)
     get_target_property(sources ${name}.axf SOURCES)
     get_target_property(libraries ${name}.axf LINK_LIBRARIES)
@@ -229,9 +239,9 @@ iotc_firmware_images(boot)
 iotc_firmware(test_pal test_pal.c)
 target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
 
-iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c)
+iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c ${ROOT}/app/freertos/fw_update.c)
 target_link_libraries(iotc_ref.axf PRIVATE iotc_recon iotc_reg iotc iotc_pal_freertos iotc_pal_freertos_mbedtls iotc_token
-    test_entropy board_net area flash_file iotc_ref_commands)
+    test_entropy board_net area flash_file iotc_ref_commands mcuboot_check running)
 iotc_firmware_images(iotc_ref)
 if(IOTC_FW_MEASURE)
     target_compile_definitions(iotc_ref.axf PRIVATE IOTC_REF_MEASURE)

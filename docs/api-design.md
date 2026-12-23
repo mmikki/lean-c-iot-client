@@ -7214,7 +7214,7 @@ and publish what was read. If it takes much more than that, the design has gone 
 The download is therefore a **module** of the application's (`include/iotc/iotc_module.h`), whose publishes pass. That exists today, and the client doesn't change.
 The module must keep to the rule itself: it asks only once the registration is answered `stored` or `hold`, never before and never while refused.
 
-**The other place is erased late:** only once the first piece has arrived, and its header shows the version ordered, built for that place and with a counter that is allowed. An order for
+**The other place is erased late:** only once the first piece has arrived, and its header shows the version ordered, built for that place. The counter stands at the image's end, so it is checked there, with the signature. An order for
 a version that doesn't exist, or that nobody answers, leaves the rescue as it was, and doesn't wear the flash.
 
 **What it takes,** calculated for today's 198 KB, not measured:
@@ -7242,6 +7242,7 @@ piece costs no more up to there.
 **The limit that matters is the account's, not the device's:** 20,000 publishes a second by default, in some regions 2,000 ([quotas](https://docs.aws.amazon.com/general/latest/gr/iot-core.html)). At 0.1 s for an answer, a device
 causes 20 a second, so 1,000 devices at once would use it all up, telemetry's share too. **Order a fleet's update in waves.** 500 at a time update 100,000 devices in a little over two hours.
 What the broker drops over a limit is asked for again (rule 3). A connection's own limit is 100 a second, and a topic may have 7 slashes. We use 20 and 5.
+On a quicker link the device would pass 100, so it leaves a gap between its questions, 20 ms with AWS's profile.
 
 **Against HTTPS,** the usual way:
 
@@ -7400,7 +7401,12 @@ The present firmware tests go on without the boot loader, so they stay as fast a
     MCUboot decides: the old version starts, and the cloud can order the update again. Not reported to MCUboot yet.
   - **What outlives a reset needs one address in all versions.** The word that says why the board restarted lay wherever each firmware's
     linker put it. It now has a place of its own.
-- **40b:** the order, the download, the check and the report, with unit tests; the refusals.
-- **40c:** the trial, the way back, the counter and the power cuts.
+- **40b, done (2026-12-23):** the order, the download (`app/ref_fetch.c`, its rules alone), the check with MCUboot's own code and the report (`app/freertos/fw_update.c`), and the
+  confirmation. On QEMU an update goes from A to B and back to A, in service and held with the limited access rules. What is wrong is refused without a restart. Found:
+  - **The device must forget its registration's answer when the connection drops.** Otherwise it asks on the new connection before the cloud has answered there.
+  - **Whether a version is on trial is the boot loader's to say, not the record's.** The record may be missing or a step behind. So an update works even when storage refuses
+    every write. Only the order's ID is then lost, and reported as `-`.
+  - **An order must wake the client's loop.** The first question otherwise waited up to 10 s.
+- **40c:** a trial that fails, the way back, the counter and the power cuts, over the whole update.
 - **40d:** the guides, the changelog, and the first review of 40.10.
 - **Later:** the Nucleo.

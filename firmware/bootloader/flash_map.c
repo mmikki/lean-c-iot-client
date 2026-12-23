@@ -35,10 +35,11 @@ void flash_area_close(const struct flash_area *fa)
     (void)fa;
 }
 
-/* From anywhere, any length: the flash itself is read in whole rows. */
+/* From anywhere, any length: the flash itself is read in whole rows, as many
+ * as a page still has. */
 int flash_area_read(const struct flash_area *fa, uint32_t off, void *dst, uint32_t len)
 {
-    uint8_t row[CHIP_ROW];
+    uint8_t row[CHIP_ROW] = { 0 };
     uint8_t *out = dst;
 
     if (!inside(fa, off, len)) {
@@ -48,12 +49,19 @@ int flash_area_read(const struct flash_area *fa, uint32_t off, void *dst, uint32
         uint32_t at = fa->fa_off + off;
         uint32_t skip = at % CHIP_ROW;
         uint32_t n = CHIP_ROW - skip < len ? CHIP_ROW - skip : len;
-        int rc = chip_flash.read(&chip_flash, at / CHIP_PAGE, at % CHIP_PAGE - skip, row, sizeof(row));
+        int rc;
 
+        if (skip == 0U && len >= CHIP_ROW) {
+            n = len - len % CHIP_ROW;
+            n = n < CHIP_PAGE - at % CHIP_PAGE ? n : CHIP_PAGE - at % CHIP_PAGE;
+            rc = chip_flash.read(&chip_flash, at / CHIP_PAGE, at % CHIP_PAGE, out, n);
+        } else {
+            rc = chip_flash.read(&chip_flash, at / CHIP_PAGE, at % CHIP_PAGE - skip, row, sizeof(row));
+            memcpy(out, &row[skip], n);
+        }
         if (rc != 0) {
             return rc;
         }
-        memcpy(out, &row[skip], n);
         out += n;
         off += n;
         len -= n;

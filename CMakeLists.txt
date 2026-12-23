@@ -201,7 +201,8 @@ target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 # sensors, button and LED (app/ref_io.h), and their maintenance
 # (app/ref_maint.h) and system monitor (app/ref_monitor.h), shared by the
 # Linux and FreeRTOS ones, and unit-tested on their own.
-add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c app/ref_maint.c app/ref_monitor.c)
+add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c app/ref_maint.c app/ref_monitor.c
+            app/ref_fetch.c app/update_rules.c)
 target_include_directories(iotc_ref_commands PUBLIC app pal/include)
 target_link_libraries(iotc_ref_commands PUBLIC iotc_json)
 target_compile_options(iotc_ref_commands PRIVATE ${IOTC_WARNINGS})
@@ -273,7 +274,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     # iotc-update (api-design.md, section 38): the root program that installs
     # what iotc-ref is ordered to. Its decisions are apart, for the unit tests.
-    add_library(iotc_update_rules STATIC app/linux/update_rules.c app/linux/small_file.c)
+    add_library(iotc_update_rules STATIC app/linux/small_file.c)
     target_include_directories(iotc_update_rules PUBLIC app/linux)
     target_link_libraries(iotc_update_rules PUBLIC iotc_ref_commands)
     target_compile_definitions(iotc_update_rules PRIVATE _GNU_SOURCE)
