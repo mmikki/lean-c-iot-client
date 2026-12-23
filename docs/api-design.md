@@ -7094,7 +7094,7 @@ Agreed on all five, as proposed:
 
 ## 40. A signed update on FreeRTOS
 
-Status: **decided** by the owner on 2026-12-23 (40.13), and being built (40.14). It follows section 38, which did the same
+Status: **decided** by the owner on 2026-12-23 (40.13), and built for QEMU's board (40.14). The Nucleo comes later. It follows section 38, which did the same
 for Linux, and says only what differs. It belongs to the applications (`app/`, `boards/`, `firmware/`). The client library doesn't change.
 
 ### 40.1 The tool: MCUboot
@@ -7340,13 +7340,25 @@ requests for pieces. The tests' cloud and the cloud guide get an example.
 
 As RAUC's (38.13): reviewed at the end of the work and at each new version we take.
 
+**First review, 2026-12-23:** all 16 advisories of November and December were read, and our pinned source compared with them.
+
+| Advisories | Do they touch us? |
+|---|---|
+| Two reads outside the image, in the records at its end and in its hash ([GHSA-4fp3](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-4fp3-3qw2-25jv), [GHSA-c7cx](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-c7cx-5pqv-x9m6)) | In code we use. Fixed in 2.5.0 |
+| A read outside a malformed signature, with PSA ([GHSA-rgg7](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-rgg7-2fx4-qpqg)) | In code we use. Its page names no fixed version, but the fix is in our pinned commit |
+| Checks that vanish in a release build ([GHSA-cr9j](https://github.com/mcu-tools/mcuboot/security/advisories/GHSA-cr9j-p626-pwcc)) | In swapping, which we don't build. Our build also keeps every such check |
+| The other twelve: serial recovery, swapping, encryption, measured boot, split images, and three chips' or systems' ports | In parts we leave out |
+
+- **There is still no tag after 2.5.0.** Main has 30 commits more than our pin. None changes how our configuration chooses, checks or starts an image; one lets it be a little larger. The pin stays.
+- **We depend on it staying this way:** switching on swapping, serial recovery or encryption would bring most of these back into question.
+
 | Limit | From | What we do |
 |---|---|---|
 | **It can't be updated in the field.** A fault in it stays for the device's life | By design | As little in it as possible: no swapping, no serial recovery, no encryption |
-| 16 faults were published in November and December 2026 | [Its advisories](https://github.com/mcu-tools/mcuboot/security/advisories) | Four are in code we would use: checks that vanish in a release build, and three reads outside an image. The rest are in parts we leave out, or for other chips |
+| 16 faults were published in November and December 2026 | [Its advisories](https://github.com/mcu-tools/mcuboot/security/advisories) | Three are in code we use, and fixed in our pin. See the review above |
 | The fixes we need have no tagged release | Read, 2026-12-23 | Pin the commit of 2.5.2's notes (`8465473a2e`), and move to the tag when there is one. `scripts/fetch.sh` learns to pin a commit |
 | Its PSA support is called experimental in its source | Read | Our tests run it at every update. The older interface needs our Mbed TLS's private headers |
-| A power cut in the note of a trial's first start takes away the way back | Measured, 2.5.2 | Our boot loader ends that trial (40.14) |
+| A power cut in the note of a trial's first start takes away the way back | Measured, 2.5.2 | Our boot loader ends that trial (40.14; [upstream-issues.md](upstream-issues.md), UP-17) |
 | Two files for each release | By design | The build makes both. A request says which place it is for |
 
 ### 40.11 Tests, and what QEMU can show
@@ -7412,5 +7424,7 @@ The present firmware tests go on without the boot loader, so they stay as fast a
   confirmation. The old version's place was never touched. Found:
   - **A rescue must say that it is one.** When a confirmed version was damaged later, the old one started but still reported `installed`. It says `went_back` now.
   - **A cut in the confirmation goes back,** as its row can't be written again. The cloud orders the version again.
-- **40d:** the guides, the changelog, and the first review of 40.10.
+- **40d, done (2026-12-23):** the guides, the cloud guide with the access rules and the pieces, the changelog, and the first review (40.10).
+  The firmware's tests run in four parts at the same time, as the Linux device's do (`scripts/device-tests.sh`): 98 tests in 5 min 39 s on the
+  development machine.
 - **Later:** the Nucleo.

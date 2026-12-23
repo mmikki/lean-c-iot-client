@@ -443,3 +443,22 @@ section 24.6, which has the traces). 2.11.3 is the version
   then takes the shifted id for the moved one.
 - **Workaround:** `iotc_store_lfs.c` calls `lfs_fs_mkconsistent()` after
   each mount, before anything reads.
+
+## MCUboot 2.5.2
+
+Commit `8465473a2e3b0f07de46d62447b87538675e2065`
+(https://github.com/mcu-tools/mcuboot). Found by the FreeRTOS update's
+power cuts ([api-design.md](api-design.md), section 40.14).
+
+### UP-17: a power cut in the note of a trial's first start takes away the way back
+
+- **Status:** to report. A quick search of the tracker on 2026-12-23 found nothing like it.
+- **What happens:** with `MCUBOOT_DIRECT_XIP_REVERT`, MCUboot writes `copy_done`
+  before it starts an image for the first time, and goes back at the next start
+  if the image isn't confirmed. If the power is cut in that write, the row is neither
+  blank nor set (`BOOT_FLAG_BAD`). MCUboot then tries to write it again, which the flash refuses, and starts the image all the same, at every start.
+  An image that doesn't work is never replaced by the old one.
+- **Seen on** our emulated flash, where a cut row reads as zeros. Not yet on hardware.
+- **Workaround:** `end_spoiled_trials()` in `firmware/bootloader/main.c` erases the last page of such
+  an image before MCUboot decides, so the old version starts.
+- **Test:** `test_a_power_cut_at_any_write_of_the_boot_loader` (`tests/firmware/test_bootloader.py`).

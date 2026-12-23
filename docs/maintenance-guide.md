@@ -388,8 +388,33 @@ your boot loader, disk and key handling are your own to test.
 On Linux it takes two steps, `systemctl enable iotc-monitor.timer` and
 `--monitor-check 43200 --monitor-record /update/monitor` in the options. With only the first, nothing happens.
 
-**Not an example yet:**
+**The signed update on FreeRTOS is an example to copy too** ([api-design.md](api-design.md), section 40), with
+MCUboot as the boot loader and two places in flash:
 
-**The update on FreeRTOS,** with a design of its own first. The firmware only logs the order.
+| What this guide asks | Where |
+|---|---|
+| A version is ordered, never an address (section 3) | `app/ref_maint.h` |
+| Fewer things to depend on than an update needs elsewhere: no second connection, server or trust anchor (section 2) | The image is read over the MQTT connection the order came by: `app/ref_fetch.h`, five rules |
+| Written beside the running version, signed, for this model, not too old, and what was ordered (section 6) | `app/freertos/fw_update.c`, with MCUboot's own check, and then the boot loader itself, `firmware/bootloader` |
+| On trial until it can be updated again, then back by itself (section 6) | the same. The boot loader notes the trial **before** it starts |
+| A pristine way back, retired after a security fix (section 6) | Each version runs where it was written, and nothing is ever moved; a signed counter |
+| A start that hangs at once is cured (section 4) | The boot loader starts the watchdog |
+
+The tests are section 9's list too (`tests/firmware/test_update.py`, `test_update_trial.py`, `test_bootloader.py`).
+
+**What you must decide or do yourself:**
+
+- **The boot loader can't be updated in the field.** A fault in it stays for the device's life. Keep it small, and test
+  it harder than anything else.
+- **Make your own keys.** The build makes keys for its tests, in a folder that is deleted with it. The boot
+  loader takes two public keys: keep the spare's private key somewhere else. A stolen key can't be shut out from afar.
+- **Leave the factory with a confirmed version.** One that isn't confirmed is on trial, and with no other
+  version to go back to, the device may be left with none.
+- **Protect the boot loader and the counter in the chip,** and close the debug port. The example doesn't: QEMU can't show it. Without
+  that, someone with the board in their hands installs what they like.
+- **The trial's time limit is kept by the version on trial,** in the loop that feeds the watchdog. Software that feeds it
+  and has lost the limit isn't caught. If your chip has a timer for it that the software can't stop, use that.
+- **No way back by hand.** An older version is always refused, also at the device. If your service needs one, weigh it as section 6 says.
+- **Raise the counter only for a security fix.** From then on the old version isn't a rescue any more.
 
 Updating itself stays outside the client (requirements, "Out of scope").

@@ -32,6 +32,8 @@
  *   the LED off, its ID kept, DISCONNECT and the board's reset. The next
  *   registration has the ID, "last_order" in the "app" section, and why the
  *   board started: power_on, reset or watchdog;
+ * - takes an update the same way, if a boot loader started it (TAG_CHIP_FILE,
+ *   firmware/bootloader): fw_update.h (api-design.md, section 40);
  * - with TAG_MONITOR_CHECK, asks the cloud that often whether it still hears
  *   the device, as iotc-ref --monitor-check (app/ref_monitor.h), and resets the
  *   board after days without any answer: TAG_MONITOR_RESTART, then twice as

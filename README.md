@@ -89,7 +89,7 @@ runs:
 | `emqx` | Not among the default steps: the system tests marked `emqx` (connecting, messages, the access rules, reconciliation) against EMQX instead of Mosquitto (`IOTC_BROKER=emqx`), for both MQTT versions. CI runs it as a job of its own, `emqx`; `scripts/check.sh emqx` runs it locally |
 | `sanitizers` | Not among the default steps: the unit tests and the system tests again, on builds with the address, leak and undefined behaviour sanitizers (presets `asan`, `asan311` and `asan-fwd`); a report about the device fails the test that ran it. CI runs it as a job of its own, `sanitizers` |
 | `hostile` | Not among the default steps: the hostile server's random mutations (`tests/system/test_hostile_server.py`) on the sanitizer builds, for `IOTC_HOSTILE_SEEDS` seeds (50) from `IOTC_HOSTILE_SEED_BASE` (0), for both MQTT versions. The workflow `nightly` runs 60 from a new base each night |
-| `firmware` | The reference firmware for QEMU's mps2-an386, and its tests (`tests/firmware`) |
+| `firmware` | The reference firmware for QEMU's mps2-an386 with its boot loader, and its tests (`tests/firmware`): a signed update, its way back and power cuts among them. In four parts at the same time |
 | `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk, a signed update and its way back, and a cloud that falls silent. In four parts at the same time. MQTT 5 only. Several times slower on a machine without KVM |
 
 The builds, the unit tests, `levels` and the static analysis run twice:
@@ -131,7 +131,7 @@ src/cfg_simple/   the simple configuration model, for teaching
 src/json/         the JSON writer, and the reader on coreJSON
 src/fwd/          the forwarding module: the local leg, rules, the forwarder, its Linux part
 app/              the reference application, for Linux (iotc-ref, iotc-ref-simple) and FreeRTOS
-firmware/, boards/  the reference firmware, and its boards: QEMU's mps2-an386; the NUCLEO's harness file; the Linux device in QEMU
+firmware/, boards/  the reference firmware, its boot loader (MCUboot), and its boards: QEMU's mps2-an386; the NUCLEO's harness file; the Linux device in QEMU
 config/           build-time settings for a product: the forwarder's build
 patches/          the change TF-PSA-Crypto needs for the PKCS#11 driver (UP-5)
 api/              the device–cloud contract
@@ -142,7 +142,7 @@ tests/linux_vm/   the Linux device's tests, in QEMU
 tests/fuzz/       fuzz targets and their seeds
 tests/size/       the code-size build (MEM-2)
 tests/log/        a compact log and its decoding
-scripts/          check.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
+scripts/          check.sh, device-tests.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
 ```
 
 [docs/architecture.md](docs/architecture.md), section 3, has the full
@@ -153,4 +153,4 @@ layout as it will grow.
 The client is licensed under the [Apache License, Version 2.0](LICENSE).
 The libraries it uses keep their own licences: coreMQTT, coreJSON, the
 FreeRTOS kernel, FreeRTOS-Plus-TCP and Unity are MIT, Mbed TLS and
-TF-PSA-Crypto Apache-2.0 or GPL-2.0-or-later, littlefs BSD-3-Clause.
+TF-PSA-Crypto Apache-2.0 or GPL-2.0-or-later, MCUboot Apache-2.0, littlefs BSD-3-Clause.

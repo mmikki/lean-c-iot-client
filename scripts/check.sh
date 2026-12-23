@@ -14,12 +14,13 @@
 # the system tests, the reference
 # application against Mosquitto through tiny-test-harness (TEST-2,
 # tests/system), and again with the IDevID in a tpm2-pkcs11 token on a
-# software TPM (R-5); the firmware for QEMU's mps2-an386 and its tests
-# (tests/firmware), whose own code (pal/freertos, firmware, boards) cppcheck
+# software TPM (R-5); the firmware for QEMU's mps2-an386 with its
+# boot loader, and its tests (tests/firmware), whose own code (pal/freertos, firmware, boards) cppcheck
 # and clang-tidy read from its build's compile commands; and the Linux device
 # in QEMU, a whole system with the shipped systemd unit (tests/linux_vm;
-# docs/api-design.md, sections 36 and 38), in four parts at the same time, with
-# KVM if the machine has it, or several times slower. Each build and check
+# docs/api-design.md, sections 36 and 38), with
+# KVM if the machine has it, or several times slower. Each of the two devices'
+# tests run in four parts at the same time (scripts/device-tests.sh). Each build and check
 # is run for MQTT 5 and for the MQTT 3.1.1 build (MQTT-2), except the TPM's,
 # the Linux device's and the forwarder's (IOTC_FWD), which are MQTT 5 only.
 # The step emqx, not among the default ones, runs the system tests marked
@@ -80,8 +81,8 @@ for s in $steps; do
     sanitizers) step sanitizers $run sh -c 'san=/work/build/san; rm -rf $san && mkdir -p $san; env="ASAN_OPTIONS=log_path=$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=$san"; for p in asan asan311; do v=0; [ $p = asan311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && ctest --preset $p && env $env IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset asan-fwd >/dev/null && cmake --build --preset asan-fwd >/dev/null && env $env IOTC_REF=build/asan-fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-asan-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
     hostile)  step hostile $run sh -c "san=/work/build/san; rm -rf \$san && mkdir -p \$san; env=\"ASAN_OPTIONS=log_path=\$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=\$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=\$san\"; for p in asan asan311; do v=0; [ \$p = asan311 ] && v=1; cmake --preset \$p >/dev/null && cmake --build --preset \$p >/dev/null && env \$env IOTC_REF=build/\$p/iotc-ref IOTC_MQTT_V311=\$v IOTC_HOSTILE_SEEDS=$seeds IOTC_HOSTILE_SEED_BASE=$seed_base TTH_JOURNAL=build/hostile-\$p.db python3 -m pytest -p no:cacheprovider -q -k random tests/system/test_hostile_server.py || exit 1; done" ;;
     tpm)      step tpm $run sh -c 'cmake --preset gcc >/dev/null && cmake --build --preset gcc >/dev/null && IOTC_REF=build/gcc/iotc-ref IOTC_TOKEN=tpm TTH_JOURNAL=build/system-tpm.db python3 -m pytest -p no:cacheprovider -q tests/system' ;;
-    firmware) step firmware $run sh -c 'scripts/firmware.sh && TTH_JOURNAL=build/firmware.db python3 -m pytest -p no:cacheprovider -q tests/firmware' ;;
-    linux)    step linux sh -c '"$0" sh -c "cmake --preset gcc >/dev/null && cmake --build --preset gcc >/dev/null && scripts/linux-vm.sh" && scripts/linux-tests.sh' $run ;;
+    firmware) step firmware sh -c '"$0" scripts/firmware.sh && scripts/device-tests.sh firmware' $run ;;
+    linux)    step linux sh -c '"$0" sh -c "cmake --preset gcc >/dev/null && cmake --build --preset gcc >/dev/null && scripts/linux-vm.sh" && scripts/device-tests.sh linux_vm' $run ;;
     *) echo "unknown step $s" >&2; exit 2 ;;
     esac
 done

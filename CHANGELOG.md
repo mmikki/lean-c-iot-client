@@ -46,6 +46,15 @@ the public API.
   of it, `update` (docs/api-design.md, section 38). The emulated Linux
   device has two read-only system partitions, UEFI and GRUB for it. A damaged
   state of the boot loader is repaired, and GRUB never stops at its prompt.
+- **A signed update in the FreeRTOS reference firmware,** as an example, on the same
+  order: `{"op":"update","id":"u-42","version":"1.3.0"}`. The firmware reads the
+  image over its MQTT connection, one piece at a time (`d2c/{serial}/fw/get`,
+  `c2d/{serial}/fw/...`), into the flash that doesn't run, checks its signature, model
+  and counter, and restarts into it on trial. A version that can't be updated again goes back by
+  itself. The boot loader is MCUboot, pinned, with two public keys; the
+  firmware without one runs as before (docs/api-design.md, section 40;
+  docs/maintenance-guide.md, section 10). A limited device needs two more access
+  rules for it (docs/cloud-guide.md, section 2). The client doesn't change.
 - **A system monitor in the reference applications,** as an example, off by
   default: the device asks the cloud twice a day whether it still hears it,
   `d2c/{serial}/check`, and after days without any answer connects again,

@@ -68,9 +68,9 @@ the rest of its own namespace. Never anything outside it.
 
 | The device may | Limited | Released, in addition |
 |---|---|---|
-| Publish | `d2c/{serial}/register`, `d2c/{serial}/cfg/...` | everything under `d2c/{serial}/` |
+| Publish | `d2c/{serial}/register`, `d2c/{serial}/cfg/...`, and `d2c/{serial}/fw/get` if it reads its updates over MQTT (section 7) | everything under `d2c/{serial}/` |
 | Subscribe | under `c2d/{serial}/` | — |
-| Receive | `c2d/{serial}/register/ack`, `c2d/{serial}/cfg/...`, `c2d/{serial}/maint` | everything under `c2d/{serial}/` |
+| Receive | `c2d/{serial}/register/ack`, `c2d/{serial}/cfg/...`, `c2d/{serial}/maint`, and `c2d/{serial}/fw/...` likewise | everything under `c2d/{serial}/` |
 
 **Why limited by default:** the device's gate (section 3) is its own
 software, and a device with old or unknown software is exactly the one
@@ -93,13 +93,15 @@ CA or by the JITR function to each certificate:
   "Resource": "arn:aws:iot:REGION:ACCOUNT:client/${iot:Certificate.Subject.SerialNumber}" },
 { "Effect": "Allow", "Action": "iot:Publish",
   "Resource": [ "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/register",
-                "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/cfg/*" ] },
+                "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/cfg/*",
+                "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/fw/get" ] },
 { "Effect": "Allow", "Action": "iot:Subscribe",
   "Resource": "arn:aws:iot:REGION:ACCOUNT:topicfilter/c2d/${iot:Certificate.Subject.SerialNumber}/*" },
 { "Effect": "Allow", "Action": "iot:Receive",
   "Resource": [ "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/register/ack",
                 "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/cfg/*",
-                "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/maint" ] }
+                "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/maint",
+                "arn:aws:iot:REGION:ACCOUNT:topic/c2d/${iot:Certificate.Subject.SerialNumber}/fw/*" ] }
 ```
 
 The `Connect` statement is what ties the client ID to the identity. The
@@ -134,9 +136,11 @@ acl_file acl
 # Limited: every device.
 pattern write d2c/%u/register
 pattern write d2c/%u/cfg/#
+pattern write d2c/%u/fw/get
 pattern read c2d/%u/register/ack
 pattern read c2d/%u/cfg/#
 pattern read c2d/%u/maint
+pattern read c2d/%u/fw/#
 
 user cloud
 topic readwrite #
@@ -635,7 +639,7 @@ restart's reason. The reference applications restart on
 of its own, wait for the registration that names it, and tell a person if it
 doesn't come in time.
 
-The Linux reference application also takes an update,
+Both reference applications also take an update,
 `{"op":"update","id":"u-42","version":"1.3.0"}`: a version, never an address.
 The registration then has what became of it:
 `"update":{"id":"u-42","version":"1.3.0","result":"trial"}`, and once it is confirmed
@@ -644,6 +648,30 @@ device takes its new software for cut off, and goes back. `went_back`, `refused`
 `failed` say that the old version runs. After `failed`, order again, with a new ID.
 After the others, find out why first. Update a few devices, wait
 for `installed`, and only then the rest.
+
+**The Linux device fetches its update over HTTPS. The firmware reads it over
+MQTT,** by asking for one piece at a time:
+
+```text
+d2c/{serial}/fw/get               {"version":"1.3.0","place":"B","at":65536,"len":512}
+c2d/{serial}/fw/1.3.0/B/65536     the bytes, and nothing else
+```
+
+**Your part is one function without a memory:** read that file, from `at`, at most `len`
+bytes, and publish what you read at QoS 0, not retained, on the topic that
+repeats the question. `answer()` in `tests/firmware/pieces.py` is all of it.
+
+- **Send a short piece at the end of the file,** an empty one if the file ends just
+  there. That is how the device knows. An empty one at `at` 0 says that there is no such file.
+- **Don't push pieces, number them or send them again.** The device asks again for what it missed,
+  and drops what it didn't ask for.
+- **Take the serial number from the topic,** which the broker has checked, and the rest as input from
+  a stranger: look the version and the place up in a list, never build a
+  path from them, and limit `len`.
+- **Each release has two files,** one for each place (`A` and `B`) in the device's flash.
+- **Update a fleet in waves.** Each device may ask some 20 times a second, and all
+  of them share your account's limit ([api-design.md](api-design.md), section 40.4, with
+  what it costs in AWS).
 
 **Maintenance is the last thing that may fail.** A device that can't be
 updated or restarted from afar is lost. How to build the device's side, with
