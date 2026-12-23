@@ -43,13 +43,41 @@ def pytest_configure(config: pytest.Config) -> None:
         config.option.tth_dut = str(ROOT / "boards/linux-vm/dut.toml")
 
 
+# The longest, begun first, so that no part is left with one at the end.
+LONG = ("test_an_installation_that_is_stuck", "test_silence_is_met", "test_a_count_that_can_not", "test_a_cloud_that_is",
+        "test_a_damaged_boot_state", "test_software_that_can_not", "test_power_cuts_")  # fmt: skip
+
+
 @pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """IOTC_PART=2/4: only the second of four parts, for scripts/linux-tests.sh."""
-    part, _, of = os.environ.get("IOTC_PART", "1/1").partition("/")
-    mine = items[int(part) - 1 :: int(of)]
-    config.hook.pytest_deselected(items=[i for i in items if i not in mine])
-    items[:] = mine
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    items.sort(key=lambda i: not i.name.startswith(LONG))
+
+
+def pytest_runtestloop(session: pytest.Session) -> bool | None:
+    """IOTC_TAKEN names an empty folder that parts running at the same time
+    share: each takes the next test that none has (scripts/linux-tests.sh)."""
+    taken = os.environ.get("IOTC_TAKEN")
+    if not taken or session.config.option.collectonly or session.testsfailed:
+        return None  # pytest's own loop
+
+    def mine() -> Iterator[pytest.Item]:
+        for n, item in enumerate(session.items):
+            try:
+                with (Path(taken) / str(n)).open("x") as f:
+                    f.write(item.nodeid + "\n")
+            except FileExistsError:
+                continue  # another part's
+            yield item
+
+    tests = mine()
+    item = next(tests, None)
+    while item is not None:
+        after = next(tests, None)  # pytest keeps the fixtures that this one shares
+        session.config.hook.pytest_runtest_protocol(item=item, nextitem=after)
+        if session.shouldfail or session.shouldstop:
+            raise session.Interrupted(session.shouldfail or session.shouldstop)
+        item = after
+    return True
 
 
 def pytest_report_header() -> str:
@@ -136,7 +164,19 @@ class Device:
 
 
 @pytest.fixture
-def device(dut, tmp_path, token, link, server_ca) -> Iterator[Device]:
+def more_options() -> str:
+    """iotc-ref's options besides the usual ones: a module's own to replace."""
+    return ""
+
+
+@pytest.fixture
+def more_settings() -> dict[str, str]:
+    """Files on the settings' disk, besides the usual ones: the same."""
+    return {}
+
+
+@pytest.fixture
+def device(dut, tmp_path, token, link, server_ca, more_options, more_settings) -> Iterator[Device]:
     if not (VM / "disk.img").exists():
         pytest.fail(f"{VM}/disk.img not built: scripts/linux-vm.sh")
     files = tmp_path / "settings"
@@ -151,7 +191,10 @@ def device(dut, tmp_path, token, link, server_ca) -> Iterator[Device]:
                f"--token {token.label} --key idevid --pin-file /etc/iotc-ref/pin --register --reg-ack-timeout 60000 "
                f"--backoff-base {system.BACKOFF_BASE_MS} --backoff-max {system.BACKOFF_MAX_MS} "
                f"--backoff-refused {system.REFUSED_MS} --session-expiry 3600 --io sim "
-               "--update-socket /run/iotc-update.sock")
+               f"--update-socket /run/iotc-update.sock {more_options}")
+    for name, text in more_settings.items():
+        (files / name).parent.mkdir(parents=True, exist_ok=True)
+        (files / name).write_text(text)
     (files / "options").write_text(f"SOFTHSM2_CONF=/etc/iotc-ref/softhsm2.conf\nOPTIONS={options}\n")
     for path in (files, *files.rglob("*")):
         os.chown(path, 0, GID)

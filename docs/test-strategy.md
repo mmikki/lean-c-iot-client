@@ -291,6 +291,7 @@ flowchart LR
 | A power cut in the middle of a write | At every flash operation, the device comes back to what the cloud wants (CFG-6); on Linux, cuts around an order and while the configuration changes | 4: `test_recon.py`, `tests/linux_vm` |
 | A device in a very bad state | A hung program is started again, a crashed kernel and a reboot that hangs are ended by the hardware watchdog, and neither a full disk, a lost data partition nor a hung D-Bus prevents the ordered reboot and the next connection | 4: `tests/linux_vm` |
 | An update that goes wrong | Foreign, expired, too old or other software than ordered is refused. After a power cut, a stuck installation or a version that can't connect, the old system runs, byte for byte as built. With the boot loader's state damaged, a system starts, and can be updated | 4: `tests/linux_vm/test_update.py` |
+| A cloud that falls silent for days | The device connects again, restarts its services, then itself, ever more seldom: 27 times in a simulated year. A held or refused device never does, nor one whose monitor is off. If the count can't be stored, it waits the longest time | 1: `test_ref_monitor.c`; 3: `test_monitor.py`; 4: `tests/linux_vm/test_monitor.py`, `tests/firmware/test_monitor.py` |
 
 **Planned, to make the evidence stronger:**
 - **A revoked server certificate,** refused through a certificate

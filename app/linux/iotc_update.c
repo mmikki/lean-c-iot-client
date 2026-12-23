@@ -45,19 +45,19 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "small_file.h"
 #include "update_rules.h"
 
 #define LISTEN_FD 3          /* systemd's first (sd_listen_fds(3)) */
 #define IDLE_S 30            /* then it ends: the socket starts it again */
 #define RESTART_WITHIN_S 60  /* for iotc-ref to restart the system in order */
 #define COMMAND_S 60         /* for a short command of RAUC's */
-#define PATH_CAP 128U
 #define TEXT_MAX 16384U      /* a settings file, or what RAUC said */
 
 typedef struct {
     char version[UPD_NAME_MAX + 1U];
     char url[256];
-    char record[PATH_CAP];
+    char record[SMALL_PATH_MAX];
     char rauc_conf[128];
     char rauc_status[128];
     long trial_s;
@@ -88,71 +88,6 @@ static void say(const char *what, const char *more)
     (void)fprintf(stderr, "iotc-update: %s%s%s\n", what, more[0] != '\0' ? ": " : "", more);
 }
 
-/* A whole small file as text. false: none, or too long. */
-static bool read_text(const char *path, char *text, size_t cap)
-{
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    size_t len = 0;
-    ssize_t n = -1;
-
-    text[0] = '\0';
-    if (fd < 0) {
-        return false;
-    }
-    while (len < cap && ((n = read(fd, &text[len], cap - len)) > 0 || (n < 0 && errno == EINTR))) {
-        len += n > 0 ? (size_t)n : 0U;
-    }
-    (void)close(fd);
-    if (n != 0 || len >= cap) {
-        text[0] = '\0';
-        return false;
-    }
-    text[len] = '\0';
-    return true;
-}
-
-static bool write_all(int fd, const char *b, size_t n)
-{
-    while (n > 0U) {
-        ssize_t w = write(fd, b, n);
-
-        if (w < 0 && errno == EINTR) {
-            continue;
-        }
-        if (w <= 0) {
-            return false;
-        }
-        b += w;
-        n -= (size_t)w;
-    }
-    return true;
-}
-
-/* A power cut leaves the old file or the new one. */
-static bool replace_file(const char *path, const char *text, size_t len)
-{
-    char tmp[PATH_CAP + 4U];
-    bool ok;
-    int fd;
-
-    (void)snprintf(tmp, sizeof(tmp), "%s.new", path);
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    ok = fd >= 0 && write_all(fd, text, len) && fsync(fd) == 0;
-    if (fd >= 0) {
-        ok = close(fd) == 0 && ok;
-    }
-    if (!ok || rename(tmp, path) != 0) {
-        return false;
-    }
-    *strrchr(tmp, '/') = '\0';
-    fd = open(tmp, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd >= 0) {
-        (void)fsync(fd);
-        (void)close(fd);
-    }
-    return true;
-}
-
 /* A record that can't be kept is no reason to stop: the boot loader's state
  * decides what runs. */
 static void keep(void)
@@ -163,7 +98,7 @@ static void keep(void)
     memcpy(rec.boot, boot, sizeof(rec.boot));
     len = upd_record_write(&rec, text, sizeof(text));
     say("state", text);
-    if (!replace_file(conf.record, text, len)) {
+    if (!small_file_replace(conf.record, text, len, 0600U)) {
         say("can't keep the state", strerror(errno));
     }
 }
@@ -174,11 +109,11 @@ static void keep(void)
 static void repair_boot_state(void)
 {
     static char text[TEXT_MAX];
-    char path[PATH_CAP], state[UPD_BOOT_STATE_LEN];
+    char path[SMALL_PATH_MAX], state[UPD_BOOT_STATE_LEN];
     int fd;
     ssize_t n;
 
-    if (!read_text(conf.rauc_conf, text, sizeof(text)) || !upd_ini_get(text, "system", "grubenv", path, sizeof(path)) ||
+    if (!small_file_read(conf.rauc_conf, text, sizeof(text)) || !upd_ini_get(text, "system", "grubenv", path, sizeof(path)) ||
         path[0] != '/') {
         return;
     }
@@ -191,7 +126,7 @@ static void repair_boot_state(void)
         return;
     }
     upd_boot_state_new(state, slot, rec.state == UPD_TRIAL);
-    if (replace_file(path, state, sizeof(state))) {
+    if (small_file_replace(path, state, sizeof(state), 0600U)) {
         say("the boot loader's state was damaged, and is written anew", "");
     } else {
         say("can't repair the boot loader's state", strerror(errno));
@@ -312,7 +247,7 @@ static bool installed(char which, const char *key, char *out, size_t cap)
     char section[] = "slot.rootfs.0";
 
     section[sizeof(section) - 2U] = which == 'A' ? '0' : '1';
-    return read_text(conf.rauc_status, text, sizeof(text)) && upd_ini_get(text, section, key, out, cap);
+    return small_file_read(conf.rauc_status, text, sizeof(text)) && upd_ini_get(text, section, key, out, cap);
 }
 
 static char other(void)
@@ -347,7 +282,7 @@ static bool partition_is(const char *device, long long size, const char *sha256)
         if (n > size) {
             n = (ssize_t)size;   /* the image ends within the block */
         }
-        if (n <= 0 || !write_all(in[1], block, (size_t)n)) {
+        if (n <= 0 || !small_file_write_all(in[1], block, (size_t)n)) {
             break;
         }
         size -= n;
@@ -368,7 +303,7 @@ static bool pristine(void)
     char device[128], sha256[65], size[24], section[] = "slot.rootfs.0";
 
     section[sizeof(section) - 2U] = slot == 'A' ? '0' : '1';
-    return read_text(conf.rauc_conf, text, sizeof(text)) && upd_ini_get(text, section, "device", device, sizeof(device)) &&
+    return small_file_read(conf.rauc_conf, text, sizeof(text)) && upd_ini_get(text, section, "device", device, sizeof(device)) &&
            installed(slot, "sha256", sha256, sizeof(sha256)) && installed(slot, "size", size, sizeof(size)) &&
            partition_is(device, strtoll(size, NULL, 10), sha256);
 }
@@ -393,7 +328,7 @@ static bool start_installer(void)
             _exit(126);
         }
         if (!pristine()) {
-            (void)write_all(1, CHANGED_MARK, strlen(CHANGED_MARK));
+            (void)small_file_write_all(1, CHANGED_MARK, strlen(CHANGED_MARK));
         }
         become(argv);
     }
@@ -488,7 +423,7 @@ static bool confirm(void)
     if (!rauc_status("mark-good", "booted")) {
         return false;
     }
-    if (read_text(conf.rauc_conf, text, sizeof(text)) &&
+    if (small_file_read(conf.rauc_conf, text, sizeof(text)) &&
         upd_ini_get(text, "system", "min-bundle-version", oldest, sizeof(oldest)) &&
         (!installed(other(), "bundle.version", old, sizeof(old)) || upd_version_cmp(old, oldest) < 0)) {
         say("the old version is retired", old);
@@ -576,7 +511,7 @@ static bool read_conf(const char *path)
 {
     static char text[TEXT_MAX];
 
-    return read_text(path, text, sizeof(text)) &&
+    return small_file_read(path, text, sizeof(text)) &&
            upd_ini_get(text, "update", "version", conf.version, sizeof(conf.version)) &&
            upd_version_ok(conf.version, strlen(conf.version)) &&
            upd_ini_get(text, "update", "url", conf.url, sizeof(conf.url)) &&
@@ -592,11 +527,11 @@ static bool where(void)
     char text[1024];
     const char *at;
 
-    if (!read_text("/proc/sys/kernel/random/boot_id", text, sizeof(text)) || strlen(text) != 37U) {
+    if (!small_file_read("/proc/sys/kernel/random/boot_id", text, sizeof(text)) || strlen(text) != 37U) {
         return false;
     }
     memcpy(boot, text, 36);
-    if (!read_text("/proc/cmdline", text, sizeof(text)) || (at = strstr(text, "rauc.slot=")) == NULL) {
+    if (!small_file_read("/proc/cmdline", text, sizeof(text)) || (at = strstr(text, "rauc.slot=")) == NULL) {
         return false;
     }
     slot = at[strlen("rauc.slot=")];
@@ -612,7 +547,7 @@ int main(int argc, char **argv)
         say("the settings or the boot loader's word are missing", "");
         return 1;
     }
-    if (read_text(conf.record, text, sizeof(text)) && !upd_record_read(&rec, text, strlen(text))) {
+    if (small_file_read(conf.record, text, sizeof(text)) && !upd_record_read(&rec, text, strlen(text))) {
         say("a damaged record, taken as none", "");
     }
     if (upd_at_start(&rec, slot, boot)) {

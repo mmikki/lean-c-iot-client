@@ -5,7 +5,7 @@
 # preset gcc:
 #   scripts/podman.sh scripts/linux-vm.sh
 # The system is the container image's (/opt/linux-vm); over it go
-# boards/linux-vm/rootfs, iotc-ref, iotc-update, and their units as shipped.
+# boards/linux-vm/rootfs, iotc-ref, iotc-update, iotc-monitor, and their units as shipped.
 # The disk has the boot loader's partition, two for the system, of which the
 # second is empty, one for data, and a small one for the updates' records.
 #
@@ -54,15 +54,17 @@ root=$work/root
 mkdir "$root"
 cp -a /opt/linux-vm/root/. "$root"
 cp -r boards/linux-vm/rootfs/. "$root"
-install -m 755 build/gcc/iotc-update "$root/usr/bin/iotc-update"
+install -m 755 build/gcc/iotc-update build/gcc/iotc-monitor "$root/usr/bin/"
+install -m 644 app/linux/iotc-monitor.conf "$root/etc/"
 install -m 644 app/linux/iotc-ref.service app/linux/iotc-update.service app/linux/iotc-update.socket \
+    app/linux/iotc-monitor.service app/linux/iotc-monitor.timer \
     "$root/etc/systemd/system/"
 cp "$keys/maker.pem" "$keys/server-ca.pem" "$root/etc/rauc/"
 # The group's number is the one the settings' disk uses (tests/linux_vm/conftest.py).
 chroot "$root" groupadd -r -g 900 iotc
 chroot "$root" useradd -r -u 900 -g iotc -d / -s /usr/sbin/nologin iotc
 chroot "$root" systemctl -q enable iotc-ref.service iotc-update.service iotc-update.socket stop-asked.service \
-    test-shell.service systemd-networkd.service
+    test-shell.service test-monitor.service systemd-networkd.service
 chroot "$root" systemctl -q mask serial-getty@ttyS0.service serial-getty@hvc0.service getty@tty1.service
 # They would write into the system's own partition, which is read-only. Nobody
 # logs in.

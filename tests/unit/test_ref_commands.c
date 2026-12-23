@@ -182,6 +182,18 @@ static void test_the_uptime_counts_on_across_the_clocks_wrap(void)
     TEST_ASSERT_EQUAL_UINT32(4, ref_uptime_s(&u, 2704U));
 }
 
+static void test_an_older_time_is_no_jump_of_the_uptime(void)
+{
+    ref_uptime_t u;
+
+    ref_uptime_start(&u, 1000);
+    TEST_ASSERT_EQUAL_UINT32(5, ref_uptime_s(&u, 6000));
+    TEST_ASSERT_EQUAL_UINT32(5, ref_uptime_s(&u, 5999));   /* read before that call */
+    TEST_ASSERT_EQUAL_UINT32(5, ref_uptime_s(&u, 6999));
+    TEST_ASSERT_EQUAL_UINT32(6, ref_uptime_s(&u, 7000));   /* and none was counted twice */
+    TEST_ASSERT_EQUAL_UINT32(6U + 2147483U, ref_uptime_s(&u, 7000U + 2147483000U));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -196,5 +208,6 @@ int main(void)
     RUN_TEST(test_a_reply_that_does_not_fit_is_none);
     RUN_TEST(test_the_names_in_the_log);
     RUN_TEST(test_the_uptime_counts_on_across_the_clocks_wrap);
+    RUN_TEST(test_an_older_time_is_no_jump_of_the_uptime);
     return UNITY_END();
 }

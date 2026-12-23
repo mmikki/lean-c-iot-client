@@ -1,0 +1,18 @@
+# The system monitor, off until it is enabled (docs/api-design.md, section 39):
+#   systemctl enable iotc-monitor.timer
+# and in /etc/iotc-ref/options, on the line OPTIONS:
+#   --monitor-check 43200 --monitor-record /update/monitor
+# Without the first, iotc-ref says that it doesn't ask, and the monitor
+# does nothing. Read docs/maintenance-guide.md, section 5, before you use it:
+# many devices are better off without.
+[Unit]
+Description=Does the cloud still answer? Look every 10 minutes
+
+[Timer]
+# Counted from the start of the system, never by the date.
+OnBootSec=10min
+OnUnitInactiveSec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

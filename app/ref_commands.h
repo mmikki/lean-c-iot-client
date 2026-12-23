@@ -54,7 +54,8 @@ bool ref_name_ok(const char *s, size_t len);
 
 /* Seconds since the start, from the PAL's 32-bit millisecond clock,
  * which wraps after 49 days: counted on, so the application calls
- * ref_uptime_s() at least that often, as its main loop does. */
+ * ref_uptime_s() at least every 24 days, as its main loop does. A now_ms a
+ * little older than the last call's changes nothing. */
 typedef struct {
     uint32_t s;
     uint32_t rem_ms;

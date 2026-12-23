@@ -199,9 +199,9 @@ target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 
 # The reference applications' commands (app/ref_commands.h) and their
 # sensors, button and LED (app/ref_io.h), and their maintenance
-# (app/ref_maint.h), shared by the
+# (app/ref_maint.h) and system monitor (app/ref_monitor.h), shared by the
 # Linux and FreeRTOS ones, and unit-tested on their own.
-add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c app/ref_maint.c)
+add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c app/ref_maint.c app/ref_monitor.c)
 target_include_directories(iotc_ref_commands PUBLIC app pal/include)
 target_link_libraries(iotc_ref_commands PUBLIC iotc_json)
 target_compile_options(iotc_ref_commands PRIVATE ${IOTC_WARNINGS})
@@ -273,25 +273,33 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     # iotc-update (api-design.md, section 38): the root program that installs
     # what iotc-ref is ordered to. Its decisions are apart, for the unit tests.
-    add_library(iotc_update_rules STATIC app/linux/update_rules.c)
+    add_library(iotc_update_rules STATIC app/linux/update_rules.c app/linux/small_file.c)
     target_include_directories(iotc_update_rules PUBLIC app/linux)
     target_link_libraries(iotc_update_rules PUBLIC iotc_ref_commands)
+    target_compile_definitions(iotc_update_rules PRIVATE _GNU_SOURCE)
     target_compile_options(iotc_update_rules PRIVATE ${IOTC_WARNINGS})
     add_executable(iotc-update app/linux/iotc_update.c)
     target_link_libraries(iotc-update PRIVATE iotc_update_rules)
     target_compile_definitions(iotc-update PRIVATE _GNU_SOURCE)
     target_compile_options(iotc-update PRIVATE ${IOTC_WARNINGS})
+    # iotc-monitor (api-design.md, section 39): restarts a device that the
+    # cloud has long been silent to.
+    add_executable(iotc-monitor app/linux/iotc_monitor.c)
+    target_link_libraries(iotc-monitor PRIVATE iotc_update_rules)
+    target_compile_definitions(iotc-monitor PRIVATE _GNU_SOURCE)
+    target_compile_options(iotc-monitor PRIVATE ${IOTC_WARNINGS})
 
     # The reference application (api-design.md, sections 14 and 25), one
     # for each configuration model: iotc-ref, reconciled, the default, and
     # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
-    add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c app/linux/ref_notify.c app/linux/ref_update.c)
+    set(ref_linux app/linux/ref_notify.c app/linux/ref_update.c app/linux/ref_heard.c)
+    add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c ${ref_linux})
     target_link_libraries(iotc-ref PRIVATE iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
-    add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c app/linux/ref_notify.c app/linux/ref_update.c)
+    add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c ${ref_linux})
     target_link_libraries(iotc-ref-simple PRIVATE iotc_cfg_simple iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     # TEST ONLY: the next version, which an update of the emulated Linux device
     # installs (boards/linux-vm).
-    add_executable(iotc-ref-next app/iotc_ref.c app/ref_recon.c app/linux/ref_notify.c app/linux/ref_update.c)
+    add_executable(iotc-ref-next app/iotc_ref.c app/ref_recon.c ${ref_linux})
     target_link_libraries(iotc-ref-next PRIVATE iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     target_compile_definitions(iotc-ref-next PRIVATE APP_VERSION="1.1.0")
     foreach(app iotc-ref iotc-ref-simple iotc-ref-next)

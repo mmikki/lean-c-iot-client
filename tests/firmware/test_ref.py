@@ -100,6 +100,7 @@ def test_sends_its_readings_a_press_and_switches_its_led(device, link, broker, c
     assert cloud.wait_for_publish(REPLY).json() == {"error": "malformed"}
     assert [e.get("on") for e in device.log_events("app.led")] == [True]
     assert device.stop(timeout=10).code == 0
+    assert [e.get("on") for e in device.log_events("app.led")] == [True, False]  # its safe state
 
 
 @pytest.mark.parametrize("word, event", [("hold", "app.registration_held"), ("refused", "app.registration_refused")])

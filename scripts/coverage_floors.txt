@@ -12,6 +12,7 @@ app/linux/update_rules.c        100  94   # the decisions of iotc-update, since 
 app/ref_commands.c             100  96   # the reference applications' commands, measured since 2026-12-22
 app/ref_io.c                   100  98   # their sensors, button and LED, since 2026-12-23
 app/ref_maint.c                100  97   # their maintenance orders, since 2026-12-23
+app/ref_monitor.c              100  97   # their system monitor's rules, since 2026-12-23
 pal/common/iotc_log_compact.c   94  73   # pal/common measured since 2026-12-15
 pal/common/iotc_log_json.c      95  91
 pal/common/iotc_log_names.c     90  87

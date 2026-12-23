@@ -50,6 +50,17 @@ def test_the_led_is_answered_once_it_is_set(device, link, broker, cloud):
     assert len(device.log_events("app.led")) == 2
 
 
+def test_the_led_is_off_before_the_program_stops(device, link, broker, cloud):
+    """Whoever stops it, such as systemd before a restart of the system: soon
+    nothing is in control."""
+    device.start("--io", "sim")
+    device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
+    cloud.publish(COMMAND, led(True), qos=1)
+    device.wait_for_log("app.led", on=True)
+    assert device.stop().code == 0
+    assert [e.get("on") for e in device.log_events("app.led")] == [True, False]
+
+
 def test_a_device_without_an_led_says_so(device, link, broker, cloud):
     device.start()
     device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
