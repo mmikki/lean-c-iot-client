@@ -325,8 +325,9 @@ def test_a_server_that_breaks_every_connection_is_backed_off_from(device, link, 
     assert connacks <= 30, f"{connacks} connections in 8 s: a loop"
     for failure in failures:
         assert failure.get("reason") == "lost"
-        assert failure.get("delay_ms") > 0
+    # Drawn from 0 up to a limit that grows (CONN-3): a single one may be 0.
     delays = [f.get("delay_ms") for f in failures]
+    assert min(delays) >= 0 and max(delays) > 0, delays
     if V311:
         assert max(delays) > BACKOFF_MAX_MS, f"never refused: {delays}"
     else:
