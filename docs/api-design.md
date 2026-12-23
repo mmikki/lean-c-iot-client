@@ -6101,10 +6101,234 @@ guide to safe maintenance ([maintenance-guide.md](maintenance-guide.md)).
   `test_ref.py`), and the tour.
 - **34c,** with the boards: the Nucleo's and the Pi's.
 
+## 35. A planned restart in the reference applications
+
+Status: **decided** by the owner on 2026-12-23 (35.10), being built (35.11). The
+first of the three examples in [maintenance-guide.md](maintenance-guide.md), section 10.
+
+### 35.1 What it is for
+
+The cloud orders a device to restart, also one it holds. The device does it
+once, even if its shutdown hangs, and the cloud sees that it happened. If
+the client itself hangs, so that no order can arrive, a watchdog restarts
+the device.
+
+An integrator should be able to copy it. It belongs to the applications
+(`app/`, `boards/`); the client library and the contract (`api/`) don't
+change. The platform layers get one new setting, the restart's reason (35.5).
+
+### 35.2 The order
+
+On `c2d/{serial}/maint`, at QoS 1, in the form the contract's example has:
+
+```json
+{"op":"restart","id":"r-17"}
+```
+
+| The device receives | It does |
+|---|---|
+| a `restart` with an ID it hasn't just done | restarts |
+| the same ID as the last one done | nothing, and logs that it was done already |
+| no ID, a malformed one, another `op`, or not a JSON object | nothing, and logs it |
+| a retained message | nothing, and logs it: an order is for now, not for whoever subscribes later |
+
+- **The ID** is 1 to 32 characters, as a command's (`ref_commands.h`), and
+  must be there. To restart a device again, the cloud uses a new one.
+- **An expiry** is the broker's work: MQTT 5's Message Expiry Interval. The
+  device doesn't check one itself, as it may not know the time. With
+  MQTT 3.1.1, the cloud sends the order only after it has answered the
+  registration.
+- **Only with registration.** Without it there is no gate (REG-15), and the
+  application takes no maintenance orders: on Linux it logs them, and the
+  firmware doesn't subscribe.
+
+### 35.3 What the device does, in order
+
+```mermaid
+sequenceDiagram
+    participant C as Cloud
+    participant A as Application
+    participant S as Storage
+    participant W as Watchdog
+    C->>A: restart, id r-17
+    Note over A: the handler only notes the order
+    A-->>C: PUBACK, as the handler returns
+    A->>A: outputs to their safe state (LED off)
+    A->>S: the last order done is r-17
+    A->>C: DISCONNECT, at most 3 s
+    A->>A: restart
+    Note over A,W: if any step hangs, the watchdog restarts the device
+    A->>C: registration: reason "reset", last order r-17
+```
+
+- **The handler only notes the order.** The client's loop does the rest, so
+  the message is acknowledged before the device restarts.
+- **The ID is stored before the restart,** not after. A power cut in between
+  loses the order rather than repeating it: the device starts anyway.
+- **If the ID can't be stored, the device restarts all the same.** Full or
+  broken storage may be the very reason for the order. It can't become a
+  loop: an order that the broker sends again comes before the registration
+  is answered, and the client drops it (REG-15).
+- **Messages on their way are lost,** at most the application's few slots. The
+  client doesn't store unsent messages (requirements, "Out of scope").
+
+### 35.4 How each platform restarts
+
+| | Linux | FreeRTOS |
+|---|---|---|
+| **The restart** | `iotc-ref` exits with code 3; its systemd unit reboots the system | The chip's system reset |
+| **If the stop hangs** | systemd's watchdog for the service, then its time limit for stopping | The hardware watchdog |
+| **If the client hangs** | The same: systemd kills the service and starts it again | The same |
+| **If the operating system hangs** | The hardware watchdog, fed by systemd | The same watchdog |
+
+**On Linux the program has no right to reboot.** It only says, by its exit code, that
+it was asked to; the unit, which the integrator installs and can read,
+decides what that means. A fault in the program that faces the network then
+doesn't come with the power to do anything else to the system. The unit,
+`app/linux/iotc-ref.service`, is a part of the example:
+
+- `Restart=always`, without a limit on the number of starts, as a service that
+  gives up is a lost device; a delay between starts keeps a crash loop calm;
+- `WatchdogSec=60`, fed over systemd's notification socket. That is one datagram, so
+  it needs no library;
+- `ExecStopPost`, run by systemd with its own rights, reboots on exit code 3;
+- a comment on the settings that belong to the system and not to the unit:
+  `RuntimeWatchdogSec` and `RebootWatchdogSec`, the hardware watchdog while
+  the system runs and while it reboots.
+
+Without the unit, such as in a test or the tour, the program just exits.
+
+**On FreeRTOS** the watchdog starts first thing in `main()`, before the
+network, and is never stopped. It resets the board after 30 s without being fed.
+
+**What feeds it,** on both: the client's loop, after a step (EVT-8), never a
+timer or an interrupt. In the firmware it does so only if the telemetry
+task has reported since the last time, so that either task's hang is caught.
+Both wake at least every 10 s for this, on Linux every 20 s. On a
+battery that costs energy, and the watchdog's period is the price to choose.
+
+### 35.5 How the cloud sees it
+
+A held device can publish only its registration and its configuration, so
+the order has no reply. The next registration says it:
+
+```json
+"platform": { "boot": { "reason": "reset" } },
+"app": { "version": "0.4.1", "last_order": "r-17" }
+```
+
+`last_order` is what the application read from storage **when it
+started**. So it appears only after a restart, never on a mere reconnect of
+a device that failed to carry the order out.
+
+| Reason | Linux | FreeRTOS |
+|---|---|---|
+| `reset` | the stored order is marked as new; the start clears the mark | the firmware left word in RAM that it asked for the reset |
+| `watchdog` | left out: see below | RAM is intact, and nobody asked |
+| `power_on` | left out | RAM holds nothing |
+
+- **On FreeRTOS** the word is kept in a part of RAM that the start-up code
+  doesn't clear, with a check value. A board with a register for the cause of
+  its last reset uses that instead: QEMU's reads as 0. On QEMU, only the
+  watchdog resets the board unasked.
+- **On Linux** the program knows only that it was ordered. The reason is
+  left out otherwise, rather than guessed, as the contract allows.
+- Both platform layers are told the reason with a call,
+  `iotc_pal_linux_set_boot_reason()` and
+  `iotc_pal_freertos_set_boot_reason()`. A setting in their configuration would come too
+  early: on Linux the reason is in the storage, which the platform layer
+  opens. Without the call, nothing changes for those who use them today.
+
+### 35.6 What it doesn't protect against
+
+- **Someone who may publish on the maintenance topic** can restart the device
+  as often as they like, with a new ID each time. A limit would also stop
+  the operator who needs a second try. The protection is who has that
+  right (cloud-guide.md, sections 7 and 8).
+- **A refused device takes no order** (REG-15). Its watchdog still works.
+- **A system that runs but has lost the cloud:** that is the system monitor's,
+  the third example.
+- **A fault** (a bad memory access) still ends the QEMU firmware with an exit code
+  of its own, which the tests rely on. A product resets there, with the
+  reason `fault`; the code says so where it matters.
+
+### 35.7 Checked before this design
+
+A small program in QEMU 10.0's mps2-an386, not kept:
+
+| Question | Answer |
+|---|---|
+| Does a system reset start the firmware again, in the same QEMU? | Yes |
+| Does RAM keep its content over it? | Yes, over a watchdog's reset too |
+| Does the watchdog work? | Yes: first the interrupt (NMI), and a period later the reset |
+| Does the board say why it was reset? | No, the register reads as 0 |
+
+**Proved in 35c:** the network comes back after a watchdog's
+reset, when the old connection was never closed. The tests' seed for the
+random numbers is the same after a reset, so the count of starts, kept in
+RAM, is mixed into it, or the firmware could repeat its ports and request IDs. That is a
+precaution: the tests pass without it too. TEST ONLY: a product has a real
+source of random numbers.
+
+### 35.8 Tests
+
+| Level | What it shows |
+|---|---|
+| 2. Unit | Each row of 35.2's table; the ID stored and read back; storage that fails; the reason from RAM that is intact, damaged and empty |
+| 3. System, Linux | The order while in service and while held, and none while refused: exit code 3, then the reason and the ID in the next registration. The same order twice, and a retained one. A restart without the ID stored. A stop that hangs ends by its time limit. The watchdog is fed while the loop runs, and no longer once the process is stopped with SIGSTOP |
+| 4. QEMU, FreeRTOS | The same orders, with a real reset in one QEMU. A hang in the client's task, and one in the telemetry task, each end in a watchdog's reset and a registration that says `watchdog`. A power cut around the storing of the ID |
+
+- **A test plays systemd** at level 3: it reads the exit code, starts the
+  program again and listens on the notification socket. The unit file itself is
+  only checked for errors, by hand (`systemd-analyze verify`), as the
+  container has no systemd. Its real behaviour,
+  a reboot included, needs Linux in QEMU, level 4 of the test strategy,
+  which doesn't exist yet. Until then the document says so.
+- **The hang is a setting of the firmware,** TEST ONLY, and happens only on the
+  first start.
+- **An unasked reset must not hide a fault:** the firmware tests fail if the
+  firmware starts more often than the test expects.
+
+### 35.9 What it costs
+
+The client's size (MEM-2) isn't touched. The reference firmware grows by
+1,716 bytes of flash (195,080 to 196,796) and 212 bytes of RAM. Each order writes one small record to flash, and on
+Linux a second one at the next start, which clears its mark. CI's job
+`device` gets longer by the tests that wait for the watchdog, whose
+period a test sets shorter.
+
+### 35.10 The owner's answers (2026-12-23)
+
+All four as proposed.
+
+1. **On Linux, an order reboots the whole system,** by the unit, and not only the
+   program? Proposed: yes. Maintenance is about the device, and a system in
+   a bad state isn't cured by restarting one program. An integrator who wants less changes
+   one line of the unit.
+2. **Restart even if the ID can't be stored?** Proposed: yes (35.3).
+3. **No reply, also from a device in service,** where one would be possible?
+   Proposed: yes. One way for the cloud to see it, which works in both cases,
+   and it proves the restart rather than the intention.
+4. **The firmware's watchdog always on,** not a setting? Proposed: yes, as
+   an example must show it on. Tests on every level then run with it.
+
+### 35.11 Sub-steps
+
+One pull request, built in this order:
+
+- **35a, done (2026-12-23):** the order, read and remembered, for both applications
+  (`app/ref_maint.h`), with unit tests.
+- **35b, done (2026-12-23):** Linux: the exit code, the watchdog's feeding, the unit, and the
+  reason in the platform layer.
+- **35c, done (2026-12-23):** FreeRTOS: the reset, the word in RAM, the watchdog, and the
+  subscription to maintenance, which the firmware lacks today.
+- **35d, done (2026-12-23):** the documents: section 10 of the guide, the cloud guide's
+  example of a restart, and the changelog.
+
 ## 37. A start with storage that takes no writes
 
-Status: **decided** by the owner on 2026-12-23, and built. Sections 35 and
-36 are on branches of their own.
+Status: **decided** by the owner on 2026-12-23, and built. Section 36 is on a
+branch of its own.
 
 ### 37.1 The fault
 

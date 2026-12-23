@@ -27,6 +27,13 @@
  *   off until the cloud enables it, and TAG_PUBLISH_EVERY is refused
  *   (CFG-10). It needs the store (TAG_FLASH_FILE). Each content applied
  *   logs app.recon_applied;
+ * - with TAG_REGISTER, takes maintenance orders (app/ref_maint.h) on
+ *   c2d/{serial}/maint, also while held: an order to restart is done once,
+ *   the LED off, its ID kept, DISCONNECT and the board's reset. The next
+ *   registration has the ID, "last_order" in the "app" section, and why the
+ *   board started: power_on, reset or watchdog;
+ * - runs the board's watchdog, always, which the client's task feeds after
+ *   a step, if the telemetry task runs too;
  * - on a byte on UART0 (qemu_run.py sends one on SIGTERM), disconnects
  *   (DISCONNECT, then close_notify), waits for the socket to send them,
  *   and exits 0, waiting at most 3 s.
@@ -40,7 +47,10 @@
  * (SEC-2); and TAG_UNIX_TIME stands in for SNTP. TAG_FLASH_FILE is the
  * host's file that stands for the store's flash, which QEMU's board
  * hasn't (flash_file.h): without it, the PAL has no store. TAG_FLASH_CUT
- * cuts the power at that program or erase of it.
+ * cuts the power at that program or erase of it. TAG_HANG stops a task
+ * for good on the first start, for the watchdog to cure. A fault ends QEMU with a
+ * code of its own (board.h), which the tests rely on: a product resets
+ * there, with the reason "fault".
  *
  * The measurement build (IOTC_REF_MEASURE; IOTC_FW_MEASURE in
  * firmware/CMakeLists.txt) logs "app.memory" at each connection and at the
@@ -67,6 +77,7 @@
 #include "iotc_token.h"
 #include "recon_cbor.h"
 #include "ref_commands.h"
+#include "ref_maint.h"
 #include "test_entropy.h"
 
 /* The settings area's tags (tests/firmware/area.py writes them). */
@@ -96,6 +107,8 @@ enum {
     TAG_FLASH_CUT,              /* u32: TEST ONLY, cut the power at that flash operation */
     TAG_IO,                     /* u32: 1 for simulated sensors, a button and an LED */
     TAG_IO_FAIL_EVERY,          /* u32 */
+    TAG_WATCHDOG,               /* u32, ms; default WATCHDOG_MS */
+    TAG_HANG,                   /* u32: TEST ONLY, HANG_CLIENT or HANG_TELEMETRY, once registered */
     TAG_FLASH_FAIL              /* u32: TEST ONLY, not 0: the flash refuses every program and erase */
 };
 
@@ -103,6 +116,9 @@ enum {
 #define SLOTS 8                 /* messages the client holds at once (API-5) */
 #define PAYLOAD_MAX 256
 #define STOP_MS 3000U
+#define WATCHDOG_MS 30000U      /* always on; the longest step is far shorter */
+#define HANG_CLIENT 1U
+#define HANG_TELEMETRY 2U
 #define CLOSE_MS 2000U          /* for DISCONNECT and close_notify to leave */
 #define APP_VERSION "1.0.0"
 #define FIRMWARE_VERSION "1.0.0"
@@ -121,6 +137,7 @@ static TaskHandle_t telemetry_task_handle;
 static TaskHandle_t client_task_handle;
 static volatile bool stop_asked;
 static volatile bool stopping;
+static bool restarting;             /* ordered (ref_maint.h) */
 static volatile bool running;       /* the PAL is up: pal_wake() may be called */
 
 /* The settings, NUL-terminated copies of the area's strings. */
@@ -135,6 +152,13 @@ static volatile bool gate_open;   /* no registration, or the cloud has stored it
 static uint8_t qos = 1;
 static volatile uint32_t every;     /* ms between telemetry publishes; 0: none */
 static uint32_t reg_ack_timeout_ms;
+/* The watchdog: the client's loop feeds it after a step, if the telemetry
+ * task has said since the last time that it runs. Both wake at least every
+ * wake_ms, a third of its limit. */
+static board_start_t started_by;
+static uint32_t wake_ms;
+static volatile bool telemetry_runs;
+static uint32_t hang;               /* TEST ONLY: TAG_HANG, on the first start */
 static bool registering;
 static iotc_recon_t recon;
 
@@ -152,6 +176,9 @@ static char reply_topic[96];
 static char event_topic[96];
 static char cmd_topic[96];
 static iotc_sub_t cmd_sub;
+static char maint_topic[96];
+static iotc_sub_t maint_sub;   /* while_held: a held device's maintenance (REG-15) */
+static ref_maint_t maint;
 
 /* --- UART0: the client's log and the application's ---------------------------------- */
 
@@ -312,24 +339,42 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
     }
 }
 
+/* A maintenance order (ref_maint.h). Only noted here: the client
+ * acknowledges the message when this returns, and the loop restarts. */
+static void on_maintenance(void *ctx, const iotc_rx_msg_t *m)
+{
+    ref_order_t order = ref_maint_order(&maint, m->payload, m->payload_len, m->retain);
+
+    (void)ctx;
+    app_log("info", "maintenance", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"order\":\"%s\"",
+            escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, ref_order_name(order));
+}
+
+static void subscribe(iotc_sub_t *sub)
+{
+    /* A subscription the client already holds it makes again itself on
+     * a new session (MQTT-6): then the call says IOTC_E_STATE. */
+    iotc_status_t status = iotc_subscribe(&client, sub);
+
+    if (status != IOTC_OK && status != IOTC_E_STATE) {
+        app_log("warn", "not_subscribed", "\"filter\":\"%s\",\"why\":\"%s\"", sub->filter,
+                iotc_status_name(status));
+    }
+}
+
 static void on_event(void *ctx, const iotc_event_t *e)
 {
     (void)ctx;
     switch (e->type) {
-    case IOTC_EV_CONNECTED: {
+    case IOTC_EV_CONNECTED:
 #ifdef IOTC_REF_MEASURE
         log_memory("connected");
 #endif
-        /* A subscription the client already holds it makes again itself on
-         * a new session (MQTT-6): then the call says IOTC_E_STATE. */
-        iotc_status_t status = iotc_subscribe(&client, &cmd_sub);
-
-        if (status != IOTC_OK && status != IOTC_E_STATE) {
-            app_log("warn", "not_subscribed", "\"filter\":\"%s\",\"why\":\"%s\"", cmd_sub.filter,
-                    iotc_status_name(status));
+        subscribe(&cmd_sub);
+        if (registering) {
+            subscribe(&maint_sub);   /* without registration nothing keeps old orders out (REG-15) */
         }
         break;
-    }
     case IOTC_EV_PUBLISHED:
         for (int i = 0; i < SLOTS; i++) {
             if (slots[i].busy && slots[i].id == e->u.published.id) {
@@ -370,7 +415,13 @@ static void look_at_button(uint32_t now)
 static void wait_for_next(uint32_t ms)
 {
     while (ms != 0U) {
-        uint32_t part = io != NULL && ms > REF_BUTTON_POLL_MS ? REF_BUTTON_POLL_MS : ms;
+        uint32_t most = io != NULL ? REF_BUTTON_POLL_MS : wake_ms;
+        uint32_t part = ms > most ? most : ms;
+
+        if (hang == HANG_TELEMETRY && gate_open) {
+            vTaskSuspend(NULL);
+        }
+        telemetry_runs = true;
 
         if (running && !stopping) {
             look_at_button(pal_now_ms(&pal));
@@ -415,6 +466,9 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
 {
     (void)ctx;
     iotc_json_str(w, "version", APP_VERSION);
+    if (maint.last[0] != '\0') {
+        iotc_json_str(w, "last_order", maint.last);   /* read at the start: it was carried out */
+    }
     return IOTC_OK;
 }
 
@@ -552,6 +606,9 @@ static _Noreturn void stop(void)
 #ifdef IOTC_REF_MEASURE
     log_memory("stopped");
 #endif
+    if (restarting) {
+        board_restart();
+    }
     board_exit(0);
 }
 
@@ -604,6 +661,12 @@ static void client_task(void *arg)
     if (area_u32(settings, TAG_UNIX_TIME, 0) != 0U) {
         iotc_pal_freertos_set_time(&pal, (int64_t)area_u32(settings, TAG_UNIX_TIME, 0));
     }
+    iotc_pal_freertos_set_boot_reason(&pal, started_by == BOARD_POWER_ON    ? "power_on"
+                                            : started_by == BOARD_RESTARTED ? "reset"
+                                                                            : "watchdog");
+    if (registering) {
+        (void)ref_maint_start(&maint, &pal);
+    }
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
     if (status == IOTC_OK && registering) {
@@ -623,6 +686,11 @@ static void client_task(void *arg)
     cmd_sub.filter = cmd_topic;
     cmd_sub.qos = 1;
     cmd_sub.on_message = on_command;
+    (void)snprintf(maint_topic, sizeof(maint_topic), "c2d/%s/maint", iotc_serial(&client));
+    maint_sub.filter = maint_topic;
+    maint_sub.qos = 1;
+    maint_sub.on_message = on_maintenance;
+    maint_sub.while_held = true;
     app_log("info", "started", "\"serial\":\"%s\",\"client_size\":%u,\"flash_ops\":%u", iotc_serial(&client),
             (unsigned int)sizeof(client), (unsigned int)flash.ops);
     running = true;
@@ -634,6 +702,19 @@ static void client_task(void *arg)
 
         (void)ref_uptime_s(&uptime, now);   /* at least every 49 days, for its clock's wrap */
 
+        if (hang == HANG_CLIENT && gate_open) {
+            vTaskSuspend(NULL);
+        }
+        if (maint.asked && !stopping) {
+            iotc_status_t kept;
+
+            ref_io_safe(io);
+            kept = ref_maint_done(&maint, &pal, false);   /* before the restart: never twice */
+            app_log(kept == IOTC_OK ? "info" : "warn", "restarting", "\"order\":\"%s\",\"kept\":%s", maint.next,
+                    kept == IOTC_OK ? "true" : "false");
+            restarting = true;   /* kept or not: a full store may be what the restart is for */
+            stop_asked = true;
+        }
         if (stop_asked && !stopping) {
             stopping = true;
             stop_by = now + STOP_MS;
@@ -643,6 +724,16 @@ static void client_task(void *arg)
             break;
         }
         (void)iotc_step(&client, now, &next);
+        if (telemetry_runs) {   /* after a step, never from a timer (EVT-8) */
+            telemetry_runs = false;
+            board_watchdog_feed();
+        }
+        if ((int32_t)(now + wake_ms - next) < 0) {
+            next = now + wake_ms;
+        }
+        if (maint.asked && !stopping) {
+            next = now;   /* the step brought an order: at once */
+        }
         pal_wait(&pal, next, iotc_wait_for(&client));
     }
     /* What the closed socket still holds, DISCONNECT's close_notify, goes
@@ -704,14 +795,27 @@ int main(void)
     static StackType_t console_stack[CONSOLE_STACK_WORDS];
     const uint8_t *seed;
     size_t seed_len;
+    uint32_t starts, watchdog_ms;
 
+    started_by = board_start_reason(&starts);
+    board_watchdog_start(WATCHDOG_MS);   /* first, so that a start that hangs is one it cures */
     if (!area_open(&settings, iotc_settings_area, AREA_BOARD_SIZE, AREA_SETTINGS_MAGIC)) {
         config_error("no settings area");
     }
     if (!area_get(&settings, AREA_SEED, &seed, &seed_len)) {
         config_error("no entropy seed");
     }
+    /* The seed is the same after a reset: the count makes the numbers new,
+     * such as the ports, while the network still has the old connection. */
+    iotc_test_entropy_seed((const uint8_t *)&starts, sizeof(starts));
     iotc_test_entropy_seed(seed, seed_len);
+    watchdog_ms = area_u32(&settings, TAG_WATCHDOG, WATCHDOG_MS);
+    if (watchdog_ms < 1000U || watchdog_ms > 170000U) {
+        config_error("watchdog: 1000 to 170000 ms");
+    }
+    board_watchdog_start(watchdog_ms);
+    wake_ms = watchdog_ms / 3U;
+    hang = starts == 1U ? area_u32(&settings, TAG_HANG, 0) : 0U;
     setting(&settings, TAG_HOST, host, sizeof(host), "host");
     setting(&settings, TAG_TOKEN, token_label, sizeof(token_label), "token");
     setting(&settings, TAG_KEY, key_label, sizeof(key_label), "key");

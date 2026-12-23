@@ -612,7 +612,11 @@ running the wrong software, never get it.
 A held device can't answer maintenance: the limited policy (section 2)
 lets it publish only its registration and its configuration. You see the
 result in its next registration, by the software's version and the
-restart's reason.
+restart's reason. The reference applications restart on
+`{"op":"restart","id":"r-17"}`, and the next registration has
+`"last_order":"r-17"` in the application's section. So give each order an ID
+of its own, wait for the registration that names it, and tell a person if it
+doesn't come in time.
 
 **Maintenance is the last thing that may fail.** A device that can't be
 updated or restarted from afar is lost. How to build the device's side, with

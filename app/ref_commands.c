@@ -5,13 +5,11 @@
  */
 #include "ref_commands.h"
 
-#include <stdbool.h>
 #include <string.h>
 
 #include "iotc/iotc_json.h"
 
-/* 1 to REF_NAME_MAX characters of [A-Za-z0-9._:-]: none that JSON escapes. */
-static bool name_ok(const char *s, size_t len)
+bool ref_name_ok(const char *s, size_t len)
 {
     if (len == 0U || len > REF_NAME_MAX) {
         return false;
@@ -44,13 +42,13 @@ static bool read_names(const iotc_json_t *j, command_t *c)
 {
     iotc_status_t s;
 
-    if (iotc_json_get_str(j, "do", &c->name, &c->name_len) != IOTC_OK || !name_ok(c->name, c->name_len)) {
+    if (iotc_json_get_str(j, "do", &c->name, &c->name_len) != IOTC_OK || !ref_name_ok(c->name, c->name_len)) {
         return false;
     }
     s = iotc_json_get_str(j, "id", &c->id, &c->id_len);
     if (s == IOTC_OK) {
         c->has_id = true;
-        return name_ok(c->id, c->id_len);
+        return ref_name_ok(c->id, c->id_len);
     }
     if (s == IOTC_E_FORMAT && iotc_json_get_u32(j, "id", &c->id_number) == IOTC_OK) {
         c->has_id = true;

@@ -50,6 +50,7 @@ typedef struct {
 /* The PAL's state. Its fields are the PAL's own. */
 struct iotc_pal {
     iotc_pal_linux_config_t cfg;
+    const char *boot_reason;    /* or NULL */
     pthread_mutex_t lock;
     int wake_fd;                /* an eventfd: pal_wake() */
     int sock;                   /* the client's socket, or -1 */
@@ -90,5 +91,11 @@ void iotc_pal_linux_free(iotc_pal_t *p);
  * local leg (api-design.md, section 18.3); the module reads and writes it
  * itself, without blocking, in its on_step. */
 void iotc_pal_linux_watch(iotc_pal_t *p, int fd, unsigned int want);
+
+/* Why the device last started, for pal_device_info(): a reason of
+ * api/schemas/sections/platform.schema.json, such as "reset", kept by
+ * pointer; or NULL, the default, to leave it out. From the client's
+ * thread, before iotc_connect(). */
+void iotc_pal_linux_set_boot_reason(iotc_pal_t *p, const char *reason);
 
 #endif /* IOTC_PAL_LINUX_H */

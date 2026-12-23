@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FLOORS = ROOT / "scripts/coverage_floors.txt"
-OURS = ("src/", "pal/linux/", "pal/common/", "app/ref_commands.c", "app/ref_io.c")
+OURS = ("src/", "pal/linux/", "pal/common/", "app/ref_commands.c", "app/ref_io.c", "app/ref_maint.c")
 
 
 def measure(build: Path) -> dict[str, tuple[float, float]]:

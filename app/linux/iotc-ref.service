@@ -1,0 +1,51 @@
+# iotc-ref as a systemd service: an example of a client that can be
+# restarted from afar, and comes back when it hangs
+# (docs/maintenance-guide.md; docs/api-design.md, section 35). Set your own
+# paths, user and broker.
+#
+# Its real behaviour, the reboot included, isn't tested yet: only the
+# program's part is, and this file for errors.
+#
+# Two settings belong to the whole system, in /etc/systemd/system.conf, and
+# need a hardware watchdog:
+#   RuntimeWatchdogSec=30    the chip resets a system that hangs
+#   RebootWatchdogSec=2min   and one whose reboot hangs
+[Unit]
+Description=iotc-ref, the reference IoT client
+Wants=network-online.target
+After=network-online.target
+# No limit on the number of starts: a service that gives up is a lost device.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=iotc
+StateDirectory=iotc-ref
+ExecStart=/usr/bin/iotc-ref --host broker.example --port 8883 \
+    --ca /etc/iotc-ref/ca.der --module /usr/lib/softhsm/libsofthsm2.so \
+    --token device --key idevid --pin-file /etc/iotc-ref/pin \
+    --register --state-dir /var/lib/iotc-ref
+
+# Any end starts it again, but not in a tight loop.
+Restart=always
+RestartSec=5
+
+# The client's loop feeds this watchdog. One that hangs is killed and
+# started again.
+WatchdogSec=60
+NotifyAccess=main
+TimeoutStartSec=120
+TimeoutStopSec=10
+
+# The cloud ordered a restart: the program ends with 3, and systemd reboots
+# the system. The program itself has no right to ("+": run as root). To
+# restart only the program, remove the next line.
+ExecStopPost=+/bin/sh -c 'if [ "$EXIT_CODE" = exited ] && [ "$EXIT_STATUS" = 3 ]; then systemctl --no-block reboot; fi'
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

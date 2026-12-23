@@ -14,7 +14,7 @@ from conftest import Firmware
 from dns_server import DnsServer
 from peer import Peer
 
-TESTS = 21  # RUN_TEST()s in firmware/test_pal.c
+TESTS = 22  # RUN_TEST()s in firmware/test_pal.c
 
 
 def closed_port() -> int:
