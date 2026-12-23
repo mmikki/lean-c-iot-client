@@ -65,7 +65,15 @@ SECTIONS
         _ebss = .;
     } > RAM
 
+    /* Neither loaded nor cleared: what outlives a reset (board.c). */
+    .noinit (NOLOAD) :
+    {
+        . = ALIGN(4);
+        *(.noinit*)
+        . = ALIGN(4);
+    } > RAM
+
     _end = .;
     end = .;
-    ASSERT(_ebss + _Main_Stack_Size <= _estack, "RAM overflowed into main()'s stack")
+    ASSERT(_end + _Main_Stack_Size <= _estack, "RAM overflowed into main()'s stack")
 }

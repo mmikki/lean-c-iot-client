@@ -47,6 +47,101 @@ void board_write(const char *s, size_t len)
     }
 }
 
+/* --- Restarts and the watchdog -------------------------------------------------------- */
+
+/* CMSDK's APB watchdog, on the 25 MHz system clock. When its count ends it
+ * raises the NMI, and starts again; at the next end it resets the board. */
+typedef struct {
+    volatile uint32_t load;
+    // cppcheck-suppress unusedStructMember ; the register's place
+    volatile uint32_t value;
+    volatile uint32_t ctrl;
+    volatile uint32_t intclr;
+} cmsdk_watchdog_t;
+
+#define WATCHDOG ((cmsdk_watchdog_t *)0x40008000UL)
+#define WATCHDOG_LOCK (*(volatile uint32_t *)0x40008C00UL)
+#define WATCHDOG_UNLOCK 0x1ACCE551UL
+#define WATCHDOG_INT_AND_RESET 3U
+#define CLOCK_KHZ 25000U
+
+#define AIRCR (*(volatile uint32_t *)0xE000ED0CUL)
+#define AIRCR_SYSRESETREQ 0x05FA0004UL
+
+/* What a reset leaves (.noinit: the start-up doesn't clear it). check
+ * tells it from what RAM holds when the power comes on. */
+#define KEPT_RUNNING 0x52554e21UL
+#define KEPT_ASKED 0x41534b21UL
+
+static struct {
+    volatile uint32_t state;
+    volatile uint32_t starts;
+    volatile uint32_t check;
+} kept __attribute__((section(".noinit")));
+
+static void keep(uint32_t state, uint32_t starts)
+{
+    kept.state = state;
+    kept.starts = starts;
+    kept.check = ~(state ^ starts);
+}
+
+board_start_t board_start_reason(uint32_t *starts)
+{
+    uint32_t state = kept.state;
+    uint32_t n = kept.starts;
+    board_start_t why = BOARD_POWER_ON;
+
+    if (kept.check == ~(state ^ n) && (state == KEPT_RUNNING || state == KEPT_ASKED)) {
+        why = state == KEPT_ASKED ? BOARD_RESTARTED : BOARD_WATCHDOG;
+    } else {
+        n = 0;
+    }
+    *starts = n + 1U;
+    keep(KEPT_RUNNING, *starts);
+    return why;
+}
+
+static _Noreturn void reset(void)
+{
+    __asm volatile("dsb");
+    AIRCR = AIRCR_SYSRESETREQ;
+    __asm volatile("dsb");
+    for (;;) {
+    }
+}
+
+_Noreturn void board_restart(void)
+{
+    __asm volatile("cpsid i");
+    keep(KEPT_ASKED, kept.starts);
+    reset();
+}
+
+void board_watchdog_start(uint32_t ms)
+{
+    WATCHDOG_LOCK = WATCHDOG_UNLOCK;
+    WATCHDOG->load = ms * CLOCK_KHZ;
+    WATCHDOG->ctrl = WATCHDOG_INT_AND_RESET;
+    WATCHDOG_LOCK = 0;   /* a stray write can't stop it */
+}
+
+void board_watchdog_feed(void)
+{
+    WATCHDOG_LOCK = WATCHDOG_UNLOCK;
+    WATCHDOG->intclr = 1;   /* counts from the load again */
+    WATCHDOG_LOCK = 0;
+}
+
+/* The watchdog's count has ended: the reset now, rather than a count
+ * later. If this fails too, that one comes. */
+void NMI_Handler(void);
+void NMI_Handler(void)
+{
+    board_write("board: watchdog\n", 16);
+    reset();
+}
+
 /* ARM semihosting's SYS_EXIT_EXTENDED: the reason "application exit",
  * and the code QEMU exits with. */
 _Noreturn void board_exit(int code)

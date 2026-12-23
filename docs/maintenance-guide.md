@@ -241,17 +241,28 @@ An update path that is tested only when all is well isn't tested. At least:
   and count the restarts. Then hold and refuse the device: it never restarts for
   that. And break only the device's side: it comes back.
 
-## 10. The reference applications: not an example yet
+## 10. The reference applications: one part of three
 
-Today the Linux reference application only logs a maintenance message, and the
-firmware doesn't subscribe to maintenance at all. **Don't copy that as a way to do
-maintenance.** Planned, with a design of its own first, in this order:
+**The restart is an example to copy,** on Linux and FreeRTOS:
 
-1. **Restart,** on Linux and FreeRTOS: the order done once, a stop with a
-   time limit, the watchdog, and the reason in the next registration.
-2. **Update,** with signed software, two places, a trial and the way back,
+| What this guide asks | Where |
+|---|---|
+| An order done once, by its ID (section 3) | `app/ref_maint.h` |
+| The handler left first, the outputs safe, a stop with a time limit (sections 4 and 7) | the main loops of `app/iotc_ref.c` and `app/freertos/iotc_ref_fw.c` |
+| Watchdogs, fed only by real work (section 4) | `app/linux/ref_notify.h` and `iotc-ref.service`; `boards/mps2-an386/board.h` |
+| The reason, and the order, in the next registration | the same; [api-design.md](api-design.md), section 35 |
+
+On Linux, the program that faces the network has no right to reboot: it ends
+with exit code 3, and its systemd unit reboots the system. The program's part is
+tested, with a test in systemd's place. **The unit's real behaviour, the
+reboot included, isn't tested yet:** try it on your system.
+
+**Not an example yet.** Any other order, an update included, is only logged. Planned, each
+with a design of its own first:
+
+1. **Update,** with signed software, two places, a trial and the way back,
    with section 9's list as its tests: first in QEMU, then on the boards.
-3. **The system monitor** (section 5), and its counterpart in the test cloud,
+2. **The system monitor** (section 5), and its counterpart in the test cloud,
    as an option that is off by default.
 
 Updating itself stays outside the client (requirements, "Out of scope").

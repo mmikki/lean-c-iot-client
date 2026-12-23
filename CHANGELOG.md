@@ -18,6 +18,16 @@ the public API.
   second, counted, and one made while held is told when the hold ends; and `{"do":"led","on":true}` switches the LED. A device
   that is held or refused switches it off by itself
   (docs/api-design.md, section 34). The client doesn't change.
+- **A planned restart in the reference applications,** as an example:
+  `{"op":"restart","id":"r-17"}` on `c2d/{serial}/maint`, also while held, is
+  done once. The next registration has the order, `last_order`, and the
+  reason. On Linux `iotc-ref` ends with exit code 3, on which the new example unit,
+  `app/linux/iotc-ref.service`, reboots the system, and feeds systemd's
+  watchdog; the firmware resets its board, and always runs its
+  hardware watchdog (docs/api-design.md, section 35).
+- **The reason for the last start** can be given to both platform layers,
+  `iotc_pal_linux_set_boot_reason()` and
+  `iotc_pal_freertos_set_boot_reason()`, for the registration.
 - **What makes a message a command, configuration or maintenance**
   (docs/cloud-guide.md, section 7), and a guide to updating and restarting
   a device so that it can't be locked out (docs/maintenance-guide.md).

@@ -361,6 +361,21 @@ static void test_the_device_info_has_the_model_and_firmware(void)
     TEST_ASSERT_EQUAL_STRING_LEN("{\"model\":\"SX100\",\"fw\":\"1.2.3\"}", buf, len);
 }
 
+static void test_the_device_info_has_the_boot_reason_once_told(void)
+{
+    char buf[96];
+    iotc_json_writer_t w;
+    size_t len;
+
+    iotc_pal_freertos_set_boot_reason(&pal, "reset");
+    iotc_json_begin(&w, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_device_info(&pal, &w));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_finish(&w, &len));
+    TEST_ASSERT_EQUAL_size_t(56, len);
+    TEST_ASSERT_EQUAL_STRING_LEN("{\"model\":\"SX100\",\"fw\":\"1.2.3\",\"boot\":{\"reason\":\"reset\"}}", buf, len);
+    iotc_pal_freertos_set_boot_reason(&pal, NULL);
+}
+
 static void test_task(void *arg)
 {
     (void)arg;
@@ -390,6 +405,7 @@ static void test_task(void *arg)
     RUN_TEST(test_the_token_is_the_linked_library);
     RUN_TEST(test_the_log_is_a_compact_line);
     RUN_TEST(test_the_device_info_has_the_model_and_firmware);
+    RUN_TEST(test_the_device_info_has_the_boot_reason_once_told);
     board_exit(UNITY_END());
 }
 
