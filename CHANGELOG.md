@@ -38,7 +38,8 @@ the public API.
   old version comes back by itself. `iotc-ref --update-socket` hands the
   order to a small root program, `iotc-update`; the registration has what became
   of it, `update` (docs/api-design.md, section 38). The emulated Linux
-  device has two read-only system partitions, UEFI and GRUB for it.
+  device has two read-only system partitions, UEFI and GRUB for it. A damaged
+  state of the boot loader is repaired, and GRUB never stops at its prompt.
 - **The guide to maintenance** compares when a signature still counts, and
   whether going back is allowed (docs/maintenance-guide.md, section 6).
 - **The reason for the last start** can be given to both platform layers,

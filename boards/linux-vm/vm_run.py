@@ -38,10 +38,11 @@ def command(disk: pathlib.Path, settings: pathlib.Path) -> list[str]:
     layer = settings.with_name(settings.name + ".qcow2")
     if not layer.exists():
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", str(disk), str(layer)], check=True)
-    # The firmware's own settings. Nothing the tests need is in them.
+    # The firmware's own settings, new at each power-on. This firmware writes them as
+    # it starts, and after a power cut in its first 0.6 s it hangs at the next
+    # start, once. Nothing the tests need is in them.
     uefi = settings.with_name(settings.name + ".uefi")
-    if not uefi.exists():
-        shutil.copy(disk.with_name("uefi-vars.fd"), uefi)
+    shutil.copy(disk.with_name("uefi-vars.fd"), uefi)
     # TEST ONLY: what the device's clock says at the start, such as 1970-01-01T00:00:00.
     clock = settings.with_name(settings.name + ".rtc")
     rtc = ["-rtc", f"base={clock.read_text().strip()}"] if clock.exists() else []

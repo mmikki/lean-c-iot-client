@@ -183,6 +183,47 @@ static void test_a_refusal_is_told_from_a_failure(void)
     TEST_ASSERT_EQUAL_INT(UPD_FAILED, upd_why(""));
 }
 
+static void test_a_damaged_boot_state_is_written_anew(void)
+{
+    char state[UPD_BOOT_STATE_LEN + 1U];
+    char *const order = &state[strlen("# GRUB Environment Block\n")];
+
+    for (int trial = 0; trial < 2; trial++) {
+        upd_boot_state_new(state, 'A', trial != 0);
+        TEST_ASSERT_TRUE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+        TEST_ASSERT_EQUAL_INT(trial != 0, upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'B'));
+        upd_boot_state_new(state, 'B', trial != 0);
+        TEST_ASSERT_TRUE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'B'));
+        TEST_ASSERT_EQUAL_INT(trial != 0, upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+    }
+    upd_boot_state_new(state, 'B', false);
+    TEST_ASSERT_EQUAL_MEMORY("# GRUB Environment Block\nORDER=B A\nB_OK=1\nB_TRY=0\nA_OK=0\nA_TRY=0\n###", state, 68);
+    upd_boot_state_new(state, 'A', true);
+    TEST_ASSERT_EQUAL_MEMORY("# GRUB Environment Block\nORDER=A B\nA_OK=1\nA_TRY=1\nB_OK=1\nB_TRY=0\n###", state, 68);
+
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, 0, 'A'));
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN - 1U, 'A'));
+    state[UPD_BOOT_STATE_LEN] = '#';
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN + 1U, 'A'));
+    state[UPD_BOOT_STATE_LEN - 1U] = '\n';
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+    state[UPD_BOOT_STATE_LEN - 1U] = '#';
+    state[500] = '\0';
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+    state[500] = '#';
+    TEST_ASSERT_TRUE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+    order[8] = 'C';
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+    order[8] = 'B';
+    order[0] = 'X';
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+    order[0] = 'O';
+    state[0] = 'x';
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+    memset(state, 0, sizeof(state));
+    TEST_ASSERT_FALSE(upd_boot_state_ok(state, UPD_BOOT_STATE_LEN, 'A'));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -195,5 +236,6 @@ int main(void)
     RUN_TEST(test_versions_compare_by_their_numbers);
     RUN_TEST(test_a_key_is_found_in_its_own_section);
     RUN_TEST(test_a_refusal_is_told_from_a_failure);
+    RUN_TEST(test_a_damaged_boot_state_is_written_anew);
     return UNITY_END();
 }

@@ -13,7 +13,8 @@
  *   install ID VERSION     "ok"; "done": that ID was the last; "busy"; "bad"
  *   works                  "ok": the system on trial stays; "no": there is none
  *
- * At each start of the system it tells the boot loader that the system
+ * At each start of the system it repairs the boot loader's state if that is
+ * damaged, and tells the boot loader that the system
  * works, unless it is on trial: then only "works" does, and without it the
  * system restarts after trial_s, and the boot loader takes the other one.
  *
@@ -50,12 +51,13 @@
 #define IDLE_S 30            /* then it ends: the socket starts it again */
 #define RESTART_WITHIN_S 60  /* for iotc-ref to restart the system in order */
 #define COMMAND_S 60         /* for a short command of RAUC's */
+#define PATH_CAP 128U
 #define TEXT_MAX 16384U      /* a settings file, or what RAUC said */
 
 typedef struct {
     char version[UPD_NAME_MAX + 1U];
     char url[256];
-    char record[128];
+    char record[PATH_CAP];
     char rauc_conf[128];
     char rauc_status[128];
     long trial_s;
@@ -126,33 +128,73 @@ static bool write_all(int fd, const char *b, size_t n)
     return true;
 }
 
-/* A power cut leaves the old record or the new one. One that can't be kept is
- * no reason to stop: the boot loader's state decides what runs. */
-static void keep(void)
+/* A power cut leaves the old file or the new one. */
+static bool replace_file(const char *path, const char *text, size_t len)
 {
-    char text[UPD_TEXT_MAX], tmp[sizeof(conf.record) + 4U];
-    size_t len;
+    char tmp[PATH_CAP + 4U];
     bool ok;
     int fd;
 
-    memcpy(rec.boot, boot, sizeof(rec.boot));
-    len = upd_record_write(&rec, text, sizeof(text));
-    say("state", text);
-    (void)snprintf(tmp, sizeof(tmp), "%s.new", conf.record);
+    (void)snprintf(tmp, sizeof(tmp), "%s.new", path);
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     ok = fd >= 0 && write_all(fd, text, len) && fsync(fd) == 0;
     if (fd >= 0) {
         ok = close(fd) == 0 && ok;
     }
-    if (!ok || rename(tmp, conf.record) != 0) {
-        say("can't keep the state", strerror(errno));
-        return;
+    if (!ok || rename(tmp, path) != 0) {
+        return false;
     }
     *strrchr(tmp, '/') = '\0';
     fd = open(tmp, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd >= 0) {
         (void)fsync(fd);
         (void)close(fd);
+    }
+    return true;
+}
+
+/* A record that can't be kept is no reason to stop: the boot loader's state
+ * decides what runs. */
+static void keep(void)
+{
+    char text[UPD_TEXT_MAX];
+    size_t len;
+
+    memcpy(rec.boot, boot, sizeof(rec.boot));
+    len = upd_record_write(&rec, text, sizeof(text));
+    say("state", text);
+    if (!replace_file(conf.record, text, len)) {
+        say("can't keep the state", strerror(errno));
+    }
+}
+
+/* The boot loader starts a system also without its state (grub.cfg), but
+ * RAUC can't change an empty or overwritten one: no update would ever be
+ * possible again. */
+static void repair_boot_state(void)
+{
+    static char text[TEXT_MAX];
+    char path[PATH_CAP], state[UPD_BOOT_STATE_LEN];
+    int fd;
+    ssize_t n;
+
+    if (!read_text(conf.rauc_conf, text, sizeof(text)) || !upd_ini_get(text, "system", "grubenv", path, sizeof(path)) ||
+        path[0] != '/') {
+        return;
+    }
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    n = fd >= 0 ? read(fd, text, sizeof(text)) : 0;
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+    if (n >= 0 && upd_boot_state_ok(text, (size_t)n, slot)) {
+        return;
+    }
+    upd_boot_state_new(state, slot, rec.state == UPD_TRIAL);
+    if (replace_file(path, state, sizeof(state))) {
+        say("the boot loader's state was damaged, and is written anew", "");
+    } else {
+        say("can't repair the boot loader's state", strerror(errno));
     }
 }
 
@@ -576,6 +618,7 @@ int main(int argc, char **argv)
     if (upd_at_start(&rec, slot, boot)) {
         keep();
     }
+    repair_boot_state();
     if (rec.state == UPD_WENT_BACK) {
         /* Never by itself again, also when every try is used up. */
         (void)rauc_status("mark-bad", "other");

@@ -132,9 +132,12 @@ mke2fs -q -t ext4 -d "$work/update" "$work/update.img" ${update}M
 cat > "$work/early.cfg" <<'EOF'
 search --no-floppy --set=root --label ESP
 configfile ($root)/grub.cfg
+# Not found: never GRUB's prompt.
+sleep 5
+reboot
 EOF
 grub-mkimage -O x86_64-efi -o "$work/BOOTX64.EFI" -p / -c "$work/early.cfg" \
-    part_gpt fat ext2 normal configfile search search_label linux loadenv test regexp echo serial terminal boot
+    part_gpt fat ext2 normal configfile search search_label linux loadenv test regexp echo serial terminal boot sleep reboot
 grub-editenv "$work/grubenv" create
 grub-editenv "$work/grubenv" set ORDER="A B" A_OK=1 A_TRY=0 B_OK=0 B_TRY=0
 truncate -s ${esp}M "$work/esp"

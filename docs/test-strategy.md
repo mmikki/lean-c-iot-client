@@ -290,7 +290,7 @@ flowchart LR
 | Memory errors, leaks and undefined behaviour | Every unit test, and the whole system suite for both MQTT versions and the forwarder, run again on builds with the address, leak and undefined behaviour sanitizers. A report about the device, at any point or at its exit, fails the test that ran it. Their first run found two faults, both fixed: Mbed TLS's pool misaligned on 64-bit devices (upstream-issues.md, UP-16), and the token library called through the wrong function type | 2 and 3: `scripts/check.sh sanitizers`, CI's job `sanitizers` |
 | A power cut in the middle of a write | At every flash operation, the device comes back to what the cloud wants (CFG-6); on Linux, cuts around an order and while the configuration changes | 4: `test_recon.py`, `tests/linux_vm` |
 | A device in a very bad state | A hung program is started again, a crashed kernel and a reboot that hangs are ended by the hardware watchdog, and neither a full disk, a lost data partition nor a hung D-Bus prevents the ordered reboot and the next connection | 4: `tests/linux_vm` |
-| An update that goes wrong | Foreign, expired, too old or other software than ordered is refused. After a power cut, a stuck installation or a version that can't connect, the old system runs, byte for byte as built | 4: `tests/linux_vm/test_update.py` |
+| An update that goes wrong | Foreign, expired, too old or other software than ordered is refused. After a power cut, a stuck installation or a version that can't connect, the old system runs, byte for byte as built. With the boot loader's state damaged, a system starts, and can be updated | 4: `tests/linux_vm/test_update.py` |
 
 **Planned, to make the evidence stronger:**
 - **A revoked server certificate,** refused through a certificate

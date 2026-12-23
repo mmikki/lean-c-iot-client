@@ -59,6 +59,14 @@ int upd_version_cmp(const char *a, const char *b);
 /* A key's value in an INI file, as RAUC's settings and status are. */
 bool upd_ini_get(const char *text, const char *section, const char *key, char *out, size_t cap);
 
+/* The boot loader's state, a GRUB environment block. While `slot` runs it is
+ * usable if it is whole, has an order, and lets that system start. If not,
+ * upd_boot_state_new() writes one in which only the running system may start:
+ * nobody knows what the other one is. On trial, the other is the way back. */
+#define UPD_BOOT_STATE_LEN 1024U
+bool upd_boot_state_ok(const char *state, size_t len, char slot);
+void upd_boot_state_new(char *state, char slot, bool trial);
+
 /* What a failed `rauc install` said: UPD_REFUSED if the bundle was turned
  * down, or else UPD_FAILED. */
 upd_state_t upd_why(const char *said);

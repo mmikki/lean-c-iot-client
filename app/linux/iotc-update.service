@@ -19,7 +19,8 @@ Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=-/update
+# The record, and the boot loader's state if it has to be repaired.
+ReadWritePaths=-/update -/efi
 ProtectHome=yes
 PrivateTmp=yes
 PrivateNetwork=yes

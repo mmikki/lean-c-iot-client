@@ -294,7 +294,8 @@ even if the signature's check doesn't care.
 
 An update path that is tested only when all is well isn't tested. At least:
 
-- cut the power at every step of an update;
+- cut the power at every step of an update, and early in a start;
+- damage the boot loader's state;
 - compare the old software, byte for byte, before and after a trial;
 - update with the clock at 1970, and years ahead;
 - fill the storage, stop every other service, and then update;
@@ -339,6 +340,16 @@ up to two minutes. The client waits by itself, and is watched meanwhile.
   more. The unit starts `reboot.target` instead, and restarts also with D-Bus hung.
 - **A mounted partition read through the kernel isn't the disk's content,** also when it is
   read-only. A check that the old system is unchanged must read the disk itself (`O_DIRECT`).
+
+**Two more, before Linux even runs:**
+
+- **A boot loader that stops at its prompt** needs a visit, and lets whoever has the serial port start anything.
+  Let it try every system that may start, then reset. Damage its state in every way you can think of, and test it.
+  Decide what it does when the state is lost: the example starts what it can, **which may be the older version.**
+  With strict downgrade prevention (section 6), refuse that instead, and accept that such a device needs a visit.
+- **The firmware below it can hang too.** The one in QEMU does, once, after a power cut early in its start. Only a hardware watchdog
+  that runs **from power-on, before any software,** ends that. One that Linux starts comes too late. Ask for it when you choose
+  the board, and cut the power there many times: our tests don't cover your firmware.
 
 **The signed update is an example to copy, on Linux** ([api-design.md](api-design.md), section 38), with
 RAUC, GRUB and two system partitions:

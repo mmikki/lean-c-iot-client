@@ -190,6 +190,40 @@ bool upd_ini_get(const char *text, const char *section, const char *key, char *o
     return false;
 }
 
+#define BOOT_STATE_HEAD "# GRUB Environment Block\n"
+
+/* Is `line` one of the block's lines? */
+static bool has_line(const char *state, size_t len, const char *line)
+{
+    const size_t n = strlen(line);
+
+    for (size_t at = 0; at + n < len; at++) {
+        if ((at == 0U || state[at - 1U] == '\n') && memcmp(&state[at], line, n) == 0 && state[at + n] == '\n') {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool upd_boot_state_ok(const char *state, size_t len, char slot)
+{
+    return len == UPD_BOOT_STATE_LEN && memcmp(state, BOOT_STATE_HEAD, strlen(BOOT_STATE_HEAD)) == 0 &&
+           memchr(state, '\0', len) == NULL && state[len - 1U] == '#' &&
+           (has_line(state, len, "ORDER=A B") || has_line(state, len, "ORDER=B A")) &&
+           has_line(state, len, slot == 'A' ? "A_OK=1" : "B_OK=1");
+}
+
+void upd_boot_state_new(char *state, char slot, bool trial)
+{
+    char text[128];
+    const char other = slot == 'A' ? 'B' : 'A';
+    const int n = snprintf(text, sizeof(text), BOOT_STATE_HEAD "ORDER=%c %c\n%c_OK=1\n%c_TRY=%d\n%c_OK=%d\n%c_TRY=0\n",
+                           slot, other, slot, slot, trial ? 1 : 0, other, trial ? 1 : 0, other);
+
+    memset(state, '#', UPD_BOOT_STATE_LEN);
+    memcpy(state, text, (size_t)n);
+}
+
 upd_state_t upd_why(const char *said)
 {
     /* RAUC has one exit code for all. A text it changes gives UPD_FAILED, and

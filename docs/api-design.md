@@ -6722,6 +6722,19 @@ version, that stays as a rescue. If not, as after a security fix, confirming the
 marks the old one bad, and the boot loader never starts it again. The cost: from then
 on, a fault that shows only later has no second system to go back to.
 
+**The boot loader's state can be damaged too** (added 2026-12-23, from a test of nine kinds of damage). At first GRUB
+then stopped at its prompt: the device needed a visit, and whoever had the serial port could start
+anything. Now:
+
+- **GRUB never ends at its prompt.** Without a usable state it tries system A, then B. A system that
+  doesn't load gives way to the next that may start. If none loads, the device resets and tries again.
+- **`iotc-update` writes a damaged state anew** at its start, beside the old file and then renamed. Only the running system may
+  start then, or both during a trial. Without that, RAUC couldn't switch systems
+  or mark one as good again if the file was empty or overwritten (measured).
+- **The cost:** with the state lost, nobody knows which system was retired, so the older one may start, even
+  below the minimum. The example prefers that to a dead device. A product with strict
+  prevention must decide otherwise. While the state is readable, a retired system never starts, even if the other doesn't load.
+
 **What the example's way doesn't stop:** marking the old version bad is a note in the boot loader's
 own file. Someone with root rights or the disk in their hands can undo it. Strict prevention needs a
 number in hardware that only goes up, checked at each verified start. It depends on the board, and
@@ -6805,14 +6818,16 @@ On the emulated Linux device, on every change. They follow the guide's section 9
 | A running partition changed on purpose | The update goes ahead, and `old_changed` is reported |
 | The clock years behind, or ahead | Known and written down: what is accepted, and whether the download works (38.13) |
 | A fix that no longer allows the old version, then interrupted starts | The old version never starts again |
+| The boot loader's state gone, empty, overwritten, cut short, without an order, or allowing no system | The device starts, the state is whole again, and an update works |
+| The system to start doesn't load | The other starts. If that is retired, the device resets and tries again, and never waits at a prompt |
 | Back over a newer configuration schema | The cloud and the device agree again |
 | `iotc-update` asked for nonsense by `iotc-ref`'s user | Refused |
 
 **What it costs** (development machine, KVM):
 
 - **One Linux device, not two:** section 36's tests run on the same disk.
-- **Time:** 37 tests in just under 4 minutes, in four parts at the same time. One after another they
-  would take about 12. The 13 of section 36 took 3.
+- **Time:** 39 tests in just under 5 minutes, in four parts at the same time. One after another they
+  would take about 13. The 13 of section 36 took 3.
 - **Building** the disk, the three systems and eight bundles: 14 s.
 - An update, from the order to the confirmed registration: about 10 s, of which the installation 2 s.
 - The client isn't touched. The firmware gets the longer order's fields, unused.
@@ -6865,4 +6880,10 @@ version we take, and before the design for FreeRTOS. "Measured" is from the prob
 | With GRUB, each start counts as a try | Measured | Marked good at each start (38.3) |
 | The first install after a start fails without `dm-verity` loaded | Measured | Loaded at the start (38.3) |
 | No support for the Raspberry Pi's boot loader | Documented | A script, on the bench (38.9) |
+| It can't mark or switch systems when the boot loader's state is empty or overwritten | Measured | `iotc-update` repairs it first (38.6) |
 | Linux only | Documented | MCUboot for FreeRTOS (38.9) |
+
+**The emulated firmware has a limit of its own** (measured 2026-12-23). UEFI's firmware in QEMU writes its settings as it
+starts. After a power cut in its first 0.6 s or so, the next start hung, and the one after it worked: four times out of four.
+The tests therefore give it new settings at each power-on, and **don't show what a power cut inside a
+board's firmware does.** The guide's section 10 says what a device needs against it.

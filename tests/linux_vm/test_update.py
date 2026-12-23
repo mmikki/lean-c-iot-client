@@ -239,6 +239,59 @@ def test_power_cuts_around_the_switch_and_the_trial(device, link, handler, cloud
         install(device, handler, cloud, journal, "1.1.0")
 
 
+ENV = "/efi/grubenv"
+DAMAGE = {
+    "gone": f"rm {ENV}",
+    "empty": f": > {ENV}",
+    "zeros": f"head -c 1024 /dev/zero > {ENV}",
+    "random": f"head -c 1024 /dev/urandom > {ENV}",
+    "half": f"truncate -s 512 {ENV}",
+    "no order": f"grub-editenv {ENV} unset ORDER",
+    "none may start": f"grub-editenv {ENV} set A_OK=0 B_OK=0",
+}
+
+
+def test_a_damaged_boot_state_is_repaired(device, link, handler, cloud, journal, updates):
+    """The device starts whatever is left of the boot loader's state, which is
+    whole again after, and can be updated."""
+    start(device, handler, journal)
+    for what, damage in DAMAGE.items():
+        device.sh(f"until grub-editenv {ENV} list | grep -q '^A_TRY=0'; do sleep 0.05; done; {damage}; sync")
+        device.power_off()
+        start(device, handler, journal)
+        device.sh(f"until grub-editenv {ENV} list | grep -q '^A_TRY=0'; do sleep 0.05; done")
+        env = grubenv(device)
+        assert runs(device) == "A", what
+        assert env["ORDER"] == "A B" and env["A_OK"] == "1" and env["B_OK"] == "0", (what, env)
+        assert device.sh(f"stat -c %s {ENV}").strip() == "1024", what
+    install(device, handler, cloud, journal, "1.1.0")
+
+
+def console_says(device, text: str, times: int = 1) -> None:
+    end = time.monotonic() + 40 * SLOW
+    while device.console().count(text) < times:
+        assert time.monotonic() < end, device.console()[-2000:]
+        time.sleep(0.1)
+
+
+def test_a_system_that_does_not_load_gives_way_but_never_to_a_retired_one(
+        device, link, handler, cloud, journal, updates):
+    """B is still empty here. The boot loader never ends at its prompt."""
+    start(device, handler, journal)
+    device.sh(f"grub-editenv {ENV} set ORDER='B A' B_OK=1 B_TRY=0 A_OK=1 A_TRY=0; sync")
+    device.power_off()
+    start(device, handler, journal)
+    assert runs(device) == "A" and "starting system B" in device.console()
+
+    device.sh(f"until grub-editenv {ENV} list | grep -q '^A_TRY=0'; do sleep 0.05; done; "
+              f"grub-editenv {ENV} set A_OK=0; sync")  # retired after a security fix
+    device.power_off()
+    device.start()
+    console_says(device, "no system loads: restarting", times=2)
+    assert "starting system A" not in device.console() and "grub>" not in device.console()
+    device.power_off()
+
+
 def handler_has_one(handler) -> bool:
     try:
         handler.registration(timeout=0.2)
