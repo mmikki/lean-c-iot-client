@@ -70,6 +70,12 @@ def nothing_reached_the_application(cloud, n: int, name: str) -> None:
     assert all(r.get("id") == f"after-{n - 1}" for r in replies), f"{name}: it reached the application: {replies}"
 
 
+def backed_off(delays: list[int]) -> None:
+    """Each delay is drawn from 0 up to a limit (CONN-3): a single one may be
+    0, but not all."""
+    assert min(delays) >= 0 and 0 < max(delays) <= BACKOFF_MAX_MS, delays
+
+
 def stops_as_it_started(device) -> None:
     """A clean stop: no fault, and with the measurement firmware, nothing
     left in the pool or the heap."""
@@ -108,14 +114,16 @@ def test_packets_that_end_the_connection(device, link, mqtt_proxy, cloud):
     """Each is a protocol error: the device closes the connection, backs off
     and connects again."""
     start(device)
+    delays = []
     for n, (name, case) in enumerate(cases(CLOSED).items()):
         for packet in case.packets():
             mqtt_proxy.inject(packet)
         failure = device.wait_for_log("conn.failed", timeout=10)
         assert (failure.get("reason"), failure.get("state")) == ("lost", "connected"), name
-        assert 0 < failure.get("delay_ms") <= BACKOFF_MAX_MS, name
+        delays.append(failure.get("delay_ms"))
         device.wait_connected()
         nothing_reached_the_application(cloud, n, name)
+    backed_off(delays)
     stops_as_it_started(device)
 
 
@@ -138,13 +146,14 @@ def test_hostile_connacks_one_after_the_other(device, link, mqtt_proxy, cloud):
     refused = {name: case.fields for name, case in CONNACKS.items() if case.outcome == CLOSED}
     rule = mqtt_proxy.intercept("CONNACK", sender="server", count=len(refused) + 2)
     device.start(keep_alive=KEEP_ALIVE_S)
+    delays = []
 
     def refuses(name: str, packet) -> None:
         held = rule.wait(timeout=20)
         held.replace(packet(held.fields))
         failure = device.wait_for_log("conn.failed", state="mqtt_connecting", timeout=10)
         assert failure.get("reason") == "lost", name
-        assert 0 < failure.get("delay_ms") <= BACKOFF_MAX_MS, name
+        delays.append(failure.get("delay_ms"))
 
     for name, fields in refused.items():
         refuses(name, lambda own, fields=fields: Packet("CONNACK", {
@@ -152,6 +161,7 @@ def test_hostile_connacks_one_after_the_other(device, link, mqtt_proxy, cloud):
             "properties": {**(own.get("properties") or {}), **fields.get("properties", {})}}))
     for flags in (0xFE, 0x02):   # only the lowest bit is Session Present
         refuses(f"flags {flags:#x}", lambda own, flags=flags: Packet("CONNACK", body=bytes([flags, 0x00, 0x00])))
+    backed_off(delays)
     device.wait_for_log("app.subscribed", ok=True, timeout=20)   # the next is the broker's own
     assert not replies_until_pong(cloud, "after")
     stops_as_it_started(device)
