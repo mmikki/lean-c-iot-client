@@ -144,7 +144,7 @@ added = '^\s*(-[\w.*-]+),?\s*$'
 [[gates]]
 id = "G4"
 paths = ["scripts/check.sh"]
-added = '--suppress=("[^"]*"|\S+)|--checks=(-\S+)'
+added = '--(?:suppress=|checks=(?=-))("[^"]*"|\S+)'
 
 [[gates]]
 id = "G5"
