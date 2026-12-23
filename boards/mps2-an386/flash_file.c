@@ -107,6 +107,9 @@ static int flash_prog(const iotc_flash_t *flash, uint32_t page, uint32_t off, co
     if (!in_range(page, off, len)) {
         return LFS_ERR_INVAL;
     }
+    if (f->failing) {
+        return LFS_ERR_IO;
+    }
     /* The chip programs a row once between erases. */
     for (uint32_t r = 0; r < len; r += FLASH_FILE_ROW) {
         if (!file_read(f, at + r, row, sizeof(row))) {
@@ -131,13 +134,16 @@ static int flash_erase(const iotc_flash_t *flash, uint32_t page)
     if (page >= FLASH_FILE_PAGES) {
         return LFS_ERR_INVAL;
     }
+    if (f->failing) {
+        return LFS_ERR_IO;
+    }
     if (!powered(f)) {
         board_exit(FLASH_FILE_CUT_EXIT);   /* cut before: the page as it was */
     }
     return fill(f, page * FLASH_FILE_PAGE, FLASH_FILE_PAGE, erased) ? 0 : LFS_ERR_IO;
 }
 
-bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at)
+bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at, bool failing)
 {
     volatile uint32_t args[3] = { (uint32_t)path, MODE_RB_PLUS, (uint32_t)strlen(path) };
     volatile uint32_t len_args[1];
@@ -145,6 +151,7 @@ bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at)
     memset(f, 0, sizeof(*f));
     memset(erased, 0xff, sizeof(erased));
     f->cut_at = cut_at;
+    f->failing = failing;
     f->flash.page_size = FLASH_FILE_PAGE;
     f->flash.pages = FLASH_FILE_PAGES;
     f->flash.row_size = FLASH_FILE_ROW;

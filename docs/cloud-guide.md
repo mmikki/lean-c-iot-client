@@ -434,6 +434,15 @@ keep the device, even once you drop older records of your changes; then
 such a domain is in step with you, and you send it what you want, as to
 a new device. The PoC's cloud does both.
 
+**Storage that takes no writes.** A device whose storage is full or
+failing still connects, registers and takes maintenance, but sends no
+report and ignores your changes, as it could keep neither. So a device
+that is registered and connected, and whose full report hasn't come within
+a minute or two, may have a storage fault: raise an alarm, read its log
+(`recon.failed`, `storage`) if you can, and repair it with maintenance.
+Once its storage works, its full report comes by itself, within an hour,
+or at once after a restart.
+
 **The client's domains:**
 - `debug`: log levels by module
   ([debug.schema.json](../api/schemas/recon/domains/debug.schema.json)),

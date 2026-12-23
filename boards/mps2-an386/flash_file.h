@@ -10,6 +10,9 @@
  * start, the firmware stops with FLASH_FILE_CUT_EXIT. A program cut leaves
  * its rows as zeros, as the board's driver reads a row whose ECC fails
  * (iotc_flash.h); an erase cut leaves its page as it was.
+ *
+ * A flash worn out, for the tests: with failing, every program and erase
+ * is refused and changes nothing, while reads go on.
  */
 #ifndef FLASH_FILE_H
 #define FLASH_FILE_H
@@ -29,11 +32,12 @@ typedef struct {
     int handle;         /* semihosting's */
     uint32_t ops;       /* programs and erases since the start */
     uint32_t cut_at;    /* from 1; 0: none */
+    bool failing;
     uint32_t refused;   /* programs the chip would refuse: a row not erased */
 } flash_file_t;
 
 /* Open the file at path, the host's, as f's flash: a new one is made,
  * erased. false if the host refuses it. */
-bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at);
+bool flash_file_open(flash_file_t *f, const char *path, uint32_t cut_at, bool failing);
 
 #endif /* FLASH_FILE_H */

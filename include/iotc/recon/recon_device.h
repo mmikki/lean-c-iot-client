@@ -200,7 +200,10 @@ typedef struct {
 
 /* The device at a start: what storage holds, a new block of report
  * numbers, and the recovery of a local edit that power cut short. Empty
- * storage, or storage without the counters, is a new life (2.3). */
+ * storage, or storage without the counters, is a new life (2.3).
+ * RECON_E_STORAGE if storage refused a write: the domains it has can be
+ * read, but nothing may be sent, received or edited, as the numbers aren't
+ * kept, until a later call says RECON_OK. */
 recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const char *serial);
 
 /* Manufacture, or a firmware update that brings a domain: its first

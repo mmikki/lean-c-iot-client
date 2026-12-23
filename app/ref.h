@@ -23,6 +23,9 @@ extern uint32_t every;
 /* --fallback-span-ms: the mqtt domain's fallback span, for tests; 0: the
  * default. The reconciled model's only. */
 extern uint32_t fallback_span_ms;
+/* --storage-retry-ms: how soon a start storage refused is tried again, for
+ * tests; 0: the default. The reconciled model's only. */
+extern uint32_t storage_retry_ms;
 
 /* One JSON line on stderr: {"level":...,"module":"app","event":"app.<event>", then fields. */
 void app_log(const char *level, const char *event, const char *fields, ...);

@@ -213,9 +213,20 @@ the public API.
   end (under Added): the struct grows. Code that sets it to zero, with
   `memset()` or an initializer, keeps the default; rebuild against the
   new header.
+- **`iotc_recon_init()` no longer fails when storage does** (under Fixed):
+  code that took `IOTC_E_INTERNAL` for a storage fault should look for
+  `recon.failed` with `storage` instead. `iotc_recon_config_t` grows by
+  `storage_retry_ms`, at its end; 0 keeps the default.
 
 ### Fixed
 
+- **A full or failing storage no longer locks a device out:** with the
+  reconciled model, a start whose write storage refused failed, and
+  `iotc-ref` exited, for good. The device now starts with the configuration
+  storage has, connects, registers and takes maintenance. It reports
+  nothing and takes no change, as it could keep neither, and goes on by
+  itself once storage takes the write, which it tries after a minute, then
+  less often, up to an hour apart (RCN-14; docs/api-design.md, section 37).
 - **Mbed TLS's pool is aligned for 64-bit devices,** such as the
   Raspberry Pi: Mbed TLS's default alignment, 4 bytes, fits a 32-bit
   device only, and on a 64-bit one its block headers and blocks could be

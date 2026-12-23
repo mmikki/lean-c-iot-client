@@ -361,6 +361,9 @@ iotc_status_t pal_store_write(iotc_pal_t *p, const char *name, const iotc_blob_t
     if (p->store.write_fails != IOTC_OK) {
         return p->store.write_fails;
     }
+    if (p->store.writes == p->store.fail_at) {
+        return IOTC_E_INTERNAL;
+    }
     for (size_t k = 0; k < n; k++) {
         if (parts[k].len > sizeof(data) - len) {
             return IOTC_E_TOO_LARGE;

@@ -20,6 +20,7 @@
 typedef struct {
     bool none;                  /* no storage: IOTC_E_NOT_FOUND */
     iotc_status_t write_fails;  /* if not IOTC_OK, what each write returns */
+    unsigned int fail_at;       /* if not 0, this write fails alone, counted as writes counts */
     unsigned int writes, erases;
     struct {
         char name[40];

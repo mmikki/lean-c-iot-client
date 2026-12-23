@@ -11,6 +11,7 @@
  *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
  *            [--backoff-refused-max MS] [--fallback-span-ms MS]
+ *            [--storage-retry-ms MS]
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
@@ -145,6 +146,7 @@ static uint8_t qos = 1;
 static uint32_t seq;
 uint32_t every;                 /* ms between telemetry publishes; 0: none */
 uint32_t fallback_span_ms;      /* 0: the reconciled model's default */
+uint32_t storage_retry_ms;      /* the same */
 static iotc_reg_t reg;
 static uint32_t reg_ack_timeout_ms;    /* 0: the module's default */
 #ifdef IOTC_REF_FWD
@@ -643,7 +645,7 @@ int main(int argc, char **argv)
         { "will", required_argument, NULL, 'W' }, { "proxy", required_argument, NULL, 'X' },
         { "proxy-auth-file", required_argument, NULL, 'U' }, { "state-dir", required_argument, NULL, 'D' },
         { "io", required_argument, NULL, 'I' }, { "io-fail-every", required_argument, NULL, 'E' },
-        { NULL, 0, NULL, 0 },
+        { "storage-retry-ms", required_argument, NULL, 'G' }, { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -707,6 +709,7 @@ int main(int argc, char **argv)
         case 'R': cfg.backoff.refused_ms = number(optarg); break;
         case 'N': cfg.backoff.refused_max_ms = number(optarg); break;
         case 'L': fallback_span_ms = number(optarg); break;
+        case 'G': storage_retry_ms = number(optarg); break;
         case 'd': pc.dns_servers = optarg; break;
         case 'o': pc.dns_timeout_ms = number(optarg); break;
         case 'T': pc.dns_tries = number(optarg); break;

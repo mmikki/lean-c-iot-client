@@ -281,7 +281,16 @@ checked for it. A damaged record is treated as missing: a domain starts
 again from its initial content and the cloud sends it again, damaged
 counters start a new life, and an audit event damaged, or of a domain
 damaged, is counted among the lost, so the audit still accounts for it.
-The start logs how many it found (`recon.started`, `damaged`). (Found by
+The start logs how many it found (`recon.started`, `damaged`).
+
+**Storage that refuses the start's writes,** full or failing, doesn't
+stop the device: it must stay in reach for the repair. It starts with the
+contents storage has, or the initial ones, connects and registers. It
+sends no report, as a number not kept would be used again after a
+restart, and the cloud would drop the new report as a late copy; it takes
+no change or local edit, as it couldn't keep one. It tries the start
+again, and once storage takes it, sends its full report under the stored
+life (api-design.md, section 37). (Records with a CRC: found by
 the fuzz target `fuzz_recon`, with bits flipped in storage, after
 0.2.0: api-design.md, section 26.)
 

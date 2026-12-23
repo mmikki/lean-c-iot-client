@@ -124,6 +124,36 @@ def test_a_restart_applies_what_the_store_kept_and_a_new_cloud_fetches_it(device
     device.expect_no_log("store.failed", duration=0)
 
 
+def test_a_failing_flash_leaves_the_device_reachable_with_its_configuration(device, link, handler, cloud, tmp_path):
+    """A flash that takes no more writes: the device starts, with what the
+    store has, and registers. It reports nothing under a number it can't
+    keep; with a flash that works again, it goes on where it was."""
+    flash = tmp_path / "flash.bin"
+    bridge = Bridge(cloud, SERIAL)
+    start(device, flash)
+    bridge.registered(handler, timeout=20)
+    seq = bridge.take("state", timeout=20)["seq"]
+    bridge.desire({"enabled": True, "interval_s": 1})
+    bridge.take("state")
+    stop(device)
+
+    start(device, flash, flash_fail=1)
+    device.wait_for_log("recon.failed", recon_why="storage", level="error")
+    device.wait_for_log("app.started")
+    bridge.registered(handler, timeout=20)
+    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()  # its telemetry, every second as configured
+    device.expect_no_log("recon.sent", duration=2)
+    stop(device)
+
+    start(device, flash)
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    bridge.registered(handler, timeout=20)
+    report = bridge.take("state", timeout=20)
+    assert report["domains"]["telemetry"]["n"] == 1
+    assert report["seq"] > seq
+    assert bridge.record.status["telemetry"] == OK
+
+
 @pytest.fixture
 def fresh_cloud(journal, broker, server_ca, other_ca):
     """A cloud of its own for each run, as the `cloud` fixture's: it sees
