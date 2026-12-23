@@ -4,8 +4,9 @@
 # the default Mbed TLS configuration), the unit tests, and static
 # analysis (CODE-1, TEST-1, D-17); the unit tests' coverage of each source
 # file, against its floor in scripts/coverage_floors.txt (scripts/coverage.py,
-# MQTT 5 build only; its figures are in build/check-coverage.log); the core at every log level and the log
-# decoder (LOG-3); the code size on a Cortex-M4 against MEM-2's budgets
+# MQTT 5 build only; its figures are in build/check-coverage.log); the core at every log level, the log
+# decoder (LOG-3) and the log contract, whose three forms must agree
+# (LOG-2, scripts/check_log_contract.py); the code size on a Cortex-M4 against MEM-2's budgets
 # (scripts/size.sh tls12); the fuzz targets, briefly, with libFuzzer (SEC-1;
 # IOTC_FUZZ_SECONDS each, 30 by default); the reconciliation's proof of
 # concept (poc/config-reconciliation), its model and the cloud the system
@@ -71,7 +72,7 @@ for s in $steps; do
     size)     step size $run scripts/size.sh tls12 ;;
     fuzz)     step fuzz $run sh -c "cmake --preset fuzz >/dev/null && cmake --build --preset fuzz && for t in fuzz_local_leg fuzz_rules fuzz_recon fuzz_licence fuzz_reg; do mkdir -p build/fuzz/corpus/\$t && build/fuzz/tests/fuzz/\$t -max_total_time=$fuzz_s -timeout=5 -print_final_stats=1 build/fuzz/corpus/\$t tests/fuzz/corpus/\$t || exit 1; done" ;;
     poc)      step poc $run sh -c 'for d in py c; do RECON_DEVICE=$d python3 -m pytest -p no:cacheprovider -q poc/config-reconciliation || exit 1; done' ;;
-    decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl' ;;
+    decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl && python3 scripts/check_log_contract.py' ;;
     cppcheck) step cppcheck $run sh -c 'ours() { python3 -c "import json,sys; json.dump([e for e in json.load(open(sys.argv[1])) if \"/third_party/\" not in e[\"file\"] and \"/build/\" not in e[\"file\"]], open(sys.argv[2], \"w\"))" $1/compile_commands.json $1/ours.json; }; check() { cppcheck --project=$1/ours.json --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 -q --suppress="*:*third_party/*" --suppress=normalCheckLevelMaxBranches --suppress="constParameterPointer:*tests/unit/fake_pal.c"; }; for p in gcc gcc311; do cmake --preset $p >/dev/null && ours build/$p && check build/$p || exit 1; done; scripts/firmware.sh --configure && ours build/fw && check build/fw' ;;
     tidy)     step tidy $run sh -c 'for p in clang clang311; do skip=""; [ $p = clang311 ] && skip="-path src/fwd -prune -o -path tests/fuzz -prune -o -name test_local_leg.c -prune -o -name test_rules.c -prune -o -name test_fwd.c -prune -o -name test_fwd_linux.c -prune -o"; cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -path pal/freertos -prune -o $skip -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done; scripts/firmware.sh --configure && clang-tidy -p build/fw --quiet --checks=-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling --extra-arg=--target=arm-none-eabi --extra-arg=-isystem/usr/lib/arm-none-eabi/include pal/freertos/*.c pal/freertos/token/*.c firmware/*.c app/freertos/*.c boards/mps2-an386/*.c' ;;
     system)   step system $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset fwd >/dev/null && cmake --build --preset fwd >/dev/null && IOTC_REF=build/fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;

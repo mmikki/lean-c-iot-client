@@ -265,7 +265,7 @@ on the basis of the numbers.
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
 | LOG-1 | M | P | The client reports events through the PAL's log function: event ID, severity and a few typed fields. Formatting is the PAL's job. | Done | `iotc_pal.h`, `test_log.c` |
-| LOG-2 | M | P | The events form a versioned log contract, so tests can rely on them (tiny-test-harness LOG-3, LOG-4). | Done | `test_log.c` |
+| LOG-2 | M | P | The events form a versioned log contract, so tests can rely on them (tiny-test-harness LOG-3, LOG-4). | Done | `test_log.c`; `check_log_contract.py`; every event in the system, firmware and Linux device tests, against `log-events.toml` |
 | LOG-3 | M | P | Log levels and text can be removed at build time to save space. | Done | `test_log.c`, `qemu_run.py` |
 | LOG-4 | M | P | Logs never contain secrets: no PINs, keys or message payloads unless a debug build asks for them. | Done | `test_forwarder.py` (`test_the_logs_hold_no_secrets`) |
 | LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. | Done | `iotc_stats()`, `test_connect.c` |

@@ -20,9 +20,9 @@ for these, the public API:
   the configuration, and [api/asyncapi-simple.yaml](../api/asyncapi-simple.yaml),
   the simple model kept for teaching, with their schemas in
   `api/schemas/`, which the cloud's side is built against.
-- **The log events** in [log-events.md](log-events.md), and the
-  compact log's numbers (`pal/include/iotc_log_ids.h`), which tests and
-  monitoring read.
+- **The log events** in [log-events.md](log-events.md) and, for
+  programs, [log-events.toml](log-events.toml), and the compact log's
+  numbers (`pal/include/iotc_log_ids.h`), which tests and monitoring read.
 - **The forwarder's local file**, `api/schemas/fwd-local.schema.json`.
 
 Not part of it: everything under `src/`, the platform layers' internals

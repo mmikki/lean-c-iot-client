@@ -39,7 +39,7 @@ sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 | [docs/config-simple.md](docs/config-simple.md) | The simple configuration model, kept for teaching |
 | [docs/configuration-models.md](docs/configuration-models.md) | The two models side by side, for students: the same tasks, what each costs |
 | [docs/test-strategy.md](docs/test-strategy.md) | How it is tested: five levels, each defined by what it proves, from the build to the hardware bench, and how a product can be tested the same way |
-| [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read |
+| [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read. [docs/log-events.toml](docs/log-events.toml) is the same for programs: the tests check every event against it |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
 | [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
@@ -80,7 +80,7 @@ runs:
 | `unit` | The unit tests, with Unity and a fake platform layer; the store on LittleFS again under the address and undefined behaviour sanitizers |
 | `coverage` | The unit tests again with gcc's coverage; each file's lines and branches against its floor in `scripts/coverage_floors.txt` |
 | `levels` | The core compiles at every build-time log level |
-| `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected |
+| `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected; and the log contract agrees with its numbers and its document (`scripts/check_log_contract.py`) |
 | `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
 | `fuzz` | libFuzzer on the forwarder's local leg and rules (`tests/fuzz`), with the sanitizers |
 | `cppcheck`, `tidy` | Static analysis |
@@ -142,7 +142,7 @@ tests/linux_vm/   the Linux device's tests, in QEMU
 tests/fuzz/       fuzz targets and their seeds
 tests/size/       the code-size build (MEM-2)
 tests/log/        a compact log and its decoding
-scripts/          check.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py
+scripts/          check.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
 ```
 
 [docs/architecture.md](docs/architecture.md), section 3, has the full

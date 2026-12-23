@@ -1,7 +1,7 @@
 """Fixtures for the system tests (docs/api-design.md, section 14, 5c): the
 reference application, iotc-ref, as the device under test, with its IDevID
 in a SoftHSM2 token, or a TPM's, as a factory leaves it, against Mosquitto
-or EMQX, through tiny-test-harness 0.8.0.
+or EMQX, through tiny-test-harness.
 
     device -> link (TcpProxy) -> [mqtt_proxy (MqttProxy)] -> broker (Mosquitto or EMQX)
                                                                ^
@@ -77,6 +77,7 @@ sys.path.insert(0, str(ROOT / "api"))
 from check_api import payload_validator  # noqa: E402  the contract's own schemas
 IOTC_REF = Path(os.environ.get("IOTC_REF", ROOT / "build/gcc/iotc-ref"))
 IOTC_REF_SIMPLE = IOTC_REF.with_name("iotc-ref-simple")
+LOG_CONTRACT = ROOT / "docs/log-events.toml"
 V311 = os.environ.get("IOTC_MQTT_V311") == "1"
 TOKEN = os.environ.get("IOTC_TOKEN", "softhsm")
 BROKER = os.environ.get("IOTC_BROKER", "mosquitto")
@@ -471,12 +472,13 @@ def handler(cloud) -> CloudHandler:
 
 
 class Device(DutProcess):
-    """iotc-ref, or iotc-ref-simple. start() takes extra command-line options."""
+    """iotc-ref, or iotc-ref-simple. start() takes extra command-line options.
+    Every event it logs is checked against the log contract (LOG-2)."""
 
     def __init__(self, journal, binary: Path, options: list[str], env: dict[str, str]):
         self.binary = binary
         self.options = options
-        super().__init__(journal, [binary, *options], name="device", env=env)
+        super().__init__(journal, [binary, *options], name="device", env=env, contract=LOG_CONTRACT)
 
     def start(self, *extra: str | int) -> Record:
         self.command = [str(part) for part in (self.binary, *self.options, *extra)]

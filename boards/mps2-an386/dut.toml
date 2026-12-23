@@ -14,7 +14,9 @@ command = ["python3", "-I", "../../tests/firmware/qemu_run.py", "{firmware}"]
 # An image flashed at an address, such as the settings or the token area,
 # is loaded into memory there at each start.
 load = ["-device", "loader,file={firmware},addr={address},force-raw=on"]
-# The board's own lines aren't log records.
-log_contract = false
+# Every event is checked against the log contract. The board's own lines
+# aren't events.
+contract = "../../docs/log-events.toml"
+plain_lines = true
 # exit: the firmware's exit code reaches the test, through semihosting.
 capabilities = ["ethernet", "exit"]

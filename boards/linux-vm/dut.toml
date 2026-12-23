@@ -11,6 +11,8 @@ id = "SN-0001"
 command = ["python3", "-I", "vm_run.py", "{firmware}"]
 # At address 0: the settings' disk, as a factory leaves it.
 load = ["{firmware}"]
-# Lines of the system's own aren't log records.
-log_contract = false
+# Every event is checked against the log contract. Lines of the system's own
+# aren't events.
+contract = "../../docs/log-events.toml"
+plain_lines = true
 capabilities = ["ethernet"]
