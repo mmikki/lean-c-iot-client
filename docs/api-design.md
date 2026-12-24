@@ -7312,7 +7312,7 @@ The owner's rule from 38.6 holds: **the new version decides.** Here it can be en
 - **An ordinary release keeps the number:** the old version stays as a rescue, and starts by itself if the new one is damaged.
 - **A security fix raises it:** the old version never starts again. That is strict prevention, for the releases that need it.
 - **How strong it is depends on where the number is kept.** In ordinary flash, firmware that has been taken over could put it back. In memory that can only be
-  written once, or that is locked until the next reset, it couldn't. What the Nucleo offers is to be checked.
+  written once, or that is locked until the next reset, it couldn't. Section 41 proposes the Nucleo's.
 - **An order for an older version is refused.** To go back on purpose, the maker signs the old software again with a higher number.
 - **Going back by someone at the device** isn't in the example. It would need a path into the boot loader that can't be repaired later. With the
   Nucleo's debug port open, its flash can be written anyway; a product closes it.
@@ -7429,3 +7429,166 @@ The present firmware tests go on without the boot loader, so they stay as fast a
   The firmware's tests run in four parts at the same time, as the Linux device's do (`scripts/device-tests.sh`): 98 tests in 5 min 39 s on the
   development machine.
 - **Later:** the Nucleo.
+
+## 41. The Nucleo's part of the signed update
+
+Status: **decided** by the owner on 2026-12-24 (41.10). No board has run it. It answers what section 40 left open: where the counter is safe
+(40.7), how the boot loader is kept from being changed, and how the debug port is closed. It belongs to the boot loader, the board port and a product's
+production line. The client library doesn't change.
+
+What is said of the chip, an STM32C5A3, is read from ST's documents, not measured: the reference manual [RM0522](https://www.st.com/resource/en/reference_manual/rm0522-stm32c5-series-armbased-32bit-mcus-stmicroelectronics.pdf)
+(revision 1, "RM" below), the [datasheet](https://www.st.com/resource/en/datasheet/stm32c5a3zg.pdf) and the [errata sheet ES0677](https://www.st.com/resource/en/errata_sheet/es0677-stm32c59xc5a3-device-errata-stmicroelectronics.pdf).
+
+### 41.1 The chip's four protections
+
+| Protection | What it does | What undoes it |
+|---|---|---|
+| **Hidden pages** (HDP, RM 6.5.1) | One run of pages in each half of the flash that only the code started first can use. Once that code moves on, nobody can read, run, write or erase them | Only a reset, and then the first code runs again |
+| **Write protection** (WRP, RM 6.5.5) | Pages, two at a time, that nobody can write or erase | An option byte, while the chip is open |
+| **A fixed start** (BOOTADD, BOOT_LOCK, RM 4.1) | Every reset starts at one address | An option byte, while the chip is open |
+| **A closed chip** (RDP level 2, RM 6.5.7) | No debug port, no ST boot loader, and the three above can't be changed | The maker's 128-bit key, if one was set, and then the flash is erased. Without a key, nothing |
+
+**They only hold together.** While the chip is open, firmware that was taken over can change the start address to code of its own, and that code runs first after
+the next reset, with the hidden pages open to it. **Closing the chip is what makes the other three count.**
+
+### 41.2 Where the counter lives
+
+| Place | Can taken-over firmware lower it? | Can it raise it, so that no version starts? | |
+|---|---|---|---|
+| Ordinary flash, as in QEMU today | Yes | Yes | The example's gap (40.7) |
+| Memory that is written once (OTP) | No | **Yes,** and for ever. Its lock is permanent too, so it can't be open for the boot loader only | Trades one attack for a worse one |
+| The backup registers | Yes | Yes | And they need a battery |
+| The data flash (EDATA) | Yes | Yes | It can't be hidden or protected (RM 6.5.6) |
+| **A hidden page** | **No** | **No** | Only the boot loader reaches it |
+
+**Proposed: a hidden page.** It fits what we have: only the boot loader raises the counter, at the first start after a version was confirmed (40.7).
+
+**One thing must change for it.** Today the firmware also reads the counter, to refuse an order for a version that couldn't start. A hidden page reads as zeros, and our
+code would take those for a full page of spoiled rows, so it would refuse every version with a counter above 0. So the
+boot loader hands over in RAM, at a fixed address, the number and whether it can still be raised. It is information only: the boot loader never trusts it back.
+
+### 41.3 The layout, checked
+
+The first 64 KB of 40.3 stay the boot loader's, and take in the counter:
+
+| Address | Size | Content | Hidden | Write-protected |
+|---|---|---|---|---|
+| 0 | 48 KB | MCUboot, 20 KB today | Yes | Yes |
+| 48 KB | 8 KB | Spare | Yes | No |
+| 56 KB | 8 KB | The counter | Yes | No: the boot loader writes it |
+| 64 KB and up | | As in 40.3 | No | No |
+
+| 40.3 assumed | ST says |
+|---|---|
+| Pages of 8 KB, rows of 16 bytes | Yes (RM 6.2) |
+| One half runs while the other is written | Yes. In the same half, reading waits until the write ends |
+| How long an erase takes: left open | 2 ms a page, 20 µs a row, typically (datasheet, tables 41 and 42). So even the store's writes in the running half are short waits |
+| The store's guess of 10,000 erases a page | 10,000, over the whole temperature range |
+| A row cut by a power loss reads as an error | "Not guaranteed". An error that can't be corrected raises an interrupt that can't be ignored (NMI). **The boot loader needs that handler too,** or one bad row stops every start |
+
+### 41.4 The start, step by step
+
+```mermaid
+sequenceDiagram
+    participant H as Chip
+    participant B as Boot loader
+    participant L as ST's library, in the chip
+    participant F as Firmware
+    H->>H: starts the watchdog
+    H->>B: reset: the fixed address
+    B->>B: sets the watchdog to 30 s
+    B->>B: checks and chooses a version
+    B->>B: raises the counter, if that version is confirmed
+    B->>F: leaves in RAM: the counter, the protections
+    B->>L: jump to it, and hide
+    L->>L: hides the pages until the next reset
+    L->>F: starts it
+```
+
+- **The jump goes through ST's library** (RM 6.6.2), as the boot loader can't hide the code that it is running itself. It moves on to the last level, where the
+  firmware can't change what is hidden. The library also switches on a region of the memory protection unit, which the firmware's start-up has to know of.
+- **The chip can start the watchdog itself** (option IWDG_SW). Then a boot loader that hangs in its first instructions is reset too. The first limit is short, about half a
+  second, so setting it is the first thing the boot loader does.
+- **The time limit of a trial stays weak** (40.6). The watchdog's longest time is about two minutes, not 15, so it can't keep that limit by itself.
+
+### 41.5 Closing the debug port
+
+Closing is a step of production, not of the firmware. **The example never closes a chip by itself:** a mistake there can't be repaired from afar.
+
+| | Without a key | With a key |
+|---|---|---|
+| Opening it again | Never, by anyone | With the key, at the chip's pins. The flash is erased first |
+| Someone with the board | Can't read or replace anything through the port | The same. With the key: an empty board, without its identity |
+| A returned device | Can't be examined or used again | Can be used again. ST can examine it too |
+| What has to be guarded | Nothing | The keys, one for each device |
+| If something closes it by mistake | The board is lost, unless its firmware is good | It can be saved |
+
+**Proposed: with a key of its own for each device,** and the guide says when to go without. The last row matters more than it seems: any software on an open chip
+can close it (RM 6.5.8). Firmware that was taken over could close an open device for good.
+
+**The order in production:**
+
+1. Write the boot loader, the first version, the settings and the identity.
+2. Set the key, and check that it is accepted (RM 6.5.9). After step 5 it is too late.
+3. Set the write protection, the hidden pages, the watchdog, the start address and its lock.
+4. Restart, and let the device register once, so that a bad one is found while it can still be mended.
+5. Close the chip, restart, and check that the port is shut and that the device registers again.
+
+**The cloud should see a device that was forgotten.** Proposed: the boot loader reads the chip's options at each start, and the registration says
+`"protected": true` or `false`. It starts either way, as refusing would turn a mistake in production into a dead device. Taken-over firmware
+can lie here. It is there to find mistakes, not attacks.
+
+### 41.6 What it protects against then
+
+| Who | Open chip, as the example runs | Closed chip |
+|---|---|---|
+| Someone inside the firmware | Can replace the boot loader, or lower the counter | Can do neither. A reset starts only the maker's software |
+| | Can close it for good, if no key is set | Nothing left to close |
+| | Can erase both versions, so that the device needs a visit | **Still can** |
+| Someone with the board | Reads and writes everything | Is kept out of the port. Attacks on the chip itself, such as disturbing its supply, are outside this example |
+| Someone with a stolen signing key | As in 40.9 | As in 40.9: this protection makes the keys in the boot loader permanent too |
+
+**A fault in the boot loader is permanent as well.** That was so in 40.10, but an open chip could at least be mended with a cable. A closed one can only be opened with its key, and is empty then.
+
+### 41.7 Found on the way: Ethernet at 144 MHz
+
+ST's errata sheet says that Ethernet may corrupt both its registers and its data when the chip runs at 144 MHz, its full speed, and gives no workaround (ES0677, 2.2.4 and 2.2.5).
+**Proposed: the board port runs slower.** The sheet doesn't say which speed is safe, so the board's tests have to show it. What it costs is mostly the
+time of the TLS handshake.
+
+### 41.8 Tests
+
+| Where | What |
+|---|---|
+| **QEMU, now** | The flash's model hides the first 64 KB once the firmware runs: reads give zeros, writes fail. All of section 40's tests go on passing, and an order for a version below the counter is still refused without a restart |
+| QEMU, now | An unreadable row at each place the boot loader reads: it still starts what is good |
+| The bench's board, open | Hidden pages, write protection and the watchdog's start by the chip: all three can be undone on an open chip. Power cuts within a row and an erase. The speed at which Ethernet is reliable |
+| **A second board, by hand** | The production steps of 41.5, that the port is then shut, and that the key opens an empty chip |
+
+The bench's rule stays: **its tests never close a chip** ([architecture.md](architecture.md), section 10.3). They set a key on the bench's board first, so that a mistake can't lose it.
+
+To check on the board, as the documents leave it open or in doubt:
+
+- Whether the hidden area ends where the manual says. A [user reports](https://community.st.com/stm32-mcus-security-36/reading-flash-ext-user-base-gives-always-0-from-user-application-after-oemirot-jumped-with-exithdplib-pfunc-jumphdplvl2-167282) more pages hidden than set, without an answer from ST that we found.
+- Whether FreeRTOS runs well after the library's jump, with that memory region on.
+- How long the signature check takes, and whether the watchdog's first half second is enough before it is set.
+- Which tool can send the key. ST's own should; whether probe-rs can isn't checked.
+
+### 41.9 Alternatives considered
+
+- **ST's own root of trust for this chip** (OEMiRoT). It is there to do much the same. It would tie the example to one maker and couldn't run in QEMU, which was the reason against it in 40.1.
+- **Two boot loaders,** the second one replaceable, so that a fault in it can be mended. The chip has a level for it. It adds a second thing that can fail at every start. Not for an example.
+
+### 41.10 The owner's answers (2026-12-24)
+
+1. **The counter in a hidden page** (41.2), handed over in RAM: yes.
+2. **Closing with a key for each device** (41.5) as the example's advice, going without as the integrator's choice: yes.
+3. **The registration says whether the device is protected,** and an unprotected one still starts: yes.
+4. **The chip starts the watchdog** (41.4): yes, once the board shows that the first half second is enough.
+5. **A second Nucleo** for the closing test, done by hand: yes. It can wait until the first one works.
+
+### 41.11 Sub-steps
+
+- **41a, without a board:** the counter moves into the boot loader's 64 KB and is handed over in RAM, the flash's model hides those pages, and the boot loader survives an unreadable row. All on QEMU.
+- **41b, with the board port:** the protections, the jump and the watchdog, on the bench's open board.
+- **41c, with a second board:** the production steps, as a script and a page in the maintenance guide.

@@ -414,8 +414,9 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
 
 ### UP-18: the MPS2 network driver takes a word of the next frame
 
-- **Status:** to report. In the main branch too, and no issue about it
-  found (2026-12-23).
+- **Status:** reported,
+  https://github.com/FreeRTOS/FreeRTOS-Plus-TCP/issues/1416 (2026-12-24).
+  In the main branch too.
 - **What happens:** `empty_rx_fifo()`
   (`source/portable/NetworkInterface/MPS2_AN385/ether_lan9118/smsc9220_eth_drv.c`)
   reads the whole words of a frame, and then always one more for the bytes

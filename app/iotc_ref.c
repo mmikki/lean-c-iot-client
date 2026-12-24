@@ -396,10 +396,10 @@ static void on_check_ack(void *ctx, const iotc_rx_msg_t *m)
     const bool ok = ref_check_answer(&check, m->payload, m->payload_len, m->retain);
 
     (void)ctx;
-    app_log("info", ok ? "check_answered" : "check_ignored", "");
     if (ok) {
-        heard();
+        heard();   /* first, so that who reads the log finds it noted */
     }
+    app_log("info", ok ? "check_answered" : "check_ignored", "");
 }
 
 static void on_event(void *ctx, const iotc_event_t *e)

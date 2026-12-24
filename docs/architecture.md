@@ -624,10 +624,10 @@ analysis, the system tests and the firmware tests in QEMU.
   - **Flash wear:** the runner writes an image only if the flash doesn't
     have it yet. But the tests flash a new settings area at every start,
     with a new random seed, so a sector is erased at each start. At
-    10,000 cycles a sector, as is usual for STM32 flash (to check for the
-    STM32C5), that is a few months of busy test runs. The board port
-    decides: the areas in RAM, written by the debugger after reset as
-    QEMU loads them, or the seed apart from the settings.
+    10,000 cycles a page (the STM32C5A3's datasheet, table 42), that is a
+    few months of busy test runs. The board port decides: the areas in RAM,
+    written by the debugger after reset as QEMU loads them, or the seed
+    apart from the settings.
   - **Still QEMU's:** the area addresses (`tests/firmware/area.py`) and
     the reference firmware's network (10.0.2.15, with the gateway and
     DNS server at 10.0.2.2). The board port sets the board's.
