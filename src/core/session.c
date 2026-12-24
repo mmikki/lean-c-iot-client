@@ -685,24 +685,40 @@ static void drop_kept(iotc_t *c, iotc_slot_t *s, bool recorded, iotc_pub_result_
         (void)MQTT_CancelCallback(&c->mqtt, s->packet_id);
     }
     s->used = false;
+    s->send = false;
     iotc_publish_untake(c, 1U);
     emit_published(c, s->id, result, why, NULL);
+}
+
+/* The kept publish to send next: the one first sent before the others, as
+ * MQTT asks (MQTT-4.6.0-1). A slot's place says nothing of it, as a new
+ * publish takes any that is free. NULL if there is none. */
+static iotc_slot_t *next_to_resend(iotc_t *c)
+{
+    iotc_slot_t *next = NULL;
+
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        iotc_slot_t *s = &c->slots[i];
+
+        if (s->used && s->send && (next == NULL || (int32_t)(s->order - next->order) < 0)) {
+            next = s;
+        }
+    }
+    return next;
 }
 
 /* Send the kept publishes, as room allows. */
 static void resend(iotc_t *c)
 {
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
-        iotc_slot_t *s = &c->slots[i];
+    iotc_slot_t *s;
+
+    while ((s = next_to_resend(c)) != NULL) {
         MQTTPublishInfo_t info;
         iotc_mqttv_props_t props;
         uint32_t left_s = 0;
         uint32_t size = 0;
         MQTTStatus_t status;
 
-        if (!s->used || !s->send) {
-            continue;
-        }
         if (!expiry_left(c, &s->msg, s->taken_ms, &left_s)) {
             /* It ran out while the connection was down. */
             drop_kept(c, s, s->dup, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE);
@@ -889,6 +905,11 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         return false;
     }
     if (m->qos == 1U) {
+        /* Not before those that go again: the receiver would take the
+         * older message for the latest. */
+        if (next_to_resend(c) != NULL) {
+            return false;
+        }
         /* The server's Receive Maximum (MQTT 5) may allow fewer than the
          * slots. A slot is always free: the reservation saw to it. */
         if (in_flight(c) >= iotc_mqttv_server_receive_max(&c->mqtt)) {
@@ -913,6 +934,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
     }
     if (slot != NULL) {
         slot->used = true;
+        slot->order = c->next_order++;
         slot->packet_id = packet_id;
         slot->id = cmd->id;
         slot->sent_ms = c->now_ms;

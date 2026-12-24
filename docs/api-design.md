@@ -880,7 +880,9 @@ socket, built by a **fake broker** helper with coreMQTT's own serializer.
     the session resumed, those the server hasn't acknowledged go again
     with DUP and their packet IDs, as coreMQTT's records say; the rest,
     and all of them on a new session, are published again as new: at least
-    once (MQTT-5). Subscriptions are made again when the server has no
+    once (MQTT-5). They go in the order they were first sent in, as MQTT
+    asks (MQTT-4.6.0-1), and a new QoS 1 publish waits until they have
+    gone. Subscriptions are made again when the server has no
     session (MQTT-6), as places for SUBACKs allow; one the server refuses,
     or too large for the new server's Maximum Packet Size, is reported
     and forgotten. A clean session fails what was in flight.
