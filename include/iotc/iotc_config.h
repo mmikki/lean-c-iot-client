@@ -165,8 +165,8 @@
  * (MEM-4). The reference firmware sets 36 KiB (firmware/CMakeLists.txt;
  * owner, 2026-12-15). On a 64-bit computer, whose pointers are twice the
  * size, the largest needs 39.0 KB (scripts/memory.sh), so the pool is
- * 44 KiB there (owner, 2026-12-24). A pool that is too small can look like
- * a certificate that isn't trusted (tls_verify); docs/memory.md, section 2.
+ * 44 KiB there (owner, 2026-12-24). A pool that is too small fails the
+ * connection with IOTC_REASON_TLS_MEMORY; docs/memory.md, section 2.
  * PSA's buffer copies are off; with them on (TF-M), add two full records. */
 #ifndef IOTC_TLS_POOL
 #define IOTC_TLS_POOL (UINTPTR_MAX > 0xFFFFFFFFU ? 45056 : 38912)

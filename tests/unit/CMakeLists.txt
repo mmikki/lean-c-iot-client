@@ -162,7 +162,7 @@ target_compile_options(tls_server PRIVATE ${IOTC_WARNINGS})
 add_executable(test_tls test_tls.c p11_watch.c)
 target_link_libraries(test_tls PRIVATE fixture tls_server iotc_core iotc_tls fake_broker fake_pal
                       iotc_json iotc_log_names unity)
-target_include_directories(test_tls PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_include_directories(test_tls PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/src/tls)
 target_include_directories(test_tls SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
 target_compile_definitions(test_tls PRIVATE IOTC_BUILD_TIME=${IOTC_BUILD_TIME})
 target_compile_options(test_tls PRIVATE ${IOTC_WARNINGS})

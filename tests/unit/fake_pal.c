@@ -134,6 +134,10 @@ int pal_sock_send(iotc_pal_t *p, const uint8_t *buf, size_t len)
 int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)
 {
     size_t left = p->rx_len - p->rx_pos;
+    if (p->on_recv != NULL) {
+        p->on_recv();
+        return IOTC_PAL_ERROR;
+    }
     if (left == 0U) {
         return p->rx_closed ? IOTC_PAL_CLOSED : IOTC_PAL_WOULD_BLOCK;
     }

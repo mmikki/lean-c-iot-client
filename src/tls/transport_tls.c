@@ -22,6 +22,7 @@
 #include <mbedtls/x509_crt.h>
 
 #include "core.h"   /* the profile */
+#include "pool_watch.h"
 #include "tls.h"
 #include "transport.h"
 
@@ -38,6 +39,7 @@ static struct {
     bool want_write;            /* Mbed TLS waits to write: the loop waits for the socket */
     iotc_pal_t *time_pal;       /* for Mbed TLS's time, which has no context */
     bool time_is_build;         /* the last time given was the build time */
+    bool no_memory;             /* the connection failed because the pool ran out */
 } tls;
 
 /* --- Time (TLS-8) ------------------------------------------------------------ */
@@ -111,11 +113,26 @@ static bool would_block(int ret)
     return ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET;
 }
 
+/* Whether the call that returned `ret` failed because the pool ran out. A
+ * certificate with a fault of its own, such as its date or its name, is
+ * refused for that, whether or not the pool ran out too. */
+static bool no_memory(int ret)
+{
+    if (!iotc_tls_pool_ran_out()) {
+        return false;
+    }
+    if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED || ret == MBEDTLS_ERR_SSL_BAD_CERTIFICATE) {
+        return mbedtls_ssl_get_verify_result(&tls.ssl) == (uint32_t)MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    }
+    return true;
+}
+
 static int fail(NetworkContext_t *n, int ret)
 {
     n->failed = true;
     n->error = ret;
     n->alert = false;
+    tls.no_memory = no_memory(ret);
     if (ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
         int alert = mbedtls_ssl_get_fatal_alert(&tls.ssl);
 
@@ -210,6 +227,7 @@ int iotc_transport_connect(NetworkContext_t *n, const iotc_addr_t *a, uint16_t p
     n->alert = false;
     n->tx_len = 0;
     tls.want_write = false;
+    iotc_tls_pool_watch();
     if (!tls.ready) {
         return fail(n, MBEDTLS_ERR_SSL_BAD_CONFIG);
     }
@@ -241,6 +259,7 @@ iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n)
         return IOTC_HS_DONE;
     }
     tls.want_write = false;
+    iotc_tls_pool_watch();
     ret = mbedtls_ssl_handshake_step(&tls.ssl);   /* one state (EVT-4) */
     if (ret == 0) {
         return mbedtls_ssl_is_handshake_over(&tls.ssl) ? IOTC_HS_DONE : IOTC_HS_AGAIN;
@@ -280,6 +299,13 @@ iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
     case IOTC_PAL_ERROR:
     case IOTC_PAL_CLOSED:
         return IOTC_REASON_NONE;
+    default:
+        break;
+    }
+    if (tls.no_memory) {
+        return IOTC_REASON_TLS_MEMORY;
+    }
+    switch (n->error) {
     case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED:
     case MBEDTLS_ERR_SSL_BAD_CERTIFICATE:   /* not for a TLS server's use, or unreadable */
         return IOTC_REASON_TLS_VERIFY;
@@ -301,6 +327,7 @@ int iotc_transport_flush(NetworkContext_t *n)
         return 0;   /* the handshake writes its own messages */
     }
     tls.want_write = false;
+    iotc_tls_pool_watch();
     while (n->tx_len > 0U) {
         int ret = mbedtls_ssl_write(&tls.ssl, n->tx, n->tx_len);
 
@@ -366,6 +393,7 @@ int32_t iotc_transport_recv(NetworkContext_t *n, void *buf, size_t len)
     if (n->failed) {
         return -1;
     }
+    iotc_tls_pool_watch();
     ret = mbedtls_ssl_read(&tls.ssl, buf, len);
     if (ret > 0) {
         return (int32_t)ret;

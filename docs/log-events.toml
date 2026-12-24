@@ -92,7 +92,7 @@ state = [
 reason = [
     "none", "resolve", "tcp", "tls", "tls_verify", "tls_alert", "identity", "connack_refused",
     "connack_timeout", "lost", "ping_timeout", "server_disconnect", "refused", "app",
-    "tls_refused",
+    "tls_refused", "tls_memory",
 ]
 detail = [
     "none", "timeout", "error", "start", "socket", "send", "handshake", "refused", "pingresp",

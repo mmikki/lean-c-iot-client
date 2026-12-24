@@ -23,6 +23,8 @@ FILLER = x509.ObjectIdentifier("2.999.1")  # an example OID; not critical, so a 
 # AWS IoT Core's certificates on P-256, read from its endpoint in eu-west-1 on
 # 2026-12-24: the server's own, and Amazon's intermediate CA.
 CLOUD_LEAF, CLOUD_INTERMEDIATE = 1140, 727
+# So large that the pool can't hold them, but the handshake message can (16 KiB).
+OVERSIZED_LEAF, OVERSIZED_INTERMEDIATE = 8000, 4000
 CLOUD_NAMES = ("*.iot.eu-west-1.amazonaws.com", "iot.eu-west-1.amazonaws.com", "*.iot.eu-west-1.api.aws")
 # Three certificates that fill the device's Certificate message in TLS 1.3 to
 # its limit, Mbed TLS's send buffer: 8 bytes, and 5 for each certificate (ID-12).
@@ -53,14 +55,14 @@ def resized(cert: x509.Certificate, issuer_key, size: int) -> x509.Certificate:
 
 class CloudCert:
     """A server's certificate, with an intermediate CA under `root`, as large
-    as AWS's; configure_cert() as trustme's."""
+    as AWS's or of the sizes given; configure_cert() as trustme's."""
 
-    def __init__(self, root: trustme.CA, *names: str):
+    def __init__(self, root: trustme.CA, *names: str, leaf_size: int = CLOUD_LEAF, ca_size: int = CLOUD_INTERMEDIATE):
         ca = root.create_child_ca()
         leaf = ca.issue_cert(*names, *CLOUD_NAMES)
         ca_key, root_key = (load_pem_private_key(c.private_key_pem.bytes(), None) for c in (ca, root))
-        own = resized(x509.load_pem_x509_certificate(leaf.cert_chain_pems[0].bytes()), ca_key, CLOUD_LEAF)
-        above = resized(x509.load_pem_x509_certificate(ca.cert_pem.bytes()), root_key, CLOUD_INTERMEDIATE)
+        own = resized(x509.load_pem_x509_certificate(leaf.cert_chain_pems[0].bytes()), ca_key, leaf_size)
+        above = resized(x509.load_pem_x509_certificate(ca.cert_pem.bytes()), root_key, ca_size)
         self.pem = leaf.private_key_pem.bytes() + b"".join(c.public_bytes(Encoding.PEM) for c in (own, above))
 
     def configure_cert(self, context: ssl.SSLContext) -> None:

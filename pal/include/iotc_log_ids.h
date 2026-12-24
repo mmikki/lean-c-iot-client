@@ -198,6 +198,7 @@
     X(IOTC_VOCAB_REASON, 12, "refused") \
     X(IOTC_VOCAB_REASON, 13, "app") \
     X(IOTC_VOCAB_REASON, 14, "tls_refused") \
+    X(IOTC_VOCAB_REASON, 15, "tls_memory") \
     X(IOTC_VOCAB_DETAIL, 0, "none") \
     X(IOTC_VOCAB_DETAIL, 1, "timeout") \
     X(IOTC_VOCAB_DETAIL, 2, "error") \

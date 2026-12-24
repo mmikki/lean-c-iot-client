@@ -48,7 +48,8 @@ iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n);
 /* After a failure, what kind it was: IOTC_REASON_TLS_VERIFY for the
  * server's certificate, IOTC_REASON_TLS_REFUSED for a fatal alert from the
  * server that refuses the client (CONN-10), IOTC_REASON_TLS_ALERT for any
- * other, IOTC_REASON_TLS for any other TLS failure, or IOTC_REASON_NONE
+ * other, IOTC_REASON_TLS_MEMORY if Mbed TLS's pool ran out,
+ * IOTC_REASON_TLS for any other TLS failure, or IOTC_REASON_NONE
  * if it wasn't TLS's: the socket's. n->error has the code, or the alert's
  * number. */
 iotc_reason_t iotc_transport_reason(const NetworkContext_t *n);

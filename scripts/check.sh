@@ -14,7 +14,9 @@
 # the system tests, the reference
 # application against Mosquitto through tiny-test-harness (TEST-2,
 # tests/system), and again with the IDevID in a tpm2-pkcs11 token on a
-# software TPM (R-5); the firmware for QEMU's mps2-an386 with its
+# software TPM (R-5); that Mbed TLS's pool holds the largest certificates
+# on 64-bit Linux (scripts/memory.sh; the device's memory is measured
+# before a release); the firmware for QEMU's mps2-an386 with its
 # boot loader, and its tests (tests/firmware), whose own code (pal/freertos, firmware, boards) cppcheck
 # and clang-tidy read from its build's compile commands; and the Linux device
 # in QEMU, a whole system with the shipped systemd unit (tests/linux_vm;
@@ -47,7 +49,7 @@ set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
 asyncapi_cli=docker.io/asyncapi/cli:6.3.0
-steps=${*:-api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy system tpm firmware linux}
+steps=${*:-api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy system memory tpm firmware linux}
 fuzz_s=${IOTC_FUZZ_SECONDS:-30}   # each target's run
 seeds=${IOTC_HOSTILE_SEEDS:-50}   # the step hostile's, for each MQTT version
 seed_base=${IOTC_HOSTILE_SEED_BASE:-0}
@@ -77,6 +79,7 @@ for s in $steps; do
     cppcheck) step cppcheck $run sh -c 'ours() { python3 -c "import json,sys; json.dump([e for e in json.load(open(sys.argv[1])) if \"/third_party/\" not in e[\"file\"] and \"/build/\" not in e[\"file\"]], open(sys.argv[2], \"w\"))" $1/compile_commands.json $1/ours.json; }; check() { cppcheck --project=$1/ours.json --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 -q --suppress="*:*third_party/*" --suppress=normalCheckLevelMaxBranches --suppress="constParameterPointer:*tests/unit/fake_pal.c"; }; for p in gcc gcc311; do cmake --preset $p >/dev/null && ours build/$p && check build/$p || exit 1; done; scripts/firmware.sh --configure && ours build/fw && check build/fw' ;;
     tidy)     step tidy $run sh -c 'for p in clang clang311; do skip=""; [ $p = clang311 ] && skip="-path src/fwd -prune -o -path tests/fuzz -prune -o -name test_local_leg.c -prune -o -name test_rules.c -prune -o -name test_fwd.c -prune -o -name test_fwd_linux.c -prune -o"; cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -path pal/freertos -prune -o $skip -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done; scripts/firmware.sh --configure && clang-tidy -p build/fw --quiet --checks=-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling --extra-arg=--target=arm-none-eabi --extra-arg=-isystem/usr/lib/arm-none-eabi/include pal/freertos/*.c pal/freertos/token/*.c firmware/*.c firmware/bootloader/*.c app/freertos/*.c boards/mps2-an386/*.c' ;;
     system)   step system $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset fwd >/dev/null && cmake --build --preset fwd >/dev/null && IOTC_REF=build/fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
+    memory)   step memory scripts/memory.sh ;;
     emqx)     step emqx $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v IOTC_BROKER=emqx TTH_JOURNAL=build/system-emqx-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done' ;;
     sanitizers) step sanitizers $run sh -c 'san=/work/build/san; rm -rf $san && mkdir -p $san; env="ASAN_OPTIONS=log_path=$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=$san"; for p in asan asan311; do v=0; [ $p = asan311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && ctest --preset $p && env $env IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset asan-fwd >/dev/null && cmake --build --preset asan-fwd >/dev/null && env $env IOTC_REF=build/asan-fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-asan-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
     hostile)  step hostile $run sh -c "san=/work/build/san; rm -rf \$san && mkdir -p \$san; env=\"ASAN_OPTIONS=log_path=\$san/asan:detect_leaks=1 UBSAN_OPTIONS=log_path=\$san/ubsan:print_stacktrace=1 IOTC_SANITIZER_LOGS=\$san\"; for p in asan asan311; do v=0; [ \$p = asan311 ] && v=1; cmake --preset \$p >/dev/null && cmake --build --preset \$p >/dev/null && env \$env IOTC_REF=build/\$p/iotc-ref IOTC_MQTT_V311=\$v IOTC_HOSTILE_SEEDS=$seeds IOTC_HOSTILE_SEED_BASE=$seed_base TTH_JOURNAL=build/hostile-\$p.db python3 -m pytest -p no:cacheprovider -q -k random tests/system/test_hostile_server.py || exit 1; done" ;;
