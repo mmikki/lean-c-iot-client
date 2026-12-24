@@ -169,11 +169,7 @@
  * a certificate that isn't trusted (tls_verify); docs/memory.md, section 2.
  * PSA's buffer copies are off; with them on (TF-M), add two full records. */
 #ifndef IOTC_TLS_POOL
-#if UINTPTR_MAX > 0xFFFFFFFFU
-#define IOTC_TLS_POOL 45056
-#else
-#define IOTC_TLS_POOL 38912
-#endif
+#define IOTC_TLS_POOL (UINTPTR_MAX > 0xFFFFFFFFU ? 45056 : 38912)
 #endif
 
 /* The JSON writer's and reader's deepest nesting (api-design.md, section 6). */
