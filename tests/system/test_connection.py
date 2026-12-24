@@ -10,7 +10,7 @@ import ssl
 
 import pytest
 from conftest import (
-    BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS, SERIAL, TELEMETRY, V311, logged,
+    BACKOFF_BASE_MS, BACKOFF_MAX_MS, REFUSED_MS, SERIAL, TELEMETRY, V311, logged, revocation_lists,
 )  # fmt: skip
 from connect_proxy import ConnectProxy  # pytest puts this directory on sys.path
 from tiny_test_harness.mqtt_codec import Packet
@@ -100,6 +100,39 @@ def test_a_refused_device_waits_longer_each_time_and_comes_back_when_let_in(
     cafile = tmp_path / "broker" / "clients-ca.pem"
     cafile.write_bytes(server_ca.cert_pem.bytes() + manufacturer.root.cert_pem)
     broker.restart()
+    device.wait_connected(timeout=10)
+
+
+@pytest.mark.parametrize("broker_checks_revocation", [True], indirect=True)
+def test_a_revoked_device_is_refused_at_its_next_connection(
+    device, link, broker, cloud, idevid, journal, manufacturer, server_ca,
+):  # fmt: skip
+    """The device's IDevID on its CA's revocation list, for a key known to
+    be compromised (cloud guide, section 5). The broker checks only new
+    connections: the one that is up stays, and the next is refused, by the
+    broker's own word for it. The device takes that as any refusal
+    (CONN-10), and connects at its next try once it is off the list, as a
+    list withdrawn by mistake would have it.
+
+    Not marked emqx: the test's EMQX has no revocation lists (emqx.py). Its
+    refusal by an alert is in the test above."""
+    refused_max = 3 * REFUSED_MS  # limits: 1, 2, then 3 times the first
+    device.start("--publish-every", 200, "--backoff-refused-max", refused_max)
+    device.wait_connected()
+
+    broker.reload(revocation_lists=revocation_lists(manufacturer, server_ca, idevid))
+    mark = journal.last_seq
+    device.expect_no_log("conn.failed", duration=0.5)
+    assert journal.wait(lambda r: r.channel == cloud.name and r.type == "mqtt.publish"
+                        and r.attributes["topic"] == TELEMETRY, after=mark, timeout=5)  # fmt: skip
+
+    link.drop_connections()  # it loses its connection, as it will some day
+    for n, limit in enumerate([REFUSED_MS, 2 * REFUSED_MS, refused_max], start=1):
+        failed = device.wait_for_log("conn.failed", reason="tls_refused", refusals=n, timeout=10)
+        assert failed.get("error") == 44, "not the alert certificate_revoked"
+        assert limit / 2 <= failed.get("delay_ms") <= limit, f"refusal {n}"
+
+    broker.reload(revocation_lists=revocation_lists(manufacturer, server_ca))
     device.wait_connected(timeout=10)
 
 

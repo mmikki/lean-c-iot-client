@@ -279,7 +279,7 @@ flowchart LR
 | A server that stalls or trickles | One byte at a time, each its own TLS record, is still served; a TLS handshake the server never answers ends at the TLS deadline, a CONNACK that stops after two bytes at the CONNACK timeout, and a packet that stops after three bytes at the keep-alive, with the connection held open (CONN-4) | 3: `test_hostile_server.py`; 4: `test_hostile.py` |
 | All of that, in a device's memory | The Cortex-M4 firmware, with its own network stack, takes the same packets one after the other in one run, without a fault, a full heap or an overflowed stack, each of which would end it with a code of its own. Mbed TLS's pool peaks at 27,648 of 36,864 bytes and the client task's stack at 2,644 of 6,144, the same in every one of these runs (2026-12-22), and the measurement firmware shows that no connection leaves memory behind (MEM-4) | 4: `test_hostile.py`; `scripts/memory.sh firmware` |
 | A server that tries to move the device | A DISCONNECT with a Server Reference to `evil.test` is reported and not followed (CONN-11) | 3: `test_connection.py` |
-| A server that refuses, kicks or limits the device | Every CONNACK and DISCONNECT refusal code has its delay, checked against a table written apart from the code; a kick is retried at once and a refusal after it waits, and a refused device waits longer each time (CONN-9, CONN-10) | 2: `test_resume.c`; 3: `test_authorization.py`, `test_connection.py` |
+| A server that refuses, kicks or limits the device | Every CONNACK and DISCONNECT refusal code has its delay, checked against a table written apart from the code; a kick is retried at once and a refusal after it waits, and a refused device waits longer each time, one whose certificate is revoked too (CONN-9, CONN-10) | 2: `test_resume.c`; 3: `test_authorization.py`, `test_connection.py` |
 | A server that stops answering | A lost PINGRESP ends the connection; a lost PUBACK is resent with DUP; a broker that is gone is backed off from and reconnected to | 3: `test_messages.py`, `test_connection.py` |
 | A server the device shouldn't trust | An untrusted CA, a certificate for a client rather than a server, an impostor root with the right name, a wildcard over two labels, and an expired certificate are all refused; the ClientHello offers only TLS 1.2 and 1.3 with ECDHE and AEAD suites | 2: `test_tls.c`; 3: `test_security.py`, `test_connection.py` |
 | Another device posing as the cloud | Its forged acknowledgement, even with the right request ID, and its forged configuration never reach this device, and it reads none of this device's topics | 3: `test_security.py`, `test_messages.py` |
@@ -295,7 +295,7 @@ flowchart LR
 
 **Planned, to make the evidence stronger:**
 - **A revoked server certificate,** refused through a certificate
-  revocation list.
+  revocation list, if the client is to check them: it doesn't now.
 
 **The evidence doesn't erode unnoticed.** Every pull request's evidence
 pack flags a gate it weakens: a test removed or skipped, a coverage floor

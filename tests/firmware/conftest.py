@@ -56,8 +56,8 @@ system = importlib.util.module_from_spec(_spec)
 sys.modules["system_conftest"] = system
 _spec.loader.exec_module(system)
 from system_conftest import (  # noqa: E402,F401  fixtures, found by name
-    broker, broker_cert, broker_trusts_device, cloud, handler, link, manufacturer, mqtt_proxy, other_ca,
-    policy, proxy_tls_max, server_ca,
+    broker, broker_cert, broker_checks_revocation, broker_trusts_device, cloud, handler, link, manufacturer,
+    mqtt_proxy, other_ca, policy, proxy_tls_max, server_ca,
     # What the system tests' modules take from their conftest, for those
     # imported here (test_hostile.py's test_hostile_server).
     BACKOFF_MAX_MS, COMMAND, REPLY, SERIAL, V311, ping, pong,

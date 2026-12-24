@@ -198,17 +198,28 @@ def other_ca() -> trustme.CA:
 
 
 @pytest.fixture
-def token(journal, tmp_path, manufacturer) -> Iterator[SoftToken]:
-    """The device's token as a factory leaves it: SoftHSM2, or with
-    IOTC_TOKEN=tpm, tpm2-pkcs11 on a software TPM (the harness's TpmToken)."""
+def factory(journal, tmp_path, manufacturer) -> Iterator[SimpleNamespace]:
+    """The device's token as a factory leaves it, and the IDevID issued for
+    it: SoftHSM2, or with IOTC_TOKEN=tpm, tpm2-pkcs11 on a software TPM (the
+    harness's TpmToken)."""
     if TOKEN == "tpm":
         with TpmToken(journal, tmp_path / "token") as token:
-            token.provision_idevid(manufacturer.idevid_ca, SERIAL)
-            yield token
+            yield SimpleNamespace(token=token, idevid=token.provision_idevid(manufacturer.idevid_ca, SERIAL))
     else:
         token = SoftToken(journal, tmp_path / "token")
-        token.provision_idevid(manufacturer.idevid_ca, SERIAL)
-        yield token
+        yield SimpleNamespace(token=token, idevid=token.provision_idevid(manufacturer.idevid_ca, SERIAL))
+
+
+@pytest.fixture
+def token(factory) -> SoftToken:
+    """The device's token."""
+    return factory.token
+
+
+@pytest.fixture
+def idevid(factory) -> x509.Certificate:
+    """The device's certificate, as its manufacturer knows it."""
+    return factory.idevid.certificate
 
 
 def misused_cert(ca: trustme.CA, kind: str) -> SimpleNamespace:
@@ -260,8 +271,25 @@ def broker_trusts_device(request) -> bool:
     return getattr(request, "param", True)
 
 
+def revocation_lists(manufacturer: SimpleNamespace, server_ca: trustme.CA, *revoked: x509.Certificate) -> list[bytes]:
+    """The broker's revocation lists, with these IDevIDs revoked: one list
+    from each CA whose certificates its clients have, the cloud's and the
+    MQTT proxy's too, as Mosquitto refuses a client whose CA has none."""
+    server = CertificateAuthority.load(server_ca.cert_pem.bytes(), server_ca.private_key_pem.bytes())
+    return [manufacturer.idevid_ca.revocation_list(revoked), server.revocation_list()]
+
+
 @pytest.fixture
-def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trusts_device) -> Mosquitto | Emqx:
+def broker_checks_revocation(request) -> bool:
+    """True, with indirect parametrisation: the broker has revocation lists,
+    with nothing revoked, which the test can replace. Mosquitto only."""
+    return getattr(request, "param", False)
+
+
+@pytest.fixture
+def broker(
+    journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trusts_device, broker_checks_revocation,
+) -> Iterator[Mosquitto | Emqx]:  # fmt: skip
     workdir = tmp_path / "broker"
     workdir.mkdir()
     broker_cert.cert_chain_pems[0].write_to_path(workdir / "cert.pem")
@@ -276,7 +304,9 @@ def broker(journal, tmp_path, manufacturer, server_ca, broker_cert, broker_trust
             yield emqx
         return
     with Mosquitto(journal, workdir, certfile=workdir / "cert.pem", keyfile=workdir / "key.pem",
-                   cafile=workdir / "clients-ca.pem", acl=ACL) as broker:  # fmt: skip
+                   cafile=workdir / "clients-ca.pem", acl=ACL,
+                   revocation_lists=revocation_lists(manufacturer, server_ca) if broker_checks_revocation else None,
+                   ) as broker:  # fmt: skip
         broker.start()
         yield broker
 

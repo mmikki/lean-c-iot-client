@@ -64,8 +64,10 @@ _spec.loader.exec_module(system)
 # Its fixtures, which pytest finds here by name.
 broker = system.broker
 broker_cert = system.broker_cert
+broker_checks_revocation = system.broker_checks_revocation
 broker_trusts_device = system.broker_trusts_device
 cloud = system.cloud
+factory = system.factory
 handler = system.handler
 link = system.link
 manufacturer = system.manufacturer
