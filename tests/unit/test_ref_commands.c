@@ -169,6 +169,27 @@ static void test_the_names_in_the_log(void)
     TEST_ASSERT_EQUAL_STRING("malformed", ref_command_name(REF_CMD_MALFORMED));
 }
 
+static void test_what_is_done_every_so_often_is_due_however_long_it_was_off(void)
+{
+    static const uint32_t days[] = { 0U, 1U, 24U, 25U, 30U, 49U, 60U };
+
+    for (size_t i = 0; i < sizeof(days) / sizeof(days[0]); i++) {
+        uint32_t now = 5000U, at = now;
+
+        TEST_ASSERT_TRUE(ref_due(&at, now, 1000U, true));
+        TEST_ASSERT_FALSE(ref_due(&at, now + 999U, 1000U, true));
+        TEST_ASSERT_TRUE(ref_due(&at, now + 1000U, 1000U, true));
+        now += 1000U;
+        for (uint32_t d = 0; d < days[i]; d++) {
+            now += 86400000U;
+            TEST_ASSERT_FALSE(ref_due(&at, now, 1000U, false));
+        }
+        now += 1000U;
+        TEST_ASSERT_TRUE_MESSAGE(ref_due(&at, now, 1000U, true), "on again");
+        TEST_ASSERT_EQUAL_UINT32(now + 1000U, at);
+    }
+}
+
 static void test_the_uptime_counts_on_across_the_clocks_wrap(void)
 {
     ref_uptime_t u;
@@ -207,6 +228,7 @@ int main(void)
     RUN_TEST(test_the_longest_reply_fits);
     RUN_TEST(test_a_reply_that_does_not_fit_is_none);
     RUN_TEST(test_the_names_in_the_log);
+    RUN_TEST(test_what_is_done_every_so_often_is_due_however_long_it_was_off);
     RUN_TEST(test_the_uptime_counts_on_across_the_clocks_wrap);
     RUN_TEST(test_an_older_time_is_no_jump_of_the_uptime);
     return UNITY_END();

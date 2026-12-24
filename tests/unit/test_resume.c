@@ -315,6 +315,27 @@ static void test_a_refusal_long_ago_doesnt_slow_a_later_reconnect(void)
     lose();
     TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
 }
+
+static void test_a_refusal_a_month_ago_doesnt_either(void)
+{
+    fake_publish_t p;
+
+    connected();
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    p = sent_publish();
+    fake_broker_puback(&pal, p.packet_id, 0x87, NULL);
+    (void)settle();
+    for (int day = 0; day < 30; day++) {   /* over half of the 32-bit clock */
+        pal.now_ms += 86400000U;
+        (void)settle();
+        fake_broker_pingresp(&pal);
+        (void)settle();
+    }
+    lose();
+    TEST_ASSERT_TRUE(retry_in() <= cfg.backoff.base_ms);
+}
 #endif
 
 static void test_a_refused_subscription_is_reported_as_refused(void)
@@ -1438,6 +1459,7 @@ int main(void)
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_refused_publish_is_reported_and_a_disconnect_after_it_waits);
     RUN_TEST(test_a_refusal_long_ago_doesnt_slow_a_later_reconnect);
+    RUN_TEST(test_a_refusal_a_month_ago_doesnt_either);
 #endif
     RUN_TEST(test_a_refused_subscription_is_reported_as_refused);
 #if !IOTC_MQTT_V311

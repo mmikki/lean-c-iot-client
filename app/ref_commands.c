@@ -132,6 +132,15 @@ const char *ref_command_name(ref_cmd_t c)
     return "malformed";
 }
 
+bool ref_due(uint32_t *at, uint32_t now_ms, uint32_t every_ms, bool on)
+{
+    if ((int32_t)(now_ms - *at) < 0) {
+        return false;
+    }
+    *at = on ? now_ms + every_ms : now_ms;
+    return on;
+}
+
 void ref_uptime_start(ref_uptime_t *u, uint32_t now_ms)
 {
     memset(u, 0, sizeof(*u));

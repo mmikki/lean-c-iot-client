@@ -740,20 +740,95 @@ Each step ends with its tests green, and each builds on the one before:
 20. ~~**No message before the checkpoint**~~ done: option B (section 31).
 21. ~~**Limited until released**~~ done: option D (section 32).
 
+22. ~~**What a server can make the `mqtt` domain take back**~~ done
+    (section 33).
+23. **Sensors, a button and an LED in the reference application:** done,
+    simulated (section 34). The boards' own wait for the boards.
+24. ~~**A planned restart**~~ done (section 35).
+25. ~~**The Linux device, emulated**~~ done (section 36), but for the
+    kernel's TPM.
+26. ~~**A start with storage that takes no writes**~~ done (section 37).
+27. ~~**A signed update on Linux**~~ done (section 38). The Raspberry Pi's
+    boot loader waits for the bench.
+28. ~~**A system monitor**~~ done (section 39).
+29. ~~**A signed update on FreeRTOS**~~ done, for QEMU's board
+    (section 40).
+30. **The Nucleo's part of the signed update:** designed, and built as far
+    as QEMU can show it (section 41). The rest waits for the boards.
+
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
 
-**Still open**, kept where it belongs rather than here:
-- **Requirements** not done, as their status says: Open, Partial or
-  Postponed ([requirements.md](requirements.md), sections 4 onwards).
-- **The interoperability questions** still open, 1 to 9
-  ([cloud-interop.md](cloud-interop.md), section 4).
-- **Upstream issues** still to report, or to check, and not to be
-  posted without the owner's approval
-  ([upstream-issues.md](upstream-issues.md)).
-- **What a step left undone,** in its section's notes: such as the
-  certificate revoked by a CRL (28.11), which needs a CRL from
-  tiny-test-harness.
+### 10.1 Open work
+
+The one list of what is left to do, last checked on 2026-12-24. Each line
+says what waits, and the details stay where the last column points. The
+order within a table isn't a priority: the owner decides that.
+
+**Keep it current:** the pull request that finishes, starts or postpones
+something here changes its line too, and a new idea gets a line when it
+comes up.
+
+**Can start now**
+
+| Item | What it gives | Details |
+|---|---|---|
+| The kernel's TPM in the emulated Linux device | The device's key in a TPM through the kernel, as on the Raspberry Pi, before the bench | 36.5, 36.9 |
+| An arm64 runner for the system tests | Level 3 on the Raspberry Pi's architecture | [test-strategy.md](test-strategy.md), section 1 |
+| A certificate revoked by a CRL | Evidence that a revoked server certificate is refused, and a broker's own word for a revoked device. Needs a CRL from tiny-test-harness first | 28.11; [test-strategy.md](test-strategy.md), section 6 |
+| CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
+| Times and counts that wrap after weeks | What is left of the review of 2026-12-24: a publish with an expiry that waited over 24.9 days goes out as if it hadn't waited; `connected_s` loses 49.7 days in a connection longer than that; and a connection lost in the first minute after each 49.7 days counts as unstable | `src/core/session.c`, `src/core/conn.c`; [architecture.md](architecture.md), 4.1 |
+| Operations: seeing field problems in pilots and production | What a device tells of itself, and who notices. To be thought through before a pilot, with whether the forwarder sends a summary of its own | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+
+**Waits for the boards**
+
+| Item | Details |
+|---|---|
+| The Nucleo's board port, with its flash driver, Ethernet and memory areas | [architecture.md](architecture.md), 10.3 and 10.4 |
+| The signed update's protections on the Nucleo: hidden pages, write protection, the jump, the watchdog (41b) | 41.8, 41.11 |
+| Closing a chip in production, by hand on a second Nucleo (41c) | 41.5, 41.8 |
+| The Raspberry Pi bench and its runner; RAUC with the Pi's boot loader | [architecture.md](architecture.md), 10.3; 38.9 |
+| The boards' sensors, button and LED (34c) | 34.7 |
+| Numbers or checksums on log lines | [Issue #47](https://github.com/mmikki/lean-c-iot-client/issues/47) |
+| Timings and tests on hardware: EVT-4, PERF-1, TEST-3; a secure element: ID-11 | [requirements.md](requirements.md) |
+
+**Waits for the owner**
+
+| Item | What is needed | Details |
+|---|---|---|
+| AWS IoT Core, milestone 3: ID-6, CLOUD-5, TLS-9, and the limits its profile assumes | A test account with JITR | [architecture.md](architecture.md), 10.2; [cloud-interop.md](cloud-interop.md), question 8 |
+| UP-16, the misaligned pool | An email to Mbed TLS's security list | [upstream-issues.md](upstream-issues.md) |
+| UP-1, UP-3, UP-4 and UP-6 | Approval to report them | [upstream-issues.md](upstream-issues.md) |
+| Where the Nucleo's settings and random seed live, because of flash wear | A decision, before the board port | [architecture.md](architecture.md), 10.4 |
+
+**Waits for others**
+
+| Item | Details |
+|---|---|
+| Answers on UP-15 (coreMQTT), UP-17 (MCUboot) and UP-18 (FreeRTOS-Plus-TCP): none by 2026-12-24 | [upstream-issues.md](upstream-issues.md) |
+| CLOUD-3, Azure IoT Hub: its MQTT 5 profile generally available | [cloud-interop.md](cloud-interop.md), question 9 |
+| TLS-10, session resumption: a cloud that supports it, and reconnect times from hardware | [requirements.md](requirements.md) |
+
+**To check, when there is time:** UP-7 and UP-9 to UP-14, against the
+libraries' own issues and main branches
+([upstream-issues.md](upstream-issues.md)).
+
+**Known limits, and ideas not yet agreed**
+
+| Item | Details |
+|---|---|
+| Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
+| Local edits have no licence verifier in the reference applications, which refuse every one | `app/ref_recon.c` |
+| The reconciled model's default limits | [config-reconciliation.md](config-reconciliation.md), section 4 |
+| A lower bound for the Server Keep Alive a server may impose | Idea |
+| Setting the clock from the registration's answer | Idea |
+| Skipping CI's long jobs for a pull request that changes only documents | Idea; it changes what the gate checks |
+| PAL-5, a third platform, and ID-8, a second identity | When there is a need: [requirements.md](requirements.md) |
+
+**The other projects keep their own:** tiny-test-harness in its
+[roadmap](https://github.com/mmikki/tiny-test-harness/blob/main/docs/maintaining.md)
+and issues, tls-handshake-lab in the statuses of its
+[requirements](https://github.com/mmikki/tls-handshake-lab/blob/main/docs/requirements.md).
 
 ## 11. Decisions
 
@@ -5965,7 +6040,7 @@ needs another design first (RCN-22).
 
 ## 34. Sensors, a button and an LED in the reference application
 
-Status: **decided** by the owner on 2026-12-23 (34.8), being built (34.9). It
+Status: **decided** by the owner on 2026-12-23 (34.8), and built but for the boards' part (34.9). It
 carries out section 7 of [test-strategy.md](test-strategy.md).
 
 ### 34.1 What it is for
@@ -6105,7 +6180,7 @@ guide to safe maintenance ([maintenance-guide.md](maintenance-guide.md)).
 
 ## 35. A planned restart in the reference applications
 
-Status: **decided** by the owner on 2026-12-23 (35.10), being built (35.11). The
+Status: **decided** by the owner on 2026-12-23 (35.10), and built (35.11). The
 first of the three examples in [maintenance-guide.md](maintenance-guide.md), section 10.
 
 ### 35.1 What it is for
@@ -6856,7 +6931,7 @@ All five as proposed, with these points:
 - **38c, done (2026-12-23):** the trial, the way back and the power cuts.
 - **38d, done (2026-12-23):** the guide, the cloud guide's example, the changelog, and the first review of
   38.13.
-- **Later:** FreeRTOS; the Raspberry Pi, on the bench.
+- **FreeRTOS** followed in section 40. **Later:** the Raspberry Pi, on the bench.
 
 ### 38.13 RAUC's limits, for review
 
@@ -6888,7 +6963,7 @@ board's firmware does.** The guide's section 10 says what a device needs against
 
 ## 39. A system monitor in the reference applications
 
-Status: **decided** (39.10), and being built (39.11). The last of the three examples in
+Status: **decided** (39.10), and built (39.11). The last of the three examples in
 [maintenance-guide.md](maintenance-guide.md), section 10. It carries out that guide's section 5, and is
 off by default.
 
@@ -7432,7 +7507,7 @@ The present firmware tests go on without the boot loader, so they stay as fast a
 - **40d, done (2026-12-23):** the guides, the cloud guide with the access rules and the pieces, the changelog, and the first review (40.10).
   The firmware's tests run in four parts at the same time, as the Linux device's do (`scripts/device-tests.sh`): 98 tests in 5 min 39 s on the
   development machine.
-- **Later:** the Nucleo.
+- **The Nucleo's part** is section 41.
 
 ## 41. The Nucleo's part of the signed update
 

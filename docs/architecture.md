@@ -143,7 +143,10 @@ for (;;) {
 
 Times are 32-bit milliseconds, as coreMQTT uses. They wrap after 49 days, so
 every comparison uses wrap-safe subtraction, and unit tests run the clock
-across the wrap.
+across the wrap. That holds for times less than 24.9 days apart, half the
+clock: an older time looks like one ahead. So a time that is compared is
+forgotten once it has passed, or kept up with the clock while idle, and a
+test lets a month go by.
 
 ### 4.2 Rules of the loop
 
@@ -501,7 +504,9 @@ revised from the spike's numbers (D-15, D-16, Q-11, ID-12, R-14, R-15).
 
 ### 10.1 Planned work
 
-The work queue, in order. Each step needs the one before it.
+The first work queue, in order, kept for its reasons. Steps 4 and 5 are
+left, and wait for the boards. What is open today, in one list:
+[api-design.md](api-design.md), section 10.1.
 
 1. ~~**Release the harness's IDevID support.**~~ Done on 2026-12-08:
    tiny-test-harness 0.4.0 has IDevIDs (TLS-9) and a token set up as a
@@ -536,15 +541,16 @@ The work queue, in order. Each step needs the one before it.
 5. **Measure on the reference devices:** the longest step (EVT-4, R-8),
    and that their IDevID and CA certificates fit the 2 KiB send buffer
    (R-13).
-6. **Design the forwarding module** (section 11; requirements, section
+6. ~~**Design the forwarding module**~~ (section 11; requirements, section
    4.11), proposed on 2026-12-10 while the hardware is on its way:
    review the design, run PoC-3 (requirements, section 6), compare with
    the alternatives (Q-12), and let the owner decide whether to build
    it. Done on 2026-12-11: the owner decided to build it.
-7. **Plan the forwarding module's implementation,** as api-design.md
-   plans the client's. Planned in api-design.md, section 18, and the
-   owner's decisions there, on 2026-12-11. It needed: its API and configuration, the open points of
-   section 11, and the order. What it needs first:
+7. ~~**Plan the forwarding module's implementation,**~~ as api-design.md
+   plans the client's. Done, and built: api-design.md,
+   section 18, with the owner's decisions there, on 2026-12-11. It
+   needed: its API and configuration, the open points of section 11, and
+   the order. What it needs first:
    - from the client, the API gaps of section 11.7: MQTT 5 properties,
      retain handling, and the server's Receive Maximum;
    - from the Linux PAL, the hook for one more descriptor in its wait;
@@ -686,7 +692,7 @@ section 10.1; the owner picks what to take up, and in what order.
 |---|---|---|
 | **The STM32C5 build, without running it** | The Nucleo's board port as far as it compiles: ST's STM32C5 drivers, startup, linker script and clocks, its size measured. The Ethernet driver and anything only the chip shows wait for the board. | Little can be checked before the board comes. |
 | **CLOUD-3:** an Azure IoT Hub profile | Its user name format and topic rules, with X.509. Postponed by the owner on 2026-12-22 until IoT Hub's MQTT v5 connection profile is generally available (cloud-interop.md, question 9). | Tests against Azure, or the owner's acceptance of a profile tested only offline. |
-| **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | Done on Linux (api-design.md, section 19). FreeRTOS's store waits for the Nucleo. |
+| **CFG-6:** configuration kept across a restart | A storage interface in the PAL; a stored domain checked like a received one. | Done on Linux (api-design.md, section 19) and FreeRTOS, on QEMU (section 24). The STM32C5's flash driver waits for the Nucleo. |
 
 **Done since:** FWD-13, MQTT 5's content type, payload format and
 message expiry in the client's API and through the forwarder, both ways

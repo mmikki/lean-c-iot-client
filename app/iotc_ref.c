@@ -1064,14 +1064,13 @@ int main(int argc, char **argv)
         if (stopping && (iotc_state(&client) == IOTC_IDLE || (int32_t)(now - stop_by) >= 0)) {
             break;
         }
-        if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(now - next_publish) >= 0) {
+        if (ref_due(&next_publish, now, every, !stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED)) {
             char body[REF_TELEMETRY_MAX] = "";
             size_t len = ref_telemetry(io, seq++, body, sizeof(body));
 
             if (len != 0U) {
                 publish(telemetry_topic, (const uint8_t *)body, len, qos);
             }
-            next_publish = now + every;
         }
         if (!stopping) {
             look_at_button(now);

@@ -544,9 +544,10 @@ state instead:
 1. **The topics and messages** of the protocol, in full, from the sketch
    in section 3. **The protocol's own are written** (2026-12-14):
    `api/asyncapi-recon.yaml` and `api/schemas/recon/`, every message
-   checked against them in the system tests. **Still open:** the
-   domains' contents, first the client's own (`telemetry`, `fwd`,
-   `mqtt`, `debug`), then a large industrial example: the imagined
+   checked against them in the system tests. The contents of the client's own domains
+   are written too: `fwd`, `mqtt` and `debug`
+   (`api/schemas/recon/domains/`). **Still open:** the domains of a
+   large industrial example: the imagined
    wind farm the PoC now simulates (its README, "What the integrator
    chooses, and a wind farm"). Its domains are invented, not taken from
    a real turbine:
