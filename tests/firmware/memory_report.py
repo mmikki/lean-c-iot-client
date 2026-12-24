@@ -70,6 +70,8 @@ def main(results_path: str, map_path: str) -> None:
 
     print("MEM-2, the FreeRTOS PAL's code (tests/size stubs it):")
     print(f"  {sizes[mapram.PAL]['flash']} B, with Mbed TLS's hooks")
+    counted = mapram.mapsize.PAL_FLASH
+    outgrown = sizes[mapram.PAL]["flash"] > counted
 
     rc = results.get("reconnects")
     if rc:
@@ -79,6 +81,9 @@ def main(results_path: str, map_path: str) -> None:
             if k == "heap_peak" and rc["second"][k] < rc["last"][k] <= rc["second"][k] + ONE_SOCKET:
                 same = "one socket more: a lost close (R-19)"
             print(f"  {k:12} {rc['second'][k]:7} {rc['last'][k]:7}  {same}")
+    if outgrown:
+        sys.exit(f"The FreeRTOS PAL's code is more than the {counted} B that MEM-2's check counts: "
+                 "raise PAL_FLASH in tests/size/mapsize.py")
 
 
 if __name__ == "__main__":

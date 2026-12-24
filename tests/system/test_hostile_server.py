@@ -11,7 +11,8 @@ Each case says which (its outcome):
   keep-alive ends the connection (`ping_timeout`).
 
 Every case then checks the same: the device answers a ping, and stops
-cleanly, with exit code 0. On the sanitizer build (scripts/check.sh
+cleanly, with exit code 0. The proxy plays the hostile server, so the broker
+behind it makes no difference, and none is marked emqx. On the sanitizer build (scripts/check.sh
 sanitizers) the leak sanitizer looks at that exit, and a report about the
 device fails the case (conftest.py, `sanitizers`).
 

@@ -8,8 +8,7 @@ Status values:
 
 - **to check**: not yet compared with the upstream tracker and recent commits.
 - **to report**: checked, not known upstream, and still in the latest code.
-  Reporting is postponed (owner, 2026-12-07): the owner will review the
-  drafts later.
+  The owner approves each report before it is posted.
 - **known**: already reported or fixed upstream; link it.
 - **reported**: we reported it; link it.
 - **fixed in X**: an upstream release fixes it; remove our workaround when
@@ -31,8 +30,8 @@ latest release.
 
 ### UP-1: a missing Request Problem Information is taken as 0, so a valid acknowledgement drops the connection
 
-- **Status:** to report. No issue or pull request mentions it, and main
-  has the same code (`core_mqtt_serializer.c:5459`, `core_mqtt.c:4472`,
+- **Status:** reported, https://github.com/FreeRTOS/coreMQTT/issues/400 (2026-12-24).
+  Main has the same code (`core_mqtt_serializer.c:5459`, `core_mqtt.c:4472`,
   `core_mqtt_serializer.c:899-902`).
 - **Spec:** MQTT 5.0, 3.1.2.11.7: if Request Problem Information is absent,
   its value is 1.
@@ -68,7 +67,8 @@ as its documentation shows.
 
 ### UP-3: the properties of PUBACK, PUBREC, PUBREL, PUBCOMP and DISCONNECT cannot be read
 
-- **Status:** to report. Not reported. Main fixed the same bug for SUBACK
+- **Status:** reported, https://github.com/FreeRTOS/coreMQTT/issues/401 (2026-12-24).
+  Main fixed the same bug for SUBACK
   and UNSUBACK in `26587aa` ("Set currentIndex when deserializing
   SUBACK/UNSUBACK properties", 2026-07-01, not yet released), but not for
   these packets: `decodePubAckProperties()` (main
@@ -94,14 +94,17 @@ as its documentation shows.
 
 ### UP-6: `MQTT_Status_strerror()` doesn't know two status codes
 
-- **Status:** to report (minor). Also on main.
+- **Status:** reported (minor), https://github.com/FreeRTOS/coreMQTT/issues/402 (2026-12-24). Also on main.
 - **What happens:** it returns "Invalid MQTT Status code" for
   `MQTTEndOfProperties` and `MQTTEventCallbackFailed`, both members of
   `MQTTStatus_t`. That hid UP-3's real status while PoC-2 looked for it.
 
 ### UP-9: a reconnect sends a needless PINGREQ at once
 
-- **Status:** to check (minor). Found by the core's unit tests (step 3b),
+- **Status:** checked on 2026-12-24, not to be reported unless the owner wants
+  it: main (`1d2a3ea`) still does it, but it costs one PINGREQ.
+  [#287](https://github.com/FreeRTOS/coreMQTT/issues/287) (closed) was the same field, fixed for
+  every packet but CONNACK. Found by the core's unit tests (step 3b),
   `core_mqtt.c` lines 1476 and 2522.
 - **What happens:** `lastPacketRxTime` is set only when
   `MQTT_ProcessLoop()` handles a packet, never by `MQTT_Connect()`. After a
@@ -114,7 +117,9 @@ as its documentation shows.
 
 ### UP-10: DISCONNECT with 0x9F, connection rate exceeded, is taken as a bad packet
 
-- **Status:** to check, and to report. Found by the core's unit tests
+- **Status:** reported,
+  https://github.com/FreeRTOS/coreMQTT/issues/403 (2026-12-24). Main (`1d2a3ea`) still
+  refuses it, and no issue mentions it. Found by the core's unit tests
   while testing authorization (2026-12-08), `core_mqtt_serializer.c`,
   `validateDisconnectResponse()`.
 - **What happens:** the switch accepts every reason code MQTT 5 lets a
@@ -136,7 +141,8 @@ as its documentation shows.
 
 - **Status:** half fixed upstream, the other half reported as
   [FreeRTOS/coreMQTT#397](https://github.com/FreeRTOS/coreMQTT/issues/397)
-  (2026-12-22). Found by
+  (2026-12-22). A fix by someone else is open,
+  [#399](https://github.com/FreeRTOS/coreMQTT/pull/399) (2026-12-24). Found by
   the core's unit tests in step 16 (api-design.md, 27a; 2026-12-16),
   `core_mqtt.c` lines 4222 and 4566. Checked on 2026-12-22 against
   coreMQTT's main (`1d2a3ea`, 2026-11-25):
@@ -189,7 +195,8 @@ users do.
 
 ### UP-4: `C_Initialize` re-initialises Mbed TLS's global PSA mutexes
 
-- **Status:** to report. No issue or pull request mentions it, and main
+- **Status:** reported,
+  https://github.com/FreeRTOS/corePKCS11/issues/221 (2026-12-24). Main
   has the same code (`core_pkcs11_mbedtls.c:480-482`).
 - **What happens:** for Mbed TLS 3.6.3 and later, `C_Initialize` calls
   `mbedtls_mutex_init()` on `mbedtls_threading_key_slot_mutex`,
@@ -254,8 +261,10 @@ with UP-4.
 
 ### UP-16: the pool's blocks are aligned for a 32-bit device only
 
-- **Status:** to report, to TF-PSA-Crypto, which now holds
-  `platform/memory_buffer_alloc.c`. Found by the sanitizer build's unit
+- **Status:** reported on 2026-12-24 by email to
+  mbed-tls-security@lists.trustedfirmware.org, as TF-PSA-Crypto asks for
+  what a memory checker reports. `platform/memory_buffer_alloc.c` is in
+  that project now. Found by the sanitizer build's unit
   tests (docs/test-strategy.md, section 6; 2026-12-22). Checked on
   2026-12-22 against TF-PSA-Crypto's main (`feec5b0099`): the default is
   still 4, and no issue or pull request names it. The closest,
@@ -280,60 +289,7 @@ with UP-4.
   (`sizeof(void *)` at least, or `_Alignof(max_align_t)` with C11), or
   refuse a smaller value at build time with a static assertion.
 - **Test:** `scripts/check.sh sanitizers` (`test_identity`, `test_tls`),
-  and a stand-alone reproduction in the draft below.
-
-**Draft for TF-PSA-Crypto** (not posted):
-
-> **memory_buffer_alloc: the default MBEDTLS_MEMORY_ALIGN_MULTIPLE (4)
-> misaligns block headers on 64-bit targets**
->
-> `include/mbedtls/memory_buffer_alloc.h` defaults
-> `MBEDTLS_MEMORY_ALIGN_MULTIPLE` to 4. `memory_header` holds `size_t`
-> and pointer members, 8-byte aligned on LP64, and blocks are rounded
-> up to multiples of 4 only. So on a 64-bit target, after any
-> allocation whose rounded length is 4 mod 8, the next header and the
-> blocks after it are misaligned. Seen with TF-PSA-Crypto as in Mbed TLS
-> 4.1.2, and the default is unchanged on main (`feec5b0099`).
->
-> Reproduction, x86-64 Linux, clang 19, `MBEDTLS_PLATFORM_MEMORY` and
-> `MBEDTLS_MEMORY_BUFFER_ALLOC_C` set:
->
-> ```c
-> static unsigned char pool[4096] __attribute__((aligned(16)));
->
-> int main(void)
-> {
->     mbedtls_memory_buffer_alloc_init(pool, sizeof(pool));
->     void *a = mbedtls_calloc(1, 12);
->     uint64_t *b = mbedtls_calloc(1, sizeof(uint64_t));
->     *b = 1;
->     mbedtls_free(b);
->     mbedtls_free(a);
->     mbedtls_memory_buffer_alloc_free();
->     return 0;
-> }
-> ```
->
-> Built with `-fsanitize=alignment -fno-sanitize-recover=all`, the first
-> `mbedtls_calloc()` stops with:
->
-> ```
-> platform/memory_buffer_alloc.c:301:10: runtime error: member access
-> within misaligned address 0x...37c for type 'memory_header' (aka
-> 'struct _memory_header'), which requires 8 byte alignment
-> ```
->
-> x86-64 and AArch64 tolerate misaligned ordinary loads, so this rarely
-> shows, but it is undefined behaviour, and the blocks handed out
-> (bignum limbs, for one) are misaligned too. #743 describes these
-> casts as alignment-safe at runtime; that holds only when the multiple
-> covers `memory_header`'s alignment.
->
-> Possible fixes: default the multiple to the platform's maximum
-> alignment (at least `sizeof(void *)`, or `_Alignof(max_align_t)`), or
-> reject a value below `_Alignof(memory_header)` at build time. Setting
-> `MBEDTLS_MEMORY_ALIGN_MULTIPLE` to 8 in the user configuration works
-> around it.
+  and a stand-alone program in the report.
 
 ## c-ares 1.34.9
 
@@ -343,8 +299,9 @@ the spike (poc/spike, finding 5; architecture D-13).
 
 ### UP-7: every lookup allocates 128 KiB for one read buffer
 
-- **Status:** to check. Not yet compared with c-ares's issues or main
-  branch. It may be a deliberate trade-off rather than a bug; it is a
+- **Status:** reported as a question,
+  https://github.com/c-ares/c-ares/issues/1578 (2026-12-24). Main (`68d2983`)
+  still does it, measured there at 131,072 bytes, and no issue mentions it. It may be a deliberate trade-off rather than a bug; it is a
   question to ask, with a smaller read size as the suggestion.
 - **What happens:** `read_conn_packets()` (`src/lib/ares_process.c:562`)
   asks the connection's input buffer for room for a whole 65,535-byte
@@ -378,9 +335,10 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
 
 ### UP-11: a lookup with a callback loses an answer that comes quickly
 
-- **Status:** to check. Found by reading the code after the PAL's tests
-  failed now and then; not yet compared with Plus-TCP's issues or main
-  branch.
+- **Status:** reported,
+  https://github.com/FreeRTOS/FreeRTOS-Plus-TCP/issues/1417 (2026-12-24). Main (`27ee721`, after V4.4.3)
+  has the same steps, and no issue mentions it. Found by reading the code
+  after the PAL's tests failed now and then.
 - **What happens:** `FreeRTOS_gethostbyname_a()` with a callback sends the
   query from a socket of its own and closes it at once
   (`prvGetHostByName()`, `source/FreeRTOS_DNS.c`: `DNS_CreateSocket()`,
@@ -403,7 +361,9 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
 
 ### UP-12: a lookup with a callback doesn't call it for a negative answer
 
-- **Status:** to check (minor).
+- **Status:** reported (minor),
+  https://github.com/FreeRTOS/FreeRTOS-Plus-TCP/issues/1418 (2026-12-24). Main (`27ee721`) has the
+  same code, and no issue mentions it.
 - **What happens:** `DNS_ParseDNSReply()` (`source/FreeRTOS_DNS_Parser.c`)
   calls the callback only for an answer record it can use. An answer with
   NXDOMAIN, or with no address, reaches no callback, so the caller learns
@@ -447,7 +407,11 @@ section 24.6, which has the traces). 2.11.3 is the version
 
 ### UP-13: a failed commit leaves the program cache dirty
 
-- **Status:** to check.
+- **Status:** known (2026-12-24): [#760](https://github.com/littlefs-project/littlefs/issues/760), open since 2022. A fix
+  is open, [#1257](https://github.com/littlefs-project/littlefs/pull/1257). Upstream's advice is our
+  workaround: unmount and mount after an error. That also avoids
+  [#1229](https://github.com/littlefs-project/littlefs/issues/1229), where a retry after a failed rename
+  can delete another file.
 - **What happens:** when `lfs_file_close` fails with `LFS_ERR_NOSPC`,
   `lfs->pcache` still holds the failed commit's row. The next program
   fails `LFS_ASSERT(pcache->block == LFS_BLOCK_NULL)` in `lfs_bd_prog`
@@ -459,7 +423,9 @@ section 24.6, which has the traces). 2.11.3 is the version
 
 ### UP-14: a pending move hides the entry after the moved one
 
-- **Status:** to check.
+- **Status:** known (2026-12-24): [#1227](https://github.com/littlefs-project/littlefs/issues/1227), open. Fixes are open,
+  [#1232](https://github.com/littlefs-project/littlefs/pull/1232) and [#1233](https://github.com/littlefs-project/littlefs/pull/1233). A fault since
+  v2.9.1.
 - **What happens:** a rename across metadata pairs records a pending move
   in its first commit. If the power goes before the second, the move is
   left pending, naming the right entry; but until a write completes it,

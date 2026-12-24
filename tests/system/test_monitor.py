@@ -28,6 +28,7 @@ def start(device, handler, tmp_path, *options) -> dict:
     return handler.registration()
 
 
+@pytest.mark.emqx
 def test_only_the_answer_to_its_question_counts(run, device, link, handler, cloud, journal, tmp_path):
     (tmp_path / "count").write_text("2 777600\n")
     first = start(device, handler, tmp_path, "--monitor-check", 3, "--monitor-record", tmp_path / "count")

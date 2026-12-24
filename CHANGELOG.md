@@ -9,6 +9,36 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+A device that can be maintained from afar without being locked out: the
+reference applications restart, update with signed images and go back by
+themselves, and a full disk no longer stops a start. Every change is
+tested against a hostile or broken server, and messages keep their order
+through reconnects and a server's limits.
+
+### Breaking
+
+- **`iotc_fwd_stats_t` has new fields, `over_server` and `no_retain`,**
+  at its end (under Added and Changed): the struct grows. Code that only reads it through
+  `iotc_fwd_stats()` needs a rebuild against the new header.
+- **`iotc_event_t`'s `published` and `subscription` have a new field,
+  `why`** (under Added). It sits in what was padding: no field moves and
+  the event keeps its size on 32 and 64 bits, so an application built
+  before reads the same. Code that builds these events itself, such as
+  a test double, should set it. `IOTC_PUB_FAILED` keeps its value.
+- **`iotc_recon_config_t` has a new field, `fallback_span_ms`,** at its
+  end (under Added): the struct grows. Code that sets it to zero, with
+  `memset()` or an initializer, keeps the default; rebuild against the
+  new header.
+- **`iotc_recon_init()` no longer fails when storage does** (under Fixed):
+  code that took `IOTC_E_INTERNAL` for a storage fault should look for
+  `recon.failed` with `storage` instead. `iotc_recon_config_t` grows by
+  `storage_retry_ms`, at its end; 0 keeps the default.
+- **Rebuild everything against the new headers:** the client's, the
+  modules' and both platform layers' own structs have new fields too. No
+  code changes for these.
+
 ### Added
 
 - **The log contract for programs,** `docs/log-events.toml`: every event the
@@ -67,6 +97,10 @@ the public API.
 - **The reason for the last start** can be given to both platform layers,
   `iotc_pal_linux_set_boot_reason()` and
   `iotc_pal_freertos_set_boot_reason()`, for the registration.
+- **What the reference applications read is fuzzed too:**
+  `tests/fuzz/fuzz_ref.c`, for their orders, commands, pieces of an update,
+  settings and stored records. Every kept corpus has what longer runs found
+  before this release.
 - **What makes a message a command, configuration or maintenance**
   (docs/cloud-guide.md, section 7), and a guide to updating and restarting
   a device so that it can't be locked out (docs/maintenance-guide.md).
@@ -116,7 +150,6 @@ the public API.
   delta, and asks for the owner's acknowledgement of a weakened gate or a
   breaking change (docs/maintaining.md, section 3). It is dev-process's,
   pinned to a commit.
-
 - **A server too small for the device's own messages is said once a
   connection** (CLOUD-8, cloud-interop.md question 7): `reg.failed` or
   `recon.failed` with the new reason `server_too_small`, the message's
@@ -138,7 +171,6 @@ the public API.
 - **`iotc_recon_config_t`'s `fallback_span_ms`** shortens the `mqtt`
   domain's fallback span, for tests (0: `IOTC_MQTT_FALLBACK_SPAN_MS`,
   30 minutes); the reference application's `--fallback-span-ms`.
-
 - **`fwd.over_server` and `fwd.too_large`,** two log events, and
   `iotc_fwd_stats_t`'s `over_server` counter (FWD-20, cloud-interop.md
   question 2): said once a connection, for an up message that waits for
@@ -153,7 +185,6 @@ the public API.
   fuzzing, size and static analysis), `system` and `device` (`tpm` and
   `firmware`). A guard in `check` fails if a default step of
   `scripts/check.sh` runs in none of them.
-
 - **The tour is easier to follow,** with tiny-test-harness 0.12.0: its
   sequence diagram opens on the messages, with the device's log events
   behind a checkbox, "Device log events", and shows CBOR bodies, such as
@@ -171,7 +202,7 @@ the public API.
   from 24 KiB, which the core had passed by 6.7 KB (R-11). Both of
   MEM-2's budgets are now checked by every change: `scripts/size.sh
   tls12` fails over either, and `scripts/check.sh` runs it as the new
-  step `size`. The FreeRTOS PAL's measured 1,609 B is counted in both.
+  step `size`. The FreeRTOS PAL's measured code, 1,884 B, is counted in both.
 - **A server can't move the device** (CONN-11, cloud-interop.md
   question 6): a Server Reference in a CONNACK or DISCONNECT is never
   followed, as before, now by decision. The device reconnects to its
@@ -220,7 +251,6 @@ the public API.
   error level, with the attempts counted (`failures`, a new key), the
   last one's ending and the span. A bad keep-alive now keeps a device
   offline up to 30 minutes longer before it goes back.
-
 - **The system tests use tiny-test-harness 0.11.0,** whose
   `Mosquitto.reload()` changes the broker's access rules while it runs;
   the tests' `Policy` used to send SIGHUP to the harness's broker
@@ -237,25 +267,6 @@ the public API.
   [CONTRIBUTING.md](CONTRIBUTING.md) says what a pull request needs,
   docs/maintaining.md, section 3, how a change reaches main, and
   `CLAUDE.md` holds the rules for the agent's sessions.
-
-### Breaking
-
-- **`iotc_fwd_stats_t` has new fields, `over_server` and `no_retain`,**
-  at its end (under Added and Changed): the struct grows. Code that only reads it through
-  `iotc_fwd_stats()` needs a rebuild against the new header.
-- **`iotc_event_t`'s `published` and `subscription` have a new field,
-  `why`** (under Added). It sits in what was padding: no field moves and
-  the event keeps its size on 32 and 64 bits, so an application built
-  before reads the same. Code that builds these events itself, such as
-  a test double, should set it. `IOTC_PUB_FAILED` keeps its value.
-- **`iotc_recon_config_t` has a new field, `fallback_span_ms`,** at its
-  end (under Added): the struct grows. Code that sets it to zero, with
-  `memset()` or an initializer, keeps the default; rebuild against the
-  new header.
-- **`iotc_recon_init()` no longer fails when storage does** (under Fixed):
-  code that took `IOTC_E_INTERNAL` for a storage fault should look for
-  `recon.failed` with `storage` instead. `iotc_recon_config_t` grows by
-  `storage_retry_ms`, at its end; 0 keeps the default.
 
 ### Fixed
 
@@ -299,7 +310,6 @@ the public API.
 - **The Linux PAL calls the token's `C_GetFunctionList` through
   PKCS#11's own type,** not a look-alike: calling a function through
   another type is undefined behaviour, which the sanitizers refuse.
-
 - **A kept QoS 1 publish dropped at its resend no longer costs a place
   for the rest of the session** (issue #7): when a resumed session's
   publish couldn't go again, because it expired, was too large for the
@@ -315,6 +325,35 @@ the public API.
   them left half a line, which breaks the log contract. It showed in CI
   once `app.subscribed` grew past 128 bytes with `why`
   (`test_reference_app.py`).
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 48 KiB): 49,089 B with the
+  36 KiB pool as built, within 48 KiB by 63 B; 88 B more than 0.4.0, for
+  the client's own state and a deeper stack. At the pool's peak (TLS 1.3,
+  an intermediate CA) it is at most 43,789 B. The network stack beside it is
+  13,228 B.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 93,255 B for the whole client
+  with TLS 1.2 and the FreeRTOS platform layer, within 96 KiB, and 104,922 B
+  with TLS 1.3 too. The core, coreMQTT and platform layer are 31,577 B,
+  within their 32 KiB by 1,191 B. 0.4.0's figures were given without the
+  platform layer, 1,884 B: without it, this release is 368 B larger, for
+  the reasons a publish fails, the server's limits and the order of what is
+  sent again.
+- **Registration and its model**, beside MEM-2 (REG-1): 20,717 B of flash
+  and 5,496 B of RAM with the reconciled model, 774 B and 24 B more than
+  0.4.0, for the server's limits, the fallback's span and storage that
+  refuses. With the simple model they are 12,407 B and 2,920 B, 194 B of
+  flash more.
+- The rest of 0.1.0's limits stand:
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers. What the cloud
+    guide says of AWS IoT Core's policies comes from its documentation.
+  - The receive buffer holds a full 16 KiB TLS record.
+- **The signed update's boot loader** has run only in QEMU. What it needs from
+  a chip, hidden pages and a closed debug port, is designed but not built
+  (docs/api-design.md, section 41).
 
 ## [0.4.0] - 2026-12-19
 
@@ -832,7 +871,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.0...v0.2.1

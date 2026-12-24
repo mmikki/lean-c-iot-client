@@ -91,7 +91,7 @@ and says when it can register (section 5, and 25.7).
 
 | Module | Header | Source | Optional | Requirements |
 |---|---|---|---|---|
-| Public API | `include/iotc/iotc.h` | `src/core/api.c` | no | API-1 to API-5, CONN-5, CONN-9, EVT-6 |
+| Public API | `include/iotc/iotc.h` | `src/core/client.c` | no | API-1 to API-5, CONN-5, CONN-9, EVT-6 |
 | Module interface | `include/iotc/iotc_module.h` | `src/core/modules.c` | no | CLOUD-4, REG-8 |
 | Core | (internal) | `src/core/` | no | CONN-1 to CONN-6, MQTT-1 to MQTT-10, EVT-1 to EVT-9 |
 | Build settings | `include/iotc/iotc_config.h` | | no | MEM-3 |
@@ -755,6 +755,7 @@ Each step ends with its tests green, and each builds on the one before:
     (section 40).
 30. **The Nucleo's part of the signed update:** designed, and built as far
     as QEMU can show it (section 41). The rest waits for the boards.
+31. **Release 0.5.0:** prepared (section 42).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -778,6 +779,10 @@ comes up.
 | A certificate revoked by a CRL | Evidence that a revoked server certificate is refused, and a broker's own word for a revoked device. Needs a CRL from tiny-test-harness first | 28.11; [test-strategy.md](test-strategy.md), section 6 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Times and counts that wrap after weeks | What is left of the review of 2026-12-24: a publish with an expiry that waited over 24.9 days goes out as if it hadn't waited; `connected_s` loses 49.7 days in a connection longer than that; and a connection lost in the first minute after each 49.7 days counts as unstable | `src/core/session.c`, `src/core/conn.c`; [architecture.md](architecture.md), 4.1 |
+| MEM-1's budget to 52 KiB, and a memory test with certificates of realistic sizes | Room to grow: 63 B are left of the 48 KiB. Decided by the owner on 2026-12-24, for after 0.5.0. The test checks that the 36 KiB pool holds a real cloud's certificates | [memory.md](memory.md), sections 2 and 4 |
+| The curve table's window size from 4 to 3 | 1,756 B less at the pool's highest, for a handshake that computes 2 to 3% longer. Agreed by the owner on 2026-12-24, for after 0.5.0 | [memory.md](memory.md), section 3 |
+| Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
+| A TLS refusal that a connection reset overtakes | In the firmware's test, the server's alert about the certificate is often lost to the reset that follows it. The device then waits the ordinary delay, not the refused one (CONN-10). To find out: whether it is QEMU's network, Plus-TCP or our PAL, and whether Linux does it too | `test_a_server_that_doesnt_trust_it_is_a_refusal` (`tests/firmware/test_ref.py`), 28.2 |
 | Operations: seeing field problems in pilots and production | What a device tells of itself, and who notices. To be thought through before a pilot, with whether the forwarder sends a summary of its own | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
@@ -797,21 +802,15 @@ comes up.
 | Item | What is needed | Details |
 |---|---|---|
 | AWS IoT Core, milestone 3: ID-6, CLOUD-5, TLS-9, and the limits its profile assumes | A test account with JITR | [architecture.md](architecture.md), 10.2; [cloud-interop.md](cloud-interop.md), question 8 |
-| UP-16, the misaligned pool | An email to Mbed TLS's security list | [upstream-issues.md](upstream-issues.md) |
-| UP-1, UP-3, UP-4 and UP-6 | Approval to report them | [upstream-issues.md](upstream-issues.md) |
 | Where the Nucleo's settings and random seed live, because of flash wear | A decision, before the board port | [architecture.md](architecture.md), 10.4 |
 
 **Waits for others**
 
 | Item | Details |
 |---|---|
-| Answers on UP-15 (coreMQTT), UP-17 (MCUboot) and UP-18 (FreeRTOS-Plus-TCP): none by 2026-12-24 | [upstream-issues.md](upstream-issues.md) |
+| Answers on UP-1, UP-3, UP-6 and UP-10 (coreMQTT), UP-4 (corePKCS11), UP-7 (c-ares), UP-11, UP-12 and UP-18 (FreeRTOS-Plus-TCP), UP-16 (Mbed TLS, by email) and UP-17 (MCUboot): none by 2026-12-24. UP-15 (coreMQTT) has a fix by someone else, not merged yet | [upstream-issues.md](upstream-issues.md) |
 | CLOUD-3, Azure IoT Hub: its MQTT 5 profile generally available | [cloud-interop.md](cloud-interop.md), question 9 |
 | TLS-10, session resumption: a cloud that supports it, and reconnect times from hardware | [requirements.md](requirements.md) |
-
-**To check, when there is time:** UP-7 and UP-9 to UP-14, against the
-libraries' own issues and main branches
-([upstream-issues.md](upstream-issues.md)).
 
 **Known limits, and ideas not yet agreed**
 
@@ -1129,7 +1128,7 @@ postponed): smaller records (TLS-9, R-3) and an RSA server chain (R-14).
 | `src/tls/config/` | Mbed TLS's and TF-PSA-Crypto's settings: D-15's `trim`, and a fixed pool (MEM-3) | the spike's `config/trim` |
 | `src/identity/identity.c` | open the token, read and check the certificates, build the TLS configuration | the spike's `identity.c` |
 | `src/identity/p11.c` | PKCS#11: a read-only session, find by label, `C_Sign` | the spike's `p11.c` |
-| `src/identity/p11_driver.c` | the PSA opaque driver over `p11.c` (D-5) | PoC-1 |
+| `src/identity/iotc_p11_driver.c` | the PSA opaque driver over `p11.c` (D-5) | PoC-1 |
 | `patches/` | TF-PSA-Crypto's dispatch patch (UP-5), applied by `scripts/fetch.sh` | PoC-1 |
 
 **Sub-steps,** one commit each, every check passing:
@@ -3496,8 +3495,7 @@ past our stack frame. The reconciliation's own recovery is already
 proven given whole records (the PoC's `test_c_storage.py`), so these
 tests check the property it relies on.
 
-**In QEMU** (`tests/firmware/test_store.py`, `test_recon.py`), with the
-flash file:
+**In QEMU** (`tests/firmware/test_recon.py`), with the flash file:
 - a new flash formatted once; the registration module's domains kept
   across a restart of QEMU, as `test_registration.py` does on Linux
   (CFG-6);
@@ -7672,3 +7670,21 @@ To check on the board, as the documents leave it open or in doubt:
   A spoiled row at each place the boot loader reads stops no start. The boot loader is 20 KB of its 48 KB. Found: a counter that couldn't be raised stopped every start (40.7).
 - **41b, with the board port:** the protections, the jump and the watchdog, on the bench's open board.
 - **41c, with a second board:** the production steps, as a script and a page in the maintenance guide.
+
+## 42. Release 0.5.0
+
+Prepared on 2026-12-24 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2:
+
+- **The documents:** read against the code changed since 0.4.0. Links, sections and named files checked by a script: three names of files that had moved or gone were corrected here. In requirements.md two rows named a test that doesn't show them (ID-12, CLOUD-8), and MEM-2 and MEM-5 had old figures. SECURITY.md now says who follows MCUboot, RAUC and GRUB.
+- **Fuzzing:**
+  - What the reference applications read had no target: `fuzz_ref.c` is new. It checks what each parser promises, as well as crashes. Five length and character checks were broken on purpose, one at a time, and its kept corpus catches each.
+  - Every target ran 8 minutes without a crash. The merge kept 25 new files for the five older targets, and 1,040 for the new one.
+- **Coverage:**
+  - `ref_update.c` and `small_file.c` are now measured. `small_file.c` had no unit test, and has eight. Its branches stay at 77%, below the checklist's 80%: what is missed is a call that is interrupted and a disk that fails.
+  - Eleven floors raised, none lowered. The floors file says which files aren't measured, and which tests run them.
+- **The second broker:** the system monitor's question and answer is marked `emqx` too. The hostile server's tests aren't, as the proxy plays the server.
+- **Budgets:**
+  - MEM-1: 49,089 B with the pool as built, 88 B more than 0.4.0 and only 63 B within 48 KiB. The pool's highest measured peak is 31,576 B of 36,864 B.
+  - MEM-2: the check counted 1,609 B for the FreeRTOS platform layer, as measured on 2026-12-12, and it is 1,884 B now. Counted right, the core, coreMQTT and platform layer are 31,577 B, 1,191 B within 32 KiB. `scripts/memory.sh firmware` now fails when the layer outgrows what is counted.
+  - The core grew by 368 B since 0.4.0. Registration with the reconciled model grew by 774 B of flash and 24 B of RAM, and with the simple model by 194 B of flash.
+- **Breaking:** listed in the changelog, each with what to do.

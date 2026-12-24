@@ -4,7 +4,7 @@
 #   scripts/podman.sh cmake --build --preset gcc
 #   scripts/podman.sh ctest --preset gcc
 cmake_minimum_required(VERSION 3.20)
-project(lean_c_iot_client VERSION 0.4.0 LANGUAGES C)
+project(lean_c_iot_client VERSION 0.5.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -273,8 +273,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(iotc_pal_linux PRIVATE ${IOTC_WARNINGS})
 
     # iotc-update (api-design.md, section 38): the root program that installs
-    # what iotc-ref is ordered to. Its decisions are apart, for the unit tests.
-    add_library(iotc_update_rules STATIC app/linux/small_file.c)
+    # what iotc-ref is ordered to. Its decisions, and iotc-ref's side of its
+    # socket, are apart, for the unit tests.
+    add_library(iotc_update_rules STATIC app/linux/small_file.c app/linux/ref_update.c)
     target_include_directories(iotc_update_rules PUBLIC app/linux)
     target_link_libraries(iotc_update_rules PUBLIC iotc_ref_commands)
     target_compile_definitions(iotc_update_rules PRIVATE _GNU_SOURCE)
@@ -293,7 +294,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The reference application (api-design.md, sections 14 and 25), one
     # for each configuration model: iotc-ref, reconciled, the default, and
     # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
-    set(ref_linux app/linux/ref_notify.c app/linux/ref_update.c app/linux/ref_heard.c)
+    set(ref_linux app/linux/ref_notify.c app/linux/ref_heard.c)
     add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c ${ref_linux})
     target_link_libraries(iotc-ref PRIVATE iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c ${ref_linux})
