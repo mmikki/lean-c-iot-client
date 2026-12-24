@@ -3,7 +3,8 @@
 Status: **notes for further thinking**, started on 2026-12-16 from the
 tests of step 16 (api-design.md, section 27). It collects what the
 client does when an MQTT server uses the freedom the standard gives it,
-what the tests have found, and the questions still open. Decisions,
+what the tests have found, and the questions it raised. All are decided
+but question 8, which waits for AWS IoT Core. Decisions,
 when made, go to the requirements and api-design.md; this page keeps
 the questions and the reasons.
 
@@ -77,7 +78,7 @@ publish on `d2c/{serial}/#` and subscribe to `c2d/{serial}/#`).
 | Rules changed while a device is connected (probed: api-design.md, 32.2) | `acl_file` reloaded by SIGHUP: applies to each message from then on, and the connection stays up. The dynamic security plugin ends the connection when a client's roles change. | Checks a publish when it is made, so rules loaded again (`emqx ctl conf load`) apply to connections already up; a subscription only when it is made; may cache its decisions. Its kick is a DISCONNECT 0x98 with MQTT 5, a close with 3.1.1 (`test_authorization.py`) | Unaffected, until a refusal; a kick is retried at the normal backoff (CONN-9) |
 | Refusing one certificate's identity (probed: api-design.md, 32.9) | Not by itself: with `use_identity_as_username`, the dynamic security plugin lets in a client it doesn't know, and one it has disabled | Its ban list | A refused CONNACK is a refusal (CONN-9, CONN-10) |
 
-## 4. Open questions
+## 4. The questions
 
 1. **A failure doesn't say why.** `IOTC_PUB_FAILED` and a failed
    subscription mean "not sent": gated, disconnected, the session lost,

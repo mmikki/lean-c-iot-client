@@ -489,7 +489,7 @@ reference devices (section 7) will replace them.
 | SEC-2 | M | P | Random numbers for TLS come from a hardware source or the OS, never from a fixed seed. | Done | `iotc_pal_linux.c`; on FreeRTOS the board's source, `test_entropy.c` in test builds only |
 | SEC-3 | M | P | A security policy (`SECURITY.md`) says how to report vulnerabilities, and the project follows the security releases of coreMQTT and Mbed TLS. | Done | `SECURITY.md` |
 | CODE-1 | M | P | C99. Builds without warnings with GCC and Clang at `-Wall -Wextra -Werror`, and passes cppcheck and clang-tidy. | Done | The `gcc`, `clang`, `cppcheck` and `tidy` steps of `check.sh` |
-| CODE-2 | S | P | Follow MISRA C:2012 where it is practical, with documented deviations. | Open |  |
+| CODE-2 | S | P | Follow MISRA C:2012 where it is practical, with documented deviations. | Open | Not started, and not yet planned (api-design.md, section 10.1) |
 | CODE-3 | M | P | Builds with CMake. Each dependency's version is pinned. | Done | `scripts/fetch.sh`, `CMakeLists.txt` |
 | TEST-1 | M | P | The core is unit tested on the host with no hardware and no network. | Done | `tests/unit/` with the fake PAL (`check.sh unit`); each file's coverage against its floor (`check.sh coverage`, `scripts/coverage_floors.txt`) |
 | TEST-2 | M | P | System tests run with tiny-test-harness against the Linux build, and against the FreeRTOS build in QEMU, in CI. | Done | `.github/workflows/check.yml` |
