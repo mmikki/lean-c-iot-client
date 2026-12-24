@@ -267,6 +267,17 @@ the public API.
 - **A publish is no longer sent twice** when it takes the place of one that
   was dropped after a reconnect, because it had expired or was too large
   for the server.
+- **QoS 0 through the forwarder on a device that has run for weeks.** From
+  24.9 to 49.7 days after the device's start, and again in each such period
+  after, the forwarder dropped every QoS 0 message to the cloud, unless its
+  window had been full within the last 24.9 days. They were counted as
+  `up.dropped[qos0_stall]`. In every release since 0.1.0. The time it
+  compared had grown older than half of the 32-bit millisecond clock.
+- **The delay after a refusal, weeks later.** A connection lost 25 to 50 days
+  after a refusal waited the refused delay, minutes rather than seconds. The
+  same cause.
+- **Telemetry of `iotc-ref`** switched on again, or connected again, after
+  over 24.9 days could stay silent for as long again. The same cause.
 - **A full or failing storage no longer locks a device out:** with the
   reconciled model, a start whose write storage refused failed, and
   `iotc-ref` exited, for good. The device now starts with the configuration

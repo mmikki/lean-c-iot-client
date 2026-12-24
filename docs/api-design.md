@@ -777,7 +777,7 @@ comes up.
 | An arm64 runner for the system tests | Level 3 on the Raspberry Pi's architecture | [test-strategy.md](test-strategy.md), section 1 |
 | A certificate revoked by a CRL | Evidence that a revoked server certificate is refused, and a broker's own word for a revoked device. Needs a CRL from tiny-test-harness first | 28.11; [test-strategy.md](test-strategy.md), section 6 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
-| `iotc-ref`'s side of an update on Linux, under the sanitizers | `app/linux/ref_update.c` runs only in the emulated device's tests, on an ordinary build. No unit or system test covers it | Section 38 |
+| Times and counts that wrap after weeks | What is left of the review of 2026-12-24: a publish with an expiry that waited over 24.9 days goes out as if it hadn't waited; `connected_s` loses 49.7 days in a connection longer than that; and a connection lost in the first minute after each 49.7 days counts as unstable | `src/core/session.c`, `src/core/conn.c`; [architecture.md](architecture.md), 4.1 |
 | Operations: seeing field problems in pilots and production | What a device tells of itself, and who notices. To be thought through before a pilot, with whether the forwarder sends a summary of its own | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**

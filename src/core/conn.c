@@ -523,6 +523,10 @@ static bool flush(iotc_t *c)
 
 void iotc_conn_step(iotc_t *c)
 {
+    /* Forgotten in time: after 24.9 days, half the clock, it would look new. */
+    if (c->refused && iotc_time_reached(c->now_ms, c->refused_at_ms + c->cfg.backoff.stable_ms)) {
+        c->refused = false;
+    }
     if (!flush(c)) {
         return;
     }

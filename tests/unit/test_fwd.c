@@ -678,6 +678,56 @@ static void test_qos0_up_is_dropped_while_the_window_is_full(void)
     TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/q0", sent_publish().topic);
 }
 
+/* The millisecond clock is 32 bits: half of it is 24.9 days. main() starts
+ * the forwarder at several times, as on a device that has run that long. */
+static void test_qos0_up_goes_whatever_the_clock_says_at_the_start(void)
+{
+    both_up();
+    broker_publish(0, 0, "cloud/out/sensors/q0", "1", false);
+    pump();
+    TEST_ASSERT_EQUAL_UINT32(0, stats().up.dropped[IOTC_FWD_DROP_QOS0_STALL]);
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/q0", sent_publish().topic);
+}
+
+static void test_a_window_full_a_month_ago_holds_no_qos0(void)
+{
+    fake_publish_t p[WINDOW];
+
+    both_up();
+    for (uint16_t i = 0; i < WINDOW; i++) {
+        char topic[32];
+
+        (void)snprintf(topic, sizeof(topic), "cloud/out/sensors/s%u", i);
+        broker_publish(1, (uint16_t)(i + 1U), topic, "1", false);
+    }
+    pump();
+    for (size_t i = 0; i < WINDOW; i++) {
+        p[i] = sent_publish();
+    }
+    pal.now_ms += 150U;
+    for (size_t i = 0; i < WINDOW; i++) {
+        fake_broker_puback(&pal, p[i].packet_id, 0, NULL);
+    }
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(1, stats().stalls[IOTC_FWD_STALL_SLOTS_FULL]);
+    for (int day = 0; day < 30; day++) {
+        pal.now_ms += 86400000U;
+        static const uint8_t pingresp[] = { 0xD0, 0 };
+
+        (void)settle();                       /* a ping on both connections, */
+        broker_sends(pingresp, sizeof(pingresp));
+        fake_broker_pingresp(&pal);           /* and its answers */
+        pump();
+    }
+    for (uint16_t i = 0; i < WINDOW; i++) {
+        TEST_ASSERT_EQUAL_UINT16(i + 1U, local_puback());
+    }
+    broker_publish(0, 0, "cloud/out/sensors/q0", "1", false);
+    pump();
+    TEST_ASSERT_EQUAL_UINT32(0, stats().up.dropped[IOTC_FWD_DROP_QOS0_STALL]);
+    TEST_ASSERT_EQUAL_UINT32(WINDOW + 1U, stats().up.forwarded);
+}
+
 static void test_the_registration_gate_is_a_stall(void)
 {
     static iotc_module_t holder;
@@ -1836,6 +1886,15 @@ int main(void)
     RUN(test_up_without_a_rule_is_dropped_and_acknowledged_at_once);
     RUN(test_qos1_up_goes_again_after_the_cloud_reconnects);
     RUN(test_qos0_up_is_dropped_while_the_window_is_full);
+    {
+        static const uint32_t starts[] = { 0x7FFF0000U, 0x80000100U, 0xC0000000U, 0xFFFF0000U };
+
+        for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+            start_ms = starts[i];
+            RUN(test_qos0_up_goes_whatever_the_clock_says_at_the_start);
+        }
+    }
+    RUN(test_a_window_full_a_month_ago_holds_no_qos0);
     RUN(test_the_registration_gate_is_a_stall);
     RUN(test_the_publish_rate_is_a_stall);
     RUN(test_the_rate_is_the_profiles_unless_set);

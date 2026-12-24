@@ -123,7 +123,8 @@ struct iotc_fwd_mem {
     uint32_t seq;
     bool window_was_full;
     uint32_t window_full_since;
-    uint32_t q0_hold_until;     /* QoS 0 waits for a round trip after the window was full */
+    bool q0_hold;               /* QoS 0 waits for a round trip after the window was full, */
+    uint32_t q0_hold_until;     /* until then */
     bool stalled;
     iotc_fwd_stall_t stall_cause;   /* the stall's cause now */
     iotc_fwd_stall_t stall_first;   /* what began it */
@@ -868,8 +869,12 @@ static void window_watch(iotc_fwd_t *f)
     if (full && !m->window_was_full) {
         m->window_full_since = m->now;
     }
+    if (m->q0_hold && (int32_t)(m->now - m->q0_hold_until) >= 0) {
+        m->q0_hold = false;   /* now: after 24.9 days, half the clock, the time would be ahead again */
+    }
     if (!full && m->window_was_full) {
         m->st.window_full_ms += m->now - m->window_full_since;
+        m->q0_hold = true;
         m->q0_hold_until = m->now + m->st.latency_last_ms;   /* a round trip more (FWD-16) */
     }
     m->window_was_full = full;
@@ -890,7 +895,7 @@ static bool qos0_may_go(const iotc_fwd_t *f)
     /* A cloud that takes no QoS 1 still takes QoS 0: that stall holds QoS 1
      * only, and QoS 0 goes past it. */
     return (!m->stalled || m->stall_cause == IOTC_FWD_STALL_QOS) && !m->window_was_full &&
-           (int32_t)(m->now - m->q0_hold_until) >= 0 && iotc_state(f->c) == IOTC_CONNECTED;
+           (!m->q0_hold || (int32_t)(m->now - m->q0_hold_until) >= 0) && iotc_state(f->c) == IOTC_CONNECTED;
 }
 
 static void up_message(void *ctx, const iotc_leg_msg_t *lm)

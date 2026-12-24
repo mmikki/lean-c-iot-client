@@ -108,6 +108,8 @@ ref_upd_event_t ref_update_poll(ref_update_t *u, uint32_t now, uint32_t *next)
         u->give_up = now + GIVE_UP_MS;
         u->next = now + EVERY_MS;
         (void)send_next(u);
+    } else if (past(now, u->next)) {
+        u->next = now;   /* kept up with the clock: after 24.9 days, half of it, it would be ahead */
     }
     if (u->fd >= 0 || u->watch || u->works || u->order[0] != '\0') {
         const uint32_t at = u->fd >= 0 ? now + LOOK_MS : u->next;

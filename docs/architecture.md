@@ -143,7 +143,10 @@ for (;;) {
 
 Times are 32-bit milliseconds, as coreMQTT uses. They wrap after 49 days, so
 every comparison uses wrap-safe subtraction, and unit tests run the clock
-across the wrap.
+across the wrap. That holds for times less than 24.9 days apart, half the
+clock: an older time looks like one ahead. So a time that is compared is
+forgotten once it has passed, or kept up with the clock while idle, and a
+test lets a month go by.
 
 ### 4.2 Rules of the loop
 
