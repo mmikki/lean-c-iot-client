@@ -45,9 +45,10 @@ REGISTRATION = {REG, SIMPLE, RECON, JSON, "coreJSON", REG_STATE}
 
 # MEM-2's budgets (decided by the owner on 2026-12-22): 32 KiB for the
 # core, coreMQTT and PAL, 96 KiB for all of the client. The size program's
-# PAL is stubs, so the FreeRTOS PAL's measured code (api-design.md, section
-# 12, step 5) is added to both lines until a device's can be measured.
-PAL_FLASH = 1609
+# PAL is stubs, so the FreeRTOS PAL's measured code (scripts/memory.sh
+# firmware, which fails once it is more than this figure) is added to both
+# lines until a device's can be measured.
+PAL_FLASH = 1884
 CORE_BUDGET = 32 * 1024
 ALL_BUDGET = 96 * 1024
 

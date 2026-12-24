@@ -23,6 +23,7 @@ if(TARGET fake_pal)
     iotc_fuzz(fuzz_reg iotc_cfg_simple iotc_reg iotc_core iotc_transport_plain fake_identity fake_broker fake_pal
               iotc_json iotc_log_names iotc_log_compact)
     target_include_directories(fuzz_reg PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+    iotc_fuzz(fuzz_ref iotc_ref_commands fake_pal)
 endif()
 
 if(IOTC_FWD)

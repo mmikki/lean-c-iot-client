@@ -30,7 +30,7 @@
     { "name": "measure", "configurePreset": "measure", "targets": ["iotc-ref"] },
     { "name": "fwd", "configurePreset": "fwd", "targets": ["iotc-ref"] },
     { "name": "cov", "configurePreset": "cov" },
-    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg", "fuzz_rules", "fuzz_recon", "fuzz_licence", "fuzz_reg"] },
+    { "name": "fuzz", "configurePreset": "fuzz", "targets": ["fuzz_local_leg", "fuzz_rules", "fuzz_recon", "fuzz_licence", "fuzz_reg", "fuzz_ref"] },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "asan311", "configurePreset": "asan311" },
     { "name": "asan-fwd", "configurePreset": "asan-fwd", "targets": ["iotc-ref"] }

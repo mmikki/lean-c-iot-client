@@ -6,48 +6,56 @@
 # models' raised on 2026-12-16, before 0.2.0, by their own unit tests
 # (test_recon_device.c, test_recon_cbor.c), not by suites CI runs apart;
 # all raised to their figures, rounded down, before 0.3.0, and again
-# before 0.4.0.
+# before 0.4.0 and 0.5.0.
+#
+# Not measured here, as they only join a program to its system and are
+# run whole: app/linux/iotc_update.c and iotc_monitor.c (their decisions
+# are update_rules.c and ref_monitor.c; tests/linux_vm runs them), and
+# ref_heard.c and ref_notify.c (tests/system, test_monitor.py and
+# test_restart.py).
 
-app/update_rules.c        100  94   # the decisions of iotc-update, since 2026-12-23
-app/ref_commands.c             100  96   # the reference applications' commands, measured since 2026-12-22
+app/update_rules.c             100  95   # the decisions of iotc-update, since 2026-12-23
+app/ref_commands.c             100  97   # the reference applications' commands, measured since 2026-12-22
 app/ref_fetch.c                100  96   # their download over MQTT, since 2026-12-23
 app/ref_io.c                   100  98   # their sensors, button and LED, since 2026-12-23
-app/ref_maint.c                100  97   # their maintenance orders, since 2026-12-23
+app/ref_maint.c                100  98   # their maintenance orders, since 2026-12-23
 app/ref_monitor.c              100  97   # their system monitor's rules, since 2026-12-23
+app/linux/ref_update.c          98  92   # iotc-ref's side of iotc-update's socket, since 2026-12-24
+app/linux/small_file.c          97  77   # since 2026-12-24; not reached: a call that is interrupted, or a disk that fails
 pal/common/iotc_log_compact.c   94  73   # pal/common measured since 2026-12-15
 pal/common/iotc_log_json.c      95  91
 pal/common/iotc_log_names.c     90  87
 pal/common/iotc_store_lfs.c     92  72   # flash failures besides power cuts: the board's tests
-pal/linux/iotc_pal_linux.c      80  60
+pal/linux/iotc_pal_linux.c      82  63
 pal/linux/proxy.c                8   1   # the HTTP CONNECT proxy: the system tests (test_connection.py)
 pal/linux/resolver.c            56  33   # c-ares: the system tests (test_connection.py)
 pal/linux/store.c               87  65
 src/cfg_simple/cfg_simple.c     99  86
 src/cfg_simple/config.c         95  91
-src/cfg_simple/domains.c        98  92
+src/cfg_simple/domains.c        98  94
 src/cfg_simple/store.c          98  88
 src/core/client.c               97  86
 src/core/conn.c                 96  86
 src/core/events.c              100  83
-src/core/modules.c              97  91
+src/core/modules.c              99  92
 src/core/mqtt_conn.c            93  77   # guards: a CONNECT coreMQTT can't size or that differs from ours, a CONNACK cut short, a send queue too full to read
 src/core/queue.c                98  89
-src/core/session.c              95  85
+src/core/session.c              98  85
 src/core/status.c               92  90
-src/fwd/fwd.c                   98  88
+src/fwd/fwd.c                   98  89
 src/fwd/fwd_linux.c             94  80
 src/fwd/local_leg.c             98  86
 src/fwd/rules.c                 99  98
 src/identity/identity.c         94  73
 src/identity/iotc_p11_driver.c  83  55
 src/identity/p11.c              85  60
-src/json/reader.c               96  89
+src/json/reader.c               96  90
 src/json/writer.c              100 100
 src/profiles/aws_iot.c         100 100
 src/profiles/generic.c         100 100
-src/recon/recon.c               98  84
+src/recon/recon.c               98  87
 src/recon/recon_cbor.c         100  98
-src/recon/recon_device.c        99  94
+src/recon/recon_device.c        99  95
 src/recon/recon_own.c           96  85   # test_recon.c; test_reconciliation.py against the PoC's cloud
 src/recon/recon_psa.c           95  88
 src/reg/reg.c                   96  88
