@@ -7313,6 +7313,8 @@ The owner's rule from 38.6 holds: **the new version decides.** Here it can be en
 - **A security fix raises it:** the old version never starts again. That is strict prevention, for the releases that need it.
 - **How strong it is depends on where the number is kept.** In ordinary flash, firmware that has been taken over could put it back. In memory that can only be
   written once, or that is locked until the next reset, it couldn't. Section 41 proposes the Nucleo's.
+- **If the counter can't be raised,** because its rows refuse or are used up, the confirmed version starts all the same, and the boot loader says so. MCUboot alone would start nothing at all, for ever.
+  Such a device can't shut the old version out. The firmware refuses an update that needs a raise when no row is left (found in 41a).
 - **An order for an older version is refused.** To go back on purpose, the maker signs the old software again with a higher number.
 - **Going back by someone at the device** isn't in the example. It would need a path into the boot loader that can't be repaired later. With the
   Nucleo's debug port open, its flash can be written anyway; a product closes it.
@@ -7464,7 +7466,7 @@ the next reset, with the hidden pages open to it. **Closing the chip is what mak
 **Proposed: a hidden page.** It fits what we have: only the boot loader raises the counter, at the first start after a version was confirmed (40.7).
 
 **One thing must change for it.** Today the firmware also reads the counter, to refuse an order for a version that couldn't start. A hidden page reads as zeros, and our
-code would take those for a full page of spoiled rows, so it would refuse every version with a counter above 0. So the
+code takes those for a counter of 0 (tested), so it would allow every version. The boot loader would refuse a wrong one after the restart, but too late to say why. So the
 boot loader hands over in RAM, at a fixed address, the number and whether it can still be raised. It is information only: the boot loader never trusts it back.
 
 ### 41.3 The layout, checked
@@ -7589,6 +7591,7 @@ To check on the board, as the documents leave it open or in doubt:
 
 ### 41.11 Sub-steps
 
-- **41a, without a board:** the counter moves into the boot loader's 64 KB and is handed over in RAM, the flash's model hides those pages, and the boot loader survives an unreadable row. All on QEMU.
+- **41a, done (2026-12-24):** without a board, on QEMU. The counter is in the boot loader's 64 KB and handed over in RAM (`firmware/bootloader/handover.h`), and the flash's model hides those pages from the firmware.
+  A spoiled row at each place the boot loader reads stops no start. The boot loader is 20 KB of its 48 KB. Found: a counter that couldn't be raised stopped every start (40.7).
 - **41b, with the board port:** the protections, the jump and the watchdog, on the bench's open board.
 - **41c, with a second board:** the production steps, as a script and a page in the maintenance guide.

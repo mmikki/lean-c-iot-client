@@ -141,8 +141,9 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/keys/model ${IOTC_BOOT_MODEL})
 string(REPLACE "-" "" MODEL_BYTES ${IOTC_BOOT_MODEL})
 string(REGEX REPLACE "(..)" "0x\\1," MODEL_BYTES ${MODEL_BYTES})
 
-# The flash, the counter and the model, as MCUboot asks for them.
-set(BOOT_PORT ${BOOT}/flash_map.c ${BOOT}/counter.c ${BOOT}/model.c)
+# The flash and the model, as MCUboot asks for them. The counter is the boot
+# loader's (counter.c); the firmware has what that told it (handover.c).
+set(BOOT_PORT ${BOOT}/flash_map.c ${BOOT}/model.c ${BOOT}/handover.c)
 set_source_files_properties(${BOOT}/model.c PROPERTIES COMPILE_DEFINITIONS "IOTC_BOOT_MODEL=${MODEL_BYTES}")
 
 # Its own PSA, as small as its work: not the client's.
@@ -170,12 +171,12 @@ target_include_directories(boot_mcuboot PUBLIC ${BOOT}/include ${BOARD} PRIVATE 
 target_compile_definitions(boot_mcuboot PUBLIC IOTC_BOOTLOADER)
 target_link_libraries(boot_mcuboot PUBLIC boot_crypto)
 
-add_executable(bootloader.axf ${BOOT}/main.c ${BOOT_PORT})
+add_executable(bootloader.axf ${BOOT}/main.c ${BOOT}/counter.c ${BOOT_PORT})
 target_compile_options(bootloader.axf PRIVATE ${IOTC_WARNINGS})
 target_link_libraries(bootloader.axf PRIVATE boot_mcuboot boot_crypto area flash_file
     -Wl,--whole-archive board -Wl,--no-whole-archive)
-# 64 KB is what the chip has for it (chip_flash.h).
-target_link_options(bootloader.axf PRIVATE -Wl,--defsym=iotc_flash_origin=0 -Wl,--defsym=iotc_flash_length=0x10000
+# 48 KB is what the chip has for it, write-protected (chip_flash.h).
+target_link_options(bootloader.axf PRIVATE -Wl,--defsym=iotc_flash_origin=0 -Wl,--defsym=iotc_flash_length=0xC000
     -T${BOARD}/mps2-an386.ld -nostartfiles --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections
     -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/bootloader.map)
 option(IOTC_BOOT_MEASURE "The boot loader says how much of its heap it used" OFF)
@@ -199,7 +200,8 @@ set(CHIP_HEADER 0x400)
 add_library(mcuboot_check STATIC ${MCUBOOT}/src/bootutil_misc.c ${MCUBOOT}/src/bootutil_area.c
     ${MCUBOOT}/src/bootutil_public.c ${MCUBOOT}/src/bootutil_find_key.c ${MCUBOOT}/src/bootutil_img_hash.c
     ${MCUBOOT}/src/image_ecdsa.c ${MCUBOOT}/src/image_validate.c ${MCUBOOT}/src/tlv.c
-    ${MCUBOOT}/src/fault_injection_hardening.c ${CMAKE_CURRENT_BINARY_DIR}/keys/boot_keys.c ${BOOT_PORT})
+    ${MCUBOOT}/src/fault_injection_hardening.c ${CMAKE_CURRENT_BINARY_DIR}/keys/boot_keys.c ${BOOT}/counter_told.c
+    ${BOOT_PORT})
 target_include_directories(mcuboot_check SYSTEM PUBLIC ${MCUBOOT}/include)
 target_include_directories(mcuboot_check PUBLIC ${BOOT}/include ${BOOT} ${BOARD} PRIVATE ${MCUBOOT}/src)
 target_link_libraries(mcuboot_check PUBLIC tfpsacrypto flash_file)

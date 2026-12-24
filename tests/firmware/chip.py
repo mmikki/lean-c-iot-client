@@ -4,6 +4,7 @@ MCUboot's imgtool (docs/api-design.md, section 40)."""
 
 from __future__ import annotations
 
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +15,12 @@ IMGTOOL = ROOT / "third_party/mcuboot/scripts/imgtool.py"
 SIZE, PAGE, ROW = 1024 * 1024, 8192, 16
 PLACES = {"A": 0x10000, "B": 0xA0000}
 PLACE_SIZE = 0x50000
-COUNTER = 0xF0000
+COUNTER = 0xE000  # in what is hidden from the firmware
+
+
+def counter_row(value: int) -> bytes:
+    """A raise to value (firmware/bootloader/counter.c)."""
+    return struct.pack("<4I", value, value ^ 0xFFFFFFFF, value, value ^ 0xFFFFFFFF)
 
 
 def image(fw: Path, tmp_path: Path, name: str, place: str, version: str, *, key: Path | None = None, counter: int = 0,
