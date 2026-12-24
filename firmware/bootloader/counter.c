@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "board.h"
 #include "bootutil/security_cnt.h"
 #include "chip_flash.h"
 
@@ -40,11 +41,15 @@ static bool look(uint32_t *value, uint32_t *next)
     return true;
 }
 
-bool counter_get(uint32_t *value)
+bool counter_get(uint32_t *value, bool *room)
 {
     uint32_t next;
 
-    return look(value, &next);
+    if (!look(value, &next)) {
+        return false;
+    }
+    *room = next < CHIP_PAGE;
+    return true;
 }
 
 /* --- MCUboot's ---------------------------------------------------------------- */
@@ -57,29 +62,39 @@ fih_ret boot_nv_security_counter_init(void)
 fih_ret boot_nv_security_counter_get(uint32_t image_id, fih_int *security_cnt)
 {
     uint32_t value;
+    bool room;
 
-    if (image_id != 0U || !counter_get(&value) || value > (uint32_t)INT32_MAX) {
+    if (image_id != 0U || !counter_get(&value, &room) || value > (uint32_t)INT32_MAX) {
         FIH_RET(FIH_FAILURE);
     }
     *security_cnt = fih_int_encode((int)value);
     FIH_RET(FIH_SUCCESS);
 }
 
+/* A row that refuses is passed over. If none takes it, the number stays, and
+ * this says that all is well: otherwise MCUboot starts nothing, ever, though
+ * it has just checked a version that was confirmed. Such a device can't shut
+ * out the older ones, but it runs, and can be updated. */
 int32_t boot_nv_security_counter_update(uint32_t image_id, uint32_t img_security_cnt)
 {
+    static const char stays[] = "boot: the counter can't be raised, so it stays\n";
     const row_t r = { img_security_cnt, ~img_security_cnt, img_security_cnt, ~img_security_cnt };
     uint32_t value, next;
 
-    if (image_id != 0U || !look(&value, &next)) {
+    if (image_id != 0U || img_security_cnt > (uint32_t)INT32_MAX || !look(&value, &next)) {
         return -1;
     }
-    if (img_security_cnt <= value) {
-        return 0;
+    for (; value < img_security_cnt && next < CHIP_PAGE; next += CHIP_ROW) {
+        uint32_t unused;
+
+        if (chip_flash.prog(&chip_flash, PAGE, next, &r, sizeof(r)) == 0 && !look(&value, &unused)) {
+            return -1;
+        }
     }
-    if (next >= CHIP_PAGE || img_security_cnt > (uint32_t)INT32_MAX) {
-        return -1;
+    if (value < img_security_cnt) {
+        board_write(stays, sizeof(stays) - 1U);
     }
-    return chip_flash.prog(&chip_flash, PAGE, next, &r, sizeof(r));
+    return 0;
 }
 
 fih_ret boot_nv_security_counter_is_update_possible(uint32_t image_id, uint32_t img_security_cnt)

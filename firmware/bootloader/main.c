@@ -17,7 +17,9 @@
 #include "bootutil/bootutil.h"
 #include "bootutil/bootutil_public.h"
 #include "chip_flash.h"
+#include "counter.h"
 #include "flash_map_backend/flash_map_backend.h"
+#include "handover.h"
 #include "mbedtls/memory_buffer_alloc.h"
 #include "mcuboot_config/mcuboot_assert.h"
 
@@ -116,6 +118,7 @@ int main(void)
     uint32_t vectors[CHIP_ROW / sizeof(uint32_t)];   /* first the stack, then the reset handler */
     uint32_t at;
     const struct image_version *v;
+    handover_t word;
     area_t settings;
     fih_ret rc;
 
@@ -158,6 +161,11 @@ int main(void)
     say(".");
     say_u32(v->iv_revision);
     say("\n");
+    /* After boot_go(), which may have raised it. */
+    if (!counter_get(&word.counter, &word.room)) {
+        iotc_boot_stop("no flash");
+    }
+    handover_leave(&word);
     chip_flash_close();
     board_watchdog_feed();
     start(at, vectors[0], vectors[1]);

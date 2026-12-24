@@ -412,6 +412,7 @@ The tests are section 9's list too (`tests/firmware/test_update.py`, `test_updat
   version to go back to, the device may be left with none.
 - **Protect the boot loader and the counter in the chip,** and close the debug port. The example doesn't: QEMU can't show it. Without
   that, someone with the board in their hands installs what they like.
+  Software that was taken over can replace the boot loader too. How one chip does it, and in which order at the factory: [api-design.md](api-design.md), section 41.
 - **The trial's time limit is kept by the version on trial,** in the loop that feeds the watchdog. Software that feeds it
   and has lost the limit isn't caught. If your chip has a timer for it that the software can't stop, use that.
 - **No way back by hand.** An older version is always refused, also at the device. If your service needs one, weigh it as section 6 says.
