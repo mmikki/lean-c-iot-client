@@ -64,10 +64,15 @@ def replies_until_pong(cloud, ident: str, case: str = "", timeout: float = 20) -
 
 def nothing_reached_the_application(cloud, n: int, name: str) -> None:
     """After a connection that ended: the reply to ping n comes, and before
-    it at most the last ping's again, resent as QoS 1 asks if the
-    connection ended before its PUBACK."""
-    replies = replies_until_pong(cloud, f"after-{n}", name)
-    assert all(r.get("id") == f"after-{n - 1}" for r in replies), f"{name}: it reached the application: {replies}"
+    it at most those to earlier pings again, as QoS 1 asks for each whose
+    PUBACK the device had not read when a connection ended. Two short
+    connections in a row leave two. They come in the order of the pings
+    (MQTT-4.6.0-1)."""
+    replies = [r.get("id") for r in replies_until_pong(cloud, f"after-{n}", name)]
+    earlier = [f"after-{i}" for i in range(n)]
+    assert all(r in earlier for r in replies), f"{name}: it reached the application: {replies}"
+    again = [earlier.index(r) for r in replies]
+    assert again == sorted(set(again)), f"{name}: sent again out of order: {replies}"
 
 
 def backed_off(delays: list[int]) -> None:

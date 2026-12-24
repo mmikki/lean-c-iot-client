@@ -84,6 +84,9 @@ SECTIONS
     {
         . = ALIGN(4);
         *(.noinit*)
+        ASSERT(. <= 128, "the boot loader's word to the firmware has the second half");
+        . = 128;
+        *(.handover)
         . = ALIGN(4);
     } > KEPT
 }

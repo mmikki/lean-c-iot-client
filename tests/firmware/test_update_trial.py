@@ -6,7 +6,7 @@ takes the next order."""
 from __future__ import annotations
 
 import pytest
-from chip import COUNTER, PAGE
+from chip import COUNTER, PAGE, ROW, counter_row
 from test_bootloader import damaged
 from test_restart import CUT_EXIT
 from updatable import refused, report
@@ -117,6 +117,18 @@ def test_the_old_version_is_the_rescue_and_says_so(updatable, device):
     back(updatable)
 
 
+def test_a_counter_that_can_not_be_raised_any_more(updatable):
+    """What would need it is refused at once; the rest is updated as ever."""
+    updatable.chip.write(COUNTER, counter_row(1) * (PAGE // ROW))
+    updatable.chip.put("A", updatable.signed("1.0.0", "A", confirm=True, counter=1))
+    updatable.start()
+    updatable.offer("1.1.0", counter=2)
+    updatable.order("1.1.0")
+    refused(updatable, "1.1.0")
+    updatable.offer("1.2.0", counter=1)
+    updatable.update("1.2.0", id="u-43")
+
+
 def test_a_security_fix_shuts_the_old_ones_out(updatable, device, journal):
     """From the first start after its confirmation."""
     updatable.start()
@@ -126,7 +138,8 @@ def test_a_security_fix_shuts_the_old_ones_out(updatable, device, journal):
     device.power_off()
     assert updatable.start()["update"] == report("1.1.0", "installed")
     assert updatable.chip.read(COUNTER, 4) == b"\x01\0\0\0"
-    # A release that forgot the fix is refused without a restart.
+    # The firmware can't read the counter, and knows it all the same: a release
+    # that forgot the fix is refused without a restart.
     updatable.offer("1.2.0", counter=0)
     updatable.order("1.2.0", "u-43")
     refused(updatable, "1.2.0", id="u-43")

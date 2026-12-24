@@ -20,6 +20,11 @@
 #define MCUBOOT_VALIDATE_PRIMARY_SLOT
 /* Nothing below the counter of the last confirmed image (40.7). */
 #define MCUBOOT_HW_ROLLBACK_PROT
+#ifndef IOTC_BOOTLOADER
+/* The firmware refuses an update that needs a raise which has no room left. The
+ * boot loader starts one that was confirmed all the same (counter.c). */
+#define MCUBOOT_HW_ROLLBACK_PROT_COUNTER_LIMITED
+#endif
 /* Only for this model. */
 #define MCUBOOT_UUID_CID
 /* Checks doubled, against faults forced from outside. */

@@ -14,7 +14,7 @@ the public API.
 - **The log contract for programs,** `docs/log-events.toml`: every event the
   client logs, with its ID, level, fields and values, and which fields it
   always has. The system, firmware and Linux device tests check every event
-  against it, with tiny-test-harness 0.17.0, which checks a saved log too.
+  against it, with tiny-test-harness 0.18.0, which checks a saved log too.
   `scripts/check.sh decoder` checks that it, `docs/log-events.md` and
   `iotc_log_ids.h` agree. No event changes.
 - **Sensors, a button and an LED in the reference application,**
@@ -264,6 +264,14 @@ the public API.
   word. The PAL and `iotc-ref` now write it again. A line that the log's
   descriptor refuses, such as a full pipe set not to wait, is still lost, and
   the new `iotc_pal_linux_log_lost()` counts it.
+- **QoS 1 publishes sent again after a reconnect keep their order,** as
+  MQTT asks. They went in the order of the client's slots, so a newer one
+  could go before an older one, and a cloud that keeps the latest value to
+  arrive was left with the old one. A new publish made as soon as the
+  connection was back could overtake them in the same way, and now waits.
+- **A publish is no longer sent twice** when it takes the place of one that
+  was dropped after a reconnect, because it had expired or was too large
+  for the server.
 - **A full or failing storage no longer locks a device out:** with the
   reconciled model, a start whose write storage refused failed, and
   `iotc-ref` exited, for good. The device now starts with the configuration

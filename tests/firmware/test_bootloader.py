@@ -9,7 +9,7 @@ import random
 
 import area
 import pytest
-from chip import COUNTER, PAGE, PLACE_SIZE, PLACES, ROW, Chip, image
+from chip import COUNTER, PAGE, PLACE_SIZE, PLACES, ROW, Chip, counter_row, image
 from conftest import FW, TAGS, Firmware, firmware
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -152,6 +152,47 @@ def test_a_trial_whose_note_can_not_be_written_is_over(loader):
     loader.wait_for_exit(timeout=10, code=0)
     assert loader.chip.place("A") == before
     assert loader.chip.place("B") == b"\xff" * PLACE_SIZE
+
+
+END = PLACES["B"] + PLACE_SIZE
+
+
+@pytest.mark.parametrize("row,starts", [("header", "AA"), ("code", "AA"), ("signature", "AA"), ("copy_done", "BB"),
+                                        ("image_ok", "BA"), ("magic", "AA"), ("counter", "BB")])  # fmt: skip
+def test_a_row_that_can_not_be_read_stops_no_start(loader, row, starts):
+    """It reads as zeros, as the chip's driver gives it (iotc_flash.h). The
+    newer version starts if it is whole, and otherwise the old one. Without its
+    confirmation it is on trial, and has one start."""
+    new = loader.image("B", "1.1.0", confirm=True)
+    code = int.from_bytes(new[8:10], "little") + int.from_bytes(new[12:16], "little")  # with its header
+    loader.put("A", "1.0.0", confirm=True)
+    loader.chip.put("B", new)
+    at = {"header": PLACES["B"], "code": PLACES["B"] + 0x1000, "signature": PLACES["B"] + (code + 80) // ROW * ROW,
+          "copy_done": END - 3 * ROW, "image_ok": END - 2 * ROW, "magic": END - ROW, "counter": COUNTER}[row]  # fmt: skip
+    loader.chip.write(at, bytes(ROW))
+    for place in starts:
+        loader.starts(place, {"A": "1.0.0", "B": "1.1.0"}[place])
+
+
+@pytest.mark.parametrize("why", ["a row refuses", "every row refuses", "the page is full"])
+def test_a_counter_that_can_not_be_raised_stops_no_start(loader, why):
+    """The version is confirmed and whole: MCUboot alone would start nothing."""
+    loader.put("A", "1.0.0", confirm=True, counter=1)
+    loader.put("B", "1.1.0", confirm=True, counter=2)
+    loader.chip.write(COUNTER, counter_row(1) * (PAGE // ROW if why == "the page is full" else 1))
+    before = loader.chip.read(COUNTER, PAGE)
+    for _ in range(2):
+        loader.power_on(worn={"a row refuses": COUNTER + ROW, "every row refuses": 1}.get(why, 0))
+        if why != "a row refuses":
+            loader.wait_for_line("boot: the counter can't be raised, so it stays", timeout=10)
+        loader.wait_for_line("firmware: B 1.1.0", timeout=10)
+        loader.wait_for_exit(timeout=10, code=0)
+    if why == "a row refuses":  # the next one has it, once
+        assert loader.chip.read(COUNTER + 2 * ROW, 2 * ROW) == counter_row(2) + b"\xff" * ROW
+        loader.chip.put("B", damaged(loader.chip.place("B")))
+        loader.starts_nothing()
+    else:
+        assert loader.chip.read(COUNTER, PAGE) == before
 
 
 def test_flash_that_refuses_every_write_still_starts_a_version(loader):
