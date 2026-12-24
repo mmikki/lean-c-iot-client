@@ -114,6 +114,10 @@
 #define MBEDTLS_AES_ROM_TABLES                /* AES tables in flash, not 8 KB of RAM */
 #define MBEDTLS_AES_FEWER_TABLES
 #define MBEDTLS_SHA256_SMALLER
+/* Elliptic curve tables half as large as by default (4): 1.7 KB less of the
+ * pool at its peak, for a handshake that computes 2 to 3% longer (owner,
+ * 2026-12-24; docs/memory.md, section 3). */
+#define MBEDTLS_ECP_WINDOW_SIZE 3
 
 /* PSA doesn't copy callers' buffers (owner, 2026-12-12; architecture,
  * R-12 and R-18). With the copies, decrypting a TLS record took two more

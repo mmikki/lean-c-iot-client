@@ -27,8 +27,9 @@ endif()
 # firmware that reports its memory (7e: scripts/memory.sh firmware, into
 # build/fw-measure); IOTC_FW_TLS_POOL sets Mbed TLS's pool, in bytes.
 # The firmware's is 36 KiB, not iotc_config.h's 38: with the store's
-# buffers in the PAL (section 24), 38 KiB would take the client over
-# MEM-1's 48 KiB (owner, 2026-12-15; api-design.md, 25.11).
+# buffers in the PAL (section 24), 38 KiB would have taken the client over
+# MEM-1's budget, 48 KiB then (owner, 2026-12-15; api-design.md, 25.11). It
+# stayed when the budget became 52 KiB (owner, 2026-12-24; docs/memory.md).
 option(IOTC_FW_MEASURE "The reference firmware reports its memory (7e)" OFF)
 set(IOTC_FW_TLS_POOL "" CACHE STRING "Mbed TLS's pool in bytes; empty: the firmware's 36 KiB")
 if(IOTC_FW_TLS_POOL)

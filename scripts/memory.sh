@@ -38,7 +38,7 @@ scripts/podman.sh sh -c '
     python3 -c "
 import json
 r = json.load(open(\"build/memory.json\"))
-print(\"bytes        pool peak  blocks  peak+headers  pool   stack: init  loop\")
+print(\"bytes          pool peak  blocks  peak+headers  pool   stack: init  loop\")
 for k, v in sorted(r.items()):
-    print(f\"{k:<10} {v[\"pool_peak\"]:>10} {v[\"pool_blocks\"]:>7} {v[\"pool_needed\"]:>13} {v[\"pool_size\"]:>6} {v[\"stack_init\"]:>12} {v[\"stack\"]:>5}\")
+    print(f\"{k:<12} {v[\"pool_peak\"]:>10} {v[\"pool_blocks\"]:>7} {v[\"pool_needed\"]:>13} {v[\"pool_size\"]:>6} {v[\"stack_init\"]:>12} {v[\"stack\"]:>5}\")
 "'

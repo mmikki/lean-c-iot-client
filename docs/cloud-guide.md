@@ -37,6 +37,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 |---|---|---|
 | Authorize by the identity in the certificate, never by the client ID or a payload | 2 | Otherwise one device can speak for another. |
 | Tie the client ID to that identity | 2 | Otherwise one device can take another's client ID and push it off. |
+| Keep the back end's client IDs apart from the devices' | 2 | Otherwise a device with your back end's name in its certificate pushes it off the broker. |
 | Acknowledge a registration only after storing it | 3 | The device stops resending on the acknowledgement. |
 | Handle a resent registration idempotently | 3 | Registrations and their acknowledgements are QoS 0 and resent. |
 | Keep every device limited at the broker until you release it | 2, 5 | The device's gate is its own software, and its software is what you can't yet vouch for. |
@@ -186,6 +187,19 @@ them too ([cloud-interop.md](cloud-interop.md), question 11). Mosquitto
 and EMQX both send an alert, `unknown_ca`, for a device whose
 certificate they don't trust. Section 5 watches for the loop a silent
 close causes.
+
+**Keep your back end's client IDs apart from the devices'.** A client ID
+is one session in the whole broker, whichever listener or CA the client
+came through. If the ID is the certificate's name, a device whose
+certificate has your back end's name takes over its session and pushes it
+off, again and again, without any right to publish or subscribe. The
+manufacturer's CA decides those names, not you. So let the broker put a
+prefix of its own before each ID, a different one for each listener, or
+refuse a device whose name isn't a serial number of yours. On EMQX, a
+listener's zone does it with `clientid_override`; the
+[demo cloud](https://github.com/mmikki/lean-iot-cloud-demo) has such a
+configuration, and a test for it. Topics still go by the serial number,
+so the device needs no change.
 
 ### The server's own certificate
 
