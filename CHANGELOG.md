@@ -15,6 +15,9 @@ the public API.
   0.19.1: its open connection stays, the next is refused with the alert
   `certificate_revoked`, the refused delay grows (CONN-10), and it connects
   again once it is off the list. The client itself didn't change.
+- **The cloud guide covers the server's own certificate:** short-lived,
+  with a new key at each renewal, as the client doesn't check whether it
+  is revoked (TLS-11), and what to do if its key or its CA's is stolen.
 
 ## [0.5.0] - 2026-12-24
 

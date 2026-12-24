@@ -293,9 +293,10 @@ flowchart LR
 | An update that goes wrong | Foreign, expired, too old or other software than ordered is refused. After a power cut, a stuck installation or a version that can't connect, the old system runs, byte for byte as built. With the boot loader's state damaged, a system starts, and can be updated. The firmware likewise, also when a version hangs at once or crashes, pieces of the download are lost or wrong, or storage refuses every write | 4: `tests/linux_vm/test_update.py`; `tests/firmware/test_update.py`, `test_update_trial.py`, `test_bootloader.py` |
 | A cloud that falls silent for days | The device connects again, restarts its services, then itself, ever more seldom: 27 times in a simulated year. A held or refused device never does, nor one whose monitor is off. If the count can't be stored, it waits the longest time | 2: `test_ref_monitor.c`; 3: `test_monitor.py`; 4: `tests/linux_vm/test_monitor.py`, `tests/firmware/test_monitor.py` |
 
-**Planned, to make the evidence stronger:**
-- **A revoked server certificate,** refused through a certificate
-  revocation list, if the client is to check them: it doesn't now.
+**Not covered, by decision:** a revoked server certificate. The client
+doesn't check for one (TLS-11); it refuses an expired one, which is why
+the cloud's certificates should be short-lived
+([cloud-guide.md](cloud-guide.md), section 2).
 
 **The evidence doesn't erode unnoticed.** Every pull request's evidence
 pack flags a gate it weakens: a test removed or skipped, a coverage floor

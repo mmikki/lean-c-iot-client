@@ -47,6 +47,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | Any device with a valid IDevID can connect, register and report its configuration. |
 | Deauthorize rather than revoke, and end the connection of a device you hold or deauthorize | 5, 8 | A revoked IDevID can never be let in again, and a changed authorization ends nothing by itself. |
+| Give the server certificates that live for weeks, with a new key at each renewal | 2 | The device doesn't check whether a server's certificate is revoked (TLS-11): a stolen one works until it expires. |
 | Hold, release or shut out many devices in batches | 5 | A device whose stable connection ends tries again within a second. |
 | Refuse with a reason code or a TLS alert, never by just closing the connection | 2 | A silent close looks like a lost connection, and the device tries again up to every minute. |
 | Expect a reply to each command, send it again if none comes, and make commands idempotent | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. |
@@ -185,6 +186,39 @@ them too ([cloud-interop.md](cloud-interop.md), question 11). Mosquitto
 and EMQX both send an alert, `unknown_ca`, for a device whose
 certificate they don't trust. Section 5 watches for the loop a silent
 close causes.
+
+### The server's own certificate
+
+**The device doesn't check whether the server's certificate is revoked**
+(TLS-11). It checks the chain to a CA it trusts, the host name and the
+dates. So whoever has the server's private key, and controls the network
+a device is on, can pose as your cloud until the certificate expires.
+How long that lasts is your choice:
+
+- **Let the certificate live for weeks, not years.** With a CA of your
+  own, 30 days, renewed after 20, leaves 10 days to repair a renewal
+  that fails. Public CAs may issue for 200 days at most in 2026, and for
+  47 from March 2029.
+- **Renew by machine, with a new key each time.** A renewal that keeps
+  the key gives a stolen key another lifetime.
+- **Watch the expiry date.** An expired certificate keeps the whole fleet
+  away until it is replaced. The devices come back by themselves then.
+- **Have the devices know the time.** One that doesn't takes the date its
+  firmware was built, and so accepts a certificate that expired after
+  that. Plain SNTP isn't protected: whoever controls the network can set
+  a device's clock back too.
+
+**If a server's key is stolen,** replace the certificate and the key at
+once, on every node, and have the CA revoke the old one, for other
+clients that check. The devices accept the old one until it expires.
+Commands you didn't send, and devices that connect to you less than they
+should, are signs that someone uses it.
+
+**If the CA's key is stolen,** the CA must leave the devices, which takes
+a firmware or system update that no longer trusts it. So give the devices
+a second CA from the start, kept apart from the first (TLS-7): the server
+moves to it, and the update reaches the devices over a connection that
+the thief can't imitate once it is installed.
 
 ## 3. The registration handler
 
