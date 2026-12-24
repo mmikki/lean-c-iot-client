@@ -7,10 +7,13 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "iotc/iotc_json.h"
@@ -329,6 +332,97 @@ static void test_the_log_is_a_json_line_on_its_fd(void)
         line);
 }
 
+#define LOG_LINES 200U   /* more than a pipe of one page takes */
+
+static void log_lines(void)
+{
+    const iotc_log_field_t f = { IOTC_KEY_VERSION, IOTC_FIELD_U32, { .u32 = 1 } };
+    const iotc_log_event_t e = { IOTC_LOG_INFO, IOTC_LOG_CONTRACT, &f, 1 };
+
+    for (unsigned int i = 0; i < LOG_LINES; i++) {
+        pal_log(&pal, &e);
+    }
+}
+
+/* The lines there are until the pipe is empty, or closed if it waits. */
+static unsigned int lines_in_the_pipe(void)
+{
+    char buf[1024];
+    unsigned int lines = 0;
+    ssize_t n;
+
+    while ((n = read(log_pipe[0], buf, sizeof(buf))) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            lines += buf[i] == '\n' ? 1U : 0U;
+        }
+    }
+    return lines;
+}
+
+static volatile sig_atomic_t ticks;
+
+static void on_tick(int sig)
+{
+    (void)sig;
+    ticks++;
+}
+
+static void *read_late(void *arg)
+{
+    const struct timespec late = { 0, 50000000 };
+
+    (void)nanosleep(&late, NULL);
+    *(unsigned int *)arg = lines_in_the_pipe();
+    return NULL;
+}
+
+/* A write that waits for the reader ends when a signal comes: the line was
+ * dropped. */
+static void test_a_signal_loses_no_log_line(void)
+{
+    const struct itimerval every = { { 0, 2000 }, { 0, 2000 } };
+    const struct itimerval never = { { 0, 0 }, { 0, 0 } };
+    struct sigaction sa;
+    struct sigaction before;
+    sigset_t alarm;
+    unsigned int lines = 0;
+    pthread_t t;
+
+    TEST_ASSERT_TRUE(fcntl(log_pipe[1], F_SETPIPE_SZ, 4096) >= 0);
+    TEST_ASSERT_EQUAL_INT(0, fcntl(log_pipe[0], F_SETFL, 0));   /* both ends wait */
+    TEST_ASSERT_EQUAL_INT(0, fcntl(log_pipe[1], F_SETFL, 0));
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_tick;   /* no SA_RESTART, as iotc-ref's */
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGALRM, &sa, &before));
+    (void)sigemptyset(&alarm);
+    (void)sigaddset(&alarm, SIGALRM);
+    (void)pthread_sigmask(SIG_BLOCK, &alarm, NULL);   /* the reader's thread: this one gets the signals */
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&t, NULL, read_late, &lines));
+    (void)pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
+    ticks = 0;
+    (void)setitimer(ITIMER_REAL, &every, NULL);
+    log_lines();
+    (void)setitimer(ITIMER_REAL, &never, NULL);
+    (void)close(log_pipe[1]);   /* the reader's end */
+    log_pipe[1] = -1;
+    (void)pthread_join(t, NULL);
+    (void)sigaction(SIGALRM, &before, NULL);
+    TEST_ASSERT_TRUE(ticks > 0);
+    TEST_ASSERT_EQUAL_UINT(LOG_LINES, lines);
+    TEST_ASSERT_EQUAL_UINT32(0, iotc_pal_linux_log_lost(&pal));
+}
+
+static void test_log_lines_that_are_refused_are_counted(void)
+{
+    unsigned int lines;
+
+    TEST_ASSERT_TRUE(fcntl(log_pipe[1], F_SETPIPE_SZ, 4096) >= 0);
+    log_lines();   /* setUp()'s pipe doesn't wait */
+    lines = lines_in_the_pipe();
+    TEST_ASSERT_TRUE(lines > 0U && lines < LOG_LINES);
+    TEST_ASSERT_EQUAL_UINT32(LOG_LINES - lines, iotc_pal_linux_log_lost(&pal));
+}
+
 static void test_the_device_info_has_the_model(void)
 {
     char buf[64];
@@ -433,6 +527,8 @@ int main(void)
     RUN_TEST(test_the_wall_clock_is_known);
     RUN_TEST(test_the_token_library_is_loaded_by_path);
     RUN_TEST(test_the_log_is_a_json_line_on_its_fd);
+    RUN_TEST(test_a_signal_loses_no_log_line);
+    RUN_TEST(test_log_lines_that_are_refused_are_counted);
     RUN_TEST(test_the_device_info_has_the_model);
     RUN_TEST(test_the_device_info_has_the_boot_reason_once_told);
     RUN_TEST(test_without_a_state_dir_nothing_is_stored);

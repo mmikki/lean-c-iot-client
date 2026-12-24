@@ -305,9 +305,22 @@ void pal_log(iotc_pal_t *p, const iotc_log_event_t *e)
 {
     char line[512];
     size_t len = iotc_log_json(line, sizeof(line) - 1U, e);
+    ssize_t n;
 
     line[len++] = '\n';
-    (void)write(p->cfg.log_fd, line, len);   /* one write: lines from two threads don't mix */
+    /* One write: lines from two threads don't mix. A signal can end it
+     * before it has begun, while the reader is slow. */
+    do {
+        n = write(p->cfg.log_fd, line, len);
+    } while (n < 0 && errno == EINTR);
+    if (n != (ssize_t)len) {
+        (void)__atomic_fetch_add(&p->log_lost, 1U, __ATOMIC_RELAXED);
+    }
+}
+
+uint32_t iotc_pal_linux_log_lost(const iotc_pal_t *p)
+{
+    return __atomic_load_n(&p->log_lost, __ATOMIC_RELAXED);
 }
 
 /* --- The device (REG-10) ------------------------------------------------------------------ */

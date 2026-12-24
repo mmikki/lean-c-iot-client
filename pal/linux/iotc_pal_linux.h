@@ -14,7 +14,9 @@
  *
  *     {"level":"info","module":"core","event":"conn.state","state":"connected","reason":"none"}
  *
- * which tiny-test-harness reads as the device's structured log.
+ * which tiny-test-harness reads as the device's structured log. A line
+ * waits for a slow reader. One that the descriptor refuses, such as a full
+ * pipe set not to wait, is lost, and iotc_pal_linux_log_lost() counts it.
  */
 #ifndef IOTC_PAL_LINUX_H
 #define IOTC_PAL_LINUX_H
@@ -53,6 +55,7 @@ struct iotc_pal {
     const char *boot_reason;    /* or NULL */
     pthread_mutex_t lock;
     int wake_fd;                /* an eventfd: pal_wake() */
+    uint32_t log_lost;          /* iotc_pal_linux_log_lost()'s; atomic */
     int sock;                   /* the client's socket, or -1 */
     int watch_fd;               /* iotc_pal_linux_watch()'s, or -1 */
     unsigned int watch_want;
@@ -83,6 +86,10 @@ struct iotc_pal {
  * the reason on stderr. */
 iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *cfg);
 void iotc_pal_linux_free(iotc_pal_t *p);
+
+/* How many log lines weren't written whole, since iotc_pal_linux_init().
+ * From any thread. */
+uint32_t iotc_pal_linux_log_lost(const iotc_pal_t *p);
 
 /* The client's task: one more descriptor for pal_wait() to watch, so that
  * the wait ends when it is ready, as for the client's socket. want is

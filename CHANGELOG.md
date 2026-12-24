@@ -259,6 +259,11 @@ the public API.
 
 ### Fixed
 
+- **A signal no longer costs a log line on Linux:** while the log waited for
+  a slow reader, a signal ended the wait, and the line was dropped without a
+  word. The PAL and `iotc-ref` now write it again. A line that the log's
+  descriptor refuses, such as a full pipe set not to wait, is still lost, and
+  the new `iotc_pal_linux_log_lost()` counts it.
 - **QoS 1 publishes sent again after a reconnect keep their order,** as
   MQTT asks. They went in the order of the client's slots, so a newer one
   could go before an older one, and a cloud that keeps the latest value to
