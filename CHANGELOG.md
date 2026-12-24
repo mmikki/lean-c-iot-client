@@ -259,6 +259,11 @@ the public API.
 
 ### Fixed
 
+- **A signal no longer costs a log line on Linux:** while the log waited for
+  a slow reader, a signal ended the wait, and the line was dropped without a
+  word. The PAL and `iotc-ref` now write it again. A line that the log's
+  descriptor refuses, such as a full pipe set not to wait, is still lost, and
+  the new `iotc_pal_linux_log_lost()` counts it.
 - **A full or failing storage no longer locks a device out:** with the
   reconciled model, a start whose write storage refused failed, and
   `iotc-ref` exited, for good. The device now starts with the configuration

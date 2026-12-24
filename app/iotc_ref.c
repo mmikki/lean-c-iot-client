@@ -105,6 +105,7 @@
  * tiny-test-harness reads as the device's structured log. Exits 2 when the
  * configuration is wrong, and 1 when iotc_init() refuses it.
  */
+#include <errno.h>
 #include <getopt.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -222,7 +223,9 @@ void app_log(const char *level, const char *event, const char *fields, ...)
     /* One write, as the PAL's own lines: stdio writes an unbuffered stream in
      * pieces of 128 bytes, so a process killed between two of them left a
      * line cut short. */
-    (void)write(STDERR_FILENO, line, (size_t)n);
+    /* Again if a signal, such as SIGTERM, ended it before it had begun. */
+    while (write(STDERR_FILENO, line, (size_t)n) < 0 && errno == EINTR) {
+    }
 }
 
 #ifdef IOTC_REF_MEASURE

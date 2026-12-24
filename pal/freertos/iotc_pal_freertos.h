@@ -42,7 +42,11 @@
 #include "iotc_store_lfs.h"
 
 typedef struct {
-    /* Where the log goes: one whole line, with its line end, per call. */
+    /* Where the log goes: one whole line, with its line end, per call. It
+     * either waits until the line is taken, as the reference firmware's
+     * does, which holds the caller up on a slow UART; or puts it in a
+     * buffer. A buffer that is full loses lines: count them, and say so,
+     * as nothing else shows it. */
     void (*log_write)(const char *s, size_t len);
     /* The token's PKCS#11 library, linked in: its C_GetFunctionList(), or
      * NULL for none. */
