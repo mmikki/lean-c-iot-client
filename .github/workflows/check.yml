@@ -44,7 +44,7 @@ jobs:
       matrix:
         include:
           - name: check
-            steps: api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy
+            steps: api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy memory
           - name: system
             steps: system
           - name: device

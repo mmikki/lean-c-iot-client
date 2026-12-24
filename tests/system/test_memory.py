@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 from cryptography import x509
-from sized_certs import MESSAGE_LIMIT, CloudCert, LargestIdevids, der
+from sized_certs import MESSAGE_LIMIT, OVERSIZED_INTERMEDIATE, OVERSIZED_LEAF, CloudCert, LargestIdevids, der
 from tiny_test_harness.mqtt_codec import Packet
 from conftest import COMMAND, REPLY, SERVER_NAMES, TELEMETRY, ping, pong
 
@@ -38,12 +38,14 @@ def certificates(request) -> str:
 
 @pytest.fixture
 def proxy_cert(proxy_cert, server_ca, certificates):
+    if certificates == "oversized":
+        return CloudCert(server_ca, *SERVER_NAMES, leaf_size=OVERSIZED_LEAF, ca_size=OVERSIZED_INTERMEDIATE)
     return CloudCert(server_ca, *SERVER_NAMES) if certificates == "cloud" else proxy_cert
 
 
 @pytest.fixture
 def manufacturer(manufacturer, certificates):
-    if certificates == "small":
+    if certificates != "cloud":
         return manufacturer
     return SimpleNamespace(root=manufacturer.root, idevid_ca=LargestIdevids(manufacturer.idevid_ca))
 
@@ -85,3 +87,17 @@ def test_pool_and_stack(device, link, mqtt_proxy, cloud, proxy_tls_max, certific
         results = json.loads(path.read_text()) if path.exists() else {}
         results[request.node.callspec.id] = figures
         path.write_text(json.dumps(results, indent=2) + "\n")
+
+
+@pytest.mark.parametrize("certificates", ["oversized"], indirect=True)
+@pytest.mark.parametrize("proxy_tls_max", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3],
+                         ids=["tls1.2", "tls1.3"], indirect=True)  # fmt: skip
+def test_a_server_with_oversized_certificates_runs_the_pool_out(device, link, mqtt_proxy, proxy_tls_max):
+    # Genuine or hostile, it can't tell: refused, said to be memory, and
+    # tried again after the backoff.
+    device.start()
+    for _ in range(2):
+        failed = device.wait_for_log("conn.failed", timeout=10)
+        assert (failed.get("reason"), failed.get("state")) == ("tls_memory", "tls_handshake")
+    device.expect_no_log("mqtt.connect_sent", duration=0.5)
+    assert device.stop().code == 0

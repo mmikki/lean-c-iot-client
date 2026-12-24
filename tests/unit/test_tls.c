@@ -6,8 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <mbedtls/platform.h>
+
 #include "fixture.h"
 #include "p11_watch.h"
+#include "pool_watch.h"
 #include "tls_server.h"
 #include "transport.h"
 
@@ -484,6 +487,189 @@ static void test_connects_again_after_a_lost_connection(void)
     assert_connected();
 }
 
+/* --- The pool runs out (IOTC_REASON_TLS_MEMORY) --------------------------------------------- */
+
+/* Take the pool's largest free block but for `spare` bytes of it, so that
+ * what the client asks for next fails as it would in a pool too small. */
+static void *take_all_but(size_t spare)
+{
+    size_t fits = 0;
+
+    for (size_t bit = 65536; bit >= 8U; bit /= 2U) {
+        void *p = mbedtls_calloc(1, fits + bit);
+
+        if (p != NULL) {
+            fits += bit;
+            mbedtls_free(p);
+        }
+    }
+    return fits > spare ? mbedtls_calloc(1, fits - spare) : NULL;
+}
+
+/* A connection whose client has only `spare` bytes of the pool from the
+ * server's first message on. The server, which shares the pool, has it all. */
+static const iotc_event_t *connect_with_spare(const tls_server_opts_t *o, size_t spare)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, init_with(o));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    pal.rx_len = pal.rx_pos = 0;
+    pal.tx_len = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    for (unsigned int i = 0; i < 100U; i++) {
+        void *held = pal.rx_len > 0U ? take_all_but(spare) : NULL;
+
+        (void)step();
+        mbedtls_free(held);
+        if (iotc_state(&client) == IOTC_BACKOFF) {
+            return last_event(IOTC_EV_DISCONNECTED);
+        }
+        tls_server_step(&server);
+        if (server.done && server.result == 0) {
+            break;
+        }
+    }
+    return NULL;
+}
+
+typedef struct {
+    unsigned int quiet;     /* only the certificate's verification failed */
+    unsigned int loud;      /* Mbed TLS gave another error */
+    unsigned int passed;    /* the handshake succeeded */
+} starved_t;
+
+/* From nothing to spare to more than enough. */
+static starved_t starve(const char *cert, int max_version, iotc_reason_t quiet)
+{
+    tls_server_opts_t o = opts(cert, max_version);
+    starved_t n = { 0, 0, 0 };
+
+    for (size_t spare = 0; spare <= 16384U; spare += 1024U) {
+        const iotc_event_t *e = connect_with_spare(&o, spare);
+
+        if (e == NULL) {
+            n.passed++;
+        } else if (e->u.disconnected.tls_error == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+            TEST_ASSERT_EQUAL_INT(quiet, e->u.disconnected.reason);
+            n.quiet++;
+        } else {
+            TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_MEMORY, e->u.disconnected.reason);
+            n.loud++;
+        }
+    }
+    return n;
+}
+
+static void test_a_pool_that_runs_out_isnt_an_untrusted_certificate_with_tls_1_2(void)
+{
+    starved_t n = starve("ok", MBEDTLS_SSL_VERSION_TLS1_2, IOTC_REASON_TLS_MEMORY);
+
+    TEST_ASSERT_TRUE(n.quiet > 0U && n.loud > 0U && n.passed > 0U);
+}
+
+static void test_a_pool_that_runs_out_isnt_an_untrusted_certificate_with_tls_1_3(void)
+{
+    starved_t n = starve("ok", MBEDTLS_SSL_VERSION_TLS1_3, IOTC_REASON_TLS_MEMORY);
+
+    /* The key exchange comes before the certificate, and takes as much. */
+    TEST_ASSERT_TRUE(n.loud > 0U && n.passed > 0U);
+}
+
+/* Its own fault is the reason, though the pool ran out as well. */
+static void test_an_expired_certificate_is_one_even_if_the_pool_runs_out(void)
+{
+    starved_t n = starve("expired", MBEDTLS_SSL_VERSION_TLS1_2, IOTC_REASON_TLS_VERIFY);
+
+    TEST_ASSERT_TRUE(n.quiet > 0U && n.loud > 0U && n.passed == 0U);
+}
+
+static void test_a_wrong_name_is_one_even_if_the_pool_runs_out(void)
+{
+    tls_server_opts_t o = opts("other-name", MBEDTLS_SSL_VERSION_TLS1_2);
+    unsigned int both = 0;
+
+    for (size_t spare = 0; spare <= 16384U; spare += 1024U) {
+        const iotc_event_t *e = connect_with_spare(&o, spare);
+
+        TEST_ASSERT_NOT_NULL(e);
+        if (e != NULL && e->u.disconnected.tls_error == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+            TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_VERIFY, e->u.disconnected.reason);
+            both += iotc_tls_pool_ran_out() ? 1U : 0U;
+        }
+    }
+    TEST_ASSERT_TRUE(both > 0U);
+}
+
+/* This build's sessions have no tickets and no renegotiation: sending and
+ * receiving take nothing from the pool, so what connects stays connected. */
+static void connected_without_a_pool(int max_version)
+{
+    static uint8_t packet[2000] = { 0x30, 0xCD, 0x0F };   /* a PUBLISH of 1,997 more bytes, its topic empty */
+    tls_server_opts_t o = opts("ok", max_version);
+    void *held;
+
+    connect_to(&o);
+    assert_connected();
+    held = take_all_but(0);
+    iotc_tls_pool_watch();
+    TEST_ASSERT_NULL(mbedtls_calloc(1, 4096));
+    TEST_ASSERT_TRUE(iotc_tls_pool_ran_out());
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)step();
+    TEST_ASSERT_FALSE(iotc_tls_pool_ran_out());
+    assert_connected();
+    mbedtls_free(held);
+    tls_server_step(&server);
+    TEST_ASSERT_TRUE(server.plain_len > msg.topic_len);
+
+    tls_server_send(&server, packet, sizeof(packet));
+    held = take_all_but(0);
+    (void)step();
+    TEST_ASSERT_FALSE(iotc_tls_pool_ran_out());
+    TEST_ASSERT_EQUAL_size_t(pal.rx_len, pal.rx_pos);   /* all of it was read */
+    mbedtls_free(held);
+}
+
+static void test_a_connection_takes_nothing_from_the_pool_with_tls_1_2(void)
+{
+    connected_without_a_pool(MBEDTLS_SSL_VERSION_TLS1_2);
+}
+
+static void test_a_connection_takes_nothing_from_the_pool_with_tls_1_3(void)
+{
+    connected_without_a_pool(MBEDTLS_SSL_VERSION_TLS1_3);
+}
+
+static void test_asking_for_nothing_isnt_running_out(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, init_with(&o));   /* the pool is ready */
+    iotc_tls_pool_watch();
+    mbedtls_free(mbedtls_calloc(0, 8));
+    mbedtls_free(mbedtls_calloc(8, 0));
+    TEST_ASSERT_FALSE(iotc_tls_pool_ran_out());
+}
+
+static void run_out(void)
+{
+    TEST_ASSERT_NULL(mbedtls_calloc(8, IOTC_TLS_POOL));
+}
+
+/* Another configuration of Mbed TLS may take some: simulated. */
+static void test_a_pool_that_runs_out_while_connected_says_so(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    connect_to(&o);
+    assert_connected();
+    pal.on_recv = run_out;
+    (void)step();
+    pal.on_recv = NULL;
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_MEMORY, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -520,6 +706,14 @@ int main(void)
     RUN_TEST(test_a_publish_reaches_the_server);
     RUN_TEST(test_disconnecting_sends_close_notify);
     RUN_TEST(test_connects_again_after_a_lost_connection);
+    RUN_TEST(test_a_pool_that_runs_out_isnt_an_untrusted_certificate_with_tls_1_2);
+    RUN_TEST(test_a_pool_that_runs_out_isnt_an_untrusted_certificate_with_tls_1_3);
+    RUN_TEST(test_an_expired_certificate_is_one_even_if_the_pool_runs_out);
+    RUN_TEST(test_a_wrong_name_is_one_even_if_the_pool_runs_out);
+    RUN_TEST(test_a_connection_takes_nothing_from_the_pool_with_tls_1_2);
+    RUN_TEST(test_a_connection_takes_nothing_from_the_pool_with_tls_1_3);
+    RUN_TEST(test_asking_for_nothing_isnt_running_out);
+    RUN_TEST(test_a_pool_that_runs_out_while_connected_says_so);
     if (server_up) {
         tls_server_free(&server);
     }

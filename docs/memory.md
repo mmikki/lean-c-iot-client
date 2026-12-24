@@ -76,11 +76,17 @@ buffer takes (2,025 B), and two trusted roots.
 **A 64-bit computer needs a larger pool,** as its pointers are twice the
 size: 38,952 B with the largest certificates. The default there is 44 KiB
 (45,056 B). Until 0.5.0 it was 38 KiB, which was too small for them.
+`scripts/check.sh memory` checks it on every change; the device's pool is
+checked before a release.
 
-**A pool that is too small looks like an untrusted certificate:** the
-device logs `conn.failed` with the reason `tls_verify`, and the server gets
-the alert `unknown_ca`. So if a certificate is refused for no visible
-reason, try a larger `IOTC_TLS_POOL` first. RSA chains are
+**When the pool runs out, the log says so:** `conn.failed` with the reason
+`tls_memory` (`IOTC_REASON_TLS_MEMORY`). Try a larger `IOTC_TLS_POOL`
+first. A hostile server can cause it too, with very large certificates. The
+server gets the alert `unknown_ca`, if the pool ran out while its
+certificate was checked. Up to 0.5.0 the reason was `tls_verify` then, as
+if the certificate weren't trusted; it still is in a build of Mbed TLS
+without the setting for `memory_buffer_alloc.c` in `CMakeLists.txt`. A
+connection that is up takes nothing more from the pool. RSA chains are
 larger, about 3,800 to 4,100 B, but the default build can't verify them.
 
 ## 3. What the project could improve

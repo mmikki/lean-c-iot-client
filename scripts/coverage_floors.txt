@@ -61,4 +61,5 @@ src/recon/recon_psa.c           95  88
 src/reg/reg.c                   96  88
 src/reg/sections.c              92  74
 src/tls/pool.c                 100 100
+src/tls/pool_watch.c           100 100
 src/tls/transport_tls.c         87  64   # a write that would block, a send that fails, an alert Mbed TLS doesn't name: the socket's, in the system tests

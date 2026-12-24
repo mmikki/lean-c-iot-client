@@ -9,6 +9,15 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- **A reason of its own for running out of the TLS pool:** `tls_memory`,
+  number 15, `IOTC_REASON_TLS_MEMORY`. It was `tls_verify`, as if the
+  server's certificate weren't trusted, or `tls`. A hostile server can cause
+  it with very large certificates, so it doesn't prove that the server is
+  genuine. The device refuses and retries as before. A `switch` over every
+  `iotc_reason_t` needs a case for it. It takes 193 B of flash.
+
 ### Fixed
 
 - **On 64-bit Linux, large certificates no longer run out of memory:** the
@@ -39,7 +48,7 @@ the public API.
 - **The pool is tested with a real cloud's certificate sizes,** the
   device's own at their limit and two trusted roots: 33,088 of the
   firmware's 36,864 B, measured on QEMU's Cortex-M4, and 38,952 of 45,056 B
-  on 64-bit Linux.
+  on 64-bit Linux. `scripts/check.sh memory` checks Linux's on every change.
 
 ## [0.5.0] - 2026-12-24
 

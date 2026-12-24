@@ -280,14 +280,19 @@ doesn't see the core's level, and its events are rare.
 **Reasons**, as `iotc_reason_t`: 0 `none`, 1 `resolve`, 2 `tcp`, 3 `tls`,
 4 `tls_verify`, 5 `tls_alert`, 6 `identity`, 7 `connack_refused`,
 8 `connack_timeout`, 9 `lost`, 10 `ping_timeout`, 11 `server_disconnect`,
-12 `refused`, 13 `app`, 14 `tls_refused`. `tls_verify` is the server's certificate refused: its chain, name or
+12 `refused`, 13 `app`, 14 `tls_refused`, 15 `tls_memory`. `tls_verify` is the server's certificate refused: its chain, name or
 dates, or a certificate that isn't for a TLS server. `tls_refused` is a
 fatal alert from the server that refuses the device's certificate or
 access (`handshake_failure`, `bad_certificate`, `unsupported_certificate`,
 `certificate_revoked`, `certificate_expired`, `certificate_unknown`,
 `unknown_ca`, `access_denied`, `certificate_required`), a refusal that
 waits the refused delay (CONN-10); `tls_alert` is any other. With both,
-`error` is the alert's number, as in RFC 8446, section 6.
+`error` is the alert's number, as in RFC 8446, section 6. `tls_memory`:
+the TLS pool (`IOTC_TLS_POOL`) ran out, so the connection could not be made
+or kept. Usually the certificates are larger than the pool was sized for. A
+hostile server can also cause it with very large certificates, so it
+doesn't prove that the server is genuine. A certificate that is expired, or
+has the wrong name, is `tls_verify` even if the pool also ran out.
 
 **Details**, why an attempt or a connection ended: 0 `none`, 1 `timeout`,
 2 `error`, 3 `start`, 4 `socket`, 5 `send`, 6 `handshake`, 7 `refused`,

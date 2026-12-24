@@ -779,7 +779,6 @@ comes up.
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Times and counts that wrap after weeks | What is left of the review of 2026-12-24: a publish with an expiry that waited over 24.9 days goes out as if it hadn't waited; `connected_s` loses 49.7 days in a connection longer than that; and a connection lost in the first minute after each 49.7 days counts as unstable | `src/core/session.c`, `src/core/conn.c`; [architecture.md](architecture.md), 4.1 |
 | A shorter telemetry interval waits for the old one | In the reference applications, going from an hour to 5 seconds takes effect only after the hour. Found with the demo cloud on 2026-12-24. To decide: publish at once, or count the new interval from the last publish | `ref_due` in `app/ref_commands.c`; `app/iotc_ref.c`, `app/freertos/iotc_ref_fw.c` |
-| Running out of the TLS pool looks like an untrusted certificate | `conn.failed` says `tls_verify`, and the server gets `unknown_ca`. A reason of its own would tell a field problem from an attack. It changes the log contract. Found on 2026-12-24 | [memory.md](memory.md), section 2; `src/tls/transport_tls.c` |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 | A TLS refusal that a connection reset overtakes | In the firmware's test, the server's alert about the certificate is often lost to the reset that follows it. The device then waits the ordinary delay, not the refused one (CONN-10). To find out: whether it is QEMU's network, Plus-TCP or our PAL, and whether Linux does it too | `test_a_server_that_doesnt_trust_it_is_a_refusal` (`tests/firmware/test_ref.py`), 28.2 |
 | Operations: seeing field problems in pilots and production | What a device tells of itself, and who notices. To be thought through before a pilot, with whether the forwarder sends a summary of its own | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
@@ -1212,7 +1211,9 @@ postponed): smaller records (TLS-9, R-3) and an RSA server chain (R-14).
       parses (TLS-4); `iotc_transport_reason()` tells `TLS_VERIFY`,
       `TLS_ALERT`, other TLS failures and the socket's apart. A fatal
       alert reported while connected or waiting for CONNACK is
-      `TLS_ALERT`, not `lost`.
+      `TLS_ALERT`, not `lost`. Since 2026-12-24 it also tells
+      `TLS_MEMORY`, the pool running out, which Mbed TLS hides while it
+      checks a certificate: `src/tls/pool_watch.c` watches the allocator.
     - **Time** (TLS-8): `MBEDTLS_PLATFORM_TIME_ALT`, with the PAL's wall
       clock, or the build time (`SOURCE_DATE_EPOCH`, or when CMake runs)
       while it has none or one earlier than the build. With the build time,

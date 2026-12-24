@@ -160,7 +160,8 @@ typedef enum {
     IOTC_REASON_SERVER_DISCONNECT,  /* the server's DISCONNECT: see reason_code */
     IOTC_REASON_REFUSED,            /* a refused operation (CONN-9) */
     IOTC_REASON_APP,                /* the application's iotc_disconnect() */
-    IOTC_REASON_TLS_REFUSED         /* a fatal alert refusing the client's certificate or access (CONN-10) */
+    IOTC_REASON_TLS_REFUSED,        /* a fatal alert refusing the client's certificate or access (CONN-10) */
+    IOTC_REASON_TLS_MEMORY          /* Mbed TLS's pool, IOTC_TLS_POOL, ran out */
 } iotc_reason_t;
 
 /* Counters (LOG-5) and the loop's timing (EVT-8). */

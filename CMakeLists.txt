@@ -97,6 +97,12 @@ endif()
 set(MBEDTLS_USER_CONFIG_FILE ${IOTC_TLS_CONFIG_DIR}/mbedtls-user.h CACHE FILEPATH "" FORCE)
 set(TF_PSA_CRYPTO_USER_CONFIG_FILE ${IOTC_TLS_CONFIG_DIR}/tf-psa-crypto-user.h CACHE FILEPATH "" FORCE)
 add_subdirectory(${THIRD}/mbedtls ${CMAKE_CURRENT_BINARY_DIR}/mbedtls EXCLUDE_FROM_ALL)
+# Mbed TLS's pool gives its allocator to src/tls/pool_watch.c, which notices when
+# the pool runs out (IOTC_REASON_TLS_MEMORY). A build of Mbed TLS without
+# this works too, and reports tls_verify or tls then.
+set_property(SOURCE ${THIRD}/mbedtls/tf-psa-crypto/platform/memory_buffer_alloc.c
+    TARGET_DIRECTORY platform APPEND PROPERTY COMPILE_DEFINITIONS
+    mbedtls_platform_set_calloc_free=iotc_tls_set_calloc_free)
 
 # The core. Built up step by step (docs/api-design.md, sections 10 and 12).
 # No transport: the TLS transport comes in step 4, and the plain one is
@@ -121,12 +127,13 @@ target_compile_options(iotc_core PRIVATE ${IOTC_WARNINGS})
 # The identity on PKCS#11 (architecture, section 6). The token and the PSA
 # driver over it are iotc_p11: TF-PSA-Crypto calls back into the driver, so
 # it is linked wherever TF-PSA-Crypto is. PKCS#11's header is
-# p11-kit's on Linux. iotc_identity: the checks at iotc_init(), and Mbed
+# p11-kit's on Linux. The pool's watch is there for the same reason.
+# iotc_identity: the checks at iotc_init(), and Mbed
 # TLS's pool (MEM-3).
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(P11KIT REQUIRED p11-kit-1)
-add_library(iotc_p11 STATIC src/identity/p11.c src/identity/iotc_p11_driver.c)
-target_include_directories(iotc_p11 PUBLIC include PRIVATE src/identity)
+add_library(iotc_p11 STATIC src/identity/p11.c src/identity/iotc_p11_driver.c src/tls/pool_watch.c)
+target_include_directories(iotc_p11 PUBLIC include PRIVATE src/identity src/tls)
 target_include_directories(iotc_p11 SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
 target_link_libraries(iotc_p11 PUBLIC tfpsacrypto PRIVATE iotc_core)   # iotc_core: its headers
 target_compile_options(iotc_p11 PRIVATE ${IOTC_WARNINGS})

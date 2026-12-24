@@ -26,6 +26,7 @@ GROUPS = [
     # (archive, object or None for any, group)
     ("libiotc.a", ("transport_tls.c.obj", "identity.c.obj", "pool.c.obj"), TLS),
     ("libiotc.a", None, CORE),
+    ("libiotc_p11.a", ("pool_watch.c.obj",), TLS),
     ("libiotc_p11.a", None, TOKEN),
     ("libiotc_log_compact.a", None, LOG),
     ("libcoremqtt.a", None, "coreMQTT 5.0.2"),
