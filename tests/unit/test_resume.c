@@ -709,6 +709,93 @@ static void test_a_resumed_session_resends_unacknowledged_publishes(void)
     TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);
 }
 
+/* A QoS 1 publish with a one-letter payload, which tells the publishes apart. */
+static void publish_letter(const char *letter)
+{
+    iotc_msg_t m = msg;
+
+    m.qos = 1;
+    m.payload = (const uint8_t *)letter;
+    m.payload_len = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &m, NULL));
+}
+
+/* The next packet is that publish, sent again (dup) or not. */
+static uint16_t sent_letter(char letter, bool dup)
+{
+    fake_publish_t p = sent_publish();
+
+    TEST_ASSERT_EQUAL_UINT(1, p.payload_len);
+    TEST_ASSERT_EQUAL_CHAR(letter, (char)p.payload[0]);
+    TEST_ASSERT_EQUAL_INT(dup, p.dup);
+    return p.packet_id;
+}
+
+/* b and c wait for their PUBACKs, and c has the slot before b's, which a
+ * had. */
+static void two_unacknowledged(void)
+{
+    uint16_t a;
+
+    persistent();
+    connected();
+    publish_letter("a");
+    publish_letter("b");
+    (void)settle();
+    a = sent_letter('a', false);
+    (void)sent_letter('b', false);
+    fake_broker_puback(&pal, a, 0, NULL);
+    (void)settle();
+    publish_letter("c");
+    (void)settle();
+    (void)sent_letter('c', false);
+}
+
+/* MQTT 5 and 3.1.1, MQTT-4.6.0-1. Over two losses: what was sent again
+ * keeps its place. */
+static void test_publishes_go_again_in_the_order_first_sent(void)
+{
+    two_unacknowledged();
+    for (int i = 0; i < 2; i++) {
+        lose();
+        reconnect(true);
+        (void)sent_letter('b', true);
+        (void)sent_letter('c', true);
+        TEST_ASSERT_TRUE(nothing_more_sent());
+    }
+}
+
+static void test_publishes_go_again_in_the_order_first_sent_on_a_lost_session(void)
+{
+    two_unacknowledged();
+    lose();
+    reconnect(false);
+    (void)sent_letter('b', false);
+    (void)sent_letter('c', false);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+static void publish_d_when_connected(void *ctx, const iotc_event_t *e)
+{
+    on_event(ctx, e);
+    if (e->type == IOTC_EV_CONNECTED && e->u.connected.session_present) {
+        publish_letter("d");
+    }
+}
+
+/* The application publishes as soon as it is connected again. */
+static void test_a_new_publish_waits_for_those_that_go_again(void)
+{
+    cfg.on_event = publish_d_when_connected;
+    two_unacknowledged();
+    lose();
+    reconnect(true);
+    (void)sent_letter('b', true);
+    (void)sent_letter('c', true);
+    (void)sent_letter('d', false);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
 static void test_a_lost_session_publishes_again_and_subscribes_again(void)
 {
     iotc_sub_t s = sub_on("c2d/SX100-000300/#", 1);
@@ -987,6 +1074,30 @@ static void test_a_kept_publish_dropped_at_its_resend_frees_its_record(void)
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
         TEST_ASSERT_EQUAL_UINT8(1, sent_publish().qos);
     }
+}
+
+/* Its slot is as new: the next publish in it goes once. */
+static void test_a_publish_after_one_dropped_at_its_resend_goes_once(void)
+{
+    static uint8_t body[64];
+    iotc_msg_t big = msg;
+
+    persistent();
+    connected();
+    big.qos = 1;
+    big.payload = body;
+    big.payload_len = sizeof(body);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &big, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    reconnect_max(true, 64);   /* room for the small one below */
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_TOO_LARGE, last_event(IOTC_EV_PUBLISHED)->u.published.why);
+    publish_letter("a");
+    (void)settle();
+    (void)step();
+    (void)sent_letter('a', false);
+    TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
 /* #7: the same for a kept QoS 1 publish whose expiry ran out while the
@@ -1343,6 +1454,9 @@ int main(void)
     RUN_TEST(test_with_mqtt5_early_closes_keep_the_normal_backoff);
 #endif
     RUN_TEST(test_a_resumed_session_resends_unacknowledged_publishes);
+    RUN_TEST(test_publishes_go_again_in_the_order_first_sent);
+    RUN_TEST(test_publishes_go_again_in_the_order_first_sent_on_a_lost_session);
+    RUN_TEST(test_a_new_publish_waits_for_those_that_go_again);
     RUN_TEST(test_a_lost_session_publishes_again_and_subscribes_again);
     RUN_TEST(test_a_resumed_session_keeps_its_subscriptions);
     RUN_TEST(test_a_clean_session_fails_publishes_and_subscribes_again);
@@ -1353,6 +1467,7 @@ int main(void)
     RUN_TEST(test_a_subscription_too_large_for_the_new_server_is_dropped);
     RUN_TEST(test_a_kept_publish_over_the_new_servers_limit_fails_as_too_large);
     RUN_TEST(test_a_kept_publish_dropped_at_its_resend_frees_its_record);
+    RUN_TEST(test_a_publish_after_one_dropped_at_its_resend_goes_once);
     RUN_TEST(test_a_kept_publish_expired_at_its_resend_frees_its_record);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_kept_publish_refused_at_its_resend_frees_its_record);

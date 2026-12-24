@@ -72,6 +72,7 @@ typedef struct {
     bool dup;                   /* as a resend, with its packet ID (session resumed) */
     uint16_t packet_id;
     uint32_t id;
+    uint32_t order;             /* among the publishes first sent: they go again in it */
     uint32_t sent_ms;
     uint32_t taken_ms;          /* as iotc_cmd_t's */
     iotc_msg_t msg;
@@ -130,6 +131,7 @@ struct iotc {
     uint8_t gated;              /* modules holding the application's publishes (REG-8) */
 
     /* The loop's. */
+    uint32_t next_order;        /* the next slot's order */
     struct iotc_module *modules;    /* attached, in order */
     iotc_slot_t slots[IOTC_QOS1_SLOTS];
     iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
