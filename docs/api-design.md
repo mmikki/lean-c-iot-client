@@ -776,7 +776,7 @@ comes up.
 |---|---|---|
 | The kernel's TPM in the emulated Linux device | The device's key in a TPM through the kernel, as on the Raspberry Pi, before the bench | 36.5, 36.9 |
 | An arm64 runner for the system tests | Level 3 on the Raspberry Pi's architecture | [test-strategy.md](test-strategy.md), section 1 |
-| A certificate revoked by a CRL | Evidence that a revoked server certificate is refused, and a broker's own word for a revoked device. Needs a CRL from tiny-test-harness first | 28.11; [test-strategy.md](test-strategy.md), section 6 |
+| A server certificate revoked by a CRL | Evidence that it is refused. First step: decide whether the client should check revocation lists, which its Mbed TLS is built without | 28.11; [test-strategy.md](test-strategy.md), section 6 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Times and counts that wrap after weeks | What is left of the review of 2026-12-24: a publish with an expiry that waited over 24.9 days goes out as if it hadn't waited; `connected_s` loses 49.7 days in a connection longer than that; and a connection lost in the first minute after each 49.7 days counts as unstable | `src/core/session.c`, `src/core/conn.c`; [architecture.md](architecture.md), 4.1 |
 | MEM-1's budget to 52 KiB, and a memory test with certificates of realistic sizes | Room to grow: 63 B are left of the 48 KiB. Decided by the owner on 2026-12-24, for after 0.5.0. The test checks that the 36 KiB pool holds a real cloud's certificates | [memory.md](memory.md), sections 2 and 4 |
@@ -4793,13 +4793,18 @@ Each finding stops the step and is shown to the owner, as before.
   the must-do table.
 - **CONN-10 is done;** cloud-interop.md, question 11, records C as done
   and G5 as closed.
-- **Not done: a certificate revoked by a CRL** (28.5). The test
-  harness's certificate authority has no CRL, and keeps its key to
-  itself; a test would need a CRL from tiny-test-harness, a change and
-  a release of that project. A revoked certificate takes the same path
-  as an unknown CA, `certificate_revoked` (44) being one of the nine
-  alerts that `test_tls.c` checks; what a CRL test would add is the
-  brokers' own word for it. Left for the owner to decide.
+- **A device's certificate revoked by a CRL** (28.5) is tested since
+  2026-12-24, with tiny-test-harness 0.19.1, whose certificate
+  authorities make revocation lists: `test_connection.py`, on Mosquitto,
+  for both MQTT versions. The connection that is up when the
+  list arrives stays; the next is refused with `certificate_revoked`
+  (44), Mosquitto's own word for it, and the refused delay grows as for
+  an unknown CA. Off the list again, the device connects at its next
+  attempt.
+- **Not done: the same on EMQX,** which the tests start without
+  revocation lists, **and a revoked server certificate:** the client's
+  Mbed TLS is built without them. Whether it should check them is left
+  for the owner to decide.
 
 ## 29. Step 18: the registration as checkpoint (cloud-interop, question 11, option A)
 

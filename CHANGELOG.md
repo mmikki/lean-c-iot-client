@@ -9,6 +9,13 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- **A revoked device is tested** against Mosquitto, with tiny-test-harness
+  0.19.1: its open connection stays, the next is refused with the alert
+  `certificate_revoked`, the refused delay grows (CONN-10), and it connects
+  again once it is off the list. The client itself didn't change.
+
 ## [0.5.0] - 2026-12-24
 
 A device that can be maintained from afar without being locked out: the
