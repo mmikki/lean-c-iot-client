@@ -6,6 +6,8 @@ each connection and at the stop; the figures go to MEASURE_OUT as JSON.
 - Mbed TLS's pool peak and the client task's stack over TLS 1.2 and 1.3,
   with the broker's certificate from the server CA's root, and from an
   intermediate CA the server sends too, as a cloud service does.
+- The same with certificates as large as a real cloud's, and the device's
+  own at their limit (docs/memory.md, section 2): the pool must hold them.
 - MEM-4: MEM4_RECONNECTS dropped connections (1,000 by default), after
   which the pool, its peak and FreeRTOS's heap in use are as after the
   second connection, and the heap's peak at most one socket higher (R-19).
@@ -20,12 +22,14 @@ import json
 import os
 import ssl
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from cryptography import x509
+from sized_certs import MESSAGE_LIMIT, CloudCert, LargestIdevids, der
 from tiny_test_harness.mqtt_codec import Packet
 from recon_bridge import Bridge
 from system_conftest import COMMAND, REPLY, SERIAL, SERVER_NAMES, TELEMETRY, ping, pong
-from tiny_test_harness.mqtt_proxy import MqttProxy
 
 # A PUBLISH that fills one TLS record of 16,384 bytes, its largest: the
 # payload, and the topic, the header and the properties' length.
@@ -47,31 +51,26 @@ FIELDS = ("pool_size", "pool_peak", "pool_peak_blocks", "pool_used", "pool_block
 @pytest.fixture
 def chain(request) -> str:
     """Who issues the server's certificate: "root", the server CA, or
-    "intermediate", a CA under it, which the server sends too."""
+    "intermediate", a CA under it, which the server sends too; or "cloud",
+    the largest certificates the client is documented to hold, the device's
+    own too (sized_certs.py)."""
     return getattr(request, "param", "root")
 
 
 @pytest.fixture
-def mqtt_proxy(journal, broker, manufacturer, server_ca, proxy_tls_max, chain) -> MqttProxy:
-    """The system tests' MQTT proxy, with the chain the test asks for."""
-    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+def proxy_cert(server_ca, chain):
+    """The MQTT proxy's certificate, from the CA the test asks for."""
+    if chain == "cloud":
+        return CloudCert(server_ca, *SERVER_NAMES)
     issuer = server_ca if chain == "root" else server_ca.create_child_ca()
-    issuer.issue_cert(*SERVER_NAMES).configure_cert(server)
-    server.load_verify_locations(cadata=manufacturer.root.cert_pem.decode())
-    server.verify_mode = ssl.CERT_REQUIRED
-    if proxy_tls_max is not None:
-        server.maximum_version = proxy_tls_max
+    return issuer.issue_cert(*SERVER_NAMES)
 
-    def upstream(certificate: dict | None) -> ssl.SSLContext:
-        context = ssl.create_default_context()
-        server_ca.configure_trust(context)
-        name = (certificate or {}).get("common_name") or "mqtt-proxy"
-        server_ca.issue_cert(name, common_name=name).configure_cert(context)
-        return context
 
-    with MqttProxy(journal, "localhost", broker.port, name="mqtt", server_context=server,
-                   upstream_context=upstream) as proxy:  # fmt: skip
-        yield proxy
+@pytest.fixture
+def manufacturer(manufacturer, chain):
+    if chain != "cloud":
+        return manufacturer
+    return SimpleNamespace(root=manufacturer.root, idevid_ca=LargestIdevids(manufacturer.idevid_ca))
 
 
 def save(name: str, figures: dict) -> None:
@@ -94,7 +93,27 @@ def figures_of(memory) -> dict:
 @pytest.mark.parametrize("proxy_tls_max", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3],
                          ids=["tls1.2", "tls1.3"], indirect=True)  # fmt: skip
 def test_pool_and_stack(device, link, mqtt_proxy, cloud, proxy_tls_max, chain, request):
-    device.start(publish_every=100)
+    save(request.node.callspec.id, session(device, mqtt_proxy, cloud))
+
+
+@pytest.mark.needs("exit")
+@pytest.mark.parametrize("chain", ["cloud"], indirect=True)
+@pytest.mark.parametrize("proxy_tls_max", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3],
+                         ids=["tls1.2", "tls1.3"], indirect=True)  # fmt: skip
+def test_pool_with_a_clouds_certificates(device, link, mqtt_proxy, cloud, other_ca, proxy_tls_max, chain, request):
+    """The most the client is documented to hold: the server's certificates
+    as large as AWS IoT Core's, the device's own three as large as its send
+    buffer takes, and a second trusted root."""
+    second_root = der(x509.load_pem_x509_certificate(other_ca.cert_pem.bytes()))
+    figures = session(device, mqtt_proxy, cloud, ca=[second_root, device.settings["ca"]])
+    opened = device.log_events("identity.opened")[0]
+    assert (opened.get("certs"), opened.get("bytes"), opened.get("limit")) == (3, MESSAGE_LIMIT, MESSAGE_LIMIT)
+    save(request.node.callspec.id, figures)
+
+
+def session(device, mqtt_proxy, cloud, **settings) -> dict:
+    """The figures after a connection with a few messages and a full record."""
+    device.start(publish_every=100, **settings)
     device.wait_connected()
     for seq in range(5):
         assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": seq}
@@ -114,7 +133,7 @@ def test_pool_and_stack(device, link, mqtt_proxy, cloud, proxy_tls_max, chain, r
     assert device.stop(timeout=10).code == 0
     figures = figures_of(device.wait_for_log("app.memory", when="stopped"))
     assert figures["pool_needed"] <= figures["pool_size"]
-    save(request.node.callspec.id, figures)
+    return figures
 
 
 def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):

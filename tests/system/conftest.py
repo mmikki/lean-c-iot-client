@@ -400,12 +400,18 @@ def proxy_tls_max(request) -> ssl.TLSVersion | None:
 
 
 @pytest.fixture
-def mqtt_proxy(journal, broker, manufacturer, server_ca, proxy_tls_max) -> MqttProxy:
+def proxy_cert(server_ca) -> trustme.LeafCert:
+    """The MQTT proxy's certificate towards the device."""
+    return server_ca.issue_cert(*SERVER_NAMES)
+
+
+@pytest.fixture
+def mqtt_proxy(journal, broker, manufacturer, server_ca, proxy_cert, proxy_tls_max) -> MqttProxy:
     """Ends the device's TLS and checks its chain as the broker would, then
     connects to the broker with a certificate in the device's name, so the
     broker still uses the serial number as the user name."""
     server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-    server_ca.issue_cert(*SERVER_NAMES).configure_cert(server)
+    proxy_cert.configure_cert(server)
     server.load_verify_locations(cadata=manufacturer.root.cert_pem.decode())
     server.verify_mode = ssl.CERT_REQUIRED
     if proxy_tls_max is not None:

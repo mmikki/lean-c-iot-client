@@ -6,6 +6,8 @@
 #ifndef IOTC_CONFIG_H
 #define IOTC_CONFIG_H
 
+#include <stdint.h>     /* UINTPTR_MAX, for IOTC_TLS_POOL */
+
 #ifdef IOTC_CONFIG_FILE
 #include IOTC_CONFIG_FILE
 #endif
@@ -156,16 +158,22 @@
 
 /* Mbed TLS's fixed pool, in bytes (MEM-3, R-15, R-18). On a Cortex-M4, in
  * QEMU (scripts/memory.sh firmware), the peak with the blocks' headers is
- * at most 31.6 KB: TLS 1.3, with a server that sends an intermediate CA,
- * and a full 16 KiB record arriving. The same after 1,000 reconnects
- * (MEM-4). 38 KiB leaves 7.3 KB (19%), and the client within MEM-1's
- * 48 KiB (owner, 2026-12-09). On Linux, with headers twice the size, the
- * peak is 35.5 KB. The reference firmware, with its store's buffers in
- * the PAL, sets 36 KiB to stay within MEM-1 (firmware/CMakeLists.txt;
- * owner, 2026-12-15). PSA's buffer copies are off; with them on (TF-M),
- * add two full records. */
+ * at most 33.1 KB: TLS 1.3, a server's certificates as large as AWS IoT
+ * Core's, the device's own as large as its send buffer takes, two trust
+ * anchors, and a full 16 KiB record arriving. With the tests' small
+ * certificates it is 29.8 KB, and the same after 1,000 reconnects
+ * (MEM-4). The reference firmware sets 36 KiB (firmware/CMakeLists.txt;
+ * owner, 2026-12-15). On a 64-bit computer, whose pointers are twice the
+ * size, the largest needs 39.0 KB (scripts/memory.sh), so the pool is
+ * 44 KiB there (owner, 2026-12-24). A pool that is too small can look like
+ * a certificate that isn't trusted (tls_verify); docs/memory.md, section 2.
+ * PSA's buffer copies are off; with them on (TF-M), add two full records. */
 #ifndef IOTC_TLS_POOL
+#if UINTPTR_MAX > 0xFFFFFFFFU
+#define IOTC_TLS_POOL 45056
+#else
 #define IOTC_TLS_POOL 38912
+#endif
 #endif
 
 /* The JSON writer's and reader's deepest nesting (api-design.md, section 6). */

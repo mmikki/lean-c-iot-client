@@ -9,6 +9,15 @@ the public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **On 64-bit Linux, large certificates no longer run out of memory:** the
+  default `IOTC_TLS_POOL` there is 44 KiB, not 38. With a server's
+  certificates as large as AWS IoT Core's, the device's own near their
+  limit and two trusted roots, a device never connected, and logged
+  `tls_verify` as if the server's certificate weren't trusted. With 0.5.0,
+  build with `-DIOTC_TLS_POOL=45056`. 32-bit devices aren't affected.
+
 ### Changed
 
 - **A revoked device is tested** against Mosquitto, with tiny-test-harness
@@ -18,6 +27,19 @@ the public API.
 - **The cloud guide covers the server's own certificate:** short-lived,
   with a new key at each renewal, as the client doesn't check whether it
   is revoked (TLS-11), and what to do if its key or its CA's is stolen.
+- **The cloud guide says to keep the back end's client IDs apart from the
+  devices':** a client ID is one session in the whole broker, so a device
+  whose certificate has the back end's name could push it off.
+- **Mbed TLS's elliptic-curve tables are half as large**
+  (`MBEDTLS_ECP_WINDOW_SIZE` 3, not 4): its pool's highest use is 1,756 B
+  less, for a handshake that computes 2 to 3% longer and 12 B of flash. The
+  pool keeps its size.
+- **MEM-1's budget is 52 KiB, not 48** (owner, 2026-12-24), which
+  `scripts/memory.sh firmware` now enforces. The client didn't grow.
+- **The pool is tested with a real cloud's certificate sizes,** the
+  device's own at their limit and two trusted roots: 33,088 of the
+  firmware's 36,864 B, measured on QEMU's Cortex-M4, and 38,952 of 45,056 B
+  on 64-bit Linux.
 
 ## [0.5.0] - 2026-12-24
 

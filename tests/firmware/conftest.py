@@ -57,7 +57,7 @@ sys.modules["system_conftest"] = system
 _spec.loader.exec_module(system)
 from system_conftest import (  # noqa: E402,F401  fixtures, found by name
     broker, broker_cert, broker_checks_revocation, broker_trusts_device, cloud, handler, link, manufacturer,
-    mqtt_proxy, other_ca, policy, proxy_tls_max, server_ca,
+    mqtt_proxy, other_ca, policy, proxy_cert, proxy_tls_max, server_ca,
     # What the system tests' modules take from their conftest, for those
     # imported here (test_hostile.py's test_hostile_server).
     BACKOFF_MAX_MS, COMMAND, REPLY, SERIAL, V311, ping, pong,
@@ -139,9 +139,10 @@ class Device(Firmware):
         asked = len([r for r in self.dut.log.journal.records() if r.type == "dut.started"])
         assert starts <= asked + self.expected_restarts, f"the firmware started {starts} times, asked to {asked}"
 
-    def start(self, **settings: str | int | bytes) -> Record:
-        items = {area.SEED: secrets.token_bytes(32)}
-        items.update({TAGS[k]: v for k, v in {**self.settings, **settings}.items()})
+    def start(self, **settings: str | int | bytes | list[bytes]) -> Record:
+        items = [(area.SEED, secrets.token_bytes(32))]
+        for k, v in {**self.settings, **settings}.items():  # a list: the setting repeated, such as "ca"
+            items += [(TAGS[k], one) for one in (v if isinstance(v, list) else [v])]
         self.flash_area(self.tmp_path / "settings.area", area.SETTINGS_MAGIC, area.SETTINGS_ADDR, items)
         return super().start()
 

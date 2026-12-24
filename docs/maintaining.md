@@ -96,7 +96,7 @@ item is there because a release once depended on it.
 
 **The budgets hold.**
 
-- [ ] MEM-1: `scripts/memory.sh firmware` (on the host) is within 48 KiB
+- [ ] MEM-1: `scripts/memory.sh firmware` (on the host) is within 52 KiB
   *with the pool as built*, not only at the pool's peak.
 - [ ] `scripts/size.sh`: each line's figure is known, and those that
   moved are explained.
