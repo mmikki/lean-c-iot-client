@@ -167,9 +167,16 @@
  * size, the largest needs 39.0 KB (scripts/memory.sh), so the pool is
  * 44 KiB there (owner, 2026-12-24). A pool that is too small fails the
  * connection with IOTC_REASON_TLS_MEMORY; docs/memory.md, section 2.
- * PSA's buffer copies are off; with them on (TF-M), add two full records. */
+ * PSA's buffer copies are off; with them on (TF-M), add two full records.
+ * With IOTC_TLS_SMALL_RECORDS the receive buffer, and so the pool, is
+ * 12 KiB smaller. */
+#ifdef IOTC_TLS_SMALL_RECORDS
+#define IOTC_TLS_RX_SAVED 12288
+#else
+#define IOTC_TLS_RX_SAVED 0
+#endif
 #ifndef IOTC_TLS_POOL
-#define IOTC_TLS_POOL (UINTPTR_MAX > 0xFFFFFFFFU ? 45056 : 38912)
+#define IOTC_TLS_POOL (UINTPTR_MAX > 0xFFFFFFFFU ? 45056 - IOTC_TLS_RX_SAVED : 38912 - IOTC_TLS_RX_SAVED)
 #endif
 
 /* The JSON writer's and reader's deepest nesting (api-design.md, section 6). */

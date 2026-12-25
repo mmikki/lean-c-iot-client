@@ -95,11 +95,45 @@ Largest saving of RAM first.
 
 | # | Opportunity | Saves | Cost and risk | State |
 |---|---|---|---|---|
-| 1 | **Smaller TLS records** (TLS-9): ask the server for records of at most 4 KiB | About 12 KB of RAM (calculated). It is what MEM-1's 32 KiB target needs | A server that ignores the request can send a record that doesn't fit, and the connection fails. Mbed TLS asks with `max_fragment_length` in TLS 1.2 and `record_size_limit` in TLS 1.3, so a server must honour the one for its version. Which servers honour them must be tested | AWS waits for an account. Other servers can be tried before |
+| 1 | **Smaller TLS records with TLS 1.3 too** (TLS-9). The build option below has TLS 1.2 only | Nothing more: the same RAM, with the newer protocol | Waits for a fix in Mbed TLS (UP-19), or a patch of our own | Reported: [mbedtls#11161](https://github.com/Mbed-TLS/mbedtls/issues/11161) |
 | 2 | **Shrink the TLS buffers after the handshake** (`MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH`) | Not measured. RAM between handshakes only, so it helps only if something else can use the pool then | TLS 1.2 only, and only when the server agreed to `max_fragment_length`, so 1 comes first | Idea |
 | 3 | **A smaller TLS send buffer** (2 KiB) when the device's certificates are small | Not measured. Going from 2 to 4 KiB cost 6.1 KB in the spike, so it may be more than the buffer itself | The device's certificates must fit it, so it can't be the default | Idea |
 | 4 | **Smaller flash store buffers** (`IOTC_STORE_CACHE`, 1,024 to 512 B) | 1,536 B of RAM (measured) | The default records then take up to 25 of the store's 32 pages, not 12, and the owner's rule is to keep half free | Not recommended with today's flash layout |
 | 5 | **No `snprintf` in the reconciled configuration** (`recon.c`) | Not measured. Flash, but only if nothing else in the product uses it | Small | Idea |
+
+**Small TLS records are a build option,** off by default (TLS-9):
+`-DIOTC_TLS_SMALL_RECORDS=ON`. The receive buffer is 4 KiB instead of 16,
+and the client asks the server for records of at most 2 KiB
+(`max_fragment_length`, RFC 6066). Measured on 2026-12-24 with the largest
+documented certificates:
+
+| | Default | Small records |
+|---|---|---|
+| Pool's highest use, Cortex-M4 in QEMU | 33,088 B | 20,604 B |
+| Pool of the reference firmware | 36 KiB | 24 KiB |
+| Client's RAM in use (MEM-1), Cortex-M4 | About 44 KiB | 31.9 KiB |
+| Client's RAM with the pool as built | About 48 KiB | 35.9 KiB |
+| Pool's highest use, 64-bit Linux | 38,952 B | 26,352 B |
+
+Use it only with a server known to honour the request:
+
+| Server | Honours it |
+|---|---|
+| Mosquitto (OpenSSL) | Yes, tested |
+| EMQX (Erlang/OTP) | Yes, tested |
+| AWS IoT Core | Not known: its documentation doesn't say. Test it first |
+
+- **If the server ignores the request,** the first record larger than the
+  buffer ends the connection, with the reason `tls_record`. A large message
+  that the server keeps for the device then ends every new connection too.
+  Small messages aren't safe either: EMQX, when not asked, joins them in
+  records of up to about 5 KB.
+- **The client can't check at the start** that the server agreed: Mbed TLS
+  has no function that tells.
+- **The server's certificates must fit in 4 KiB together,** as a handshake
+  message must fit the buffer whole. AWS IoT Core's on P-256 take 1.9 KB.
+- **It is TLS 1.2 only,** because of UP-19 in
+  [upstream-issues.md](upstream-issues.md).
 
 **The curve table went from window size 4 to 3** on 2026-12-24, measured with the measurement firmware
 in QEMU, over TLS 1.2 and 1.3, with and without an intermediate

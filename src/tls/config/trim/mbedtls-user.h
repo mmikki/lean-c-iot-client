@@ -39,14 +39,19 @@
 #define MBEDTLS_SSL_CIPHERSUITES \
     MBEDTLS_TLS1_3_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
 
-/* Records: 16 KiB in, as MEM-1 allows until smaller records are known to
- * work (R-3). 2 KiB out: the send queue's largest packet (2 KiB) goes in one
+/* Records: 16 KiB in, the largest a server may send, or 4 KiB for a server
+ * known to keep to the 2 KiB asked for (R-3). A whole handshake message,
+ * such as the server's certificates, must fit too. 2 KiB out: the send queue's largest packet (2 KiB) goes in one
  * record. Mbed TLS doesn't fragment outgoing handshake messages, so the
  * client's Certificate message (the IDevID and its CA, with up to 5 bytes
  * per certificate and 8 of header) must fit too: 2,030 bytes of DER at most
  * with TLS 1.3. the identity checks it at start (ID-12). Larger certificates need a
  * larger buffer (spike, finding 7; architecture, R-13). */
+#ifdef IOTC_TLS_SMALL_RECORDS   /* the CMake option (TLS-9; docs/memory.md, section 3) */
+#define MBEDTLS_SSL_IN_CONTENT_LEN 4096
+#else
 #define MBEDTLS_SSL_IN_CONTENT_LEN 16384
+#endif
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 2048
 
 /* MBEDTLS_SSL_KEEP_PEER_CERTIFICATE stays: TLS 1.3 requires it

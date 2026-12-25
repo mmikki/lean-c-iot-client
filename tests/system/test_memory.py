@@ -28,6 +28,9 @@ FULL_RECORD_PAYLOAD = 16384 - 64
 
 pytestmark = pytest.mark.skipif(os.environ.get("IOTC_MEASURE") != "1", reason="the measurement build only")
 
+# The build with a 4 KiB receive buffer (IOTC_TLS_SMALL_RECORDS, TLS-9).
+SMALL_RECORDS = os.environ.get("IOTC_SMALL_RECORDS") == "1"
+
 HEADER = 8 * 8  # the allocator's block header on x86-64: eight words
 
 
@@ -92,12 +95,14 @@ def test_pool_and_stack(device, link, mqtt_proxy, cloud, proxy_tls_max, certific
 @pytest.mark.parametrize("certificates", ["oversized"], indirect=True)
 @pytest.mark.parametrize("proxy_tls_max", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3],
                          ids=["tls1.2", "tls1.3"], indirect=True)  # fmt: skip
-def test_a_server_with_oversized_certificates_runs_the_pool_out(device, link, mqtt_proxy, proxy_tls_max):
-    # Genuine or hostile, it can't tell: refused, said to be memory, and
-    # tried again after the backoff.
+def test_a_server_with_oversized_certificates_is_refused(device, link, mqtt_proxy, proxy_tls_max):
+    # Genuine or hostile, it can't tell: refused, and tried again after the
+    # backoff. The pool runs out, or with small records, the receive buffer,
+    # which must hold the whole message, comes first.
+    reason = "tls_record" if SMALL_RECORDS else "tls_memory"
     device.start()
     for _ in range(2):
         failed = device.wait_for_log("conn.failed", timeout=10)
-        assert (failed.get("reason"), failed.get("state")) == ("tls_memory", "tls_handshake")
+        assert (failed.get("reason"), failed.get("state")) == (reason, "tls_handshake")
     device.expect_no_log("mqtt.connect_sent", duration=0.5)
     assert device.stop().code == 0

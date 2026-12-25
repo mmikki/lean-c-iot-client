@@ -808,6 +808,7 @@ comes up.
 |---|---|
 | Answers on UP-1, UP-3, UP-6 and UP-10 (coreMQTT), UP-4 (corePKCS11), UP-7 (c-ares), UP-11, UP-12 and UP-18 (FreeRTOS-Plus-TCP), UP-16 (Mbed TLS, by email) and UP-17 (MCUboot): none by 2026-12-24. UP-15 (coreMQTT) has a fix by someone else, not merged yet | [upstream-issues.md](upstream-issues.md) |
 | CLOUD-3, Azure IoT Hub: its MQTT 5 profile generally available | [cloud-interop.md](cloud-interop.md), question 9 |
+| Small TLS records with TLS 1.3 (TLS-9): Mbed TLS refuses the server's answer, reported on 2026-12-24 | [upstream-issues.md](upstream-issues.md), UP-19 |
 | TLS-10, session resumption: a cloud that supports it, and reconnect times from hardware | [requirements.md](requirements.md) |
 
 **Known limits, and ideas not yet agreed**

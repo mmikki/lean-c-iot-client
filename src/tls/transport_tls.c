@@ -40,6 +40,10 @@ static struct {
     iotc_pal_t *time_pal;       /* for Mbed TLS's time, which has no context */
     bool time_is_build;         /* the last time given was the build time */
     bool no_memory;             /* the connection failed because the pool ran out */
+    bool too_large;             /* ... or because what the server sent doesn't fit the receive buffer */
+    uint8_t rx_header;          /* the arriving record: its header's bytes so far, */
+    uint16_t rx_len;            /* its length, the header's last two bytes, */
+    uint16_t rx_left;           /* and what of that Mbed TLS hasn't taken yet */
 } tls;
 
 /* --- Time (TLS-8) ------------------------------------------------------------ */
@@ -88,12 +92,52 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len)
     return r == IOTC_PAL_CLOSED ? MBEDTLS_ERR_NET_CONN_RESET : MBEDTLS_ERR_NET_SEND_FAILED;
 }
 
+#define RECORD_HEADER 5U        /* type, version, length */
+#define RECORD_OVERHEAD 24U     /* AES-GCM's explicit nonce and tag in TLS 1.2; TLS 1.3 adds less */
+
+/* Where in the server's records Mbed TLS is: their headers are in clear. */
+static void follow_records(const unsigned char *p, size_t n)
+{
+    while (n > 0U) {
+        if (tls.rx_left > 0U) {
+            size_t take = n < tls.rx_left ? n : tls.rx_left;
+
+            tls.rx_left = (uint16_t)(tls.rx_left - take);
+            p += take;
+            n -= take;
+        } else {
+            tls.rx_len = (uint16_t)(((unsigned int)tls.rx_len << 8U) | *p);
+            tls.rx_header++;
+            if (tls.rx_header == RECORD_HEADER) {
+                tls.rx_header = 0;
+                tls.rx_left = tls.rx_len;
+            }
+            p++;
+            n--;
+        }
+    }
+}
+
+/* Whether the call that returned `ret` failed because a record, or a
+ * handshake message in several, doesn't fit the receive buffer. Mbed TLS has
+ * no error of its own for it: it takes the header and refuses to ask for
+ * the rest, or, if the record just fitted, refuses its contents. */
+static bool too_large(int ret)
+{
+    if (ret == MBEDTLS_ERR_SSL_BAD_INPUT_DATA) {
+        return tls.rx_header == 0U && tls.rx_left > 0U && tls.rx_left == tls.rx_len;
+    }
+    return ret == MBEDTLS_ERR_SSL_INVALID_RECORD && tls.rx_header == 0U && tls.rx_left == 0U &&
+           tls.rx_len > MBEDTLS_SSL_IN_CONTENT_LEN + RECORD_OVERHEAD;
+}
+
 static int bio_recv(void *ctx, unsigned char *buf, size_t len)
 {
     NetworkContext_t *n = ctx;
     int r = pal_sock_recv(n->pal, buf, len);
 
     if (r > 0) {
+        follow_records(buf, (size_t)r);
         return r;
     }
     if (r == IOTC_PAL_WOULD_BLOCK) {
@@ -133,6 +177,7 @@ static int fail(NetworkContext_t *n, int ret)
     n->error = ret;
     n->alert = false;
     tls.no_memory = no_memory(ret);
+    tls.too_large = too_large(ret);
     if (ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
         int alert = mbedtls_ssl_get_fatal_alert(&tls.ssl);
 
@@ -182,6 +227,16 @@ static int setup(const iotc_config_t *cfg)
     mbedtls_ssl_conf_ca_chain(&tls.conf, &tls.anchors, NULL);                    /* TLS-7 */
     mbedtls_ssl_conf_verify(&tls.conf, verify, NULL);                            /* TLS-8 */
     mbedtls_ssl_conf_min_tls_version(&tls.conf, MBEDTLS_SSL_VERSION_TLS1_2);     /* TLS-2, TLS-3 */
+#ifdef IOTC_TLS_SMALL_RECORDS
+    /* TLS-9. At most 2 KiB: Mbed TLS asks for no more than its send buffer
+     * holds. With TLS 1.2 only: Mbed TLS refuses a TLS 1.3 server's answer
+     * to the request (docs/upstream-issues.md, UP-19). */
+    mbedtls_ssl_conf_max_tls_version(&tls.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+    ret = mbedtls_ssl_conf_max_frag_len(&tls.conf, MBEDTLS_SSL_MAX_FRAG_LEN_2048);
+    if (ret != 0) {
+        return ret;
+    }
+#endif
     /* The profile's ALPN, on port 443 only, where the server shares the port
      * with HTTPS (CONN-7). */
     if (cfg->profile->alpn != NULL && cfg->port == 443U) {
@@ -227,6 +282,8 @@ int iotc_transport_connect(NetworkContext_t *n, const iotc_addr_t *a, uint16_t p
     n->alert = false;
     n->tx_len = 0;
     tls.want_write = false;
+    tls.rx_header = 0;
+    tls.rx_left = 0;
     iotc_tls_pool_watch();
     if (!tls.ready) {
         return fail(n, MBEDTLS_ERR_SSL_BAD_CONFIG);
@@ -304,6 +361,9 @@ iotc_reason_t iotc_transport_reason(const NetworkContext_t *n)
     }
     if (tls.no_memory) {
         return IOTC_REASON_TLS_MEMORY;
+    }
+    if (tls.too_large) {
+        return IOTC_REASON_TLS_RECORD;
     }
     switch (n->error) {
     case MBEDTLS_ERR_X509_CERT_VERIFY_FAILED:

@@ -15,8 +15,8 @@
 # application against Mosquitto through tiny-test-harness (TEST-2,
 # tests/system), and again with the IDevID in a tpm2-pkcs11 token on a
 # software TPM (R-5); that Mbed TLS's pool holds the largest certificates
-# on 64-bit Linux (scripts/memory.sh; the device's memory is measured
-# before a release); the firmware for QEMU's mps2-an386 with its
+# on 64-bit Linux, also in the build with small TLS records
+# (scripts/memory.sh; the device's memory is measured before a release); the firmware for QEMU's mps2-an386 with its
 # boot loader, and its tests (tests/firmware), whose own code (pal/freertos, firmware, boards) cppcheck
 # and clang-tidy read from its build's compile commands; and the Linux device
 # in QEMU, a whole system with the shipped systemd unit (tests/linux_vm;

@@ -196,7 +196,7 @@ milestone 3, or the hardware reference devices).
 | TLS-6 | M | P | Offer only ECDHE key exchange with AES-GCM, and optionally ChaCha20-Poly1305. The list is set at build time. | Done | `test_security.py` |
 | TLS-7 | M | P | Hold several trust anchors, so a cloud service can change its root CA without a firmware update. AWS uses Amazon Root CA 1 (RSA) and Root CA 3 (ECC). | Done | `test_tls.c` |
 | TLS-8 | M | P | Have a defined policy for certificate dates when the device has no reliable time: for example, accept a time no earlier than the firmware's build date, until SNTP or the network provides one (Q-8). | Done | `test_tls.c` |
-| TLS-9 | S | P | Ask the server for smaller TLS records (record_size_limit or max_fragment_length), so the receive buffer can be smaller. Whether AWS IoT Core honours this must be tested (R-3). | Postponed | AWS IoT Core, milestone 3 (R-3) |
+| TLS-9 | S | P | Ask the server for smaller TLS records (record_size_limit or max_fragment_length), so the receive buffer can be smaller. Whether AWS IoT Core honours this must be tested (R-3). | Partly: a build option, `IOTC_TLS_SMALL_RECORDS`, off by default, TLS 1.2 only | `test_records.py` and `test_memory.py` on that build (`scripts/memory.sh`), with Mosquitto and EMQX. AWS IoT Core waits for milestone 3 (R-3), TLS 1.3 for UP-19 |
 | TLS-10 | C | P | Resume TLS sessions, to shorten reconnects. AWS IoT Core does not support session tickets. | Postponed | Decided by the owner on 2026-12-22: until a cloud the client targets supports resumption and the reconnect times on hardware (PERF-1) show it worth its cost. The Mbed TLS configuration has no session tickets (architecture, D-15); resumption would add code against MEM-2, and keys to protect, and TLS 1.2's resumption gives up forward secrecy. |
 | TLS-11 | C | P | Check whether the server's certificate is revoked. | Postponed | Decided by the owner on 2026-12-24: not checked, unless a customer or a regulation asks for it, or the servers must have long-lived certificates. The cloud uses short-lived ones instead (cloud-guide.md, section 2). A revocation list that has expired would keep the device from the cloud that has the new one, whoever controls the network can hold a new one back, and a list takes memory that MEM-1 doesn't have (api-design.md, 28.11). Mbed TLS has no OCSP stapling. |
 
@@ -479,7 +479,7 @@ reference devices (section 7) will replace them.
 
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
-| MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 52 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. The first budget, 48 KiB, was set before the flash store, which takes 3.4 KB, and was raised by the owner on 2026-12-24. | Done | `test_memory.py`, also with a real cloud's certificate sizes, and `memory_report.py`, which fails over the budget (`scripts/memory.sh firmware`, before each release). The 32 KiB target waits for TLS-9 |
+| MEM-1 | M | B | On a Cortex-M4 with TLS 1.2, ECDSA P-256 and MQTT 5, the client uses at most 52 KiB of RAM in total, including Mbed TLS, with a 16 KiB TLS receive buffer. With smaller TLS records (TLS-9), at most 32 KiB. The first budget, 48 KiB, was set before the flash store, which takes 3.4 KB, and was raised by the owner on 2026-12-24. | Done | `test_memory.py`, also with a real cloud's certificate sizes, and `memory_report.py`, which fails over the budget (`scripts/memory.sh firmware`, before each release). With small records the client uses at most 31.9 KiB, and 35.9 KiB counting all of the pool as built, on 2026-12-24 |
 | MEM-2 | M | B | Code size on a Cortex-M4 (`-Os`): at most 32 KiB for the core, coreMQTT and PAL, and at most 96 KiB for everything including Mbed TLS. Decided after the spike: measured in MEM-1's configuration (TLS 1.2, ECDSA P-256, MQTT 5), with TLS 1.3 reported beside it, and without the C library (Q-11). The first budget, 24 KiB, was raised to 32 KiB by the owner on 2026-12-22 (R-11): both budgets are checked by every change, with the FreeRTOS PAL's measured code, 1,884 B, counted until a device's PAL can be measured. | Done | `scripts/size.sh tls12`, check.sh's step `size`: the core, coreMQTT and PAL 31,577 B, 1,191 B within; everything 93,267 B, 5,037 B within (2026-12-24) |
 | MEM-3 | M | R | The core and coreMQTT allocate no memory dynamically. Mbed TLS takes its memory from a fixed pool set at build time, sized from its measured peak and the pool's own overhead (architecture, R-15). | Done | Sizes set in `iotc_config.h`; the Mbed TLS pool (R-15) |
 | MEM-4 | M | P | Memory use does not grow over time: after 10,000 reconnects or 1,000,000 messages, the peak is the same as after the first. | Done | `memory_report.py`, `test_memory.py` |
@@ -517,7 +517,8 @@ one, about 6.3 KiB more with the reference configuration (architecture,
 R-19). The integrator's heap allows for it.
 
 With smaller TLS records (TLS-9) the receive buffer shrinks from 16 KiB to
-4 KiB, and the client would need about 27 KB, within MEM-1's 32 KiB.
+4 KiB. Measured on 2026-12-24 with the largest certificates, the client
+uses 31.9 KiB ([memory.md](memory.md), section 3).
 
 | Code (MEM-2) | Spike | Budget |
 |---|---|---|
