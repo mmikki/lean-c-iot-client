@@ -6,7 +6,7 @@
 # models' raised on 2026-12-16, before 0.2.0, by their own unit tests
 # (test_recon_device.c, test_recon_cbor.c), not by suites CI runs apart;
 # all raised to their figures, rounded down, before 0.3.0, and again
-# before 0.4.0 and 0.5.0.
+# before 0.4.0, 0.5.0 and 0.6.0.
 #
 # Not measured here, as they only join a program to its system and are
 # run whole: app/linux/iotc_update.c and iotc_monitor.c (their decisions
@@ -14,8 +14,8 @@
 # ref_heard.c and ref_notify.c (tests/system, test_monitor.py and
 # test_restart.py).
 
-app/update_rules.c             100  95   # the decisions of iotc-update, since 2026-12-23
-app/ref_commands.c             100  97   # the reference applications' commands, measured since 2026-12-22
+app/update_rules.c             100  98   # the decisions of iotc-update, since 2026-12-23
+app/ref_commands.c             100  98   # the reference applications' commands, measured since 2026-12-22
 app/ref_fetch.c                100  96   # their download over MQTT, since 2026-12-23
 app/ref_io.c                   100  98   # their sensors, button and LED, since 2026-12-23
 app/ref_maint.c                100  98   # their maintenance orders, since 2026-12-23
@@ -35,7 +35,7 @@ src/cfg_simple/config.c         95  91
 src/cfg_simple/domains.c        98  94
 src/cfg_simple/store.c          98  88
 src/core/client.c               97  86
-src/core/conn.c                 96  86
+src/core/conn.c                 96  87
 src/core/events.c              100  83
 src/core/modules.c              99  92
 src/core/mqtt_conn.c            93  77   # guards: a CONNECT coreMQTT can't size or that differs from ours, a CONNACK cut short, a send queue too full to read
@@ -62,4 +62,4 @@ src/reg/reg.c                   96  88
 src/reg/sections.c              92  74
 src/tls/pool.c                 100 100
 src/tls/pool_watch.c           100 100
-src/tls/transport_tls.c         87  64   # a write that would block, a send that fails, an alert Mbed TLS doesn't name: the socket's, in the system tests
+src/tls/transport_tls.c         89  70   # a write that would block, a send that fails, an alert Mbed TLS doesn't name: the socket's, in the system tests

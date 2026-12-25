@@ -4,7 +4,7 @@ A small MQTT client in C for IoT devices: MQTT over TLS with an IEEE
 802.1AR device identity behind PKCS#11, on Linux and FreeRTOS, in a strict
 event loop with no dynamic allocation.
 
-**Status:** 0.5.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
+**Status:** 0.6.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
 registration, configuration and forwarding modules, on Linux and on
 FreeRTOS in QEMU. Configuration reconciliation is the configuration
 model, with the first one kept for teaching, and FreeRTOS keeps it on
