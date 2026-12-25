@@ -9,6 +9,29 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- **Link-time optimisation, a build option:** `-DIOTC_LTO=ON`, with GCC,
+  takes about 3.5 KB less flash, for about 200 B more of the client task's
+  stack. It covers the client and coreMQTT, not Mbed TLS. Off by default:
+  test your product with it before you ship it
+  ([docs/memory.md](docs/memory.md), section 2).
+
+### Fixed
+
+- **A server that takes packets of at most 1 or 2 bytes no longer costs the
+  connection after it.** With MQTT 5, the first connection after losing one
+  to such a server, which only a broken or hostile one is, failed with
+  `lost`, and the next worked.
+
+### Changed
+
+- **2.7 KB less flash with MQTT 5:** the client finishes connecting without
+  coreMQTT's `MQTT_Connect()`, which built and checked everything a second
+  time (D-14). coreMQTT still makes the CONNECT and parses the CONNACK. A
+  build with another coreMQTT than 5.0.2 stops, as this must be reviewed
+  for it. Nothing changes for an application.
+
 ## [0.6.0] - 2026-12-25
 
 Two fixes for devices in the field, soon after 0.5.0: a refused device

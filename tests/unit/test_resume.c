@@ -750,6 +750,23 @@ static void test_with_mqtt5_early_closes_keep_the_normal_backoff(void)
 
 /* --- Persistent sessions (MQTT-5, MQTT-6) --------------------------------- */
 
+#if !IOTC_MQTT_V311
+/* A server that takes less than coreMQTT's DISCONNECT, 3 bytes: up to 0.6.0 the
+ * first connection after it failed (coreMQTT's MQTT_Disconnect() refused to
+ * end the lost one). */
+static void test_a_server_that_takes_almost_nothing_costs_no_later_connection(void)
+{
+    for (uint8_t max = 1; max <= 4U; max++) {
+        const uint8_t limit[] = { 0x27, 0x00, 0x00, 0x00, max };   /* Maximum Packet Size */
+
+        setUp();
+        connected_with_limits(limit, sizeof(limit));
+        lose();
+        reconnect(false);   /* the next connection, which must succeed */
+    }
+}
+#endif
+
 static void test_a_resumed_session_resends_unacknowledged_publishes(void)
 {
     uint32_t id = 0;
@@ -1571,6 +1588,9 @@ int main(void)
     RUN_TEST(test_the_applications_disconnect_starts_the_count_again_and_failed_attempts_dont_count);
 #else
     RUN_TEST(test_with_mqtt5_early_closes_keep_the_normal_backoff);
+#endif
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_server_that_takes_almost_nothing_costs_no_later_connection);
 #endif
     RUN_TEST(test_a_resumed_session_resends_unacknowledged_publishes);
     RUN_TEST(test_publishes_go_again_in_the_order_first_sent);

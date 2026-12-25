@@ -15,6 +15,7 @@ option(IOTC_BUILD_TESTS "Build the unit tests (TEST-1)" ON)
 option(IOTC_MEASURE "The reference application reports Mbed TLS's pool peak and its stack (5d)" OFF)
 option(IOTC_MQTT_V311 "MQTT 3.1.1 on coreMQTT 2.3.1, not MQTT 5 on 5.0.2 (MQTT-2)" OFF)
 option(IOTC_TLS_SMALL_RECORDS "TLS 1.2 with records of at most 2 KiB, for a server known to honour max_fragment_length (TLS-9)" OFF)
+option(IOTC_LTO "Link-time optimisation of the client and coreMQTT, not of Mbed TLS: less flash, with GCC" OFF)
 option(IOTC_FWD "The forwarding module, Linux and MQTT 5 only (FWD-1; api-design.md, section 18)" OFF)
 if(IOTC_FWD AND (IOTC_MQTT_V311 OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     message(FATAL_ERROR "IOTC_FWD needs Linux and the MQTT 5 build (api-design.md, section 18.5)")
@@ -52,6 +53,16 @@ else()
 endif()
 if(NOT EXISTS ${COREMQTT_DIR}/source/core_mqtt.c)
     message(FATAL_ERROR "coreMQTT is missing: run scripts/fetch.sh")
+endif()
+# With MQTT 5 the connect step sets coreMQTT's context itself, as this
+# version's MQTT_Connect() and MQTT_Disconnect() do (D-14). Before another
+# is named here: read what changed in the two, and see that
+# test_connack_same and fuzz_connack pass (docs/maintaining.md, section 4).
+if(NOT IOTC_MQTT_V311)
+    file(STRINGS ${COREMQTT_DIR}/source/include/core_mqtt.h COREMQTT_VERSION_LINE REGEX "^#define MQTT_LIBRARY_VERSION ")
+    if(NOT COREMQTT_VERSION_LINE MATCHES "\"v5\\.0\\.2\"")
+        message(FATAL_ERROR "src/core/mqtt_conn.c is reviewed for coreMQTT v5.0.2 only (D-14): ${COREMQTT_VERSION_LINE}")
+    endif()
 endif()
 file(GLOB COREMQTT_SOURCES ${COREMQTT_DIR}/source/core_mqtt*.c)
 add_library(coremqtt STATIC ${COREMQTT_SOURCES})
@@ -181,6 +192,20 @@ target_compile_options(iotc_tls PRIVATE ${IOTC_WARNINGS})
 add_library(iotc STATIC $<TARGET_OBJECTS:iotc_core> $<TARGET_OBJECTS:iotc_tls> $<TARGET_OBJECTS:iotc_identity>)
 target_include_directories(iotc PUBLIC include pal/include)
 target_link_libraries(iotc PUBLIC coremqtt iotc_crypto)
+
+# Link-time optimisation, for a device short of flash (docs/memory.md): of
+# the client and coreMQTT only. Mbed TLS is left out, as its code that takes
+# the same time whatever the secret is was reviewed and tested as compiled
+# file by file. Fat objects, so that any ar and a linker without the
+# plugin can still use the libraries.
+if(IOTC_LTO)
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "IOTC_LTO needs GCC")
+    endif()
+    foreach(lib coremqtt iotc_core iotc_p11 iotc_identity iotc_tls)
+        target_compile_options(${lib} PRIVATE -flto -ffat-lto-objects)
+    endforeach()
+endif()
 
 # The log contract's code for PALs (LOG-2, LOG-3): the names, for a PAL that
 # prints them, and the compact record, for one that prints numbers.

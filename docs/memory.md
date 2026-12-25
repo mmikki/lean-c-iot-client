@@ -36,19 +36,19 @@ of each task's stack.
 | Part | Bytes |
 |---|---|
 | Mbed TLS: cryptography | 42,285 |
-| coreMQTT, MQTT 5 | 15,230 |
+| coreMQTT, MQTT 5 | 12,484 |
 | Mbed TLS: TLS | 11,577 |
-| Core | 10,213 |
+| Core | 10,259 |
 | Mbed TLS: certificates | 7,139 |
 | The rest of the client, with the platform layer | about 7,400 |
-| **The client** | **93,851** |
+| **The client** | **91,151** |
 
-TLS 1.3 brings it to 105,518 B. The C library, 10,670 B, isn't counted.
+TLS 1.3 brings it to 102,818 B. The C library, 10,670 B, isn't counted.
 
 **The core, coreMQTT and the platform layer** have a budget of their own
-in MEM-2, 32 KiB (32,768 B). They take 32,141 B, so 627 B are left. With
+in MEM-2, 32 KiB (32,768 B). They take 29,441 B, so 3,327 B are left. With
 the registration module, which MEM-2 doesn't count, a product uses more of
-the core: 32,853 B.
+the core: 30,153 B.
 
 ## 2. What an integrator can choose today
 
@@ -61,6 +61,7 @@ These are build settings. Each gives something up.
 | No flash store, on a device that keeps nothing or has a store of its own | About 3.4 KB of RAM (calculated), and LittleFS's flash | The reconciled configuration needs a store |
 | Smaller `IOTC_MQTT_BUFFER` (1,024 B) | The difference, in RAM | The largest packet the device can receive |
 | Smaller `IOTC_TX_QUEUE` (2,048 B) | The difference, in RAM | The largest packet it can send |
+| Link-time optimisation (`IOTC_LTO`), with GCC. The client and coreMQTT only, not Mbed TLS | 3,512 B of flash (measured) | About 200 B of the client task's stack (2,920 B used, not 2,712), and easy debugging. Test the whole product with it: it can bring out faults that a build without it hides |
 | Lower `IOTC_LOG_LEVEL` | Flash (not measured) | Detail when looking for faults |
 | Smaller task stacks. The reference firmware's client task uses 2,700 of 6,144 B, and its telemetry task 600 of 4,096 B | Up to several KB of the device's RAM. MEM-1 doesn't show it, as it counts only what is used | Safety margin. Measure with the product's own callbacks and its updates first |
 | One trusted root, and short certificate chains | About 1.2 KB of the pool for each certificate less (calculated) | A spare root eases a change of root: weigh this one carefully |
@@ -155,7 +156,9 @@ and don't tell a real chip's milliseconds.
 
 Turning the fixed-point tables off isn't worth its cost: it saves no RAM.
 
-**Already done,** so not worth looking for again: the elliptic-curve tables
+**Already done,** so not worth looking for again: connecting without
+coreMQTT's `MQTT_Connect()`, which saved 2,700 B of flash with MQTT 5
+(2026-12-25; [api-design.md](api-design.md), section 44); the elliptic-curve tables
 are half their default size, which saved 1,756 B of the pool; Mbed TLS uses the
 device's own certificates and the trusted roots where they are, without
 copying them; AES tables are in flash; the smaller SHA-256 is used; PSA
@@ -174,8 +177,8 @@ By the owner on 2026-12-24, and done after 0.5.0:
 - **The curve table's window size went from 4 to 3,** with the pool still at
   36 KiB, so the saving is margin for larger certificates.
 
-Recommended next: savings of flash in the core, coreMQTT and the platform
-layer, which have the least room left (section 1).
+Recommended next: nothing urgent. The core, coreMQTT and the platform layer
+have 3,327 B left, where 0.6.0 had 627.
 
 ## 5. Keeping this current
 

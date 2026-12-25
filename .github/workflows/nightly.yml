@@ -6,6 +6,10 @@
 # A failing seed is in the test's name, and the journal kept with the logs
 # holds each mutated packet's bytes before and after.
 #
+# Beside it, the job fwlto runs the firmware's tests on a firmware built
+# with link-time optimisation (IOTC_LTO), which every change tests with the
+# unit tests only.
+#
 # The checkout, the container image and the pinned libraries are handled as
 # in check.yml.
 name: nightly
@@ -24,9 +28,13 @@ concurrency:
 
 jobs:
   hostile:
-    name: hostile
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [hostile, fwlto]
     steps:
       - name: Check out
         env:
@@ -80,7 +88,12 @@ jobs:
           path: third_party
           key: ${{ steps.libs.outputs.cache-primary-key }}
 
+      - name: Run the firmware's tests, optimised at link time
+        if: matrix.name == 'fwlto'
+        run: scripts/check.sh fwlto
+
       - name: Run the hostile server's seeds
+        if: matrix.name == 'hostile'
         env:
           # A new range each night, so the seeds tried keep growing.
           IOTC_HOSTILE_SEEDS: "60"
@@ -102,7 +115,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hostile-logs
+          name: ${{ matrix.name }}-logs
           path: |
             build/check-*.log
             build/*.db

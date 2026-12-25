@@ -8,7 +8,8 @@
 # decoder (LOG-3) and the log contract, whose three forms must agree
 # (LOG-2, scripts/check_log_contract.py); the code size on a Cortex-M4 against MEM-2's budgets
 # (scripts/size.sh tls12); the fuzz targets, briefly, with libFuzzer (SEC-1;
-# IOTC_FUZZ_SECONDS each, 30 by default); the reconciliation's proof of
+# IOTC_FUZZ_SECONDS each, 30 by default); the unit tests again on the client
+# optimised at link time (IOTC_LTO), and what that saves (step lto); the reconciliation's proof of
 # concept (poc/config-reconciliation), its model and the cloud the system
 # tests use, on its Python device and again on the client's C device;
 # the system tests, the reference
@@ -39,17 +40,21 @@
 # builds for many seeds: IOTC_HOSTILE_SEEDS of them (50 by default) from
 # IOTC_HOSTILE_SEED_BASE (0). The nightly workflow runs it from a new base
 # each night; every change already runs four seeds in the system tests.
+# The step fwlto, not among the default ones, runs the firmware's tests on a
+# firmware built with IOTC_LTO. The nightly workflow runs it, and it is run
+# before a release.
 # Run on the host; it uses the containers.
 #   scripts/check.sh            all default steps
 #   scripts/check.sh unit api   only these
 #   scripts/check.sh emqx       the system tests against EMQX
 #   scripts/check.sh sanitizers the unit and system tests under the sanitizers
 #   scripts/check.sh hostile    many seeds of the hostile server's mutations
+#   scripts/check.sh fwlto      the firmware's tests, optimised at link time
 set -eu
 cd "$(dirname "$0")/.."
 run=scripts/podman.sh
 asyncapi_cli=docker.io/asyncapi/cli:6.3.0
-steps=${*:-api asyncapi gcc clang unit coverage levels decoder size fuzz poc cppcheck tidy system memory tpm firmware linux}
+steps=${*:-api asyncapi gcc clang unit lto coverage levels decoder size fuzz poc cppcheck tidy system memory tpm firmware linux}
 fuzz_s=${IOTC_FUZZ_SECONDS:-30}   # each target's run
 seeds=${IOTC_HOSTILE_SEEDS:-50}   # the step hostile's, for each MQTT version
 seed_base=${IOTC_HOSTILE_SEED_BASE:-0}
@@ -70,14 +75,17 @@ for s in $steps; do
     gcc)      step gcc $run sh -c 'for p in gcc gcc311 release measure; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     clang)    step clang $run sh -c 'for p in clang clang311; do cmake --preset $p && cmake --build --preset $p || exit 1; done' ;;
     unit)     step unit $run sh -c 'for p in gcc gcc311; do cmake --preset $p && cmake --build --preset $p && ctest --preset $p || exit 1; done' ;;
+    # The storage tests, the longest, link nothing that is optimised at link time.
+    lto)      step lto $run sh -c 'cmake --preset lto && cmake --build --preset lto && ctest --preset lto -E "^test_store_lfs" && scripts/size.sh lto' ;;
+    fwlto)    step fwlto sh -c '"$0" env IOTC_LTO=1 scripts/firmware.sh && IOTC_FW=build/fw-lto scripts/device-tests.sh firmware' $run ;;
     coverage) step coverage $run sh -c 'cmake --preset cov >/dev/null && cmake --build --preset cov && find build/cov -name "*.gcda" -delete && ctest --preset cov && python3 -I scripts/coverage.py build/cov' ;;
     levels)   step levels $run sh -c 'for v in 0 1; do m=coremqtt; [ $v = 1 ] && m=coremqtt3; for l in -1 0 1 2 3; do for f in src/core/*.c; do gcc -std=c99 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wundef -DIOTC_MQTT_V311=$v -DIOTC_LOG_LEVEL=$l -Iinclude -Ipal/include -Isrc/core -Ithird_party/$m/source/include -Ithird_party/$m/source/interface -Isrc/coremqtt -c "$f" -o /dev/null || exit 1; done; done; done' ;;
     size)     step size $run scripts/size.sh tls12 ;;
-    fuzz)     step fuzz $run sh -c "cmake --preset fuzz >/dev/null && cmake --build --preset fuzz && for t in fuzz_local_leg fuzz_rules fuzz_recon fuzz_licence fuzz_reg fuzz_ref; do mkdir -p build/fuzz/corpus/\$t && build/fuzz/tests/fuzz/\$t -max_total_time=$fuzz_s -timeout=5 -print_final_stats=1 build/fuzz/corpus/\$t tests/fuzz/corpus/\$t || exit 1; done" ;;
+    fuzz)     step fuzz $run sh -c "cmake --preset fuzz >/dev/null && cmake --build --preset fuzz && for t in fuzz_local_leg fuzz_rules fuzz_recon fuzz_licence fuzz_reg fuzz_ref fuzz_connack; do mkdir -p build/fuzz/corpus/\$t && build/fuzz/tests/fuzz/\$t -max_total_time=$fuzz_s -timeout=5 -print_final_stats=1 build/fuzz/corpus/\$t tests/fuzz/corpus/\$t || exit 1; done" ;;
     poc)      step poc $run sh -c 'for d in py c; do RECON_DEVICE=$d python3 -m pytest -p no:cacheprovider -q poc/config-reconciliation || exit 1; done' ;;
     decoder)  step decoder $run sh -c 'python3 -I scripts/log_decode.py tests/log/compact.txt | diff - tests/log/decoded.jsonl && python3 scripts/check_log_contract.py' ;;
     cppcheck) step cppcheck $run sh -c 'ours() { python3 -c "import json,sys; json.dump([e for e in json.load(open(sys.argv[1])) if \"/third_party/\" not in e[\"file\"] and \"/build/\" not in e[\"file\"]], open(sys.argv[2], \"w\"))" $1/compile_commands.json $1/ours.json; }; check() { cppcheck --project=$1/ours.json --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 -q --suppress="*:*third_party/*" --suppress=normalCheckLevelMaxBranches --suppress="constParameterPointer:*tests/unit/fake_pal.c"; }; for p in gcc gcc311; do cmake --preset $p >/dev/null && ours build/$p && check build/$p || exit 1; done; scripts/firmware.sh --configure && ours build/fw && check build/fw' ;;
-    tidy)     step tidy $run sh -c 'for p in clang clang311; do skip=""; [ $p = clang311 ] && skip="-path src/fwd -prune -o -path tests/fuzz -prune -o -name test_local_leg.c -prune -o -name test_rules.c -prune -o -name test_fwd.c -prune -o -name test_fwd_linux.c -prune -o"; cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -path pal/freertos -prune -o $skip -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done; scripts/firmware.sh --configure && clang-tidy -p build/fw --quiet --checks=-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling --extra-arg=--target=arm-none-eabi --extra-arg=-isystem/usr/lib/arm-none-eabi/include pal/freertos/*.c pal/freertos/token/*.c firmware/*.c firmware/bootloader/*.c app/freertos/*.c boards/mps2-an386/*.c' ;;
+    tidy)     step tidy $run sh -c 'for p in clang clang311; do skip=""; [ $p = clang311 ] && skip="-path src/fwd -prune -o -path tests/fuzz -prune -o -name test_local_leg.c -prune -o -name test_rules.c -prune -o -name test_fwd.c -prune -o -name test_fwd_linux.c -prune -o -name connack_same.c -prune -o -name test_connack_same.c -prune -o"; cmake --preset $p >/dev/null && find src tests pal -path tests/size -prune -o -path pal/freertos -prune -o $skip -name "*.c" -print | xargs clang-tidy -p build/$p --quiet || exit 1; done; scripts/firmware.sh --configure && clang-tidy -p build/fw --quiet --checks=-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling --extra-arg=--target=arm-none-eabi --extra-arg=-isystem/usr/lib/arm-none-eabi/include pal/freertos/*.c pal/freertos/token/*.c firmware/*.c firmware/bootloader/*.c app/freertos/*.c boards/mps2-an386/*.c' ;;
     system)   step system $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v TTH_JOURNAL=build/system-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done; cmake --preset fwd >/dev/null && cmake --build --preset fwd >/dev/null && IOTC_REF=build/fwd/iotc-ref IOTC_FWD=1 TTH_JOURNAL=build/system-fwd.db python3 -m pytest -p no:cacheprovider -q tests/system/test_forwarder.py' ;;
     memory)   step memory scripts/memory.sh ;;
     emqx)     step emqx $run sh -c 'for p in gcc gcc311; do v=0; [ $p = gcc311 ] && v=1; cmake --preset $p >/dev/null && cmake --build --preset $p >/dev/null && IOTC_REF=build/$p/iotc-ref IOTC_MQTT_V311=$v IOTC_BROKER=emqx TTH_JOURNAL=build/system-emqx-$p.db python3 -m pytest -p no:cacheprovider -q tests/system || exit 1; done' ;;
