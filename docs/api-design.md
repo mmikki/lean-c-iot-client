@@ -755,14 +755,15 @@ Each step ends with its tests green, and each builds on the one before:
     (section 40).
 30. **The Nucleo's part of the signed update:** designed, and built as far
     as QEMU can show it (section 41). The rest waits for the boards.
-31. **Release 0.5.0:** prepared (section 42).
+31. **Release 0.5.0:** done (section 42).
+32. **Release 0.6.0:** prepared (section 43).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
 
 ### 10.1 Open work
 
-The one list of what is left to do, last checked on 2026-12-24. Each line
+The one list of what is left to do, last checked on 2026-12-25. Each line
 says what waits, and the details stay where the last column points. The
 order within a table isn't a priority: the owner decides that.
 
@@ -7721,3 +7722,16 @@ Prepared on 2026-12-24 at the owner's request, and checked against the list in [
   - MEM-2: the check counted 1,609 B for the FreeRTOS platform layer, as measured on 2026-12-12, and it is 1,884 B now. Counted right, the core, coreMQTT and platform layer are 31,577 B, 1,191 B within 32 KiB. `scripts/memory.sh firmware` now fails when the layer outgrows what is counted.
   - The core grew by 368 B since 0.4.0. Registration with the reconciled model grew by 774 B of flash and 24 B of RAM, and with the simple model by 194 B of flash.
 - **Breaking:** listed in the changelog, each with what to do.
+
+## 43. Release 0.6.0
+
+Prepared on 2026-12-25 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2. A small release soon after 0.5.0, for its two fixes: refusals that the device didn't hear, and the TLS pool on 64-bit Linux.
+
+- **The documents:** read against the code changed since 0.5.0. Links, sections and named files checked by a script.
+- **Fuzzing:** every target ran 5 minutes without a crash. No parser is new or changed. The merge kept 25 new files.
+- **Coverage:** four floors raised, none lowered. The new `pool_watch.c` is covered whole.
+- **The second broker:** the new tests about refusals and record sizes are marked `emqx`.
+- **Budgets:**
+  - MEM-1: 49,090 B with the pool as built, 4,158 B within the 52 KiB decided after 0.5.0. With the largest documented certificates the pool's highest use is 33,084 B of 36,864 B. After 1,000 reconnects nothing has grown.
+  - MEM-2: the core, coreMQTT and platform layer are 32,141 B, 564 B more than 0.5.0 and 627 B within 32 KiB. The whole client is 93,851 B, 596 B more: 193 B for each of the two new reasons, 198 B for the fixes, and 12 B for the curve tables. A saving should come before the next feature in the core.
+- **Breaking:** what monitoring should look for, in the changelog.

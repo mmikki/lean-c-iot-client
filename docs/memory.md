@@ -5,7 +5,7 @@ It is for whoever fits the client into a small device, and for choosing
 what to improve next. The limits themselves are requirements MEM-1 to
 MEM-6 in [requirements.md](requirements.md).
 
-Measured on 2026-12-24 for a Cortex-M4: RAM in QEMU with
+Measured on 2026-12-25 for a Cortex-M4: RAM in QEMU with
 `scripts/memory.sh firmware`, flash with `scripts/size.sh`. Each saving
 below says whether it was **measured**, **calculated** from measured
 sizes, or **not measured**. Savings don't always add up: the pool only
@@ -21,13 +21,13 @@ gets smaller if its highest moment does.
 | `iotc_t`: MQTT buffer, queues, state | 4,408 | 9% |
 | Platform layer, 3,072 of it the flash store's three buffers | 3,512 | 7% |
 | The client task's stack, the part used | 2,700 | 6% |
-| The client's static data | 1,593 | 3% |
-| **The client** | **49,077** | 4,171 B left |
+| The client's static data | 1,606 | 3% |
+| **The client** | **49,090** | 4,158 B left |
 
 The largest single block is inside the pool: the 16 KiB buffer for one
 incoming TLS record.
 
-Beside the client, and not in MEM-1: the network stack 13,228 B (MEM-6),
+Beside the client, and not in MEM-1: the network stack 13,244 B (MEM-6),
 registration with the reconciled configuration 948 B, and the unused part
 of each task's stack.
 
@@ -37,13 +37,18 @@ of each task's stack.
 |---|---|
 | Mbed TLS: cryptography | 42,285 |
 | coreMQTT, MQTT 5 | 15,230 |
-| Mbed TLS: TLS | 11,557 |
-| Core | 10,033 |
+| Mbed TLS: TLS | 11,577 |
+| Core | 10,213 |
 | Mbed TLS: certificates | 7,139 |
-| The rest of the client, with the platform layer | about 7,000 |
-| **The client** | **93,267** |
+| The rest of the client, with the platform layer | about 7,400 |
+| **The client** | **93,851** |
 
-TLS 1.3 brings it to 104,934 B. The C library, 10,670 B, isn't counted.
+TLS 1.3 brings it to 105,518 B. The C library, 10,670 B, isn't counted.
+
+**The core, coreMQTT and the platform layer** have a budget of their own
+in MEM-2, 32 KiB (32,768 B). They take 32,141 B, so 627 B are left. With
+the registration module, which MEM-2 doesn't count, a product uses more of
+the core: 32,853 B.
 
 ## 2. What an integrator can choose today
 
@@ -169,8 +174,8 @@ By the owner on 2026-12-24, and done after 0.5.0:
 - **The curve table's window size went from 4 to 3,** with the pool still at
   36 KiB, so the saving is margin for larger certificates.
 
-Recommended next: trying opportunity 1 against the servers we can
-already run.
+Recommended next: savings of flash in the core, coreMQTT and the platform
+layer, which have the least room left (section 1).
 
 ## 5. Keeping this current
 

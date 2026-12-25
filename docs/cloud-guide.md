@@ -245,7 +245,7 @@ registration to `d2c/{serial}/register`, with QoS 0
   "v": 1,
   "req": "9c1f2a07",
   "serial": "SX100-000300",
-  "client": { "version": "0.5.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
+  "client": { "version": "0.6.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
   "platform": { "model": "sensor-x", "fw": "1.2.0", "boot": { "count": 17, "reason": "watchdog" } },
   "app": { "version": "0.4.1" },
   "config": { "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": true,

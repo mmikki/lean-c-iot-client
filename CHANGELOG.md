@@ -9,6 +9,23 @@ the public API.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+Two fixes for devices in the field, soon after 0.5.0: a refused device
+hears the refusal however soon the server closes, and backs off for hours
+as intended; and a 64-bit Linux device connects with certificates as large
+as a cloud's. The log now says when the TLS memory ran out or a TLS record
+didn't fit, and a device whose server keeps to small records can use
+12 KiB less RAM.
+
+### Breaking
+
+- **Some failed connections have a new reason.** `iotc_reason_t` and the
+  log's `reason` gain `tls_memory` (15) and `tls_record` (16), under Added.
+  They were `tls_verify`, `tls` or `lost`: monitoring that counts those
+  should count the new ones too, and a `switch` over every reason needs two
+  cases. The other reasons keep their numbers.
+
 ### Added
 
 - **A reason of its own for running out of the TLS pool:** `tls_memory`,
@@ -74,6 +91,28 @@ the public API.
   device's own at their limit and two trusted roots: 33,088 of the
   firmware's 36,864 B, measured on QEMU's Cortex-M4, and 38,952 of 45,056 B
   on 64-bit Linux. `scripts/check.sh memory` checks Linux's on every change.
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 52 KiB): 49,090 B with the 36 KiB
+  pool as built, 4,158 B within, and 1 B more than 0.5.0. At the pool's
+  highest use, with certificates as large as a cloud's, it is 45,310 B. The
+  network stack beside it is 13,244 B.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 93,851 B for the whole client
+  with TLS 1.2 and the FreeRTOS platform layer, within 96 KiB, and 105,518 B
+  with TLS 1.3 too. The core, coreMQTT and platform layer are 32,141 B,
+  within their 32 KiB by 627 B, and 564 B more than 0.5.0, for the two new
+  reasons and the fixes.
+- **Registration and its model**, beside MEM-2 (REG-1): 20,717 B of flash
+  and 5,496 B of RAM with the reconciled model, 12,407 B and 2,920 B with
+  the simple one, as in 0.5.0.
+- 0.5.0's other limits stand:
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers.
+  - The receive buffer holds a full 16 KiB TLS record, unless built with
+    `IOTC_TLS_SMALL_RECORDS`.
+  - The signed update's boot loader has run only in QEMU.
 
 ## [0.5.0] - 2026-12-24
 
@@ -937,7 +976,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.2.1...v0.3.0
