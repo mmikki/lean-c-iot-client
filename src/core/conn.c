@@ -258,7 +258,8 @@ void iotc_conn_fail_mqtt(iotc_t *c, MQTTStatus_t status)
      * finding 2). */
     iotc_reason_t why = iotc_transport_reason(&c->net);
 
-    if (why != IOTC_REASON_TLS_ALERT && why != IOTC_REASON_TLS_REFUSED && why != IOTC_REASON_TLS_MEMORY) {
+    if (why != IOTC_REASON_TLS_ALERT && why != IOTC_REASON_TLS_REFUSED && why != IOTC_REASON_TLS_MEMORY &&
+        why != IOTC_REASON_TLS_RECORD) {
         why = IOTC_REASON_LOST;
     }
     end(c, why, IOTC_DETAIL_MQTT, status);

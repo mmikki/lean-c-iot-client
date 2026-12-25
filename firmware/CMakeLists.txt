@@ -34,6 +34,8 @@ option(IOTC_FW_MEASURE "The reference firmware reports its memory (7e)" OFF)
 set(IOTC_FW_TLS_POOL "" CACHE STRING "Mbed TLS's pool in bytes; empty: the firmware's 36 KiB")
 if(IOTC_FW_TLS_POOL)
     add_compile_definitions(IOTC_TLS_POOL=${IOTC_FW_TLS_POOL})
+elseif(IOTC_TLS_SMALL_RECORDS)
+    add_compile_definitions(IOTC_TLS_POOL=24576)   # the receive buffer is 12 KiB smaller
 else()
     add_compile_definitions(IOTC_TLS_POOL=36864)
 endif()

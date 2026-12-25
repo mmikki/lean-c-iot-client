@@ -670,6 +670,96 @@ static void test_a_pool_that_runs_out_while_connected_says_so(void)
     TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_MEMORY, last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason);
 }
 
+/* --- More than the receive buffer holds (IOTC_REASON_TLS_RECORD) ----------------------------- */
+
+/* The server's bytes, as they are: a record's header, and `len` zeros of
+ * it. Returns how many of them the socket had no room for. */
+static size_t raw_record(uint8_t type, size_t claims, size_t len)
+{
+    size_t now = len < sizeof(pal.rx) - 5U ? len : sizeof(pal.rx) - 5U;
+    const uint8_t header[5] = { type, 3, 3, (uint8_t)(claims >> 8U), (uint8_t)claims };
+
+    memcpy(pal.rx, header, sizeof(header));
+    memset(&pal.rx[sizeof(header)], 0, now);
+    pal.rx_pos = 0;
+    pal.rx_len = sizeof(header) + now;
+    return len - now;
+}
+
+/* What a connected client says about a record that breaks the connection. */
+static iotc_reason_t after_record(int max_version, size_t claims, size_t len, size_t recv_room)
+{
+    tls_server_opts_t o = opts("ok", max_version);
+
+    pal.rx_len = pal.rx_pos = 0;   /* the last connection's */
+    pal.tx_len = 0;
+    connect_to(&o);
+    assert_connected();
+    TEST_ASSERT_EQUAL_size_t(0, raw_record(MBEDTLS_SSL_MSG_APPLICATION_DATA, claims, len));
+    pal.rx_closed = len > 0U && len < claims;
+    pal.recv_room = recv_room;
+    for (unsigned int i = 0; i < 100U && iotc_state(&client) == IOTC_CONNECTED; i++) {
+        (void)step();
+    }
+    pal.rx_closed = false;
+    pal.recv_room = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    return last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason;
+}
+
+static void test_a_record_too_large_says_so(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_RECORD, after_record(MBEDTLS_SSL_VERSION_TLS1_2, 20000, 0, 0));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_RECORD, after_record(MBEDTLS_SSL_VERSION_TLS1_3, 20000, 0, 0));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_RECORD, after_record(MBEDTLS_SSL_VERSION_TLS1_3, 20000, 0, 1));
+}
+
+/* Records that fit, and break the connection for another reason. */
+static void test_a_bad_record_isnt_one_too_large(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, after_record(MBEDTLS_SSL_VERSION_TLS1_2, 100, 100, 0));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, after_record(MBEDTLS_SSL_VERSION_TLS1_3, 100, 100, 0));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, after_record(MBEDTLS_SSL_VERSION_TLS1_3, 0, 0, 0));      /* empty */
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, after_record(MBEDTLS_SSL_VERSION_TLS1_3, 100, 50, 0));   /* cut */
+}
+
+/* What the client says when the server's first record is this one. */
+static iotc_reason_t first_record(size_t claims, size_t len)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+    size_t more = 0;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, init_with(&o));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    pal.rx_len = pal.rx_pos = 0;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    for (unsigned int i = 0; i < 100U && iotc_state(&client) != IOTC_BACKOFF; i++) {
+        if (iotc_state(&client) == IOTC_TLS_HANDSHAKE && pal.rx_len == 0U) {
+            more = raw_record(MBEDTLS_SSL_MSG_HANDSHAKE, claims, len);
+        } else if (more > 0U && pal.rx_pos == pal.rx_len) {
+            memset(pal.rx, 0, sizeof(pal.rx));
+            pal.rx_pos = 0;
+            pal.rx_len = more < sizeof(pal.rx) ? more : sizeof(pal.rx);
+            more -= pal.rx_len;
+        }
+        (void)step();
+    }
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    return last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason;
+}
+
+static void test_a_record_too_large_in_the_handshake_says_so(void)
+{
+    const size_t fits = MBEDTLS_SSL_IN_CONTENT_LEN;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_RECORD, first_record(20000, 0));
+    /* In the buffer's spare room, for encryption: taken, then refused. */
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_RECORD, first_record(fits + 25U, fits + 25U));
+    /* The largest that fits: zeros aren't a handshake message. */
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS, first_record(fits, fits));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -714,6 +804,9 @@ int main(void)
     RUN_TEST(test_a_connection_takes_nothing_from_the_pool_with_tls_1_3);
     RUN_TEST(test_asking_for_nothing_isnt_running_out);
     RUN_TEST(test_a_pool_that_runs_out_while_connected_says_so);
+    RUN_TEST(test_a_record_too_large_says_so);
+    RUN_TEST(test_a_bad_record_isnt_one_too_large);
+    RUN_TEST(test_a_record_too_large_in_the_handshake_says_so);
     if (server_up) {
         tls_server_free(&server);
     }

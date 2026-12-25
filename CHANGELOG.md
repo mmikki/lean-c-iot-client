@@ -17,6 +17,16 @@ the public API.
   it with very large certificates, so it doesn't prove that the server is
   genuine. The device refuses and retries as before. A `switch` over every
   `iotc_reason_t` needs a case for it. It takes 193 B of flash.
+- **Small TLS records, a build option:** `-DIOTC_TLS_SMALL_RECORDS=ON` takes
+  12 KiB less RAM. The client then asks the server for records of at most
+  2 KiB and has a 4 KiB receive buffer. It is off by default: use it only
+  with a server known to honour the request, as Mosquitto and EMQX do. AWS
+  IoT Core isn't tested. TLS 1.2 only, as Mbed TLS refuses a TLS 1.3
+  server's answer ([docs/memory.md](docs/memory.md), section 3).
+- **A reason of its own for a TLS record that doesn't fit:** `tls_record`,
+  number 16, `IOTC_REASON_TLS_RECORD`, in every build. It was `lost`, or
+  `tls` in the handshake. A `switch` over every `iotc_reason_t` needs a case
+  for it. It takes 193 B of flash.
 
 ### Fixed
 

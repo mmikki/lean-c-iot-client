@@ -291,6 +291,30 @@ with UP-4.
 - **Test:** `scripts/check.sh sanitizers` (`test_identity`, `test_tls`),
   and a stand-alone program in the report.
 
+### UP-19: a TLS 1.3 server's answer to max_fragment_length is refused
+
+- **Status:** reported, https://github.com/Mbed-TLS/mbedtls/issues/11161
+  (2026-12-24). Checked then: development (`597f393055`),
+  `mbedtls-4.1` (`1ecd682e5f`) and `mbedtls-3.6` (`7405a0a8a0`) have the
+  same code, and no other issue names it.
+  [mbedtls#10099](https://github.com/Mbed-TLS/mbedtls/issues/10099) asks
+  for proper support of smaller records in general.
+- **What happens:** a client that offers TLS 1.2 and 1.3, the default, and
+  has called `mbedtls_ssl_conf_max_frag_len()` sends the extension
+  `max_fragment_length`. A TLS 1.3 server that honours it, such as OpenSSL,
+  answers in EncryptedExtensions. The client refuses the answer as one it
+  never asked for: `MBEDTLS_ERR_SSL_UNSUPPORTED_EXTENSION` (-0x7500), and
+  the alert `unsupported_extension`. The connection can't be made.
+- **Why:** `ssl_write_max_fragment_length_ext()` (`ssl_tls12_client.c`)
+  doesn't call `mbedtls_ssl_tls13_set_hs_sent_ext_mask()`, as the other
+  extensions' writers do.
+- **Our workaround:** `IOTC_TLS_SMALL_RECORDS`, the only build that asks,
+  offers TLS 1.2 only.
+- **Proposed upstream:** that one call. Tried with Mbed TLS's own
+  `ssl_client2` on development, and with this client on 4.1.2: both then
+  connect, and OpenSSL and Erlang keep to the size asked for.
+- **Test:** `ssl_client2 max_frag_len=2048` against `openssl s_server`.
+
 ## c-ares 1.34.9
 
 Tag `v1.34.9` (commit `bc91829cce983a35ec01f5dbc05465858a3df469`,

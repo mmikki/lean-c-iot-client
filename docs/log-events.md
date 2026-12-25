@@ -280,7 +280,7 @@ doesn't see the core's level, and its events are rare.
 **Reasons**, as `iotc_reason_t`: 0 `none`, 1 `resolve`, 2 `tcp`, 3 `tls`,
 4 `tls_verify`, 5 `tls_alert`, 6 `identity`, 7 `connack_refused`,
 8 `connack_timeout`, 9 `lost`, 10 `ping_timeout`, 11 `server_disconnect`,
-12 `refused`, 13 `app`, 14 `tls_refused`, 15 `tls_memory`. `tls_verify` is the server's certificate refused: its chain, name or
+12 `refused`, 13 `app`, 14 `tls_refused`, 15 `tls_memory`, 16 `tls_record`. `tls_verify` is the server's certificate refused: its chain, name or
 dates, or a certificate that isn't for a TLS server. `tls_refused` is a
 fatal alert from the server that refuses the device's certificate or
 access (`handshake_failure`, `bad_certificate`, `unsupported_certificate`,
@@ -293,6 +293,12 @@ or kept. Usually the certificates are larger than the pool was sized for. A
 hostile server can also cause it with very large certificates, so it
 doesn't prove that the server is genuine. A certificate that is expired, or
 has the wrong name, is `tls_verify` even if the pool also ran out.
+`tls_record`: the server sent a TLS record, or a handshake message such as
+its certificates, larger than the TLS receive buffer. With
+`IOTC_TLS_SMALL_RECORDS`, the server most likely ignored the request for
+small records: build without the option for that server. Records' lengths
+aren't authenticated until the whole record has arrived, so someone on the
+network can cause it too.
 
 **Details**, why an attempt or a connection ended: 0 `none`, 1 `timeout`,
 2 `error`, 3 `start`, 4 `socket`, 5 `send`, 6 `handshake`, 7 `refused`,

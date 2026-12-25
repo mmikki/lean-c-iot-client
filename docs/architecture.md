@@ -287,7 +287,8 @@ in D-15 from the spike's `config/trim`):
   code or X.509 writing. Other suites, P-384 and RSA (ID-5, TLS-7) are
   build options, each measured against MEM-2 (R-4, R-14).
 - Separate receive and send buffer sizes. The receive buffer must hold a
-  full 16 KiB record unless the server agrees to smaller ones (TLS-9). The
+  full 16 KiB record unless the server agrees to smaller ones (TLS-9; the
+  build option `IOTC_TLS_SMALL_RECORDS`, with 4 KiB). The
   send buffer is 2 KiB by default. Mbed TLS doesn't fragment outgoing
   handshake messages, so the client's Certificate message must fit it:
   about 2,030 bytes of certificates (R-13). The identity checks that at
