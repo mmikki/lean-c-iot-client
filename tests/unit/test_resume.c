@@ -99,6 +99,55 @@ static void test_the_backoff_starts_again_after_a_stable_connection(void)
     TEST_ASSERT_TRUE(logged_stable("conn.failed"));
 }
 
+static void pass(uint32_t ms)
+{
+    pal.now_ms += ms;
+    (void)settle();
+    if (client.mqtt.waitingForPingResp) {
+        fake_broker_pingresp(&pal);
+        (void)settle();
+    }
+}
+
+/* Up for `days`, stepped once a day, its PINGREQs answered. */
+static void stay_up(uint32_t days)
+{
+    for (uint32_t d = 0; d < days; d++) {
+        pass(86400000U);
+        TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    }
+}
+
+/* 60 days is past the 32-bit clock's 49.7, and lost within the first
+ * seconds after a count of 24.8 days, 49.7 days or the wrap it is stable. */
+static void test_a_connection_up_for_weeks_is_counted_whole_and_is_stable(void)
+{
+    static const uint32_t after_ms[] = { 0U, 2147483648U - 24U * 86400000U + 1U };
+    static const uint32_t days[] = { 60U, 24U };
+    iotc_stats_t stats;
+    uint32_t total_s = 0;
+
+    connected();
+    for (size_t i = 0; i < 2U; i++) {
+        stay_up(days[i]);
+        pass(after_ms[i]);
+        pass(1000U);
+        total_s += days[i] * 86400U + after_ms[i] / 1000U + 1U;
+        iotc_stats(&client, &stats);
+        TEST_ASSERT_UINT32_WITHIN(1U, total_s, stats.connected_s);
+        lose();
+        TEST_ASSERT_TRUE(logged_stable("conn.failed"));
+        TEST_ASSERT_EQUAL_UINT8(0, client.early_closes);
+        iotc_stats(&client, &stats);
+        TEST_ASSERT_UINT32_WITHIN(1U, total_s, stats.connected_s);
+        sent_pos = pal.tx_len;   /* the PINGREQs */
+        reconnect(false);
+    }
+    pal.now_ms += 1000U;   /* and a short one after it isn't */
+    lose();
+    TEST_ASSERT_FALSE(logged_stable("conn.failed"));
+}
+
 static void test_the_backoff_keeps_growing_without_a_stable_connection(void)
 {
     uint32_t v;
@@ -1152,6 +1201,53 @@ static void test_a_kept_publish_expired_at_its_resend_frees_its_record(void)
     }
 }
 
+/* Down for weeks: what waited longer than its expiry doesn't look new when
+ * the clock's half, 24.9 days, or the whole of it has passed. */
+static void test_a_publish_kept_for_weeks_still_expires(void)
+{
+    static const iotc_props_t hour = { .expiry_s = 3600 }, year = { .expiry_s = 31536000 };
+    static const uint32_t down_days[] = { 1U, 25U, 30U, 50U, 100U };
+    iotc_msg_t kept = msg;
+
+    persistent();
+    connected();
+    kept.qos = 1;
+    for (size_t i = 0; i < sizeof(down_days) / sizeof(down_days[0]); i++) {
+        kept.props = &hour;
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &kept, NULL));
+        kept.props = &year;
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &kept, NULL));
+        (void)settle();
+        (void)sent_publish();
+        (void)sent_publish();
+        lose();
+        n_events = 0;
+        for (uint32_t d = 0; d < down_days[i]; d++) {
+            pal.now_ms += 86400000U;
+            iotc_session_age(&client);   /* as each step does, without its attempts to connect */
+            client.now_ms = pal.now_ms;
+        }
+        iotc_session_age(&client);
+        client.deadline_ms = pal.now_ms;
+        reconnect(true);
+        TEST_ASSERT_EQUAL_UINT(1, count_events(IOTC_EV_PUBLISHED));
+        TEST_ASSERT_EQUAL_INT(IOTC_PUB_EXPIRED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+#if !IOTC_MQTT_V311
+        {
+            fake_publish_t p = sent_publish();
+
+            TEST_ASSERT_TRUE(p.expiry_s <= 31536000 - (int64_t)down_days[i] * 86400);
+            TEST_ASSERT_TRUE(p.expiry_s > 31536000 - (int64_t)down_days[i] * 86400 - 60);
+            fake_broker_puback(&pal, p.packet_id, 0, NULL);
+        }
+#else
+        fake_broker_puback(&pal, sent_publish().packet_id, 0, NULL);
+#endif
+        (void)settle();
+        n_events = 0;
+    }
+}
+
 #if !IOTC_MQTT_V311   /* MQTT 5 only: a server's limits in CONNACK (3.2.2.3) */
 /* #7: the same for a kept QoS 1 publish the resumed session's server no
  * longer takes at QoS 1. */
@@ -1441,6 +1537,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_every_end_reports_the_reason_and_the_delay);
     RUN_TEST(test_the_backoff_starts_again_after_a_stable_connection);
+    RUN_TEST(test_a_connection_up_for_weeks_is_counted_whole_and_is_stable);
     RUN_TEST(test_the_backoff_keeps_growing_without_a_stable_connection);
     RUN_TEST(test_a_refused_connect_waits_the_refused_delay);
     RUN_TEST(test_a_busy_server_is_retried_with_the_normal_backoff);
@@ -1491,6 +1588,7 @@ int main(void)
     RUN_TEST(test_a_kept_publish_dropped_at_its_resend_frees_its_record);
     RUN_TEST(test_a_publish_after_one_dropped_at_its_resend_goes_once);
     RUN_TEST(test_a_kept_publish_expired_at_its_resend_frees_its_record);
+    RUN_TEST(test_a_publish_kept_for_weeks_still_expires);
 #if !IOTC_MQTT_V311
     RUN_TEST(test_a_kept_publish_refused_at_its_resend_frees_its_record);
 #endif

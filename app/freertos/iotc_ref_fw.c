@@ -538,12 +538,15 @@ static void wait_for_next(uint32_t ms)
 static void telemetry_task(void *arg)
 {
     uint32_t seq = 0;
+    ref_timer_t next = { pal_now_ms(&pal), 0 };
 
     (void)arg;
     for (;;) {
         uint32_t ms = every;
+        uint32_t now = pal_now_ms(&pal);
+        bool on = !stopping && ms != 0U && iotc_state(&client) == IOTC_CONNECTED;
 
-        if (!stopping && ms != 0U && iotc_state(&client) == IOTC_CONNECTED) {
+        if (ref_due(&next, now, ms, on)) {
             char body[REF_TELEMETRY_MAX] = "";
             size_t len = ref_telemetry(io, seq++, body, sizeof(body));
 
@@ -553,10 +556,7 @@ static void telemetry_task(void *arg)
         }
         /* Until the next one, or sooner when the telemetry domain changes
          * the interval; while not connected, look again soon. */
-        if (ms == 0U || iotc_state(&client) != IOTC_CONNECTED) {
-            ms = 50U;
-        }
-        wait_for_next(ms);
+        wait_for_next(on ? next.at - now : 50U);
     }
 }
 
@@ -671,7 +671,7 @@ static void recon_telemetry_apply(void *ctx, const uint8_t *content, size_t len)
     (void)ctx;
     (void)recon_telemetry_read(content, len, &ms);   /* valid() took it */
     every = ms;
-    (void)xTaskNotifyGive(telemetry_task_handle);   /* the new interval from now */
+    (void)xTaskNotifyGive(telemetry_task_handle);   /* the new interval, from the last publish */
     app_log("info", "recon_applied", "\"domain\":\"telemetry\",\"every_ms\":%u", (unsigned int)ms);
 }
 

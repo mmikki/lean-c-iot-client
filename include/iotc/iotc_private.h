@@ -71,10 +71,11 @@ typedef struct {
     bool send;                  /* to send (again) on this connection */
     bool dup;                   /* as a resend, with its packet ID (session resumed) */
     uint16_t packet_id;
+    uint16_t waited_days;       /* since it was taken, not in taken_ms any more */
     uint32_t id;
     uint32_t order;             /* among the publishes first sent: they go again in it */
     uint32_t sent_ms;
-    uint32_t taken_ms;          /* as iotc_cmd_t's */
+    uint32_t taken_ms;          /* as iotc_cmd_t's, and waited_days later */
     iotc_msg_t msg;
 } iotc_slot_t;
 
@@ -115,7 +116,8 @@ struct iotc {
     bool refused;               /* a refusal that retrying won't fix (CONN-9) ... */
     uint32_t refused_at_ms;     /* ... at this time */
     uint8_t refusals;           /* refusals in a row, for the refused delay's limit (CONN-10) */
-    uint32_t up_ms;             /* when the connection came up: CONNECTED entered */
+    uint32_t up_ms;             /* when the connection came up, CONNECTED entered, or was last counted */
+    bool up_long;               /* counted: it has been up for over 24.8 days */
     uint8_t early_closes;       /* MQTT 3.1.1: closed soon after CONNACK, in a row (R-17) */
     uint32_t connected_ms;      /* connected time not yet counted in stats.connected_s */
     iotc_server_reason_t server;    /* the server's reason for ending the connection */

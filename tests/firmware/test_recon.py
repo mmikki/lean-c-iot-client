@@ -79,6 +79,15 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
     assert bridge.record.status["telemetry"] == OK and not bridge.record.pending
     assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
 
+    # From an hour to a second: not an hour from now.
+    bridge.desire({"enabled": True, "interval_s": 3600})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=3600000)
+    bridge.take("state")
+    bridge.desire({"enabled": True, "interval_s": 1})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    cloud.wait_for_publish(TELEMETRY, timeout=5)
+    cloud.wait_for_publish(TELEMETRY, timeout=5)
+
 
 def test_a_content_invalid_for_the_device_is_rejected_and_not_applied(device, link, handler, cloud, tmp_path):
     bridge = Bridge(cloud, SERIAL)

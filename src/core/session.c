@@ -20,14 +20,19 @@
 #include "iotc_time.h"
 #include "transport.h"
 
+#define DAY_MS 86400000
+
 static void publish_info(const iotc_msg_t *m, MQTTPublishInfo_t *info);
 
 /* What is left of a publish's expiry now, in *left_s, 0 if it has none;
  * false if it ran out (FWD-13). Counted from iotc_publish(), whose time
- * another task may have read a little after the step's. */
-static bool expiry_left(const iotc_t *c, const iotc_msg_t *m, uint32_t taken_ms, uint32_t *left_s)
+ * another task may have read a little after the step's, and the whole days
+ * iotc_session_age() has taken off it. */
+static bool expiry_left(const iotc_t *c, const iotc_msg_t *m, uint32_t taken_ms, uint16_t days, uint32_t *left_s)
 {
     uint32_t waited_s = (int32_t)(c->now_ms - taken_ms) > 0 ? (c->now_ms - taken_ms) / 1000U : 0U;
+
+    waited_s += (uint32_t)days * 86400U;
 
     *left_s = 0;
     if (m->props == NULL || m->props->expiry_s == 0U) {
@@ -501,6 +506,21 @@ static void ping_if_silent(iotc_t *c)
     }
 }
 
+/* A time over 24.8 days old would look like one ahead (architecture, 4.1).
+ * Only a kept publish waits so long: the queue empties while the connection
+ * is down. */
+void iotc_session_age(iotc_t *c)
+{
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        iotc_slot_t *s = &c->slots[i];
+
+        if (s->used && (int32_t)(c->now_ms - s->taken_ms) >= DAY_MS && s->waited_days < UINT16_MAX) {
+            s->taken_ms += (uint32_t)DAY_MS;
+            s->waited_days++;
+        }
+    }
+}
+
 void iotc_session_step(iotc_t *c)
 {
     unsigned int n;
@@ -719,7 +739,7 @@ static void resend(iotc_t *c)
         uint32_t size = 0;
         MQTTStatus_t status;
 
-        if (!expiry_left(c, &s->msg, s->taken_ms, &left_s)) {
+        if (!expiry_left(c, &s->msg, s->taken_ms, s->waited_days, &left_s)) {
             /* It ran out while the connection was down. */
             drop_kept(c, s, s->dup, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE);
             continue;
@@ -882,7 +902,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
     uint16_t packet_id = 0;
     MQTTStatus_t status;
 
-    if (!expiry_left(c, m, cmd->taken_ms, &left_s)) {
+    if (!expiry_left(c, m, cmd->taken_ms, 0, &left_s)) {
         if (m->qos == 1U) {
             iotc_publish_untake(c, 1U);
         }
@@ -939,6 +959,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         slot->id = cmd->id;
         slot->sent_ms = c->now_ms;
         slot->taken_ms = cmd->taken_ms;
+        slot->waited_days = 0;
         slot->msg = *m;
     } else {
         c->stats.published++;

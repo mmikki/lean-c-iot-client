@@ -61,6 +61,9 @@ void iotc_mqtt_conn_reset(MQTTContext_t *ctx, NetworkContext_t *n);
 void iotc_conn_fail(iotc_t *c, iotc_reason_t why, iotc_detail_t detail);
 /* coreMQTT failed: the connection is lost, with coreMQTT's status logged. */
 void iotc_conn_fail_mqtt(iotc_t *c, MQTTStatus_t status);
+/* Each step: count what the clock would forget as it wraps, how long the
+ * kept publishes have waited. */
+void iotc_session_age(iotc_t *c);
 
 /* Whether trying again soon may help after this MQTT 5 reason code. */
 bool iotc_retry_helps(uint8_t code);

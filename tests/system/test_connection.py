@@ -81,6 +81,20 @@ def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
 
 @pytest.mark.emqx
 @pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
+def test_a_refusal_is_heard_however_soon_the_server_closes(device, broker):
+    """Straight to the broker, without `link`, whose delay hides it: the
+    refusal and the close may come before the device has sent all of its
+    handshake, and sending then fails before it has read them. By chance,
+    so many times: 4% of them were lost before the fix (2026-12-25)."""
+    device.start("--port", broker.port, "--backoff-refused", 1, "--backoff-refused-max", 1)
+
+    for _ in range(200):
+        failed = device.wait_for_log("conn.failed", timeout=10)
+        assert failed.get("reason") == "tls_refused", failed.attributes
+
+
+@pytest.mark.emqx
+@pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
 def test_a_refused_device_waits_longer_each_time_and_comes_back_when_let_in(
     device, link, broker, tmp_path, manufacturer, server_ca,
 ):  # fmt: skip

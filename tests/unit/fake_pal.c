@@ -128,7 +128,7 @@ int pal_sock_send(iotc_pal_t *p, const uint8_t *buf, size_t len)
     }
     memcpy(p->tx + p->tx_len, buf, len);
     p->tx_len += len;
-    return (int)len;
+    return p->send_closed ? IOTC_PAL_CLOSED : (int)len;
 }
 
 int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)

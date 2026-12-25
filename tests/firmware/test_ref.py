@@ -73,6 +73,17 @@ def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
     device.expect_no_log("mqtt.connack", duration=0.5)
 
 
+@pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
+def test_a_refusal_is_heard_however_soon_the_server_closes(device, broker):
+    # Straight to the broker, without `link`, whose delay hides it: the
+    # device still signs when the refusal and the close come.
+    device.start(port=broker.port, backoff_refused=1)
+
+    for n in range(1, 6):
+        failed = device.wait_for_log("conn.failed", timeout=20)
+        assert (failed.get("reason"), failed.get("refusals")) == ("tls_refused", n)
+
+
 def test_publishes_telemetry_and_answers_commands(device, link, broker, cloud):
     device.start(publish_every=200)
     device.wait_for_log("app.subscribed", ok=True, granted_qos=1, timeout=20)

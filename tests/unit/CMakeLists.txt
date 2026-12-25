@@ -124,7 +124,8 @@ target_link_libraries(test_identity PRIVATE fixture iotc_core iotc_identity iotc
 target_include_directories(test_identity PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 target_compile_options(test_identity PRIVATE ${IOTC_WARNINGS})
 add_test(NAME test_identity COMMAND test_identity)
-set_tests_properties(test_identity PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
+# RESOURCE_LOCK: two processes at once in SoftHSM's token directory fail now and then.
+set_tests_properties(test_identity PROPERTIES FIXTURES_REQUIRED tokens RESOURCE_LOCK softhsm ENVIRONMENT
     "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so")
 
 # The software token for a device without a secure element
@@ -167,7 +168,7 @@ target_include_directories(test_tls SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})
 target_compile_definitions(test_tls PRIVATE IOTC_BUILD_TIME=${IOTC_BUILD_TIME})
 target_compile_options(test_tls PRIVATE ${IOTC_WARNINGS})
 add_test(NAME test_tls COMMAND test_tls)
-set_tests_properties(test_tls PROPERTIES FIXTURES_REQUIRED tokens ENVIRONMENT
+set_tests_properties(test_tls PROPERTIES FIXTURES_REQUIRED tokens RESOURCE_LOCK softhsm ENVIRONMENT
     "SOFTHSM2_CONF=${CMAKE_CURRENT_BINARY_DIR}/tokens/softhsm2.conf;IOTC_TEST_PKCS11=/usr/lib/softhsm/libsofthsm2.so;IOTC_TEST_TOKENS=${CMAKE_CURRENT_BINARY_DIR}/tokens")
 set_target_properties(test_tls PROPERTIES ENABLE_EXPORTS ON)
 add_test(NAME test_tls_token COMMAND test_tls)

@@ -77,6 +77,15 @@ def test_announces_its_limits_reports_its_domains_and_applies_a_change(device, l
     assert bridge.record.status["telemetry"] == OK and not bridge.record.pending
     assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
 
+    # From an hour to a second: not an hour from now.
+    bridge.desire({"enabled": True, "interval_s": 3600})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=3600000)
+    bridge.take("state")
+    bridge.desire({"enabled": True, "interval_s": 1})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
+    cloud.wait_for_publish(TELEMETRY, timeout=5)
+    cloud.wait_for_publish(TELEMETRY, timeout=5)
+
 
 def test_the_client_s_own_domains_set_its_log_levels_and_its_next_connection(
     device, link, mqtt_proxy, handler, cloud, tmp_path

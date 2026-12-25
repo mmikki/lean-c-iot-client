@@ -65,11 +65,21 @@ typedef struct {
 void ref_uptime_start(ref_uptime_t *u, uint32_t now_ms);
 uint32_t ref_uptime_s(ref_uptime_t *u, uint32_t now_ms);
 
-/* Something done every so often: whether it is time now, and then *at is the
- * next time. While it is off, *at keeps up with the clock, so that it is due
- * at once when it is on again: a time 24.9 days old, half the 32-bit clock,
- * would look like one ahead. every_ms: at most a day. */
-bool ref_due(uint32_t *at, uint32_t now_ms, uint32_t every_ms, bool on);
+/* Something done every so often. Start with { now, 0 }: due at once. */
+typedef struct {
+    uint32_t at;        /* the next time */
+    uint32_t every_ms;  /* the interval it counts, from the last time; 0: none */
+} ref_timer_t;
+
+/* A new interval counts from the last time too: a shorter one doesn't wait
+ * for the old one, and changing it often doesn't make more of them.
+ * every_ms: at most a day; 0, off, changes nothing. */
+void ref_every(ref_timer_t *t, uint32_t every_ms);
+/* Whether it is time now, and then t->at is the next time. While it is off,
+ * a time that has passed keeps up with the clock, so that it is due at once
+ * when it is on again: one 24.9 days old, half the 32-bit clock, would look
+ * like one ahead. */
+bool ref_due(ref_timer_t *t, uint32_t now_ms, uint32_t every_ms, bool on);
 
 /* The command's name in the log: "ping", "led", "unknown" or "malformed". */
 const char *ref_command_name(ref_cmd_t c);

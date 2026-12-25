@@ -36,6 +36,21 @@ the public API.
   limit and two trusted roots, a device never connected, and logged
   `tls_verify` as if the server's certificate weren't trusted. With 0.5.0,
   build with `-DIOTC_TLS_POOL=45056`. 32-bit devices aren't affected.
+- **A device hears why the server refused it, however soon the server
+  closes.** A server that refuses the device's certificate and closes while
+  the device still signs made sending fail, and the client gave up without
+  reading the refusal. It then logged `tls` or `lost`, not `tls_refused`,
+  and tried again up to every minute, not after 10 minutes to 6 hours
+  (CONN-10). The emulated firmware, straight to the server, missed every
+  refusal; Linux missed 4%. The server's last word is now also read when a
+  publish finds the connection closed.
+- **Weeks are counted right:** a publish kept for over 24.9 days while the
+  connection was down expires, rather than being sent as if it were new;
+  `connected_s` no longer loses 49.7 days in a longer connection; and such a
+  connection is always stable when it ends.
+- **In the reference applications, a new telemetry interval counts from the
+  last publish.** On Linux a shorter one waited for the old one to end; the
+  firmware published at once at every change.
 
 ### Changed
 
