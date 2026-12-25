@@ -10,7 +10,7 @@
 /* --- The connect step (D-14): mqtt_conn.c ---------------------------------
  *
  * MQTT_Connect() sends CONNECT and then waits for CONNACK. Its other work
- * the core keeps: it reads the server's limits from CONNACK, clears the
+ * is needed: it reads the server's limits from CONNACK, clears the
  * records of unacknowledged messages on a new session, marks the context as
  * connected and starts the keep-alive. So the connect is split:
  *
@@ -19,12 +19,15 @@
  * 2. iotc_mqtt_conn_read() reads CONNACK as it arrives, over as many steps
  *    as it takes, and no further than its end: the server may send other
  *    packets right behind it.
- * 3. iotc_mqtt_conn_finish() calls MQTT_Connect() with the transport in
+ * 3. iotc_mqtt_conn_finish() does that other work. With MQTT 5, it gives the
+ *    CONNACK to coreMQTT's parser and sets coreMQTT's context as
+ *    MQTT_Connect() would, which test_connack_same.c and fuzz_connack.c
+ *    compare. With MQTT 3.1.1, it calls MQTT_Connect() with the transport in
  *    replay mode: the CONNECT it sends again is discarded, and the CONNACK
  *    it reads is the one already received. It returns at once.
  *
- * coreMQTT's transport interface is these replaying functions, which pass
- * through to the transport when no replay is set. */
+ * coreMQTT's transport interface is these functions, which pass through to
+ * the transport when no replay is set. */
 int32_t iotc_mqtt_recv(NetworkContext_t *n, void *buf, size_t len);
 int32_t iotc_mqtt_send(NetworkContext_t *n, const void *buf, size_t len);
 int32_t iotc_mqtt_writev(NetworkContext_t *n, TransportOutVector_t *v, size_t count);
@@ -33,7 +36,7 @@ MQTTStatus_t iotc_mqtt_conn_start(iotc_t *c);
 /* MQTTSuccess when all of CONNACK is in, MQTTNeedMoreBytes if not yet, or
  * MQTTRecvFailed or MQTTBadResponse. */
 MQTTStatus_t iotc_mqtt_conn_read(iotc_mqtt_conn_t *c, NetworkContext_t *n);
-/* MQTT_Connect()'s status: MQTTSuccess, MQTTServerRefused, or another. */
+/* As MQTT_Connect()'s status: MQTTSuccess, MQTTServerRefused, or another. */
 MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present);
 /* The CONNACK's reason code, or 0xFF if none was read. MQTT 3.1.1's return
  * codes are given as MQTT 5's: 1 to 5 as 0x84, 0x85, 0x88, 0x86, 0x87. */

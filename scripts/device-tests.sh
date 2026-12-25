@@ -7,7 +7,7 @@
 # scripts/linux-vm.sh:
 #   scripts/device-tests.sh firmware|linux_vm [pytest's options]
 # IOTC_PARTS sets how many, 4 by default: each Linux device has 512 MB and two
-# processors.
+# processors. IOTC_FW names the firmware's build, build/fw by default.
 set -eu
 cd "$(dirname "$0")/.."
 suite=$1
@@ -26,7 +26,7 @@ rm -rf "$out"-[0-9]*.log "$out"-[0-9]*.xml "$taken"
 mkdir -p "$taken"
 n=1 pids=
 while [ "$n" -le "$parts" ]; do
-    IOTC_KVM=$kvm scripts/podman.sh env PYTHONPATH=tests IOTC_TAKEN="$taken" TTH_JOURNAL="$out-$n.db" \
+    IOTC_KVM=$kvm scripts/podman.sh env PYTHONPATH=tests IOTC_FW="${IOTC_FW:-build/fw}" IOTC_TAKEN="$taken" TTH_JOURNAL="$out-$n.db" \
         python3 -m pytest -p no:cacheprovider -p parts -q --durations=5 --junit-xml="$out-$n.xml" \
         "tests/$suite" "$@" > "$out-$n.log" 2>&1 &
     pids="$pids $!"

@@ -6,6 +6,7 @@
 # line (REG-1); fwd
 # measures the forwarding module's (FWD-1). MEM-2's configuration, tls12,
 # fails when over its budgets (mapsize.py --check; check.sh's step size).
+# lto compares MEM-2's configuration with link-time optimisation.
 # In the container, which has arm-none-eabi-gcc and newlib-nano:
 #   scripts/podman.sh scripts/size.sh
 set -eu
@@ -27,6 +28,21 @@ if [ "${1:-}" = fwd ]; then
     echo "x86-64, -Os, its Linux part (bytes):"
     size build/fwd-size/fwd_linux.o
     exit 0
+fi
+# lto: what link-time optimisation (IOTC_LTO) saves, for MEM-2's
+# configuration. The map can't tell the parts apart then, so the programs
+# whole are compared, and it must save.
+if [ "${1:-}" = lto ]; then
+    for lto in OFF ON; do
+        cmake -S tests/size -B build/m4-lto-$lto -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DIOTC_SIZE_CONFIG=tls12 \
+            -DIOTC_LTO=$lto -DCMAKE_TOOLCHAIN_FILE="$PWD/tests/size/arm-none-eabi.cmake" >/dev/null
+        cmake --build build/m4-lto-$lto --target iotc-size.elf >/dev/null
+    done
+    flash() { arm-none-eabi-size "build/m4-lto-$1/iotc-size.elf" | awk 'NR == 2 { print $1 + $2 }'; }
+    off=$(flash OFF) on=$(flash ON)
+    echo "Cortex-M4, -Os, tls12, the whole program: $off B, with link-time optimisation $on B, $((off - on)) B less"
+    [ "$on" -lt "$off" ]
+    exit
 fi
 for config in ${1:-tls12 tls13 tls12+recon tls12+reg}; do
     dir=build/m4-$config reg=OFF recon=OFF

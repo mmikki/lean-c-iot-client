@@ -89,6 +89,9 @@ item is there because a release once depended on it.
   `emqx` against EMQX, on both MQTT versions. A test new since the last
   release that is about the server's behaviour (connecting, sessions,
   refusals, the access rules) is marked `emqx`, or says why not.
+- [ ] **Link-time optimisation:** `scripts/check.sh fwlto` passes, the
+  firmware's tests on a build with `IOTC_LTO`, as the nightly workflow
+  runs them.
 - [ ] **Proofs of concept** whose code the client ships
   (`poc/config-reconciliation`) pass, on each device, as the `poc` step.
 - [ ] A bug a test finds is fixed with a test that would have found it,
@@ -219,3 +222,19 @@ so (P1). The pack is dev-process's
 pinned to a commit like the watcher. When a header gains a type whose
 fields are private, add it to `opaque` in `.github/evidence.toml`; when a
 new directory is added, give it an area there.
+
+## 4. A new version of coreMQTT 5
+
+With MQTT 5, `src/core/mqtt_conn.c` sets coreMQTT's context itself, as
+`MQTT_Connect()` and `MQTT_Disconnect()` would (architecture, D-14). The
+build stops for any version but the one reviewed. To move to another:
+
+1. Read what changed in `MQTT_Connect()`, `MQTT_Disconnect()`, what they
+   call, and `MQTTContext_t`, between the two versions.
+2. Change `mqtt_conn.c` to match, and the version in `CMakeLists.txt`.
+3. `test_connack_same` and `fuzz_connack` pass, the second for minutes, not
+   the default 30 s. They compare the whole context after the same CONNACK,
+   so a new field that `MQTT_Connect()` sets fails them. They don't see what
+   a later packet does with it: that is for step 1 and the system tests.
+4. See whether the new version connects without waiting, or ends a
+   connection without sending: then use that instead.

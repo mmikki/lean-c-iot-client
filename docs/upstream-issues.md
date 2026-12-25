@@ -177,6 +177,22 @@ as its documentation shows.
   (`tests/unit/test_session.c`) connects to a server with every limit,
   then to one with none, and fails without the workaround.
 
+### UP-20: MQTT_Disconnect() leaves the context connected when the server takes less than a DISCONNECT
+
+- **Status:** found on 2026-12-25 by `test_connack_same.c`, in 5.0.2. Not
+  checked against main, and not reported.
+- **What happens:** `MQTT_Disconnect()` works out the packet's size first,
+  against the server's Maximum Packet Size. If that is 1 or 2, it returns
+  `MQTTBadParameter` with `connectStatus` still `MQTTConnected`, and the next
+  `MQTT_Connect()` returns `MQTTStatusConnected`. The application has no
+  other call to end the connection.
+- **Why it matters:** little. No sound server sends such a limit. Up to
+  0.6.0 it cost the client one failed attempt after such a connection.
+- **Our workaround:** `iotc_mqtt_conn_reset()` (`src/core/mqtt_conn.c`) sets
+  the context itself.
+- **Test:** `test_a_server_that_takes_almost_nothing_costs_no_later_connection`
+  (`tests/unit/test_resume.c`).
+
 ### Also worth raising (not bugs)
 
 - coreMQTT 5.x's `MQTT_Connect()`, like 2.x's, waits for CONNACK, so an

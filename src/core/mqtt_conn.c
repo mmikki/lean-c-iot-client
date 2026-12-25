@@ -1,7 +1,9 @@
 /*
- * CONNECT and CONNACK as steps of the state machine (D-14), with coreMQTT's
- * public API only: PoC-2's, as the spike used it. core.h explains the
- * split.
+ * CONNECT and CONNACK as steps of the state machine (D-14). core.h explains
+ * the split. With MQTT 5, coreMQTT's serializer and its parser of CONNACK
+ * are used, but not MQTT_Connect(), and its context is set here as
+ * MQTT_Connect() and MQTT_Disconnect() of coreMQTT 5.0.2 do. With MQTT
+ * 3.1.1, MQTT_Connect() runs on a replay (PoC-2).
  *
  * MQTT 3.1.1's CONNACK is always four bytes; MQTT 5's carries properties,
  * so its length is read from its header.
@@ -46,10 +48,10 @@ static int32_t recv_live(NetworkContext_t *n, uint8_t *buf, size_t len)
 
 int32_t iotc_mqtt_recv(NetworkContext_t *n, void *buf, size_t len)
 {
+#if IOTC_MQTT_V311
     iotc_replay_t *r = n->replay;
     size_t take;
 
-#if IOTC_MQTT_V311
     /* coreMQTT 2.3.1 drops a packet too large for its buffer itself: it
      * reads the rest into the buffer's start, all in one call, and ends the
      * connection if it hasn't all arrived. Its reads there are answered at
@@ -66,7 +68,6 @@ int32_t iotc_mqtt_recv(NetworkContext_t *n, void *buf, size_t len)
         n->skip -= (uint32_t)take;
         return (int32_t)take;
     }
-#endif
     if (r == NULL) {
         return recv_live(n, buf, len);
     }
@@ -75,10 +76,14 @@ int32_t iotc_mqtt_recv(NetworkContext_t *n, void *buf, size_t len)
     memcpy(buf, &r->rx[r->rx_pos], take);
     r->rx_pos += take;
     return (int32_t)take;
+#else
+    return recv_live(n, buf, len);
+#endif
 }
 
 int32_t iotc_mqtt_writev(NetworkContext_t *n, TransportOutVector_t *v, size_t count)
 {
+#if IOTC_MQTT_V311
     iotc_replay_t *r = n->replay;
     size_t total = 0;
 
@@ -94,6 +99,9 @@ int32_t iotc_mqtt_writev(NetworkContext_t *n, TransportOutVector_t *v, size_t co
     }
     r->tx_discard -= total;
     return (int32_t)total;
+#else
+    return iotc_transport_writev(n, v, count);
+#endif
 }
 
 int32_t iotc_mqtt_send(NetworkContext_t *n, const void *buf, size_t len)
@@ -228,6 +236,7 @@ uint8_t iotc_mqtt_conn_reason_code(const iotc_mqtt_conn_t *c)
 #endif
 }
 
+#if IOTC_MQTT_V311
 MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
 {
     iotc_replay_t replay;
@@ -239,12 +248,7 @@ MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
     replay.rx_pos = 0;
     replay.tx_discard = c->conn.connect_len;
     n->replay = &replay;
-    iotc_mqttv_server_defaults(&c->mqtt, IOTC_QOS1_SLOTS);   /* this server's limits only, not the last one's */
-#if IOTC_MQTT_V311
     status = MQTT_Connect(&c->mqtt, &c->connect_info, c->will, 0U, session_present);
-#else
-    status = MQTT_Connect(&c->mqtt, &c->connect_info, c->will, 0U, session_present, &c->connect_props, NULL);
-#endif
     n->replay = NULL;
     if (status == MQTTSuccess && (replay.tx_discard != 0U || replay.rx_pos != replay.rx_len)) {
         status = MQTTIllegalState;   /* coreMQTT's CONNECT differed from ours */
@@ -267,3 +271,86 @@ void iotc_mqtt_conn_reset(MQTTContext_t *ctx, NetworkContext_t *n)
     (void)iotc_mqttv_disconnect(ctx);
     n->replay = NULL;
 }
+#else
+/* What the CONNACK is read against, and changes: what our CONNECT asked for,
+ * and MQTT's defaults for what the CONNACK leaves out. Set for each
+ * connection, as a server's limits end with it. */
+static void connection_properties(iotc_t *c)
+{
+    MQTTConnectionProperties_t *p = &c->mqtt.connectionProperties;
+
+    iotc_mqttv_server_defaults(&c->mqtt, IOTC_QOS1_SLOTS);
+    p->maxPacketSize = IOTC_MQTT_BUFFER;      /* client.c's connect_properties() */
+    p->requestProblemInfo = true;
+    p->sessionExpiry = c->cfg.session_expiry_s;
+    p->serverKeepAlive = c->connect_info.keepAliveSeconds;
+}
+
+#if IOTC_CONNACK_MAX > 129
+#error "a CONNACK's length would take more than the one byte read below"
+#endif
+
+MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
+{
+    MQTTContext_t *ctx = &c->mqtt;
+    MQTTPacketInfo_t packet;
+    MQTTDeserializedInfo_t info;
+    MQTTPropBuilder_t props;
+    MQTTStatus_t status;
+
+    *session_present = false;
+    connection_properties(c);
+    if ((c->conn.connack[1] & 0x80U) != 0U) {
+        /* A length longer than it needs (MQTT 5, 1.5.5). Taken as one byte,
+         * it would have the parser read past the CONNACK. */
+        return MQTTBadResponse;
+    }
+    memset(&packet, 0, sizeof(packet));
+    packet.type = c->conn.connack[0];
+    packet.pRemainingData = &c->conn.connack[2];
+    packet.remainingLength = c->conn.connack[1];   /* all of it is in: iotc_mqtt_conn_read() */
+    memset(&props, 0, sizeof(props));
+    status = MQTT_DeserializeConnAck(&packet, session_present, &props, &ctx->connectionProperties);
+    if (status == MQTTSuccess && c->connect_info.cleanSession && *session_present) {
+        status = MQTTBadResponse;             /* a session we asked the server to forget */
+    }
+    if (status == MQTTSuccess || status == MQTTServerRefused) {
+        memset(&info, 0, sizeof(info));
+        info.deserializationResult = status;
+        (void)iotc_session_on_packet(ctx, &packet, &info, NULL, NULL, &props);
+    }
+    if (status != MQTTSuccess) {
+        return status;
+    }
+
+    /* The server takes no more unacknowledged publishes than it says. */
+    if (ctx->connectionProperties.serverReceiveMax < ctx->outgoingPublishRecordMaxCount) {
+        ctx->outgoingPublishRecordMaxCount = ctx->connectionProperties.serverReceiveMax;
+    }
+    ctx->index = 0;
+    if (!*session_present) {
+        memset(c->outgoing, 0, sizeof(c->outgoing));
+        memset(c->incoming, 0, sizeof(c->incoming));
+    }
+    /* A resumed session's PUBRELs would be sent again here: there are none,
+     * as iotc_publish() refuses QoS 2. If it ever takes it, send them here.
+     * session.c sends its publishes again. */
+    ctx->keepAliveIntervalSec = ctx->connectionProperties.serverKeepAlive;
+    ctx->waitingForPingResp = false;
+    ctx->pingReqSendTimeMs = 0U;
+    ctx->lastPacketTxTime = c->now_ms;
+    ctx->connectStatus = MQTTConnected;
+    return MQTTSuccess;
+}
+
+void iotc_mqtt_conn_reset(MQTTContext_t *ctx, NetworkContext_t *n)
+{
+    (void)n;
+    if (ctx->connectStatus == MQTTNotConnected) {
+        return;
+    }
+    ctx->connectStatus = MQTTNotConnected;
+    ctx->index = 0;
+    memset(ctx->networkBuffer.pBuffer, 0, ctx->networkBuffer.size);   /* the last messages don't stay */
+}
+#endif

@@ -756,7 +756,9 @@ Each step ends with its tests green, and each builds on the one before:
 30. **The Nucleo's part of the signed update:** designed, and built as far
     as QEMU can show it (section 41). The rest waits for the boards.
 31. **Release 0.5.0:** done (section 42).
-32. **Release 0.6.0:** prepared (section 43).
+32. **Release 0.6.0:** done (section 43).
+33. **Less flash:** connecting without `MQTT_Connect()`, and link-time
+    optimisation as an option (section 44).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -7735,3 +7737,25 @@ Prepared on 2026-12-25 at the owner's request, and checked against the list in [
   - MEM-1: 49,090 B with the pool as built, 4,158 B within the 52 KiB decided after 0.5.0. With the largest documented certificates the pool's highest use is 33,084 B of 36,864 B. After 1,000 reconnects nothing has grown.
   - MEM-2: the core, coreMQTT and platform layer are 32,141 B, 564 B more than 0.5.0 and 627 B within 32 KiB. The whole client is 93,851 B, 596 B more: 193 B for each of the two new reasons, 198 B for the fixes, and 12 B for the curve tables. A saving should come before the next feature in the core.
 - **Breaking:** what monitoring should look for, in the changelog.
+
+## 44. Less flash
+
+Agreed with the owner on 2026-12-25, on the condition that safeguards make the risks very unlikely. After 0.6.0 the core, coreMQTT and platform layer had 627 B left of MEM-2's 32 KiB.
+
+**Measured first:** each candidate stubbed at link time, on a Cortex-M4. `MQTT_Connect()`, with what only it uses, took 3,626 B, much of it to build and check a second time what the client had already sent and read. No other single function came near. Compiler flags gave 110 B at most.
+
+**1. Connecting without `MQTT_Connect()`** (MQTT 5; D-14). `iotc_mqtt_conn_finish()` gives the CONNACK to coreMQTT's parser and sets coreMQTT's context. It saves 2,700 B: 29,441 B, 3,327 B within. MQTT 3.1.1 still replays, as its coreMQTT is small.
+
+| Risk | Safeguard |
+|---|---|
+| Something `MQTT_Connect()` sets is missed, now or in a later coreMQTT | `test_connack_same.c` gives 300,000 random and damaged CONNACKs to both and compares the whole context, not chosen fields. Each of the step's lines was broken on purpose, 19 in all, and each was caught |
+| coreMQTT is upgraded without a review | The build stops for any version but 5.0.2, and [maintaining.md](maintaining.md), section 4, says what to review |
+| A hostile CONNACK | coreMQTT's parser still reads it. `fuzz_connack.c`, new, makes the same comparison with the sanitizers on, on every change. The hostile server's tests run as before |
+| Our CONNECT differs from coreMQTT's, which the replay detected at run time | The same test compares the two CONNECTs' bytes, with and without a will |
+| QoS 2 publishing is added later, whose PUBRELs would have to be sent again | `iotc_publish()` refuses QoS 2, tested; a comment stands where they would go |
+
+**Found by the comparison:** `MQTT_Disconnect()` leaves the context connected when the server takes at most 2 bytes ([upstream-issues.md](upstream-issues.md), UP-20). Up to 0.6.0 that cost one connection attempt.
+
+**2. Link-time optimisation as an option** (`IOTC_LTO`, off by default): 3,512 B less, for about 200 B of stack. Mbed TLS is left out, as its constant-time code was reviewed and tested as compiled file by file. GCC only. Every change runs the unit tests on such a build (the step `lto`); the firmware's tests run on one each night and before a release (`fwlto`).
+
+**Not proven:** neither has run on a real board.

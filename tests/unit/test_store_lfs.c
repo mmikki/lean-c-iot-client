@@ -337,7 +337,7 @@ static void check_records(int cut_step)
         iotc_status_t status = iotc_store_lfs_read(&store, records[r].name, buf, sizeof(buf), &len);
         int found = -2;   /* none */
 
-        (void)snprintf(where, sizeof(where), "%s, the cut at step %d", records[r].name, cut_step);
+        (void)snprintf(where, sizeof(where), "%.30s, the cut at step %d", records[r].name, cut_step);
         if (status == IOTC_OK) {
             TEST_ASSERT_EQUAL_size_t_MESSAGE(size_of(r), len, where);
             found = buf[1];

@@ -83,11 +83,12 @@ runs:
 | `asyncapi` | AsyncAPI's own CLI validates the three AsyncAPI documents |
 | `gcc`, `clang` | Builds with both compilers, warnings as errors; and the release build, with the default Mbed TLS configuration (preset `release`) |
 | `unit` | The unit tests, with Unity and a fake platform layer; the store on LittleFS again under the address and undefined behaviour sanitizers |
+| `lto` | The unit tests again, but for the storage, on the client optimised at link time (`IOTC_LTO`), and what that saves on a Cortex-M4 (`scripts/size.sh lto`) |
 | `coverage` | The unit tests again with gcc's coverage; each file's lines and branches against its floor in `scripts/coverage_floors.txt` |
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected; and the log contract agrees with its numbers and its document (`scripts/check_log_contract.py`) |
 | `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
-| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the forwarder's local leg and rules, and the reference applications' orders, updates and records |
+| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the forwarder's local leg and rules, and the reference applications' orders, updates and records |
 | `cppcheck`, `tidy` | Static analysis |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
 | `memory` | Mbed TLS's pool on 64-bit Linux holds what a connection needs, with small certificates and with the largest documented, and says so when a server's are too large (`tls_memory`), over TLS 1.2 and 1.3; and the same for the build with small TLS records (`IOTC_TLS_SMALL_RECORDS`), whose server must keep to them (`scripts/memory.sh`). MQTT 5 only |
@@ -95,6 +96,7 @@ runs:
 | `emqx` | Not among the default steps: the system tests marked `emqx` (connecting, messages, the access rules, reconciliation) against EMQX instead of Mosquitto (`IOTC_BROKER=emqx`), for both MQTT versions. CI runs it as a job of its own, `emqx`; `scripts/check.sh emqx` runs it locally |
 | `sanitizers` | Not among the default steps: the unit tests and the system tests again, on builds with the address, leak and undefined behaviour sanitizers (presets `asan`, `asan311` and `asan-fwd`); a report about the device fails the test that ran it. CI runs it as a job of its own, `sanitizers` |
 | `hostile` | Not among the default steps: the hostile server's random mutations (`tests/system/test_hostile_server.py`) on the sanitizer builds, for `IOTC_HOSTILE_SEEDS` seeds (50) from `IOTC_HOSTILE_SEED_BASE` (0), for both MQTT versions. The workflow `nightly` runs 60 from a new base each night |
+| `fwlto` | Not among the default steps: the step `firmware`'s tests on a firmware optimised at link time (`IOTC_LTO`). The workflow `nightly` runs it, and it is run before a release |
 | `firmware` | The reference firmware for QEMU's mps2-an386 with its boot loader, and its tests (`tests/firmware`): a signed update, its way back and power cuts among them. In four parts at the same time |
 | `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk, a signed update and its way back, and a cloud that falls silent. In four parts at the same time. MQTT 5 only. Several times slower on a machine without KVM |
 
