@@ -20,6 +20,9 @@ typedef struct {
 
 extern p11_watch_t p11_watch;
 
+/* If set, called at each signature, before it is made. */
+extern void (*p11_watch_on_sign)(void);
+
 /* CKF_RW_SESSION, without pkcs11.h. */
 #define CKF_RW_SESSION_FLAG 0x2UL
 

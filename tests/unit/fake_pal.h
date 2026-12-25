@@ -61,6 +61,9 @@ struct iotc_pal {
     uint8_t tx[FAKE_PAL_BUF];
     size_t tx_len;
     size_t send_room;           /* 0: unlimited */
+    /* The server has closed: each send gives IOTC_PAL_CLOSED. Its bytes go
+     * to tx all the same, for a test whose server is yet to say why. */
+    bool send_closed;
     bool send_blocked;          /* the socket takes nothing: IOTC_PAL_WOULD_BLOCK */
     bool closed;
 

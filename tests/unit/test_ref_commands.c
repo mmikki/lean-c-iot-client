@@ -174,20 +174,47 @@ static void test_what_is_done_every_so_often_is_due_however_long_it_was_off(void
     static const uint32_t days[] = { 0U, 1U, 24U, 25U, 30U, 49U, 60U };
 
     for (size_t i = 0; i < sizeof(days) / sizeof(days[0]); i++) {
-        uint32_t now = 5000U, at = now;
+        uint32_t now = 5000U;
+        ref_timer_t t = { now, 0 };
 
-        TEST_ASSERT_TRUE(ref_due(&at, now, 1000U, true));
-        TEST_ASSERT_FALSE(ref_due(&at, now + 999U, 1000U, true));
-        TEST_ASSERT_TRUE(ref_due(&at, now + 1000U, 1000U, true));
+        TEST_ASSERT_TRUE(ref_due(&t, now, 1000U, true));
+        TEST_ASSERT_FALSE(ref_due(&t, now + 999U, 1000U, true));
+        TEST_ASSERT_TRUE(ref_due(&t, now + 1000U, 1000U, true));
         now += 1000U;
         for (uint32_t d = 0; d < days[i]; d++) {
             now += 86400000U;
-            TEST_ASSERT_FALSE(ref_due(&at, now, 1000U, false));
+            TEST_ASSERT_FALSE(ref_due(&t, now, 1000U, false));
         }
         now += 1000U;
-        TEST_ASSERT_TRUE_MESSAGE(ref_due(&at, now, 1000U, true), "on again");
-        TEST_ASSERT_EQUAL_UINT32(now + 1000U, at);
+        TEST_ASSERT_TRUE_MESSAGE(ref_due(&t, now, 1000U, true), "on again");
+        TEST_ASSERT_EQUAL_UINT32(now + 1000U, t.at);
     }
+}
+
+/* An hour, then 5 s: due 5 s after the last time, or at once if that has
+ * passed, and once however often the interval changes. */
+static void test_a_new_interval_counts_from_the_last_time(void)
+{
+    const uint32_t hour = 3600000U;
+    uint32_t now = UINT32_MAX - 2000U;   /* and across the clock's wrap */
+    ref_timer_t t = { now, 0 };
+
+    TEST_ASSERT_TRUE(ref_due(&t, now, hour, true));
+    ref_every(&t, 5000U);
+    TEST_ASSERT_EQUAL_UINT32(now + 5000U, t.at);
+    TEST_ASSERT_FALSE(ref_due(&t, now + 4999U, 5000U, true));
+    TEST_ASSERT_TRUE(ref_due(&t, now + 5000U, 5000U, true));
+    now += 5000U;
+    TEST_ASSERT_FALSE(ref_due(&t, now + 100U, hour, true));   /* a longer one: later */
+    TEST_ASSERT_EQUAL_UINT32(now + hour, t.at);
+    now += 60000U;
+    TEST_ASSERT_TRUE(ref_due(&t, now, 5000U, true));          /* 5 s have long passed */
+    for (uint32_t i = 1; i <= 10U; i++) {
+        TEST_ASSERT_FALSE(ref_due(&t, now + i, 5000U + i, true));
+    }
+    TEST_ASSERT_FALSE(ref_due(&t, now + 1000U, 0, false));    /* off, then on with another */
+    TEST_ASSERT_FALSE(ref_due(&t, now + 1999U, 2000U, true));
+    TEST_ASSERT_TRUE(ref_due(&t, now + 2000U, 2000U, true));
 }
 
 static void test_the_uptime_counts_on_across_the_clocks_wrap(void)
@@ -229,6 +256,7 @@ int main(void)
     RUN_TEST(test_a_reply_that_does_not_fit_is_none);
     RUN_TEST(test_the_names_in_the_log);
     RUN_TEST(test_what_is_done_every_so_often_is_due_however_long_it_was_off);
+    RUN_TEST(test_a_new_interval_counts_from_the_last_time);
     RUN_TEST(test_the_uptime_counts_on_across_the_clocks_wrap);
     RUN_TEST(test_an_older_time_is_no_jump_of_the_uptime);
     return UNITY_END();

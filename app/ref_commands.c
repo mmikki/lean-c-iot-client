@@ -132,12 +132,22 @@ const char *ref_command_name(ref_cmd_t c)
     return "malformed";
 }
 
-bool ref_due(uint32_t *at, uint32_t now_ms, uint32_t every_ms, bool on)
+void ref_every(ref_timer_t *t, uint32_t every_ms)
 {
-    if ((int32_t)(now_ms - *at) < 0) {
+    if (every_ms != 0U && t->every_ms != 0U) {
+        t->at += every_ms - t->every_ms;
+        t->every_ms = every_ms;
+    }
+}
+
+bool ref_due(ref_timer_t *t, uint32_t now_ms, uint32_t every_ms, bool on)
+{
+    ref_every(t, every_ms);
+    if ((int32_t)(now_ms - t->at) < 0) {
         return false;
     }
-    *at = on ? now_ms + every_ms : now_ms;
+    t->at = on ? now_ms + every_ms : now_ms;
+    t->every_ms = on ? every_ms : 0U;
     return on;
 }
 

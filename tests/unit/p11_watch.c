@@ -7,6 +7,7 @@
 #include <p11-kit/pkcs11.h>
 
 p11_watch_t p11_watch;
+void (*p11_watch_on_sign)(void);
 
 static CK_FUNCTION_LIST *real;
 static CK_FUNCTION_LIST watched;
@@ -52,6 +53,9 @@ static CK_RV sign(CK_SESSION_HANDLE session, CK_BYTE *data, CK_ULONG len, CK_BYT
 {
     if (sig != NULL) {
         p11_watch.signs++;   /* not the call that asks for the size */
+        if (p11_watch_on_sign != NULL) {
+            p11_watch_on_sign();
+        }
     }
     return real->C_Sign(session, data, len, sig, sig_len);
 }

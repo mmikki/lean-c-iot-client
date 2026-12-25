@@ -84,7 +84,7 @@ void iotc_conn_refused(iotc_t *c)
     c->refused_at_ms = c->now_ms;
 }
 
-/* Count the connection that ended into the statistics. */
+/* Count the connection into the statistics, up to now. */
 static void count_connected(iotc_t *c)
 {
     c->connected_ms += c->now_ms - c->up_ms;
@@ -156,7 +156,7 @@ static uint32_t next_delay(iotc_t *c, bool stable, bool *refusal)
 static void count_early_close(iotc_t *c, iotc_reason_t why, bool was_connected, iotc_detail_t *detail)
 {
     bool early = IOTC_EARLY_CLOSES > 0 && was_connected && why == IOTC_REASON_LOST &&
-                 c->now_ms - c->up_ms < (uint32_t)IOTC_EARLY_CLOSE_MS;
+                 !c->up_long && c->now_ms - c->up_ms < (uint32_t)IOTC_EARLY_CLOSE_MS;
 
     if (!early) {
         if (was_connected || why == IOTC_REASON_APP) {
@@ -179,7 +179,7 @@ static void count_early_close(iotc_t *c, iotc_reason_t why, bool was_connected, 
 static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t status)
 {
     bool was_connected = c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING;
-    bool stable = was_connected && c->now_ms - c->up_ms >= c->cfg.backoff.stable_ms;
+    bool stable = was_connected && (c->up_long || c->now_ms - c->up_ms >= c->cfg.backoff.stable_ms);
     uint32_t delay;
     bool refusal = false;
     iotc_event_t e;
@@ -445,6 +445,7 @@ static void connected(iotc_t *c, bool session_present)
      * (docs/upstream-issues.md, UP-9). */
     c->mqtt.lastPacketRxTime = c->now_ms;
     c->up_ms = c->now_ms;
+    c->up_long = false;
     enter(c, IOTC_CONNECTED, IOTC_REASON_NONE, 0);
     iotc_session_resume(c, session_present);
     iotc_modules_connected(c, session_present);
@@ -530,6 +531,13 @@ void iotc_conn_step(iotc_t *c)
     if (c->refused && iotc_time_reached(c->now_ms, c->refused_at_ms + c->cfg.backoff.stable_ms)) {
         c->refused = false;
     }
+    /* Counted before the clock wraps; no stable_ms is longer. */
+    if (c->state == IOTC_CONNECTED && c->now_ms - c->up_ms > (uint32_t)INT32_MAX) {
+        count_connected(c);
+        c->up_ms = c->now_ms;
+        c->up_long = true;
+    }
+    iotc_session_age(c);
     if (!flush(c)) {
         return;
     }

@@ -41,6 +41,7 @@ static struct {
     bool time_is_build;         /* the last time given was the build time */
     bool no_memory;             /* the connection failed because the pool ran out */
     bool too_large;             /* ... or because what the server sent doesn't fit the receive buffer */
+    bool peer_closed;           /* sending failed, as the server has closed the connection */
     uint8_t rx_header;          /* the arriving record: its header's bytes so far, */
     uint16_t rx_len;            /* its length, the header's last two bytes, */
     uint16_t rx_left;           /* and what of that Mbed TLS hasn't taken yet */
@@ -78,18 +79,29 @@ static int verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 
 /* --- The socket, as Mbed TLS's I/O callbacks ----------------------------------- */
 
+/* A server that refuses the client says why and closes, maybe while the
+ * client still signs or has more to send. Sending then fails with the
+ * server's word unread in the socket, so what is to be sent is dropped as if
+ * it had gone, and the next read finds that word, or the connection's end
+ * (CONN-10). TCP never promises that what it took arrives. */
 static int bio_send(void *ctx, const unsigned char *buf, size_t len)
 {
     NetworkContext_t *n = ctx;
     int r = pal_sock_send(n->pal, buf, len);
 
+    if (r == IOTC_PAL_CLOSED) {
+        tls.peer_closed = true;
+    }
+    if (tls.peer_closed) {
+        return (int)len;
+    }
     if (r > 0) {
         return r;
     }
     if (r == IOTC_PAL_WOULD_BLOCK) {
         return MBEDTLS_ERR_SSL_WANT_WRITE;
     }
-    return r == IOTC_PAL_CLOSED ? MBEDTLS_ERR_NET_CONN_RESET : MBEDTLS_ERR_NET_SEND_FAILED;
+    return MBEDTLS_ERR_NET_SEND_FAILED;
 }
 
 #define RECORD_HEADER 5U        /* type, version, length */
@@ -141,7 +153,8 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
         return r;
     }
     if (r == IOTC_PAL_WOULD_BLOCK) {
-        return MBEDTLS_ERR_SSL_WANT_READ;
+        /* Nothing more comes from a server that has closed. */
+        return tls.peer_closed ? MBEDTLS_ERR_NET_CONN_RESET : MBEDTLS_ERR_SSL_WANT_READ;
     }
     return r == IOTC_PAL_CLOSED ? 0 : MBEDTLS_ERR_NET_RECV_FAILED;   /* 0: the end of the stream */
 }
@@ -282,6 +295,7 @@ int iotc_transport_connect(NetworkContext_t *n, const iotc_addr_t *a, uint16_t p
     n->alert = false;
     n->tx_len = 0;
     tls.want_write = false;
+    tls.peer_closed = false;
     tls.rx_header = 0;
     tls.rx_left = 0;
     iotc_tls_pool_watch();

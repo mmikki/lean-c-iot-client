@@ -826,7 +826,8 @@ int main(int argc, char **argv)
     char pin[128] = "";
     const char *proxy_auth_file = NULL;
     char proxy_auth[256] = "";
-    uint32_t next = 0, next_publish = 0, stop_by = 0;
+    uint32_t next = 0, stop_by = 0;
+    ref_timer_t telemetry = { 0, 0 };
     uint32_t feed_every = 0, next_feed = 0;   /* systemd's watchdog; 0: none */
     bool stopping = false;
     bool restarting = false;
@@ -1026,9 +1027,9 @@ int main(int argc, char **argv)
             sizeof(client), ref_model_name);
     ref_notify_ready();
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
-    next_publish = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
-    next_feed = next_publish;
-    ref_uptime_start(&uptime, next_publish);
+    telemetry.at = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
+    next_feed = telemetry.at;
+    ref_uptime_start(&uptime, telemetry.at);
     ref_check_start(&check, check_every_s, 0U);
 
     for (;;) {
@@ -1064,7 +1065,7 @@ int main(int argc, char **argv)
         if (stopping && (iotc_state(&client) == IOTC_IDLE || (int32_t)(now - stop_by) >= 0)) {
             break;
         }
-        if (ref_due(&next_publish, now, every, !stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED)) {
+        if (ref_due(&telemetry, now, every, !stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED)) {
             char body[REF_TELEMETRY_MAX] = "";
             size_t len = ref_telemetry(io, seq++, body, sizeof(body));
 
@@ -1085,8 +1086,9 @@ int main(int argc, char **argv)
                 next = next_feed;
             }
         }
-        if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(next_publish - next) < 0) {
-            next = next_publish;
+        ref_every(&telemetry, every);   /* the step may have changed it */
+        if (!stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED && (int32_t)(telemetry.at - next) < 0) {
+            next = telemetry.at;
         }
         if (!stopping && io != NULL && every != 0U && (int32_t)(now + REF_BUTTON_POLL_MS - next) < 0) {
             next = now + REF_BUTTON_POLL_MS;   /* the button */

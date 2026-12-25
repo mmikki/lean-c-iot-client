@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <mbedtls/net_sockets.h>
 #include <mbedtls/platform.h>
 
 #include "fixture.h"
@@ -378,6 +379,55 @@ static void test_access_denied_after_the_handshake_is_a_refusal(void)
     assert_refused(MBEDTLS_SSL_ALERT_MSG_ACCESS_DENIED, IOTC_MQTT_CONNECTING);
 }
 
+/* A server that answers while the client signs: when the client has its
+ * signature to send, the server has refused it and closed. */
+static void server_closes(void)
+{
+    pal.send_closed = client.state == IOTC_TLS_HANDSHAKE;   /* not iotc_init()'s signature */
+}
+
+static void connect_to_one_that_closes_early(const tls_server_opts_t *o)
+{
+    pal.pkcs11_wrap = p11_watch_wrap;
+    p11_watch_on_sign = server_closes;
+    connect_to(o);
+    p11_watch_on_sign = NULL;
+    TEST_ASSERT_TRUE(pal.send_closed);
+}
+
+static void test_a_refusal_before_the_clients_signature_is_heard_with_tls_1_3(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    o.client_root = "server/other-root";
+    o.verify_after = true;
+    connect_to_one_that_closes_early(&o);
+    assert_refused(MBEDTLS_SSL_ALERT_MSG_BAD_CERT, IOTC_MQTT_CONNECTING);
+}
+
+static void test_a_refusal_before_the_clients_signature_is_heard_with_tls_1_2(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_2);
+
+    o.client_root = "server/other-root";
+    connect_to_one_that_closes_early(&o);
+    assert_refused(MBEDTLS_SSL_ALERT_MSG_UNKNOWN_CA, IOTC_TLS_HANDSHAKE);
+}
+
+/* The server closed without a word: the client doesn't wait for one. */
+static void test_a_server_that_closes_without_a_word_ends_the_handshake(void)
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, init_with(&o));
+    pal.resolve_result = 0;
+    pal.connect_result = 0;
+    pal.send_closed = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_connect(&client));
+    (void)settle();
+    assert_failed(IOTC_REASON_TLS, MBEDTLS_ERR_NET_CONN_RESET);
+}
+
 /* The server's own trouble passes: the normal backoff (CONN-3). */
 static void test_an_internal_error_is_an_alert_with_the_normal_backoff(void)
 {
@@ -463,6 +513,40 @@ static void test_disconnecting_sends_close_notify(void)
     run(10);
     TEST_ASSERT_EQUAL_INT(IOTC_IDLE, iotc_state(&client));
     TEST_ASSERT_TRUE(server.close_notify);
+}
+
+/* What a connected client says when it publishes to a server that has
+ * just closed, after `said`. */
+static iotc_reason_t publish_to_a_closed_server(void (*said)(void))
+{
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    pal.send_closed = false;
+    pal.rx_len = pal.rx_pos = 0;
+    pal.tx_len = 0;
+    connect_to(&o);
+    assert_connected();
+    if (said != NULL) {
+        said();
+    }
+    pal.send_closed = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    for (unsigned int i = 0; i < 5U; i++) {
+        (void)step();   /* a closed socket is readable, and wakes the client */
+    }
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    return last_event(IOTC_EV_DISCONNECTED)->u.disconnected.reason;
+}
+
+static void says_access_denied(void)
+{
+    tls_server_alert(&server, MBEDTLS_SSL_ALERT_MSG_ACCESS_DENIED);
+}
+
+static void test_the_servers_last_word_is_heard_when_a_publish_fails(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_TLS_REFUSED, publish_to_a_closed_server(says_access_denied));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_LOST, publish_to_a_closed_server(NULL));
 }
 
 static void test_connects_again_after_a_lost_connection(void)
@@ -788,6 +872,9 @@ int main(void)
     RUN_TEST(test_no_alpn_on_8883);
     RUN_TEST(test_a_refused_idevid_with_tls_1_3_is_a_refusal_while_connecting);
     RUN_TEST(test_a_refused_idevid_with_tls_1_2_is_a_refusal_in_the_handshake);
+    RUN_TEST(test_a_refusal_before_the_clients_signature_is_heard_with_tls_1_3);
+    RUN_TEST(test_a_refusal_before_the_clients_signature_is_heard_with_tls_1_2);
+    RUN_TEST(test_a_server_that_closes_without_a_word_ends_the_handshake);
     RUN_TEST(test_access_denied_after_the_handshake_is_a_refusal);
     RUN_TEST(test_an_internal_error_is_an_alert_with_the_normal_backoff);
     RUN_TEST(test_the_alerts_that_refuse_the_client);
@@ -795,6 +882,7 @@ int main(void)
     RUN_TEST(test_the_key_signs_in_a_read_only_token_with_tls_1_2);
     RUN_TEST(test_a_publish_reaches_the_server);
     RUN_TEST(test_disconnecting_sends_close_notify);
+    RUN_TEST(test_the_servers_last_word_is_heard_when_a_publish_fails);
     RUN_TEST(test_connects_again_after_a_lost_connection);
     RUN_TEST(test_a_pool_that_runs_out_isnt_an_untrusted_certificate_with_tls_1_2);
     RUN_TEST(test_a_pool_that_runs_out_isnt_an_untrusted_certificate_with_tls_1_3);

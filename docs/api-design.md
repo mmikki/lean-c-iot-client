@@ -777,10 +777,7 @@ comes up.
 | The kernel's TPM in the emulated Linux device | The device's key in a TPM through the kernel, as on the Raspberry Pi, before the bench | 36.5, 36.9 |
 | An arm64 runner for the system tests | Level 3 on the Raspberry Pi's architecture | [test-strategy.md](test-strategy.md), section 1 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
-| Times and counts that wrap after weeks | What is left of the review of 2026-12-24: a publish with an expiry that waited over 24.9 days goes out as if it hadn't waited; `connected_s` loses 49.7 days in a connection longer than that; and a connection lost in the first minute after each 49.7 days counts as unstable | `src/core/session.c`, `src/core/conn.c`; [architecture.md](architecture.md), 4.1 |
-| A shorter telemetry interval waits for the old one | In the reference applications, going from an hour to 5 seconds takes effect only after the hour. Found with the demo cloud on 2026-12-24. To decide: publish at once, or count the new interval from the last publish | `ref_due` in `app/ref_commands.c`; `app/iotc_ref.c`, `app/freertos/iotc_ref_fw.c` |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| A TLS refusal that a connection reset overtakes | In the firmware's test, the server's alert about the certificate is often lost to the reset that follows it. The device then waits the ordinary delay, not the refused one (CONN-10). To find out: whether it is QEMU's network, Plus-TCP or our PAL, and whether Linux does it too | `test_a_server_that_doesnt_trust_it_is_a_refusal` (`tests/firmware/test_ref.py`), 28.2 |
 | Operations: seeing field problems in pilots and production | What a device tells of itself, and who notices. To be thought through before a pilot, with whether the forwarder sends a summary of its own | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
@@ -4804,6 +4801,22 @@ Each finding stops the step and is shown to the owner, as before.
   attempt.
 - **Not done: the same on EMQX,** which the tests start without
   revocation lists.
+- **A refusal is heard however soon the server closes,** since 2026-12-25.
+  The server may refuse the certificate and close while the client still
+  signs its proof of the key. Sending that proof then failed, and the client
+  gave up with the alert unread in the socket: in QEMU, straight to
+  Mosquitto, all of 190 refusals were lost, and on Linux 36 of 919. The
+  tests' relay hid it, by its delay.
+    - `bio_send()` in `transport_tls.c` now drops what it can't send to a
+      server that has closed, as if it had gone. The handshake goes on to
+      where the client reads, with the keys the alert is under, and finds
+      the alert or the end. A server that closed without a word fails the
+      connection as before, at the read.
+    - Nothing is accepted that wasn't: what the client needs from the
+      server, it still needs.
+    - **Tests:** `test_tls.c` closes while the client signs, with TLS 1.2
+      and 1.3; `test_connection.py` and the firmware's `test_ref.py`
+      connect without the relay.
 - **A revoked server certificate isn't checked for,** decided by the
   owner on 2026-12-24 (TLS-11). Short-lived server certificates limit the
   damage instead (cloud-guide.md, section 2). What spoke against a list:
