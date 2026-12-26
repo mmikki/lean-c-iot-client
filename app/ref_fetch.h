@@ -37,6 +37,7 @@ typedef struct {
     uint32_t room;
     uint32_t at;                /* how far it has got */
     uint32_t gap_ms;            /* the least from one question to the next: 0, or set after the start */
+    uint32_t limit_ms;          /* rule 5's hour, or set after the start */
     uint32_t start_ms;
     uint32_t asked_ms;
     uint32_t next_ms;           /* when to ask */

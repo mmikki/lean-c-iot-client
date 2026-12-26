@@ -54,6 +54,7 @@ void ref_fetch_start(ref_fetch_t *f, const char *topic, const char *version, cha
     f->piece = piece;
     f->room = room;
     f->start_ms = now;
+    f->limit_ms = REF_FETCH_LIMIT_MS;
     f->active = true;
     ask_now(f, now);
 }
@@ -63,11 +64,11 @@ ref_fetch_do_t ref_fetch_look(ref_fetch_t *f, uint32_t now, bool may_ask, uint32
     if (!f->active) {
         return REF_FETCH_NOTHING;
     }
-    if (past(now, f->start_ms + REF_FETCH_LIMIT_MS)) {
+    if (past(now, f->start_ms + f->limit_ms)) {
         f->active = false;
         return REF_FETCH_GIVE_UP;
     }
-    sooner(next, f->start_ms + REF_FETCH_LIMIT_MS);
+    sooner(next, f->start_ms + f->limit_ms);
     if (!may_ask) {
         ask_now(f, now);   /* an answer to the last question may be lost with its connection */
         return REF_FETCH_NOTHING;

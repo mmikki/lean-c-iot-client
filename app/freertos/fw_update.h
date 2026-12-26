@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "iotc/iotc.h"
+#include "ref_fetch.h"
 #include "update_rules.h"
 
 #define FW_UPDATE_TRIAL_MS (15U * 60U * 1000U)
@@ -27,9 +28,11 @@ typedef void (*fw_update_log_t)(const char *level, const char *event, const char
 
 /* At the start, before the first registration: what became of the last
  * update. Then attached to the client, before its first step. trial_ms: how
- * long a new version has. IOTC_E_STATE if no boot loader started this
+ * long a new version has. fetch_ms: how long a download may take
+ * (REF_FETCH_LIMIT_MS). IOTC_E_STATE if no boot loader started this
  * firmware: it then takes no updates. */
-iotc_status_t fw_update_start(iotc_t *client, iotc_pal_t *pal, uint32_t trial_ms, fw_update_log_t log);
+iotc_status_t fw_update_start(iotc_t *client, iotc_pal_t *pal, uint32_t trial_ms, uint32_t fetch_ms,
+                              fw_update_log_t log);
 
 /* The version that runs: the signed header's, or without a boot loader
  * the one given. */
