@@ -229,25 +229,33 @@ def test_power_cuts_around_an_order(device, link, handler, cloud, journal):
 
 
 def test_power_cuts_while_the_configuration_changes(device, link, handler, cloud, journal):
-    """The device starts with the content before the change or after it,
-    whole, and the cloud and the device agree in the end."""
+    """The device starts with the content it had or one it was sent since,
+    whole and never an older one, and the cloud and the device agree in the
+    end."""
     bridge = Bridge(cloud, SERIAL)
     rng = random.Random(36)
-    before, wanted, want = 0, 0, {}
+    # What the device may start with: what it had at the last start, and what the
+    # cloud has wanted since. A change that a cut stopped is sent at the next start.
+    possible, want = [0], {}
     for cut in range(6):
         mark = journal.last_seq
         device.start()
         applied = logged(journal, "app.recon_applied", mark, timeout=60 * SLOW, domain="telemetry").attributes["every_ms"]
-        assert applied in (before, wanted), (cut, applied)
+        assert applied in possible, (cut, applied)
         logged(journal, "recon.started", mark, damaged=0)
         bridge.registration(handler, timeout=60 * SLOW)
         logged(journal, "recon.state", mark, timeout=10 * SLOW, recon_state="online")
         bridge.take("state")
         want = {"enabled": True, "interval_s": 10 + cut}
-        before, wanted = applied, 1000 * (10 + cut)
+        possible = [*possible[possible.index(applied):], 1000 * (10 + cut)]
         bridge.desire(want)
-        time.sleep(rng.uniform(0, 0.03))
+        time.sleep(rng.uniform(0, 0.03 * SLOW))
         device.power_off()
+        # The cloud gets every report the device sent before the cut, as it would by itself.
+        for _ in range(sum(r.type == "mqtt.publish" and r.attributes["topic"] == f"d2c/{SERIAL}/cfg/state"
+                           for r in journal.records(mark)) - 1):  # fmt: skip
+            bridge.take("state")
+    assert applied, "no change reached the device before a cut, so nothing was tested"
     mark = journal.last_seq
     device.start()
     bridge.registration(handler, timeout=60 * SLOW)
