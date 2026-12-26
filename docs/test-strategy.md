@@ -30,12 +30,12 @@ This has three consequences:
 |---|---|---|---|---|
 | **1. Static and build** | The code builds with both compilers, without warnings, in every configuration and at every log level. Its size is within MEM-2, its layout holds on the device's ABI, and static analysis finds nothing. | x86-64 container | Cortex-M4 cross-build | Every change |
 | **2. Unit** | Each module's logic, on a fake platform layer: the edge cases, each file's lines and branches to its coverage floor, every parser of data from outside fuzzed, and every unit test again under the sanitizers | x86-64 | (shared) | Every change |
-| **3. System, on the build host** | The client's behaviour as a whole: real TCP, TLS and MQTT, against Mosquitto and EMQX, with faults injected by tiny-test-harness's proxies. Also the Linux platform layer, and the key in a PKCS#11 token: SoftHSM2, or tpm2-pkcs11 on a software TPM | x86-64, done. arm64, planned | (none) | Every change |
+| **3. System, on the build host** | The client's behaviour as a whole: real TCP, TLS and MQTT, against Mosquitto and EMQX, with faults injected by tiny-test-harness's proxies. Also the Linux platform layer, and the key in a PKCS#11 token: SoftHSM2, or tpm2-pkcs11 on a software TPM | x86-64 and arm64, done | (none) | Every change |
 | **4. The device, emulated** | The device's own software: its platform layer, network stack, token and storage, its memory figures, and the tests that need the firmware's exit code | QEMU x86-64 virtual machine, with systemd, the shipped unit and a TPM, done | QEMU `mps2-an386`, done | Every change |
 | **5. The device itself** | The board port (drivers, clocks, flash), real timings, the key store's hardware, physical inputs and outputs, and long runs | Raspberry Pi 5 with a TPM 2.0 module, planned | NUCLEO-C5A3ZG, planned | Pushes to main, nightly, and before a release |
 
-Status on 2026-12-24: levels 1 to 4 run on every change, except the
-arm64 runner, which is planned. The hardware
+Status on 2026-12-26: levels 1 to 4 run on every change. The arm64 jobs
+don't block a merge yet ([api-design.md](api-design.md), section 46). The hardware
 bench, level 5, is planned in [architecture.md](architecture.md),
 section 10.3.
 
@@ -52,7 +52,7 @@ flowchart LR
     subgraph L3["3. System, on the host"]
         direction TB
         X86["The client as a whole, on x86-64:<br/>Mosquitto, EMQX, faults,<br/>SoftHSM2 and swtpm"]
-        ARM["The same, on arm64"]
+        ARM["The same, on arm64,<br/>without EMQX"]
     end
     subgraph L4["4. The device, emulated"]
         direction TB
@@ -199,8 +199,8 @@ flowchart LR
 ```
 
 - **Every pull request** runs levels 1 to 4 on GitHub's hosted runners,
-  as `scripts/check.sh` (five jobs at the same time), and must pass them
-  to merge. They need no hardware, so a change never waits for the bench.
+  as `scripts/check.sh` (seven jobs at the same time), and must pass them
+  to merge, but for the two on arm64, which are on trial. They need no hardware, so a change never waits for the bench.
 - **The bench** runs level 5 on pushes to main, nightly, and by hand
   before a release. Its result doesn't block a merge: one bench serves
   every change, and a bench that is down shouldn't stop the work.

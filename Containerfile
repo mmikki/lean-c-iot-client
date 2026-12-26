@@ -24,7 +24,8 @@
 # For the firmware's update: what MCUboot's imgtool needs, which signs its
 # images (third_party/mcuboot, docs/api-design.md, section 40).
 # For the Linux device in QEMU: QEMU for x86-64, UEFI firmware, GRUB, RAUC,
-# and what makes its disk.
+# and what makes its disk. That device and EMQX are for x86-64: on arm64, where
+# the client's own tests run too (docs/api-design.md, section 46), they are left out.
 # Run everything through scripts/podman.sh, which mounts the repository at
 # /work.
 FROM docker.io/library/debian:trixie-slim
@@ -37,7 +38,7 @@ RUN apt-get update \
        python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
        gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
        qemu-system-x86 qemu-utils mmdebstrap e2fsprogs \
-       ovmf grub-efi-amd64-bin grub-common fdisk dosfstools mtools rauc squashfs-tools \
+       ovmf $(dpkg --print-architecture | sed -n 's/^amd64$/grub-efi-amd64-bin/p') grub-common fdisk dosfstools mtools rauc squashfs-tools \
        swtpm tpm2-tools libtpm2-pkcs11-1 libtpm2-pkcs11-tools libtss2-tcti-swtpm0t64 \
        tpm2-abrmd libtss2-tcti-tabrmd0 dbus-daemon \
        python3-intelhex python3-click python3-cbor2 \
@@ -51,7 +52,8 @@ ENV PATH=/opt/venv/bin:$PATH
 
 ARG EMQX_VERSION=6.3.3
 ARG EMQX_SHA256=b9efe1139f38c28fcf868b3e2ac9abf5d753e8503ec39f48c916243cf5278a7a
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/emqx.tar.gz')" \
+RUN [ "$(dpkg --print-architecture)" = amd64 ] || exit 0; \
+    python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/emqx.tar.gz')" \
        "https://www.emqx.com/downloads/enterprise/${EMQX_VERSION}/emqx-enterprise-${EMQX_VERSION}-debian13-amd64.tar.gz" \
     && echo "${EMQX_SHA256}  /tmp/emqx.tar.gz" | sha256sum -c - \
     && mkdir /opt/emqx && tar xzf /tmp/emqx.tar.gz -C /opt/emqx && rm /tmp/emqx.tar.gz
@@ -65,7 +67,8 @@ RUN chmod a+r /opt/asyncapi/3.0.0-without-id.json
 # The system of the Linux device that tests run in QEMU (boards/linux-vm,
 # docs/api-design.md, sections 36 and 45): a minimal Debian with systemd, the
 # TPM's PKCS#11 library and the small kernel for virtual machines, which scripts/linux-vm.sh makes a disk of.
-RUN mkdir /opt/linux-vm \
+RUN [ "$(dpkg --print-architecture)" = amd64 ] || exit 0; \
+    mkdir /opt/linux-vm \
     && mmdebstrap --variant=minbase --skip=check/empty \
        --include=systemd,systemd-sysv,udev,initramfs-tools,linux-image-cloud-amd64,libc-ares2,softhsm2,libtpm2-pkcs11-1,libtss2-tcti-device0t64,grub-common,e2fsprogs,dbus,rauc,rauc-service \
        trixie /opt/linux-vm/root \
