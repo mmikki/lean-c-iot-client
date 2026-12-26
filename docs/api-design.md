@@ -760,6 +760,7 @@ Each step ends with its tests green, and each builds on the one before:
 33. **Less flash:** connecting without `MQTT_Connect()`, and link-time
     optimisation as an option (section 44).
 34. ~~**The emulated Linux device's TPM**~~ done (section 45).
+35. **The Linux client on arm64:** two jobs, on trial (section 46).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -778,7 +779,7 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| An arm64 runner for the system tests | Level 3 on the Raspberry Pi's architecture | [test-strategy.md](test-strategy.md), section 1 |
+| The arm64 jobs required before a merge | Five pull requests on trial first, then a change of the ruleset | 46.6, 46.7 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 | Operations: seeing field problems in pilots and production | What a device tells of itself, and who notices. To be thought through before a pilot, with whether the forwarder sends a summary of its own | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
@@ -7863,3 +7864,65 @@ All four as proposed.
 
 - **45a, done (2026-12-26):** the device's TPM and the tests.
 - **45b, done (2026-12-26):** the maintenance guide, the unit's comments, `error` 164 in the log's document, and the test strategy.
+
+## 46. The Linux client on arm64
+
+Status: **decided** by the owner on 2026-12-26 (46.6). It is level 3 of [test-strategy.md](test-strategy.md) on the Raspberry Pi's kind of processor.
+
+### 46.1 What it is for
+
+The Linux client has only ever run on x86-64. The Pi is arm64, with another compiler, other builds of c-ares, OpenSSL and tpm2-pkcs11, and another system call interface. Whatever breaks there should be found before the bench is built, when it is one fault and not one of many.
+
+The firmware already covers part of it: it runs on an Arm processor, where a plain `char` has no sign, unlike on x86-64. What is new here is 64-bit Arm with Linux.
+
+### 46.2 Measured before this design
+
+A trial on 2026-12-26: the client cross-built for arm64, its programs run on x86-64 by QEMU's user emulation. The trial isn't kept.
+
+| Question | Answer |
+|---|---|
+| Does it build, with the warnings as errors? | Yes, for both MQTT versions, without a warning |
+| Do the unit tests pass? | All but two, for both versions, the identity's and TLS's with an arm64 SoftHSM2 among them. `test_store_lfs`, the longest, had 60 s and didn't finish. `test_store_lfs_san` crashed at its start: probably the address sanitizer under this emulation. Both need a real arm64 machine |
+| Do system tests pass? | The 23 of `test_connection.py` and `test_security.py` do. The others weren't tried |
+| Are the container's packages there for arm64? | All but GRUB for x86-64, which only the Linux device in QEMU needs. EMQX has an arm64 build |
+| Does GitHub have arm64 machines? | Yes, `ubuntu-24.04-arm`: 4 processors, 16 GB, free for public repositories, with the same Podman 4.9.3 as today's |
+
+### 46.3 What runs there
+
+| Step | On arm64? | Why |
+|---|---|---|
+| `gcc`, `unit` | Yes | The compiler, the layout of data, and the libraries |
+| `system` | Yes | The platform layer, the network and the restarts, as a whole |
+| `tpm` | Yes | tpm2-pkcs11 on arm64 is what the Pi will use |
+| `sanitizers`, `fuzz`, `coverage`, `cppcheck`, `tidy`, `api`, `size` | No | They judge the source, which is the same |
+| `emqx` | No | It is about the broker |
+| `firmware`, `linux` | No | They emulate their own processor (36.3) |
+
+### 46.4 How
+
+**Two jobs in `check.yml`,** beside today's five and at the same time: `arm64` with `gcc unit system`, and `arm64-tpm` with `tpm`. On x86-64 these steps take 20 and 10 minutes. If arm64 is about as fast, a change waits no longer than today, as `sanitizers` takes 24. The first run shows it.
+
+**The container:** the same `Containerfile`. On arm64 it leaves out EMQX, GRUB and the system of the Linux device.
+
+**The image's cache needs the processor in its key.** Today the key is the `Containerfile`'s hash alone. An arm64 job would find the x86-64 image under it, or save its own there for the other jobs to find. The cache also holds at most 10 GB for the repository, and each image takes 0.8 GB. It is full already, so old ones go sooner; a missing one is built again.
+
+**The harness** needs no change: it already looks for the libraries where arm64 has them.
+
+### 46.5 What it doesn't show
+
+- **The Pi's kernel.** Raspberry Pi OS runs the Pi 5 with memory pages of 16 KiB, as far as known, and GitHub's machine probably with 4 KiB. The bench shows that.
+- The Pi's speed, its TPM and its boot (level 5).
+- 32-bit Linux devices. Nothing plans for them.
+
+### 46.6 The owner's answers (2026-12-26)
+
+All three as proposed.
+
+1. **On every change, not nightly?** Proposed: yes. It is free, runs beside the others, and finds a fault before it is merged.
+2. **The steps of 46.3, in two jobs?** Proposed: yes.
+3. **Required before a merge, but only after a trial?** Proposed: yes. For the first five pull requests the jobs run without blocking. If they are steady, they become required: a change of the ruleset, for which the owner is asked, and of `.github/settings-expected.json`.
+
+### 46.7 Sub-steps
+
+- **46a:** the `Containerfile`, the cache's key and the two jobs, and whatever they find.
+- **46b:** required, after the trial.

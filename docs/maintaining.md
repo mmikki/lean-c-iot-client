@@ -177,7 +177,9 @@ than its pusher; conversations resolved; the checks `check`, `system`, `device`,
 `emqx` and `sanitizers` (the last three since the split of `check`, on
 the owner's change), and the evidence pack's status `evidence` (since
 2026-12-21), each only from
-GitHub Actions;
+GitHub Actions. The jobs `arm64` and `arm64-tpm` aren't required yet: they
+are on trial for five pull requests from 2026-12-26 ([api-design.md](api-design.md),
+section 46);
 squash merges only, linear history, no deletion, no force push; nobody on
 the bypass list. The repository allows only squash merges, with the pull
 request's title and description as the message, allows auto-merge, and

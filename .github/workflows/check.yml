@@ -12,13 +12,15 @@
 # emqx against EMQX (docs/api-design.md, section 27); and the job
 # sanitizers the step sanitizers: the unit and system tests on builds with
 # the address, leak and undefined behaviour sanitizers
-# (docs/test-strategy.md, section 6). None cancels another when it fails.
+# (docs/test-strategy.md, section 6). The jobs arm64 and arm64-tpm run the
+# steps that depend on the processor again, on a 64-bit Arm machine, as the
+# Raspberry Pi is (docs/api-design.md, section 46). None cancels another when it fails.
 #
 # The repository uses SHA-256 object IDs, which actions/checkout doesn't
 # handle, so the job checks out with git. The container image and the
-# pinned libraries are cached, keyed on the files that define them; when
-# the Containerfile changes, every job builds the image, and the first to
-# finish saves it.
+# pinned libraries are cached, keyed on the files that define them, and the
+# image on the processor too; when the Containerfile changes, every job builds
+# the image, and the first to finish saves it.
 name: check
 
 on:
@@ -37,7 +39,7 @@ concurrency:
 jobs:
   check:
     name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -53,6 +55,12 @@ jobs:
             steps: emqx
           - name: sanitizers
             steps: sanitizers
+          - name: arm64
+            runner: ubuntu-24.04-arm
+            steps: gcc unit system
+          - name: arm64-tpm
+            runner: ubuntu-24.04-arm
+            steps: tpm
     steps:
       - name: Check out
         env:
@@ -80,7 +88,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/image.tar.zst
-          key: image-${{ hashFiles('Containerfile', 'scripts/podman.sh') }}
+          key: image-${{ runner.arch }}-${{ hashFiles('Containerfile', 'scripts/podman.sh') }}
 
       - name: Build or load the container image
         run: |

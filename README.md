@@ -71,7 +71,8 @@ to main and every pull request ([.github/workflows/check.yml](.github/workflows/
 Its default steps are split over three jobs that run at the same time:
 `check` (the contract, builds, unit tests, coverage, fuzzing, size,
 static analysis and the TLS pool), `system` (the system tests) and `device` (`tpm`,
-`firmware` and `linux`); `emqx` and `sanitizers` run beside them. Each job keeps its
+`firmware` and `linux`); `emqx` and `sanitizers` run beside them, and `arm64`
+(`gcc`, `unit` and `system`) and `arm64-tpm` (`tpm`) on a 64-bit Arm machine. Each job keeps its
 step logs as the run's `<job>-logs` artifact.
 
 `scripts/check.sh` fetches the pinned libraries (`scripts/fetch.sh`), then
