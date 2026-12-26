@@ -14,6 +14,9 @@ tiny-test-harness reads a device's log; other lines pass through as text.
 The kernel's own console goes to SETTINGS.console, and SETTINGS.shell is
 the test shell's socket (rootfs, test-shell.service).
 
+If the folder SETTINGS.tpm exists, the device has a TPM: swtpm, whose memory
+is that folder. It ends with QEMU, and so loses its power with the device.
+
 SIGTERM shuts the system down, and QEMU then exits with 0. It is stopped if the
 system hasn't gone GRACE_S later, or at a second signal. SIGKILL is a power cut:
 what the system hadn't written to its disk is lost.
@@ -28,10 +31,29 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 GRACE_S = 60
 ASK_EVERY_S = 1.0  # early in its start, the system doesn't listen yet
 LOG = re.compile(r"\[ *\d+\.\d+\] iotc-ref\[\d+\]: (\{.*\})$")
+
+
+def tpm(settings: pathlib.Path) -> list[str]:
+    """Start the device's TPM, if it has one: QEMU's options for it."""
+    memory, port = (settings.with_name(settings.name + end) for end in (".tpm", ".tpm-port"))
+    if not memory.is_dir():
+        return []
+    port.unlink(missing_ok=True)
+    # In a session of its own: a signal for the device isn't one for its TPM.
+    chip = subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={memory}", "--terminate",
+                             "--ctrl", f"type=unixio,path={port}"],
+                            stdin=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+    while not port.exists():
+        if chip.poll() is not None:
+            sys.exit(f"swtpm ended with {chip.returncode}")
+        time.sleep(0.01)
+    return ["-chardev", f"socket,id=tpm,path={port}", "-tpmdev", "emulator,id=tpm0,chardev=tpm",
+            "-device", "tpm-crb,tpmdev=tpm0"]  # fmt: skip
 
 
 def command(disk: pathlib.Path, settings: pathlib.Path) -> list[str]:
@@ -59,7 +81,7 @@ def command(disk: pathlib.Path, settings: pathlib.Path) -> list[str]:
         "-device", "virtio-serial-pci",
         "-chardev", "stdio,id=log,signal=off", "-device", "virtconsole,chardev=log",
         "-chardev", f"socket,id=shell,path={settings}.shell,server=on,wait=off",
-        "-device", "virtserialport,chardev=shell,name=test", *rtc,
+        "-device", "virtserialport,chardev=shell,name=test", *rtc, *tpm(settings),
     ]  # fmt: skip
 
 

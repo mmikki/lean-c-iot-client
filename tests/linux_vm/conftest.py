@@ -25,6 +25,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from tiny_test_harness import Dut, Record
+from tiny_test_harness.tpm import TpmToken
 from update_server import UpdateServer
 
 ROOT = Path(__file__).parents[2]
@@ -155,9 +156,18 @@ def device(dut, tmp_path, token, link, server_ca, more_options, more_settings) -
     if not (VM / "disk.img").exists():
         pytest.fail(f"{VM}/disk.img not built: scripts/linux-vm.sh")
     files = tmp_path / "settings"
-    shutil.copytree(token.workdir / "objects", files / "tokens")
-    (files / "softhsm2.conf").write_text(
-        "directories.tokendir = /etc/iotc-ref/tokens\nobjectstore.backend = file\nlog.level = ERROR\n")
+    image = tmp_path / "dev"  # short: a socket's path beside it has at most 107 characters
+    if isinstance(token, TpmToken):  # test_tpm.py: the key is in the device's TPM, beside its disk
+        shutil.copytree(token.workdir / "tpm-state", f"{image}.tpm")
+        shutil.copytree(token.store, files / "tokens")
+        # The disk is read-only, and the library locks a file beside its store unless told where.
+        library = ("TPM2_PKCS11_STORE=/etc/iotc-ref/tokens\nTPM2_PKCS11_TCTI=device:/dev/tpmrm0\n"
+                   "PKCS11_SQL_LOCK=/run/iotc-ref\n")  # fmt: skip
+    else:
+        shutil.copytree(token.workdir / "objects", files / "tokens")
+        (files / "softhsm2.conf").write_text(
+            "directories.tokendir = /etc/iotc-ref/tokens\nobjectstore.backend = file\nlog.level = ERROR\n")
+        library = "SOFTHSM2_CONF=/etc/iotc-ref/softhsm2.conf\n"
     shutil.copy(token.pin_file, files / "pin")
     anchor = x509.load_pem_x509_certificate(server_ca.cert_pem.bytes()).public_bytes(Encoding.DER)
     (files / "ca.der").write_bytes(anchor)
@@ -170,11 +180,10 @@ def device(dut, tmp_path, token, link, server_ca, more_options, more_settings) -
     for name, text in more_settings.items():
         (files / name).parent.mkdir(parents=True, exist_ok=True)
         (files / name).write_text(text)
-    (files / "options").write_text(f"SOFTHSM2_CONF=/etc/iotc-ref/softhsm2.conf\nOPTIONS={options}\n")
+    (files / "options").write_text(f"{library}OPTIONS={options}\n")
     for path in (files, *files.rglob("*")):
         os.chown(path, 0, GID)
         path.chmod(0o750 if path.is_dir() else 0o640)
-    image = tmp_path / "dev"  # short: a socket's path beside it has at most 107 characters
     subprocess.run(["mke2fs", "-q", "-t", "ext4", "-O", "^has_journal", "-d", files, image, "8M"], check=True)
     device = Device(dut, image)
     yield device

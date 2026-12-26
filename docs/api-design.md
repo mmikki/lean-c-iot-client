@@ -745,8 +745,8 @@ Each step ends with its tests green, and each builds on the one before:
 23. **Sensors, a button and an LED in the reference application:** done,
     simulated (section 34). The boards' own wait for the boards.
 24. ~~**A planned restart**~~ done (section 35).
-25. ~~**The Linux device, emulated**~~ done (section 36), but for the
-    kernel's TPM.
+25. ~~**The Linux device, emulated**~~ done (section 36). Its TPM is
+    section 45.
 26. ~~**A start with storage that takes no writes**~~ done (section 37).
 27. ~~**A signed update on Linux**~~ done (section 38). The Raspberry Pi's
     boot loader waits for the bench.
@@ -759,6 +759,7 @@ Each step ends with its tests green, and each builds on the one before:
 32. **Release 0.6.0:** done (section 43).
 33. **Less flash:** connecting without `MQTT_Connect()`, and link-time
     optimisation as an option (section 44).
+34. ~~**The emulated Linux device's TPM**~~ done (section 45).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -777,7 +778,6 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| The kernel's TPM in the emulated Linux device | The device's key in a TPM through the kernel, as on the Raspberry Pi, before the bench | 36.5, 36.9 |
 | An arm64 runner for the system tests | Level 3 on the Raspberry Pi's architecture | [test-strategy.md](test-strategy.md), section 1 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
@@ -790,6 +790,7 @@ comes up.
 | The Nucleo's board port, with its flash driver, Ethernet and memory areas | [architecture.md](architecture.md), 10.3 and 10.4 |
 | The signed update's protections on the Nucleo: hidden pages, write protection, the jump, the watchdog (41b) | 41.8, 41.11 |
 | Closing a chip in production, by hand on a second Nucleo (41c) | 41.5, 41.8 |
+| The limits of the Pi's TPM: how many power cuts lock it, before and after its setup | 45.3 |
 | The Raspberry Pi bench and its runner; RAUC with the Pi's boot loader | [architecture.md](architecture.md), 10.3; 38.9 |
 | The boards' sensors, button and LED (34c) | 34.7 |
 | Numbers or checksums on log lines | [Issue #47](https://github.com/mmikki/lean-c-iot-client/issues/47) |
@@ -6548,7 +6549,7 @@ what needs a whole system:
 lost, as on a device. What the disk itself held in its cache isn't: that is
 for real storage, at level 5.
 
-**Later, with their own steps:** the kernel's TPM, with swtpm behind
+**With their own steps:** the kernel's TPM, with swtpm behind
 QEMU, which the strategy also places here; and the signed update, which will need
 two system partitions and a boot loader. Here QEMU starts the kernel directly.
 
@@ -6600,7 +6601,7 @@ All four as proposed.
   has it.
 - **36c, done (2026-12-23):** the tests of 36.5. What section 35, the unit and
   the guide said about being untested is corrected.
-- **Later:** the kernel's TPM.
+- **The kernel's TPM:** section 45.
 
 ## 37. A start with storage that takes no writes
 
@@ -7759,3 +7760,106 @@ Agreed with the owner on 2026-12-25, on the condition that safeguards make the r
 **2. Link-time optimisation as an option** (`IOTC_LTO`, off by default): 3,512 B less, for about 200 B of stack. Mbed TLS is left out, as its constant-time code was reviewed and tested as compiled file by file. GCC only. Every change runs the unit tests on such a build (the step `lto`); the firmware's tests run on one each night and before a release (`fwlto`).
 
 **Not proven:** neither has run on a real board.
+
+## 45. The emulated Linux device's TPM
+
+Status: **decided** by the owner on 2026-12-26 (45.8), and built (45.9). It finishes section 36.
+
+### 45.1 What it is for
+
+Today two tests each show half. The step `tpm` runs the client against a software TPM, but as a program on the build host, with a stand-in for the kernel (`tpm2-abrmd`). The Linux device in QEMU has a real kernel, systemd and power cuts, but its key is in SoftHSM2, which is files on a disk.
+
+A Raspberry Pi has both at once: the kernel's TPM driver, a user with no more rights than it needs, and a TPM that loses power with the rest. That is where the device's identity can be lost, and nothing tested it.
+
+### 45.2 Measured before this design
+
+A trial on 2026-12-26: the device of section 36, with QEMU's TPM (`tpm-crb`) and swtpm 0.7.1 behind it. The trial isn't kept.
+
+| Question | Answer |
+|---|---|
+| Does the device's kernel have the driver? | Yes, built in: `/dev/tpmrm0`, without a module |
+| Does the client register with its key in the TPM, under the shipped unit, unchanged? | Yes, about 5 s after power-on. The user `iotc` has to be in the group `tss` |
+| Can tpm2-pkcs11's store be on a read-only disk? | Only with `PKCS11_SQL_LOCK` naming a folder it can write to, such as `/run/iotc-ref`. Without it, the token doesn't open |
+| The same disk with another TPM? | Tried with a blank one: the token doesn't open, and the device never connects. The test will use one that was set up for another device |
+| No TPM at all? | The same. systemd starts the program again every 5 s |
+| **Power cuts** | **The third locked the device out of its own key** (45.3) |
+
+### 45.3 Power cuts lock a TPM
+
+A TPM counts wrong PINs, and refuses every key with a PIN once there are too many. It also counts each time it loses power without being told to shut down, if such a key was used since it started: it can't know whether someone cut the power to hide a guess. The TPM's reference code does so, and Linux tells the TPM at each orderly shutdown for that reason.
+
+The client uses its key at every connection, so every power cut counts. Measured, with the emulated TPM's own limits, 3 failures and one forgotten every 1,000 s:
+
+| Event | Counted? |
+|---|---|
+| The program restarts or crashes | No |
+| The system reboots, or shuts down in order | No |
+| The kernel crashes and the hardware watchdog resets the system | **Yes** |
+| The power is cut | **Yes** |
+
+After the third, the client logs `identity.failed` with `check` `login` and `error` 164, which is `CKR_PIN_LOCKED`, and can't connect. Only time with the power on heals it, one failure at a time, so the next cut locks it again. A device with an unsteady supply would be unreachable most of the time, with nothing wrong in its software.
+
+**A real chip's limits are its maker's,** often higher than 3. They aren't known for the Pi's module until it is here.
+
+**The limits can be set when the device is made.** With a limit of 1,000,000 the device registered after each of 7 cuts. With 3, and one failure forgotten every 20 s, it was locked out, and registered by itself about 21 s after each start.
+
+### 45.4 The device
+
+```mermaid
+flowchart LR
+    subgraph VM["QEMU: the device"]
+        P["iotc-ref, user iotc"] --> L["tpm2-pkcs11"] --> K["/dev/tpmrm0<br/>the kernel's driver"]
+        L -.-> S["its store, read-only,<br/>with the settings"]
+    end
+    K --> T["swtpm: the TPM's chip"]
+    T --> N["its memory, kept for<br/>each device under test"]
+```
+
+- **swtpm is the chip.** `vm_run.py` starts it beside QEMU, if the test gave the device a TPM. It ends with QEMU, so a power cut takes both, and its memory stays for the next start.
+- **The unit isn't changed.** The library's three settings go to `/etc/iotc-ref/options`, where SoftHSM2's is now.
+- **The system gets** the library and what it needs, and the rule that gives `/dev/tpmrm0` to the group `tss`.
+
+### 45.5 What the factory does
+
+The test's fixture does it, as an example for integrators:
+
+1. Puts the IDevID into the token, as today.
+2. **Makes the PIN from 128 random bits.** The limits then don't matter for guessing: no one tries that many.
+3. **Sets the limits:** 1,000 failures, and one forgotten every 10 s. A device would have to lose its power a thousand times to be locked, and then waits 10 s.
+4. **Sets the lockout password,** which the maker keeps, or throws away. Without one, whoever becomes root on the device can clear the TPM, and with it the identity, for good. Tried: with it, `tpm2_clear` is refused, and the device still registers.
+5. Shuts the TPM down in order.
+
+### 45.6 Tests
+
+A new file, `tests/linux_vm/test_tpm.py`. The other tests there keep SoftHSM2: they are about the system, not the key.
+
+| Test | What it shows |
+|---|---|
+| Starts, registers, stops | The key works through the kernel, under the shipped unit, without root |
+| Ten power cuts, and a kernel crash | The device registers after each |
+| A TPM that is locked | The log says so, and the device registers by itself once the TPM allows it |
+| Another device's TPM; no TPM | The device never connects, and the log says which check failed |
+| Root on the device tries to clear the TPM | Refused, and the device registers afterwards |
+
+**Seen to fail:** with the emulated TPM's own limits the test of the power cuts fails, and without the lockout password the test of root does.
+
+### 45.7 What it doesn't show, and what it costs
+
+- **Not shown:** a real chip's limits, speed and wear; the Pi's SPI bus, on which a TPM can be listened to; and how an IDevID that the TPM's maker put there gets into the token (R-5).
+- **Not protected against:** root on the device can still use the key while it is there, as with any token. It can't take it away.
+- **Out of scope:** tying the key to the software that started (measured boot). It would protect more, but each update would have to foresee it. A design of its own, if wanted.
+- **Costs:** 1.3 MB of libraries in the emulated system. Nothing in the client. The six tests take 5 to 70 s each, about 2 minutes 20 s together, shared by the four parts that run at the same time.
+
+### 45.8 The owner's answers (2026-12-26)
+
+All four as proposed.
+
+1. **The TPM only in its own tests,** with SoftHSM2 in the others? Proposed: yes. The other tests would show nothing new with it.
+2. **The limits and the random PIN of 45.5?** Proposed: yes. It gives up the TPM's protection of a short PIN, which here would be on the same disk as the token anyway.
+3. **A warning to integrators in the maintenance guide,** with 45.5's steps as the example? Proposed: yes. It is a way to be locked out that nobody would look for.
+4. **On every change,** in the step `linux`? Proposed: yes.
+
+### 45.9 Sub-steps
+
+- **45a, done (2026-12-26):** the device's TPM and the tests.
+- **45b, done (2026-12-26):** the maintenance guide, the unit's comments, `error` 164 in the log's document, and the test strategy.

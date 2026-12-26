@@ -16,6 +16,10 @@ the public API.
   stack. It covers the client and coreMQTT, not Mbed TLS. Off by default:
   test your product with it before you ship it
   ([docs/memory.md](docs/memory.md), section 2).
+- **A warning for devices with a TPM:** a few power cuts can lock the key, and
+  the device out. [docs/maintenance-guide.md](docs/maintenance-guide.md),
+  section 2, says how to set the TPM up in the factory. The emulated Linux
+  device's tests now show it, with the key in a TPM through the kernel.
 
 ### Fixed
 

@@ -21,7 +21,7 @@
 # boot loader, and its tests (tests/firmware), whose own code (pal/freertos, firmware, boards) cppcheck
 # and clang-tidy read from its build's compile commands; and the Linux device
 # in QEMU, a whole system with the shipped systemd unit (tests/linux_vm;
-# docs/api-design.md, sections 36 and 38), with
+# docs/api-design.md, sections 36, 38 and 45), with
 # KVM if the machine has it, or several times slower. Each of the two devices'
 # tests run in four parts at the same time (scripts/device-tests.sh). Each build and check
 # is run for MQTT 5 and for the MQTT 3.1.1 build (MQTT-2), except the TPM's,

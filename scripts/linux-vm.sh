@@ -63,6 +63,8 @@ cp "$keys/maker.pem" "$keys/server-ca.pem" "$root/etc/rauc/"
 # The group's number is the one the settings' disk uses (tests/linux_vm/conftest.py).
 chroot "$root" groupadd -r -g 900 iotc
 chroot "$root" useradd -r -u 900 -g iotc -d / -s /usr/sbin/nologin iotc
+# /dev/tpmrm0 is the group tss's.
+chroot "$root" usermod -aG tss iotc
 chroot "$root" systemctl -q enable iotc-ref.service iotc-update.service iotc-update.socket stop-asked.service \
     test-shell.service test-monitor.service systemd-networkd.service
 chroot "$root" systemctl -q mask serial-getty@ttyS0.service serial-getty@hvc0.service getty@tty1.service

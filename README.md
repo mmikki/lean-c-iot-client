@@ -98,7 +98,7 @@ runs:
 | `hostile` | Not among the default steps: the hostile server's random mutations (`tests/system/test_hostile_server.py`) on the sanitizer builds, for `IOTC_HOSTILE_SEEDS` seeds (50) from `IOTC_HOSTILE_SEED_BASE` (0), for both MQTT versions. The workflow `nightly` runs 60 from a new base each night |
 | `fwlto` | Not among the default steps: the step `firmware`'s tests on a firmware optimised at link time (`IOTC_LTO`). The workflow `nightly` runs it, and it is run before a release |
 | `firmware` | The reference firmware for QEMU's mps2-an386 with its boot loader, and its tests (`tests/firmware`): a signed update, its way back and power cuts among them. In four parts at the same time |
-| `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk, a signed update and its way back, and a cloud that falls silent. In four parts at the same time. MQTT 5 only. Several times slower on a machine without KVM |
+| `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk, a signed update and its way back, a cloud that falls silent, and the key in a TPM. In four parts at the same time. MQTT 5 only. Several times slower on a machine without KVM |
 
 The builds, the unit tests, `levels` and the static analysis run twice:
 for MQTT 5, the default (presets `gcc` and `clang`), and for the MQTT 3.1.1
