@@ -14,6 +14,9 @@ void vAssertCalled(const char *file, int line);
 #define configUSE_TIME_SLICING 1
 #define configUSE_IDLE_HOOK 0
 #define configUSE_TICK_HOOK 0
+/* The idle task sleeps until a task or an interrupt has work, so an idle
+ * board takes a few percent of one of the computer's cores in QEMU, not all of it. */
+#define configUSE_TICKLESS_IDLE 1
 #define configCPU_CLOCK_HZ ((unsigned long)25000000)   /* the board's 25 MHz */
 #define configTICK_RATE_HZ ((TickType_t)1000)
 #define configMINIMAL_STACK_SIZE ((unsigned short)256)

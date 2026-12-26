@@ -31,6 +31,13 @@ the public API.
   time (D-14). coreMQTT still makes the CONNECT and parses the CONNACK. A
   build with another coreMQTT than 5.0.2 stops, as this must be reviewed
   for it. Nothing changes for an application.
+- **The reference firmware sleeps when it is idle** (FreeRTOS's tickless
+  idle): in QEMU, an idle board takes about 2 % of a processor core and not
+  all of it. Its clock then runs about 1 % slow in QEMU.
+- **The documents say which server names FreeRTOS-Plus-TCP never looks up:**
+  those without a dot, such as `broker`, and those that end in `.local`. The
+  connection fails with the reason `resolve`
+  ([docs/log-events.md](docs/log-events.md)).
 
 ## [0.6.0] - 2026-12-25
 

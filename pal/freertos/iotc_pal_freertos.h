@@ -7,6 +7,12 @@
  * select, signals, callbacks and DNS callbacks
  * (boards/mps2-an386/FreeRTOSIPConfig.h).
  *
+ * The server's host is an IPv4 address or a full name. Plus-TCP never asks
+ * the DNS server for a name without a dot ("broker") or one that ends in
+ * ".local": it keeps those for LLMNR and mDNS. With both off, as in that
+ * configuration, it sends nothing, and the connection fails with the reason
+ * resolve after the last try's timeout: 6 s by default.
+ *
  *     static iotc_pal_t pal;
  *     iotc_pal_freertos_config_t pc = { .log_write = uart_write };
  *     // in a task, once Plus-TCP's network is up:

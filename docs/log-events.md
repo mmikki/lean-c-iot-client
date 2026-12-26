@@ -293,6 +293,10 @@ or kept. Usually the certificates are larger than the pool was sized for. A
 hostile server can also cause it with very large certificates, so it
 doesn't prove that the server is genuine. A certificate that is expired, or
 has the wrong name, is `tls_verify` even if the pool also ran out.
+`resolve`: no address for the server's name. On FreeRTOS, that is also
+what a name without a dot gives, such as `broker`, or one that ends in
+`.local`: FreeRTOS-Plus-TCP never asks the DNS server for those, so use a
+full name or an address.
 `tls_record`: the server sent a TLS record, or a handshake message such as
 its certificates, larger than the TLS receive buffer. With
 `IOTC_TLS_SMALL_RECORDS`, the server most likely ignored the request for
