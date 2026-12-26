@@ -9,6 +9,13 @@
 #   OPTIONS=--host broker.example --port 8883 --ca /etc/iotc-ref/ca.der
 #     --module /usr/lib/softhsm/libsofthsm2.so --token device --key idevid
 #     --pin-file /etc/iotc-ref/pin --register
+# With the key in a TPM (tpm2-pkcs11), instead of SOFTHSM2_CONF:
+#   TPM2_PKCS11_STORE=/etc/iotc-ref/tokens
+#   TPM2_PKCS11_TCTI=device:/dev/tpmrm0
+#   PKCS11_SQL_LOCK=/run/iotc-ref
+# The last is for a store on a read-only disk. The user iotc must be in the group
+# tss. Set the TPM's limits first, or a few power cuts lock the key
+# (docs/maintenance-guide.md, section 2).
 # No secret goes there: the PIN has a file of its own. The user iotc must be
 # able to read them, and nothing else needs to.
 #

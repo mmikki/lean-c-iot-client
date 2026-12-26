@@ -132,7 +132,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | ID | Name | Level | Fields | When |
 |---|---|---|---|---|
 | 0x0201 | `identity.opened` | info | `key_bits`: the IDevID key's size; `certs`: the IDevID and the CA certificates stored with it, `<key>-ca`, `<key>-ca-2` and on, up to `IOTC_ID_CA_MAX`; `bytes`: their TLS Certificate message; `limit`: the send buffer's size, `MBEDTLS_SSL_OUT_CONTENT_LEN` | `iotc_init()` opened the token and every check of architecture section 6.3 passed. |
-| 0x0202 | `identity.failed` | error | `check`: the one that failed; `error`: the token's `CKR_` code, Mbed TLS's or PSA's error, 0 if none; and with `too_large`, `bytes` and `limit` as above | `iotc_init()` returns `IOTC_E_IDENTITY` (ID-12). Nothing is left open. |
+| 0x0202 | `identity.failed` | error | `check`: the one that failed; `error`: the token's `CKR_` code, Mbed TLS's or PSA's error, 0 if none; and with `too_large`, `bytes` and `limit` as above | `iotc_init()` returns `IOTC_E_IDENTITY` (ID-12). Nothing is left open. `login` with 164 (`CKR_PIN_LOCKED`): the token is locked, by wrong PINs or, with a TPM, by power cuts ([maintenance-guide.md](maintenance-guide.md), section 2). |
 
 ## Events of the registration module (module `reg`)
 

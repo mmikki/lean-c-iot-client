@@ -39,6 +39,30 @@ Mosquitto, it can never arrive.
 The forwarder doesn't help here in any case: its traffic is stopped while a
 device is held (REG-15), which is when maintenance matters most.
 
+### A TPM can lock the device out
+
+**A TPM may count a power cut as a wrong PIN,** if it wasn't told to shut down and a key with a PIN
+was used since it started. After too many it refuses the key, and a device that can't use its key can't connect: no
+order and no update reaches it. The client uses its key at each connection, so every power cut counts,
+and so does every reset by the hardware watchdog. In our test the third cut was enough, with an
+emulated TPM's own limits. A real chip's are its maker's: look them up.
+
+It heals only while the power is on, and slowly. The log says `identity.failed` with `check`
+`login` and `error` 164 (`CKR_PIN_LOCKED`), but only someone at the device can read it.
+
+**Set the TPM up in the factory,** after the identity is in it:
+
+1. **A random PIN,** 128 bits. Then the limits aren't needed against guessing.
+2. **Generous limits:** such as 1,000 failures, with one forgotten every 10 s
+   (`tpm2_dictionarylockout --setup-parameters --max-tries=1000 --recovery-time=10 --lockout-recovery-time=86400`).
+3. **A lockout password** (`tpm2_changeauth -c lockout`), different for each device, which you keep or throw away.
+   Without one, whoever becomes root can erase the identity for good. With it thrown away, the limits can never be
+   changed again.
+4. **An orderly shutdown** (`tpm2_shutdown --clear`) before the power goes.
+
+`tests/linux_vm/test_tpm.py` does these steps, then cuts the power ten times and crashes the kernel. **Do the same with
+your own chip.** A secure element or another token may have a counter of its own: ask its maker what a power cut does to it.
+
 ## 3. A small interface
 
 Two operations are enough: **update** to a named version, and **restart**.
@@ -303,6 +327,7 @@ even if the signature's check doesn't care.
 An update path that is tested only when all is well isn't tested. At least:
 
 - cut the power at every step of an update, and early in a start;
+- cut it more often than the key store allows wrong PINs, right after the device connects (section 2);
 - damage the boot loader's state;
 - compare the old software, byte for byte, before and after a trial;
 - update with the clock at 1970, and years ahead;

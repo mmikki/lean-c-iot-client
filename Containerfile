@@ -63,11 +63,11 @@ ADD https://raw.githubusercontent.com/asyncapi/spec-json-schemas/v6.11.1/schemas
 RUN chmod a+r /opt/asyncapi/3.0.0-without-id.json
 
 # The system of the Linux device that tests run in QEMU (boards/linux-vm,
-# docs/api-design.md, section 36): a minimal Debian with systemd and the small
-# kernel for virtual machines, which scripts/linux-vm.sh makes a disk of.
+# docs/api-design.md, sections 36 and 45): a minimal Debian with systemd, the
+# TPM's PKCS#11 library and the small kernel for virtual machines, which scripts/linux-vm.sh makes a disk of.
 RUN mkdir /opt/linux-vm \
     && mmdebstrap --variant=minbase --skip=check/empty \
-       --include=systemd,systemd-sysv,udev,initramfs-tools,linux-image-cloud-amd64,libc-ares2,softhsm2,grub-common,e2fsprogs,dbus,rauc,rauc-service \
+       --include=systemd,systemd-sysv,udev,initramfs-tools,linux-image-cloud-amd64,libc-ares2,softhsm2,libtpm2-pkcs11-1,libtss2-tcti-device0t64,grub-common,e2fsprogs,dbus,rauc,rauc-service \
        trixie /opt/linux-vm/root \
     && rm -rf /opt/linux-vm/root/var/cache/apt /opt/linux-vm/root/var/lib/apt/lists
 
