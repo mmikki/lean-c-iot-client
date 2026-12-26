@@ -765,7 +765,7 @@ list above is the index. A new step is added here when it is planned.
 
 ### 10.1 Open work
 
-The one list of what is left to do, last checked on 2026-12-25. Each line
+The one list of what is left to do, last checked on 2026-12-26. Each line
 says what waits, and the details stay where the last column points. The
 order within a table isn't a priority: the owner decides that.
 
@@ -806,9 +806,9 @@ comes up.
 
 | Item | Details |
 |---|---|
-| Answers on UP-1, UP-3, UP-6 and UP-10 (coreMQTT), UP-4 (corePKCS11), UP-7 (c-ares), UP-11, UP-12 and UP-18 (FreeRTOS-Plus-TCP), UP-16 (Mbed TLS, by email) and UP-17 (MCUboot): none by 2026-12-24. UP-15 (coreMQTT) has a fix by someone else, not merged yet | [upstream-issues.md](upstream-issues.md) |
+| Answers on UP-1, UP-3, UP-6, UP-10 and UP-20 (coreMQTT), UP-4 (corePKCS11), UP-7 (c-ares), UP-8 (TF-PSA-Crypto), UP-11, UP-12 and UP-18 (FreeRTOS-Plus-TCP), UP-16 (Mbed TLS, by email) and UP-17 (MCUboot). UP-3, UP-6, UP-10, UP-11, UP-12 and UP-15 have fixes by others, none merged by 2026-12-26 | [upstream-issues.md](upstream-issues.md) |
 | CLOUD-3, Azure IoT Hub: its MQTT 5 profile generally available | [cloud-interop.md](cloud-interop.md), question 9 |
-| Small TLS records with TLS 1.3 (TLS-9): Mbed TLS refuses the server's answer, reported on 2026-12-24 | [upstream-issues.md](upstream-issues.md), UP-19 |
+| Small TLS records with TLS 1.3 (TLS-9): Mbed TLS refuses the server's answer, reported on 2026-12-24. A fix by someone else is open | [upstream-issues.md](upstream-issues.md), UP-19 |
 | TLS-10, session resumption: a cloud that supports it, and reconnect times from hardware | [requirements.md](requirements.md) |
 
 **Known limits, and ideas not yet agreed**

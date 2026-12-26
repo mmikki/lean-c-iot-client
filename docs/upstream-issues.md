@@ -74,6 +74,7 @@ as its documentation shows.
   these packets: `decodePubAckProperties()` (main
   `core_mqtt_serializer.c:3332-3335`) and `MQTT_DeserializeDisconnect()`
   (main `core_mqtt_serializer.c:6050-6051`).
+- **Fix proposed by others:** [#405](https://github.com/FreeRTOS/coreMQTT/pull/405), open on 2026-12-26. Read, not tried.
 - **What happens:** the deserializers set the property builder's `pBuffer`
   and `bufferLength` but leave `currentIndex` at 0 (5.0.2:
   `core_mqtt_serializer.c:3323-3324` for the acknowledgements,
@@ -95,6 +96,7 @@ as its documentation shows.
 ### UP-6: `MQTT_Status_strerror()` doesn't know two status codes
 
 - **Status:** reported (minor), https://github.com/FreeRTOS/coreMQTT/issues/402 (2026-12-24). Also on main.
+- **Fix proposed by others:** [#406](https://github.com/FreeRTOS/coreMQTT/pull/406), open on 2026-12-26. Read, not tried.
 - **What happens:** it returns "Invalid MQTT Status code" for
   `MQTTEndOfProperties` and `MQTTEventCallbackFailed`, both members of
   `MQTTStatus_t`. That hid UP-3's real status while PoC-2 looked for it.
@@ -122,6 +124,7 @@ as its documentation shows.
   refuses it, and no issue mentions it. Found by the core's unit tests
   while testing authorization (2026-12-08), `core_mqtt_serializer.c`,
   `validateDisconnectResponse()`.
+- **Fix proposed by others:** [#404](https://github.com/FreeRTOS/coreMQTT/pull/404), open on 2026-12-26: the line our patch adds.
 - **What happens:** the switch accepts every reason code MQTT 5 lets a
   server send in DISCONNECT (section 3.14.2.1) but 0x9F, connection rate
   exceeded, although `MQTT_REASON_DISCONNECT_CONNECTION_RATE_EXCEEDED`
@@ -179,13 +182,15 @@ as its documentation shows.
 
 ### UP-20: MQTT_Disconnect() leaves the context connected when the server takes less than a DISCONNECT
 
-- **Status:** found on 2026-12-25 by `test_connack_same.c`, in 5.0.2. Not
-  checked against main, and not reported.
+- **Status:** found on 2026-12-25 by `test_connack_same.c`, in 5.0.2. Also
+  on main (`1d2a3ea`), and reported on 2026-12-26:
+  [#407](https://github.com/FreeRTOS/coreMQTT/issues/407), with a fix tried
+  there.
 - **What happens:** `MQTT_Disconnect()` works out the packet's size first,
   against the server's Maximum Packet Size. If that is 1 or 2, it returns
   `MQTTBadParameter` with `connectStatus` still `MQTTConnected`, and the next
-  `MQTT_Connect()` returns `MQTTStatusConnected`. The application has no
-  other call to end the connection.
+  `MQTT_Connect()` returns `MQTTStatusConnected`. The application's only way
+  out is `MQTT_Init()`, which resets the whole context.
 - **Why it matters:** little. No sound server sends such a limit. Up to
   0.6.0 it cost the client one failed attempt after such a connection.
 - **Our workaround:** `iotc_mqtt_conn_reset()` (`src/core/mqtt_conn.c`) sets
@@ -259,8 +264,10 @@ with UP-4.
   `MBEDTLS_ECP_RESTARTABLE` (TF-PSA-Crypto's `crypto_config.h`) calls it a
   temporary limitation and cites
   [mbedtls#9784](https://github.com/Mbed-TLS/mbedtls/issues/9784) and
-  [mbedtls#9817](https://github.com/Mbed-TLS/mbedtls/issues/9817). To
-  check, for the description: not yet compared with the tracker.
+  [mbedtls#9817](https://github.com/Mbed-TLS/mbedtls/issues/9817). The
+  description, out of date on main too (`feec5b0099`), is reported:
+  [TF-PSA-Crypto#1054](https://github.com/Mbed-TLS/TF-PSA-Crypto/issues/1054)
+  (2026-12-26).
 - **What happens:** in Mbed TLS 4.1.2, a TLS 1.2 ECDHE-ECDSA client checks
   the server's chain and ServerKeyExchange signature in steps, but makes
   the ECDHE key pair and shared secret in one call each, although
@@ -315,6 +322,7 @@ with UP-4.
   same code, and no other issue names it.
   [mbedtls#10099](https://github.com/Mbed-TLS/mbedtls/issues/10099) asks
   for proper support of smaller records in general.
+- **Fix proposed by others:** [#11163](https://github.com/Mbed-TLS/mbedtls/pull/11163), open on 2026-12-26: the call proposed below.
 - **What happens:** a client that offers TLS 1.2 and 1.3, the default, and
   has called `mbedtls_ssl_conf_max_frag_len()` sends the extension
   `max_fragment_length`. A TLS 1.3 server that honours it, such as OpenSSL,
@@ -379,6 +387,9 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
   https://github.com/FreeRTOS/FreeRTOS-Plus-TCP/issues/1417 (2026-12-24). Main (`27ee721`, after V4.4.3)
   has the same steps, and no issue mentions it. Found by reading the code
   after the PAL's tests failed now and then.
+- **Fix proposed by others:** [#1438](https://github.com/FreeRTOS/FreeRTOS-Plus-TCP/pull/1438), open on 2026-12-26. Tried here
+  on 4.4.2 in QEMU, and said so there: of 19,999 answers, 43 were lost
+  without it and none with it.
 - **What happens:** `FreeRTOS_gethostbyname_a()` with a callback sends the
   query from a socket of its own and closes it at once
   (`prvGetHostByName()`, `source/FreeRTOS_DNS.c`: `DNS_CreateSocket()`,
@@ -404,6 +415,9 @@ Release V4.4.2 (https://github.com/FreeRTOS/FreeRTOS-Plus-TCP), with
 - **Status:** reported (minor),
   https://github.com/FreeRTOS/FreeRTOS-Plus-TCP/issues/1418 (2026-12-24). Main (`27ee721`) has the
   same code, and no issue mentions it.
+- **Fix proposed by others:** [#1437](https://github.com/FreeRTOS/FreeRTOS-Plus-TCP/pull/1437), open on 2026-12-26. Tried here
+  on 4.4.2 in QEMU, and said so there: 40 lookups of an unknown name took
+  20 s without it and 0.04 s with it.
 - **What happens:** `DNS_ParseDNSReply()` (`source/FreeRTOS_DNS_Parser.c`)
   calls the callback only for an answer record it can use. An answer with
   NXDOMAIN, or with no address, reaches no callback, so the caller learns

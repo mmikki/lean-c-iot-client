@@ -437,6 +437,10 @@ there is no `SO_ERROR`; and `FreeRTOS_closesocket()` drops unsent data, so
 the PAL shuts the socket down and releases it once the peer has closed or
 after a time limit, or the last DISCONNECT and close_notify are lost.
 
+A fourth the PAL doesn't hide: FreeRTOS-Plus-TCP never asks the DNS server
+for a name without a dot, or one that ends in `.local`, so the server's host
+has to be a full name or an address (`pal/freertos/iotc_pal_freertos.h`).
+
 The network stack's RAM is the integrator's, budgeted apart (MEM-6). The
 client documents what it needs: IPv4 and TCP, one socket while connected
 (two briefly while a closed one finishes sending), one socket set, and a TCP
