@@ -114,6 +114,42 @@ def test_a_system_on_trial_works_once_the_cloud_has_answered(start, installer, d
     assert handler.registration()["app"]["update"] == report("installed")
 
 
+def test_a_result_the_registration_has_already_is_not_registered_again(
+        start, installer, device, link, handler, cloud, journal):
+    """The device is away when the update fails. Its next registration says so, and is the only one."""
+    first = start()
+    handler.ack(first["req"])
+    device.wait_for_log("app.registered")
+    installer.after_install = record("installing")
+    cloud.publish(MAINT, order(), qos=1)
+    logged(journal, "app.update", 0, result="installing")
+    mark = journal.last_seq
+    link.refuse_connections()
+    link.drop_connections()
+    installer.status = record("failed")
+    logged(journal, "app.update", mark, result="failed")
+    link.accept_connections()
+    second = handler.registration()
+    assert second["app"]["update"] == report("failed")
+    handler.ack(second["req"])
+    logged(journal, "app.registered", mark)
+    mark = journal.last_seq
+    with pytest.raises(AssertionError):
+        logged(journal, "conn.closed", mark, timeout=1.5)
+
+
+def test_a_result_that_comes_after_the_registration_was_sent_is_registered(
+        start, installer, device, link, handler, journal):
+    """But before the cloud's answer, which is to the registration without it."""
+    installer.status = record("installing")
+    first = start()
+    assert first["app"]["update"] == report("installing")
+    installer.status = record("failed")
+    logged(journal, "app.update", 0, result="failed")
+    handler.ack(first["req"])
+    assert handler.registration()["app"]["update"] == report("failed")
+
+
 def test_an_order_that_is_not_taken_changes_nothing(start, installer, device, link, handler, cloud, journal):
     installer.install = b"busy"
     first = start()

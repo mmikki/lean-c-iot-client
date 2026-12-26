@@ -17,8 +17,12 @@ from recon import h
 
 
 def registered(device, handler, journal, mark: int, result: str = "stored", timeout: float = 60) -> dict:
-    """The next registration, answered, with its subscriptions in place."""
+    """The next registration, answered, with its subscriptions in place. Not
+    one that a held device repeats while it installs an update."""
     registration = handler.registration(timeout=timeout * SLOW)
+    while registration["app"].get("update", {}).get("result") == "installing":
+        handler.ack(registration["req"], result, None if result == "stored" else "withdrawn")
+        registration = handler.registration(timeout=timeout * SLOW)
     logged(journal, "app.subscribed", mark, timeout=10 * SLOW, filter=MAINT, ok=True)
     handler.ack(registration["req"], result, None if result == "stored" else "withdrawn")
     logged(journal, "app.registered" if result == "stored" else "app.registration_held", mark, timeout=10 * SLOW)
