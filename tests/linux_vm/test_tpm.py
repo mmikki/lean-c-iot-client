@@ -86,7 +86,8 @@ def test_power_cuts_and_a_crash_never_lock_the_key(device, link, handler, cloud,
     registered(device, handler, journal, mark, timeout=90)
 
 
-@pytest.mark.parametrize("limits", [(2, 15 * SLOW)], ids=["2 failures"])
+# A failure is forgotten after longer than two starts take, or it isn't locked at the third.
+@pytest.mark.parametrize("limits", [(2, 40 * SLOW)], ids=["2 failures"])
 def test_a_locked_tpm_is_reported_and_heals_by_itself(device, link, handler, cloud, journal):
     for _ in range(2):
         mark = journal.last_seq
@@ -96,7 +97,7 @@ def test_a_locked_tpm_is_reported_and_heals_by_itself(device, link, handler, clo
     mark = journal.last_seq
     device.start()
     logged(journal, "identity.failed", mark, timeout=60 * SLOW, check="login", error=PIN_LOCKED)
-    registered(device, handler, journal, mark)
+    registered(device, handler, journal, mark, timeout=90)
 
 
 @pytest.mark.parametrize(("chip", "check"), [("another device's", "login"), ("none", "token_library")])

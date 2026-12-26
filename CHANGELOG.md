@@ -27,6 +27,12 @@ the public API.
   connection after it.** With MQTT 5, the first connection after losing one
   to such a server, which only a broken or hostile one is, failed with
   `lost`, and the next worked.
+- **The Linux reference application registers an update's result once.** If
+  the result came just before it registered, it connected and registered
+  again for nothing, and an order sent in between was dropped.
+- **The emulated Linux device waits 30 s for its partitions, not 5.** On a
+  slow machine it often started without its storage
+  ([docs/maintenance-guide.md](docs/maintenance-guide.md), section 10).
 
 ### Changed
 

@@ -364,11 +364,16 @@ watchdog and services still need your own test.**
 test, systemd held the program back for as long as the network was missing, for
 up to two minutes. The client waits by itself, and is watched meanwhile.
 
-**Three more traps the tests found,** each of which would have cost devices:
+**Four more traps the tests found,** each of which would have cost devices:
 
 - **`StateDirectory=` in the unit requires the partition behind it.** With a damaged data partition,
   systemd never started the program, and the device was out of reach. Wait for the
   partition, but don't require it (`WantsMountsFor=`), and make the folder at installation.
+- **A short wait for that partition loses it to one slow start.** With 5 s in `/etc/fstab`
+  (`x-systemd.device-timeout=`), the disk often came too late on a slow machine: the program ran without
+  its saved configuration, and stored nothing until the next restart. Wait much longer than your slowest
+  start needs, 30 s in `boards/linux-vm`. Only a device whose partition is really gone
+  then waits that long before it connects.
 - **`systemctl reboot` asks logind first,** over D-Bus. With a broken logind the restart waited 25 s and
   more. The unit starts `reboot.target` instead, and restarts also with D-Bus hung.
 - **A mounted partition read through the kernel isn't the disk's content,** also when it is

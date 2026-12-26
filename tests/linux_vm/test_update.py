@@ -13,6 +13,7 @@ from system_conftest import MAINT, logged
 from test_vm import SYSTEM_A, grubenv, registered, registered_again, system_hash
 
 BUNDLE = 147_000_000  # about what a whole system's has
+INSTALLED_S = 180     # at most, from the order to the next system's registration: install_s and a start
 
 
 def update(version: str, id: str = "u-42") -> dict:
@@ -38,7 +39,7 @@ def install(device, handler, cloud, journal, version: str, result: str = "stored
     """Order an update, and see it through its trial. kept: iotc-ref's own storage takes the order."""
     mark = journal.last_seq
     cloud.publish(MAINT, update(version), qos=1)
-    on_trial = registered(device, handler, journal, mark, result)
+    on_trial = registered(device, handler, journal, mark, result, timeout=INSTALLED_S)
     assert on_trial["app"]["update"] == report(version, "trial")
     assert on_trial["app"].get("last_order") == ("u-42" if kept else None)
     mark = journal.last_seq
@@ -98,13 +99,16 @@ def test_a_server_that_fails_is_reported(device, link, handler, cloud, journal, 
 
 
 def test_an_installation_that_is_stuck_is_given_up(device, link, handler, cloud, journal, updates):
-    """After install_s, half a minute here, which RAUC's own limits are longer than:
+    """After install_s, shorter here, which RAUC's own limits are longer than:
     the system restarts, as nothing else frees what is stuck in the kernel.
     The device stays in service until then, and a new order works after."""
     start(device, handler, journal)
-    updates.stall_after, mark, boot = 20_000_000, journal.last_seq, device.boot_id()
+    # Until the system restarts. The other tests' is long enough for a slow machine.
+    device.sh(f"sed 's/^install_s=.*/install_s={20 * SLOW}/' /etc/iotc-update.conf > /run/short.conf && "
+              "mount --bind /run/short.conf /etc/iotc-update.conf && systemctl restart iotc-update", timeout=30)
+    updates.stall_after, mark, boot = 5_000_000, journal.last_seq, device.boot_id()
     cloud.publish(MAINT, update("1.1.0"), qos=1)
-    updates.wait_for(20_000_000, 30 * SLOW)
+    updates.wait_for(5_000_000, 15 * SLOW)
     cloud.publish(MAINT, update("1.2.0", "u-43"), qos=1)
     logged(journal, "app.update_not_taken", mark, order="u-43")
     registration = registered(device, handler, journal, mark, timeout=150)
@@ -112,7 +116,8 @@ def test_an_installation_that_is_stuck_is_given_up(device, link, handler, cloud,
     assert device.boot_id() != boot and grubenv(device)["ORDER"] == "A B"
     updates.stall_after, mark = None, journal.last_seq
     cloud.publish(MAINT, update("1.1.0", "u-44"), qos=1)
-    assert registered(device, handler, journal, mark)["app"]["update"] == report("1.1.0", "trial", "u-44")
+    on_trial = registered(device, handler, journal, mark, timeout=INSTALLED_S)
+    assert on_trial["app"]["update"] == report("1.1.0", "trial", "u-44")
 
 
 def test_software_that_can_not_connect_gives_way_to_the_old(device, link, handler, cloud, journal, updates):
@@ -120,7 +125,7 @@ def test_software_that_can_not_connect_gives_way_to_the_old(device, link, handle
     built = system_hash(device)
     mark = journal.last_seq
     cloud.publish(MAINT, update("1.3.0"), qos=1)
-    logged(journal, "app.restarting", mark, timeout=60 * SLOW, order="u-42")
+    logged(journal, "app.restarting", mark, timeout=INSTALLED_S * SLOW, order="u-42")
     registration = handler.registration(timeout=150 * SLOW)
     handler.ack(registration["req"])
     assert registration["app"] == {"version": "1.0.0", "last_order": "u-42", "update": report("1.3.0", "went_back")}
@@ -134,7 +139,7 @@ def test_a_cloud_that_is_silent_during_the_trial_sends_the_device_back(device, l
     start(device, handler, journal)
     mark = journal.last_seq
     cloud.publish(MAINT, update("1.1.0"), qos=1)
-    on_trial = handler.registration(timeout=90 * SLOW)  # and no answer
+    on_trial = handler.registration(timeout=INSTALLED_S * SLOW)  # and no answer
     assert on_trial["app"]["update"] == report("1.1.0", "trial")
     assert runs(device) == "B"
     while True:
@@ -146,7 +151,8 @@ def test_a_cloud_that_is_silent_during_the_trial_sends_the_device_back(device, l
     logged(journal, "app.registered", mark)
     mark = journal.last_seq
     cloud.publish(MAINT, update("1.1.0", "u-43"), qos=1)  # the same version, ordered again
-    assert registered(device, handler, journal, mark)["app"]["update"] == report("1.1.0", "trial", "u-43")
+    on_trial = registered(device, handler, journal, mark, timeout=INSTALLED_S)
+    assert on_trial["app"]["update"] == report("1.1.0", "trial", "u-43")
 
 
 def test_after_a_security_fix_the_old_version_never_starts_again(device, link, handler, cloud, journal, updates):
@@ -173,7 +179,8 @@ def test_a_changed_old_system_is_reported_and_updated(device, link, handler, clo
     device.sh(f"echo changed | dd of={SYSTEM_A} bs=1 seek=$((700 * 1048576 - 100)) conv=notrunc,fsync 2>/dev/null")
     mark = journal.last_seq
     cloud.publish(MAINT, update("1.1.0"), qos=1)
-    assert registered(device, handler, journal, mark)["app"]["update"] == report("1.1.0", "trial", old_changed=True)
+    on_trial = registered(device, handler, journal, mark, timeout=INSTALLED_S)
+    assert on_trial["app"]["update"] == report("1.1.0", "trial", old_changed=True)
 
 
 def test_a_device_that_lost_its_time_is_updated(device, link, handler, cloud, journal, updates):
@@ -201,7 +208,7 @@ def test_power_cuts_while_it_installs(device, link, handler, cloud, journal, upd
     for cut in range(4):
         updates.sent, mark = 0, journal.last_seq
         cloud.publish(MAINT, update("1.1.0", f"u-{cut}"), qos=1)
-        updates.wait_for(rng.randrange(1, BUNDLE), 60 * SLOW)
+        updates.wait_for(rng.randrange(1, BUNDLE), INSTALLED_S * SLOW)
         device.power_off()
         device.start()
         registration = registered(device, handler, journal, mark)
@@ -222,7 +229,7 @@ def test_power_cuts_around_the_switch_and_the_trial(device, link, handler, cloud
         cloud.publish(MAINT, update("1.1.0", f"u-{cut}"), qos=1)
         logged(journal, "app.updating", mark, timeout=10 * SLOW)
         updates.sent = 0
-        updates.wait_for(120_000_000, 60 * SLOW)
+        updates.wait_for(120_000_000, INSTALLED_S * SLOW)
         time.sleep(rng.uniform(0.2, 6))  # the end of the writing, the switch, the restart, the new system's start
         device.power_off()
         while handler_has_one(handler):

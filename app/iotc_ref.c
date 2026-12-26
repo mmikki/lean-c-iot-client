@@ -166,6 +166,7 @@ static ref_update_t update;
 static bool maint_subscribed;   /* since the start */
 static bool reg_answered;       /* on this connection: stored or hold */
 static bool register_again;     /* the update's result changed */
+static upd_record_t registered; /* the update, as the last registration had it */
 static ref_check_state_t check;         /* --monitor-check: does the cloud still answer? */
 static ref_monitor_rec_t monitored;     /* iotc-monitor's restarts, until an answer */
 static char check_topic[96];
@@ -468,6 +469,7 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
     if (maint.last[0] != '\0') {
         iotc_json_str(w, "last_order", maint.last);   /* carried out */
     }
+    registered = update.rec;
     if (update.rec.state != UPD_NONE) {
         iotc_json_obj(w, "update");
         iotc_json_str(w, "id", update.rec.id);
@@ -485,6 +487,12 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
         iotc_json_end(w);
     }
     return IOTC_OK;
+}
+
+/* The last registration has the update's result already: it changed before that was written. */
+static bool result_registered(void)
+{
+    return registered.state == update.rec.state && strcmp(registered.id, update.rec.id) == 0;
 }
 
 static void on_reg_event(void *ctx, const iotc_reg_event_t *e)
@@ -1049,8 +1057,10 @@ int main(int argc, char **argv)
         }
         if (register_again && !stopping && iotc_state(&client) != IOTC_IDLE && reg_answered) {
             register_again = false;
-            reconnecting = true;
-            (void)iotc_disconnect(&client);
+            if (!result_registered()) {
+                reconnecting = true;
+                (void)iotc_disconnect(&client);
+            }
         }
         if (reconnecting && !stopping && iotc_state(&client) == IOTC_IDLE) {
             reconnecting = false;

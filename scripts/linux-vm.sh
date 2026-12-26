@@ -86,7 +86,7 @@ ln "$root"/boot/initrd.img-* "$root/initrd.new" && mv -f "$root/initrd.new" "$ro
 system_image() { # its version, iotc-ref's file, the oldest version it allows
     install -m 755 "$2" "$root/usr/bin/iotc-ref"
     sed -e "s|^version=.*|version=$1|" -e "s|^url=.*|url=https://updates.test:8443|" -e "s|^trial_s=.*|trial_s=30|" \
-        -e "s|^install_s=.*|install_s=30|" app/linux/iotc-update.conf > "$root/etc/iotc-update.conf"
+        -e "s|^install_s=.*|install_s=120|" app/linux/iotc-update.conf > "$root/etc/iotc-update.conf"
     sed "s|^min-bundle-version=.*|min-bundle-version=$3|" boards/linux-vm/rootfs/etc/rauc/system.conf \
         > "$root/etc/rauc/system.conf"
     mke2fs -q -t ext4 -d "$root" "$work/system-$1" ${system}M
