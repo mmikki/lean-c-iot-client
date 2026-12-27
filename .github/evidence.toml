@@ -202,6 +202,7 @@ opaque = [
     "iotc_cfg_simple_t",
     "iotc_fwd_t",
     "iotc_health_t",
+    "iotc_health_modem_t",
     "iotc_fwd_linux_t",
     "iotc_json_writer_t",
 ]

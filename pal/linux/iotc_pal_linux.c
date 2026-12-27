@@ -22,6 +22,7 @@
 #include "iotc_log_json.h"
 #include "proxy.h"
 #include "resolver.h"
+#include "segments.h"
 
 iotc_status_t iotc_pal_linux_init(iotc_pal_t *p, const iotc_pal_linux_config_t *cfg)
 {
@@ -159,6 +160,14 @@ int pal_sock_recv(iotc_pal_t *p, uint8_t *buf, size_t len)
 void pal_sock_close(iotc_pal_t *p)
 {
     if (p->sock >= 0) {
+        uint32_t sent = 0;
+        uint32_t resent = 0;
+
+        if (iotc_pal_sock_segments(p->sock, &sent, &resent)) {   /* its counts go with it */
+            p->segments_known = true;
+            p->segments_sent += sent;
+            p->segments_resent += resent;
+        }
         (void)close(p->sock);   /* Linux sends what is queued, then FIN */
         p->sock = -1;
     }
@@ -354,4 +363,17 @@ iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)
     (void)p;
     (void)w;
     return IOTC_OK;
+}
+
+iotc_status_t pal_segments(iotc_pal_t *p, uint32_t *sent, uint32_t *resent)
+{
+    uint32_t sent_now = 0;
+    uint32_t resent_now = 0;
+
+    if (iotc_pal_sock_segments(p->sock, &sent_now, &resent_now)) {
+        p->segments_known = true;
+    }
+    *sent = p->segments_sent + sent_now;
+    *resent = p->segments_resent + resent_now;
+    return p->segments_known ? IOTC_OK : IOTC_E_NOT_FOUND;
 }

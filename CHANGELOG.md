@@ -26,12 +26,24 @@ the public API.
   application gives its work and its problems; the client adds its own counts.
   It takes the place of a keep-alive ping where it can. The cloud can set the
   interval in the new reconciled domain `health`
-  (`iotc/iotc_health_recon.h`). About 3.9 KB of flash and 1.5 KB of RAM, only
+  (`iotc/iotc_health_recon.h`). About 4.4 KB of flash and 1.5 KB of RAM, only
   in a product that links it; `iotc-ref --health` shows it. A platform layer
   of your own then needs `pal_health()`: one that writes nothing and returns
-  `IOTC_OK` will do. The parts for the
-  connection and the modem come later
-  ([docs/health-report.md](docs/health-report.md)).
+  `IOTC_OK` will do.
+- **The connection and the modem in the health report** (HLT-6, HLT-9): what
+  the device is connected with, how often and how long that was lost, and how
+  many TCP segments were sent again; with a modem also its signal, why the
+  network or the operator refused or ended a connection, and the last loss,
+  from the radio to the data connection. The modem's driver says what the
+  modem said (`iotc/iotc_health_modem.h`), and the module counts. Only a
+  product with a modem pays for its part, 3.0 KB of flash and 0.3 KB of RAM.
+  `iotc-ref --health --modem DEVICE` has an example driver for a Quectel
+  BG95, tried with a simulated modem only. A platform layer of your own
+  needs `pal_segments()` too, with the health report: one that returns
+  `IOTC_E_NOT_FOUND` will do. On FreeRTOS, add the trace macro of
+  `pal/freertos/segments.h` to your `FreeRTOSIPConfig.h`, or the segments
+  stay unknown. With it the FreeRTOS platform layer takes 0.2 KB more flash
+  ([docs/health-report.md](docs/health-report.md), sections 3 and 5).
 - **For modules of your own:** `iotc_module_may_tell()`,
   `iotc_module_traffic()`, `iotc_module_give_up()` and `iotc_module_name_ok()`,
   and lists and signed numbers in the JSON writer (`iotc_json_arr()`,

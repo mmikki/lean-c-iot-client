@@ -81,7 +81,7 @@ Mbed TLS's: it sees the TLS transport only as coreMQTT's
 include/iotc/          public API (iotc.h), module interface, JSON,
                        registration, configuration (iotc_recon.h and
                        recon/, iotc_cfg_simple.h), forwarding,
-                       the health report (iotc_health.h),
+                       the health report (iotc_health.h, iotc_health_modem.h),
                        build-time settings (iotc_config.h)
 src/core/              state machine, session, command queue, modules
 src/json/              JSON writer, and reader on coreJSON
@@ -418,6 +418,7 @@ void     pal_log(iotc_pal_t *p, const iotc_log_event_t *e);
 void     pal_lock(iotc_pal_t *p); void pal_unlock(iotc_pal_t *p);  /* from any task */
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);  /* REG-10 */
 iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);       /* HLT-1, with the health module */
+iotc_status_t pal_segments(iotc_pal_t *p, uint32_t *sent, uint32_t *resent);   /* HLT-6, the same */
 ```
 
 | Function | Linux | FreeRTOS |

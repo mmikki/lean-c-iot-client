@@ -4,9 +4,9 @@ What a device tells the cloud about itself, so that operations see a
 problem in the field before a customer does: what is in the report, when
 it is sent, what it costs, and why it was decided so.
 
-**Status:** decided by the owner on 2026-12-27, and built except for the
-connection's and the modem's parts (`link`, `cellular`). The contract
-is here: [health.schema.json](../api/schemas/health.schema.json), in
+**Status:** decided by the owner on 2026-12-27, and built, except for
+`wifi`, which waits for a product that needs it. **The modem's part has been
+tried with a simulated modem only.** The contract is here: [health.schema.json](../api/schemas/health.schema.json), in
 [asyncapi.yaml](../api/asyncapi.yaml), and the requirements HLT-1 to HLT-9
 ([requirements.md](requirements.md), section 4.13). **No release has it
 yet:** section 9 says what is next. A cloud should allow it already
@@ -62,7 +62,7 @@ The schema says what each field means. This is who writes them, and why:
 | `platform` | The platform layer, what it knows | Does memory leak, is the battery low, does the flash wear out? |
 | `app` | **Every application** | Does the device do its job? |
 | `problems` | The client and the application | What is wrong at this moment, and for how long? |
-| `link` | The platform layer | What is it connected with, and how well does that work? |
+| `link` | The application, or the modem's driver; the segments: the platform layer | What is it connected with, and how well does that work? |
 | `cellular`, `wifi` | The modem's or the Wi-Fi's driver | Why does the wireless connection fail? (section 3) |
 | Any other name | The application | The product's own numbers, with a schema of its own, as in the registration (REG-10) |
 
@@ -152,15 +152,31 @@ with a real modem: a pilot should correct it.
   Ethernet.
 - `wifi` has its own signal and noise. Ethernet needs only `link`.
 
-**For the modem's driver:**
+**For the modem's driver.** It says what the modem said, when it says it; the
+module counts, and keeps the times (section 5). `app/ref_modem.c` is an
+example, for Quectel's BG95: start there, not from nothing.
 
-- **Read the values while the radio is on anyway.** Never wake it only to
-  measure. Many modems know the SINR only while connected.
-- **Never block.** An AT command can take seconds, and the client's loop
-  doesn't wait (EVT-2). The driver keeps the last values, and the report
-  takes those.
-- **Write down, for each modem model, which command gives which field.**
-  Makers mean different things by the same name.
+1. **Run it in a task of its own.** An AT command can take seconds, some up to
+   3 minutes, and the client's loop doesn't wait (EVT-2).
+2. **Ask the modem to tell each change by itself** (`AT+CEREG=2`, `AT+CGREG=2`
+   for 2G, `AT+CGEREP=2`), and pass it on at once. Asking once a minute
+   misses what is shorter.
+3. **`registered` is true if any technology says so.** On a move from 4G to
+   2G the modem tells the end of the one and the beginning of the other
+   apart, in either order. When one ends, ask for both before you tell a
+   loss. Otherwise each move looks like an outage.
+4. **After `NW DETACH`, or when the modem starts anew, the data connection is
+   gone,** though nothing else says so.
+5. **Read the levels while the radio is on anyway,** such as soon after the
+   client has sent something. Never wake it only to measure. Read them once
+   more when the registration is lost: only then can the report tell `radio`
+   from `network`.
+6. **Give only 3GPP's causes.** If the modem says that the number is the
+   maker's own, give 0.
+7. **Say what the device ends by itself** (`asked`), such as before it
+   sleeps: it is no loss.
+8. **Write down, for each modem model, which command gives which field.**
+   Makers mean different things by the same name.
 
 **What stays out:** the cell's number, as it tells where the device is, and
 perhaps where a person lives; its field number, 23, is kept free. A product
@@ -230,26 +246,58 @@ iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);
   problems at the same time.
 - **The module takes the peaks** (`iotc_peaks_take()`): the application doesn't.
 
-**Planned,** for the modem's driver, when it has new values. The design in
-[api-design.md](api-design.md), section 49, replaces this sketch:
+**The connection.** With a modem as the only one, its driver is enough.
+Otherwise the application says what the device uses, from wherever it hears
+of it: FreeRTOS-Plus-TCP's network event hook, or the interface's state on
+Linux.
 
 ```c
-iotc_health_cellular_t now = IOTC_HEALTH_CELLULAR_UNKNOWN;                     /* every field: not known */
-void iotc_health_cellular(iotc_health_t *h, const iotc_health_cellular_t *now);
-void iotc_health_link_lost(iotc_health_t *h, iotc_health_layer_t layer, uint8_t cause);
+iotc_health_link(&health, IOTC_HEALTH_LINK_ETHERNET, up);   /* any task, at each change */
+
+/* The platform layer: TCP segments sent, and sent again. Linux's asks the kernel; FreeRTOS's needs the
+ * trace macro of pal/freertos/segments.h in the board's FreeRTOSIPConfig.h */
+iotc_status_t pal_segments(iotc_pal_t *p, uint32_t *sent, uint32_t *resent);    /* IOTC_E_NOT_FOUND: not known */
 ```
 
+**The modem** (`iotc/iotc_health_modem.h`), in a product that has one:
+
+```c
+static iotc_health_modem_t modem;
+iotc_health_modem_init(&modem, &health);                    /* after iotc_health_init() */
+
+/* The driver, from its own task. Section 3 has the rules */
+iotc_health_modem_state_t now;                              /* memset() to 0 first: not known */
+now.registered = true; now.data = true; now.tech = IOTC_HEALTH_TECH_LTE_M;
+iotc_health_modem_state(&modem, &now);                      /* at each change, the whole state */
+iotc_health_modem_refused(&modem, IOTC_HEALTH_LAYER_NETWORK, 15);   /* an attempt, with 3GPP's cause or 0 */
+iotc_health_modem_signal(&modem, &levels);                  /* or NULL: the modem finds no network */
+iotc_health_modem_data(&modem, tx_bytes, rx_bytes);         /* if it counts them, also once at the start */
+iotc_health_modem_restarted(&modem);                        /* it started anew, for whatever reason */
+```
+
+- **The first wait for a network isn't a loss.** Every modem needs some
+  seconds for it.
+- **`last_loss.layer` is the lowest layer that failed:** `pdp` becomes
+  `network` if the registration goes too, and `radio` if the modem then finds
+  no network. A modem that crashed is `modem`, and counts in `modem_resets`
+  alone.
+- **The levels are told once.** Those of a driver that has died would
+  otherwise look good for ever.
+- **If the report gets too long, the modem's part gives up its last groups
+  first:** `tech_s`, then `pdp_causes`, `rejects` and `last_loss`. They
+  grow with the trouble, and the device in trouble mustn't lose its whole
+  part. Leave `IOTC_HEALTH_PAYLOAD_MAX` at 1,200 with a modem.
 - **The client decides when, the others only what.** So the timing, the
   cost and passing a hold are right in every product.
-- **Any task may call `iotc_health_work()` and `iotc_health_problem()`:** they
-  only store numbers.
-- **The modem's values are a structure, not free text,** so names and units
-  are the same in every product. The module keeps the minimum and the time
-  with each technology.
-- **It takes 3.9 KB of flash and 1.5 KB of RAM** on a Cortex-M4, 1,200 B of
+- **Any task may call all of these but the two that start it:** they only
+  store numbers.
+- **The modem's values are structures, not free text,** so names and units
+  are the same in every product, and so is what counts as a loss.
+- **It takes 4.4 KB of flash and 1.5 KB of RAM** on a Cortex-M4, 1,200 B of
   the RAM for the report itself (`scripts/size.sh tls12+health`), and 0.4 KB
   of flash more in the client. In a product without registration, the JSON
-  writer adds 0.8 KB.
+  writer adds 0.8 KB. **The modem's part adds 3.0 KB and 0.3 KB,** only in a
+  product that starts it (`scripts/size.sh tls12+modem`).
 
 ## 6. What it costs
 
@@ -387,8 +435,9 @@ those differ from product to product, and a held device can't send them.
    section 47).
 2. ~~The module and its `health` domain~~ done (HLT-2, HLT-4, HLT-5, HLT-7;
    api-design.md, section 48). `iotc-ref --health` sends it.
-3. The connection's and the modem's parts (HLT-6), tried with a simulated
-   modem.
+3. ~~The connection's and the modem's parts~~ done (HLT-6, HLT-9;
+   api-design.md, section 49), and tried with a simulated modem.
+   `iotc-ref --health --modem DEVICE` has an example driver.
 4. The report in the reference firmware too.
 5. A pilot with real modems, in bad places too: a laboratory has a good
    signal. It should measure the data on the operator's bill, the battery

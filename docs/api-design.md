@@ -787,7 +787,7 @@ comes up.
 |---|---|---|
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters and the module are done (section 48), and in no release yet. Next are the connection's and the modem's parts, designed in section 49, and the report in the reference firmware. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48) and the connection's and the modem's parts (section 49) are done, and in no release yet. Next is the report in the reference firmware, and a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -8245,7 +8245,7 @@ All three done.
 
 ## 49. The connection's and the modem's parts
 
-Status: **decided** by the owner on 2026-12-27 (49.11), and not built yet. It is step 3 of [health-report.md](health-report.md), section 9, for HLT-6 and HLT-9.
+Status: **decided** by the owner on 2026-12-27 (49.11), and built; 49.13 says what changed meanwhile. It is step 3 of [health-report.md](health-report.md), section 9, for HLT-6 and HLT-9.
 
 ### 49.1 What it is for
 
@@ -8416,3 +8416,15 @@ All six as proposed.
 - **49b:** `cellular`, with the simulated modem in the unit tests (HLT-6, HLT-9).
 - **49c:** the example driver, the simulated modem on a pseudo-terminal, and the system tests.
 - **After it:** the report in the reference firmware (health-report.md, section 9).
+
+### 49.13 What building it changed
+
+- **A cause belongs to the layer that gave it.** The state's `cause` is only the data connection's. When the last loss moves to a lower layer, its cause goes: 36 means one thing for the data connection and another for the network. A refusal's cause becomes the loss's, if that has none.
+- **A restart during an outage doesn't change the layer.** It is mostly the cure, as when the device resets a modem that found no network. Only one that began the outage is `modem`.
+- **Levels survive a report that didn't arrive,** the lowest SINR too, and come with the next.
+- **On FreeRTOS, a new connection from a port used before begins anew.** Otherwise its first segments could all look like repeats.
+- **The FreeRTOS platform layer grew by 246 B,** to 2,130 B, for the count of segments; MEM-2's check counts them now.
+- **The example driver** counts a restart once, though a modem on USB shows it twice, by its port going and by `RDY`; and none for the start it sees first. It can't know a data connection that was refused, as it opens none.
+- **Its limit:** a loss that is over before both questions are answered, in well under a second, isn't counted. Without the questions, each move between technologies would be.
+- **What it costs now:** 3.0 KB of flash and 236 B of RAM for the modem's part, and 0.5 KB for `link`.
+- **Not tested:** segments sent again on a real lossy network, in the automatic tests. Linux's number is the kernel's own, compared once by hand (49.2), and the count on FreeRTOS gets given packets.

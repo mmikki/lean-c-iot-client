@@ -77,6 +77,8 @@ struct iotc_pal {
     bool random_fails;
     void (*on_random)(void);    /* called in each pal_random(), if set */
     bool wall_time_known;
+    bool segments_known;        /* pal_segments() */
+    uint32_t segments_sent, segments_resent;
     int64_t wall_time;
 
     fake_pal_log_t log[FAKE_PAL_LOG];

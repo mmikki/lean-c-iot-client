@@ -140,6 +140,12 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);
  * (api/schemas/health.schema.json). Writes nothing if it knows none. */
 iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);
 
+/* Only for a product with the health report's module (HLT-6): the TCP
+ * segments with data that the client's connections have sent since the
+ * start, and those sent again. IOTC_E_NOT_FOUND if the platform doesn't
+ * know, as where the modem does TCP itself. */
+iotc_status_t pal_segments(iotc_pal_t *p, uint32_t *sent, uint32_t *resent);
+
 /* --- Storage (CFG-6), optional ------------------------------------------------------- */
 
 /* Records the modules keep across a restart, named [a-z][a-z0-9_]{0,31}:

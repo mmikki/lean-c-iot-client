@@ -6,9 +6,12 @@ these tests wait up to that long. When reports go is the unit tests'
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from cloud import REJECTED
 from conftest import RECONCILING, SERIAL, TELEMETRY
+from modem import Modem
 from recon_bridge import Bridge
 
 HEALTH = f"d2c/{SERIAL}/health"
@@ -79,3 +82,76 @@ def test_the_cloud_sets_the_interval(device, link, handler, cloud, tmp_path):
     device.start(*RECONCILING, "--state-dir", tmp_path, "--health")
     bridge.registered(handler)
     assert report(cloud, handler)["interval_s"] == 600
+
+
+@pytest.fixture
+def modem(tmp_path):
+    with Modem(tmp_path / "modem") as m:
+        yield m
+
+
+def test_a_modems_trouble_is_in_the_report(device, link, handler, cloud, modem, tmp_path):
+    """HLT-6: iotc-ref's example driver hears of each loss as it happens, and
+    the report has them: also a modem that starts anew, once with its port
+    staying and once with it going, as on USB."""
+    device.start("--register", "--reg-ack-timeout", 120000, "--state-dir", tmp_path, "--health",
+                 "--modem", modem.path)  # fmt: skip
+    registration = handler.registration()   # nothing is told before its answer: time for the trouble
+    modem.settle()
+    modem.register()
+    modem.open_data()
+    modem.settle()
+
+    modem.lose(no_network=True)
+    modem.settle()
+    modem.register(cell=0x0200)
+    modem.open_data()
+    modem.settle()
+    modem.lose(refused=15)
+    modem.settle()
+    modem.register(cell=0x0200)
+    modem.open_data()
+    modem.settle()
+    modem.end_data()
+    time.sleep(1.2)
+    modem.open_data()
+    modem.restart()
+    modem.register(cell=0x0200)
+    modem.open_data()
+    modem.settle()
+    modem.vanish()
+    time.sleep(1.2)
+    modem.appear()
+    modem.register(cell=0x0200)
+    modem.open_data()
+    modem.settle()
+
+    handler.ack(registration["req"])
+    told = report(cloud, handler)
+    cellular = told["cellular"]
+    assert told["link"]["type"] == "cellular" and told["link"]["downs"] == 5
+    assert told["link"]["segments"] > 0
+    assert (cellular["registrations_lost"], cellular["pdp_drops"], cellular["modem_resets"]) == (2, 3, 2)
+    assert cellular["rejects"] == {"15": 1}
+    assert cellular["cell_changes"] == 1
+    assert cellular["last_loss"]["layer"] == "modem"
+    assert (cellular["tech"], cellular["operator"], cellular["pdp_address"]) == ("lte_m", "24405", "private")
+    assert (cellular["rsrp_dbm"], cellular["sinr_db"], cellular["band"]) == (-81, 19, 20)
+    assert device.stop().code == 0
+
+
+def test_a_slow_modem_holds_nothing_up(device, link, handler, cloud, modem, tmp_path):
+    """One that isn't there at first, and then answers in 3 s: neither the
+    client nor its end waits for it."""
+    modem.vanish()
+    modem.answers_in_s = 3
+    device.start("--publish-every", 500, "--health", "--modem", modem.path)
+    device.wait_connected()
+    modem.appear()
+    modem.register()
+    message = report(cloud, handler)
+    assert message["client"]["published"] > 0
+    begun = time.monotonic()
+    assert device.stop().code == 0
+    assert time.monotonic() - begun < 2.5
+    assert device.wait_for_log("app.stopped")["longest_step_us"] < 1_500_000

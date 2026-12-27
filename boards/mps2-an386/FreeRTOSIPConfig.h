@@ -75,4 +75,11 @@
 #define ipconfigTCP_RX_BUFFER_LENGTH              (2 * 1460)
 #define ipconfigTCP_TX_BUFFER_LENGTH              (2 * 1460)
 
+/* Each packet that goes out: the PAL counts the client's TCP segments, and
+ * those sent again, for the health report (pal/freertos/segments.h). */
+#include <stddef.h>
+#include <stdint.h>
+void iotc_pal_freertos_sent(const uint8_t *frame, size_t len);
+#define iptraceNETWORK_INTERFACE_OUTPUT(len, frame) iotc_pal_freertos_sent((frame), (len))
+
 #endif /* FREERTOS_IP_CONFIG_H */
