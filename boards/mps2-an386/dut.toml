@@ -19,4 +19,6 @@ load = ["-device", "loader,file={firmware},addr={address},force-raw=on"]
 contract = "../../docs/log-events.toml"
 plain_lines = true
 # exit: the firmware's exit code reaches the test, through semihosting.
-capabilities = ["ethernet", "exit"]
+# host-flash: the firmware's flash can be a file on this host, which it
+# opens through semihosting (flash_file.h).
+capabilities = ["ethernet", "exit", "host-flash"]
