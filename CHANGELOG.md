@@ -60,6 +60,9 @@ the public API.
 - **The reference firmware sleeps when it is idle** (FreeRTOS's tickless
   idle): in QEMU, an idle board takes about 2 % of a processor core and not
   all of it. Its clock then runs about 1 % slow in QEMU.
+- **`scripts/fetch.sh` takes the libraries by commit, not by tag,** as a tag
+  can be moved. They are the same releases, file for file. A download that
+  fails is tried again, and one cut short leaves nothing behind.
 - **The documents say which server names FreeRTOS-Plus-TCP never looks up:**
   those without a dot, such as `broker`, and those that end in `.local`. The
   connection fails with the reason `resolve`
