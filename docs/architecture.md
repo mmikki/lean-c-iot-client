@@ -633,18 +633,31 @@ analysis, the system tests and the firmware tests in QEMU.
   - **The exit code:** the board's `board_exit()` prints `board: exit N`
     on the console, where QEMU's uses semihosting, and the runner exits
     with N. So the tests that need `exit` run on the board too.
-  - **Flash wear:** the runner writes an image only if the flash doesn't
-    have it yet. But the tests flash a new settings area at every start,
-    with a new random seed, so a sector is erased at each start. At
-    10,000 cycles a page (the STM32C5A3's datasheet, table 42), that is a
-    few months of busy test runs. The board port decides: the areas in RAM,
-    written by the debugger after reset as QEMU loads them, or the seed
-    apart from the settings.
+  - **Flash wear: the settings and token areas are in RAM** (the owner,
+    2026-12-27). The runner writes them after the firmware and before the
+    reset, at every start. The board port keeps 8 KB at the top of RAM for
+    them, 4 KB each, which the start-up code doesn't clear: the largest so
+    far are 780 B of settings and 996 B of token.
+    - **Why:** nearly every start has new settings, and every test a new
+      token. In a run of all 116 firmware tests, with 398 starts, the
+      settings would be written to flash 347 times and the token 135 times.
+      At 10,000 cycles a page (the STM32C5A3's datasheet, table 42), the
+      settings' page would last 29 runs.
+    - **Not chosen: the seed apart from the settings.** The time, ports and
+      each test's own settings change too, so at least 269 writes would
+      remain. The board needs no seed: it has a random number generator.
+      Its data flash (EDATA) has the same 10,000 cycles.
+    - **To check on the board first:** that a reset keeps the RAM. An option
+      byte, SRAM2_RST, can make it erase it (ST's AN6308).
+    - **The firmware is what wears the flash next:** the runner writes an
+      image for flash only if the flash doesn't have it yet, but the tests
+      change between four firmwares, 39 times in that run. That is about
+      250 runs; tests grouped by firmware would need only a few changes.
   - **Still QEMU's:** the area addresses (`tests/firmware/area.py`) and
     the reference firmware's network (10.0.2.15, with the gateway and
     DNS server at 10.0.2.2). The board port sets the board's.
-  - **Settings and token areas:** written by the flasher at their fixed
-    addresses. The tests already flash them with `flash(area, address)`,
+  - **Settings and token areas:** written by the runner at their fixed
+    addresses in RAM. The tests already flash them with `flash(area, address)`,
     which for QEMU becomes a `-device loader`.
   - **Network:** the Nucleo's Ethernet goes to the Pi through a USB
     Ethernet adapter, or a small switch, on a link of their own. The test
@@ -709,12 +722,6 @@ compact log through a decoder (tiny-test-harness 0.9.0), and CONN-8, connecting 
 CONNECT proxy on Linux. The Nucleo stays a process DUT, through
 `serial_run.py`, which the owner chose: a `board` DUT has no exit code to
 wait for, and the QEMU tests rely on one.
-
-**Decisions for the owner** that could be taken without the hardware:
-
-| Decision | The question | What waits for it |
-|---|---|---|
-| **The settings area's flash wear** on the Nucleo | The areas in RAM, written by the debugger after reset as QEMU loads them, or the seed apart from the settings (section 10.3). | The board port's memory layout, and the area addresses in `tests/firmware/area.py`. |
 
 ## 11. The forwarding module
 

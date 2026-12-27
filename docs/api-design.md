@@ -807,7 +807,6 @@ comes up.
 | Item | What is needed | Details |
 |---|---|---|
 | AWS IoT Core, milestone 3: ID-6, CLOUD-5, TLS-9, and the limits its profile assumes | A test account with JITR | [architecture.md](architecture.md), 10.2; [cloud-interop.md](cloud-interop.md), question 8 |
-| Where the Nucleo's settings and random seed live, because of flash wear | A decision, before the board port | [architecture.md](architecture.md), 10.4 |
 
 **Waits for others**
 
