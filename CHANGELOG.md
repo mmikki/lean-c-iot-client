@@ -32,6 +32,10 @@ the public API.
 
 ### Fixed
 
+- **The time connected is right while a disconnect is reported.** An
+  application that called `iotc_stats()` in `IOTC_EV_DISCONNECTED` got the
+  ended connection's time counted twice in `connected_s`. After the event it
+  was right. Every release so far has this.
 - **A server that takes packets of at most 1 or 2 bytes no longer costs the
   connection after it.** With MQTT 5, the first connection after losing one
   to such a server, which only a broken or hostile one is, failed with

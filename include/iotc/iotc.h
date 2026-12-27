@@ -179,7 +179,8 @@ typedef struct {
     uint32_t longest_step_us;
 } iotc_stats_t;
 
-/* Any task. */
+/* Any task. No lock: from another task than the client's, each of
+ * iotc_stats()'s numbers is whole, but not all may be from the same step. */
 iotc_conn_state_t iotc_state(const iotc_t *c);
 void iotc_stats(const iotc_t *c, iotc_stats_t *out);
 /* The IDevID's subject serialNumber (ID-10), after iotc_init(). */

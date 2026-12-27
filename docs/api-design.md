@@ -115,7 +115,7 @@ may come from:
 | `iotc_init()`, `iotc_attach()`, the model's init (`iotc_recon_init()` or `iotc_cfg_simple_init()`), then `iotc_reg_init()` | the client's task, before the first step | directly |
 | `iotc_step()` | the client's task only | directly, from the platform loop |
 | `iotc_connect()`, `iotc_disconnect()`, `iotc_publish()`, `iotc_subscribe()`, `iotc_unsubscribe()` | any task, and callbacks | checked at once, then queued; the loop does the work (API-2) |
-| `iotc_state()`, `iotc_stats()` | any task | a copy, taken under the PAL's lock |
+| `iotc_state()`, `iotc_stats()` | any task | a copy, taken without a lock: from another task than the client's, the numbers may be from two steps (section 47.6) |
 | `iotc_module_publish()`, `iotc_module_gate()` | modules, in the loop | directly |
 | Callbacks: events, received messages, module hooks, registration sections, configuration handlers | run in the loop | must return quickly and not block (EVT-6) |
 

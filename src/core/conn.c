@@ -84,12 +84,14 @@ void iotc_conn_refused(iotc_t *c)
     c->refused_at_ms = c->now_ms;
 }
 
-/* Count the connection into the statistics, up to now. */
+/* Count the connection into the statistics, up to now, and from now on
+ * again: iotc_stats() adds what has come since. */
 static void count_connected(iotc_t *c)
 {
     c->connected_ms += c->now_ms - c->up_ms;
     c->stats.connected_s += c->connected_ms / 1000U;
     c->connected_ms %= 1000U;
+    c->up_ms = c->now_ms;
 }
 
 /* After a refusal (CONN-10): a limit from refused_ms, doubled for each
@@ -534,7 +536,6 @@ void iotc_conn_step(iotc_t *c)
     /* Counted before the clock wraps; no stable_ms is longer. */
     if (c->state == IOTC_CONNECTED && c->now_ms - c->up_ms > (uint32_t)INT32_MAX) {
         count_connected(c);
-        c->up_ms = c->now_ms;
         c->up_long = true;
     }
     iotc_session_age(c);
