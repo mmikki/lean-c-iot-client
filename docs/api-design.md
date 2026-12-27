@@ -787,7 +787,7 @@ comes up.
 |---|---|---|
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters and the module are done (section 48), and in no release yet. Next are the connection's and the modem's parts, and the report in the reference firmware. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters and the module are done (section 48), and in no release yet. Next are the connection's and the modem's parts, designed in section 49, and the report in the reference firmware. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -8242,3 +8242,177 @@ All three done.
 - **The lock is tested on real threads, not under the thread sanitizer.** The sanitizer doesn't start in the container: it failed 52 times in 60, because it needs addresses that aren't random, and a container may not switch that off. The test counts instead: 240,000 calls from other tasks while reports go, and none may be lost. Without either lock it fails. **It is weaker:** the sanitizer would also see a race that did no harm in that run.
 - **40 mistakes were put into the module and the core's part on purpose,** one at a time. The tests found 36. The four others showed what wasn't tested: a short outage, one of more than 49 days, the lock around the problems, and a problem that ends at the message's last byte. Now they find all 40.
 - **`iotc-ref --health`** came with it, for the system tests: the telemetry is its work, and a sensor that fails its problem. The firmware's follows with step 3 of [health-report.md](health-report.md), section 9.
+
+## 49. The connection's and the modem's parts
+
+Status: **decided** by the owner on 2026-12-27 (49.11), and not built yet. It is step 3 of [health-report.md](health-report.md), section 9, for HLT-6 and HLT-9.
+
+### 49.1 What it is for
+
+The contract has two parts that nothing writes yet. `link` says what the device is connected with, and how well that works. `cellular` says why a mobile connection fails: the radio, the network, or the data connection (the PDP context).
+
+**Not here:** `wifi`, until a product needs it. And the client doesn't act on any of this: it connects and waits as before.
+
+### 49.2 Tried before this design
+
+A trial on 2026-12-27, on the unit tests' clock: both parts, a simulated modem that answers as [Quectel's BG95 manual](https://sixfab.com/wp-content/uploads/2023/05/Quectel_BG95BG77BG600L_Series_AT_Commands_Manual_V2.0.pdf) says, and a small driver that reads its text. The modem kept its own record of what happened, and that was compared with the last report. Three runs of 2.6 to 2.8 simulated days, each with 30 random events: no coverage, a short loss, the operator ending the connection, a refusal, a new cell, 2G and back, a crash. The trial isn't kept.
+
+| Question | Answer |
+|---|---|
+| Are the counts right? | **Yes, all,** whichever order the modem tells things in. The causes too, where the modem gives them |
+| Are the times right? | Yes, but for a crash: the 15 s before anyone noticed it are missing. So are the bytes since the driver last asked, at most 0.4% |
+| What goes wrong most easily? | **A driver that takes 4G's and 2G's registration apart.** Each move between them then looks like an outage: 33 in place of 19 (49.6) |
+| Does the contract have a place for everything? | **No:** a modem that crashed is no `radio`, `network` or `pdp` (49.5) |
+| Does it fit in 1,200 bytes? | About 810 bytes after such days, without the work, problems and platform's part. **Not after a bad year:** 1,287, and today's rule would leave out the modem's part whole, for just the device that needs it (49.7) |
+| Can Linux count resent segments? | Yes, `TCP_INFO`, also after the connection has died. With 10% and 30% of the packets dropped on purpose it gave 10.5% and 30.6%, of the segments with data |
+| And FreeRTOS-Plus-TCP? | It has no such counter. A count of the packets that go out gives the same: 288 against 282 and 1,070 against 1,053, where the few more are probably closing segments, sent again after `TCP_INFO` was read. Tried on Linux's packets, not yet in the firmware |
+| What does it cost on a Cortex-M4? | `link`: 556 B of flash and 32 B of RAM. `cellular`: 2,624 B and 288 B, only with a modem |
+
+The module's own tests pass unchanged with both parts linked in.
+
+### 49.3 What modems and their libraries tell
+
+| | Signal | Refused by the network | Data connection lost | Data used |
+|---|---|---|---|---|
+| **BG95,** AT commands (manual above) | `AT+QCSQ`: strength and quality, the SINR in fifths of a dB | `+CEREG: 3` comes by itself; the cause only when asked, with `AT+CEREG?` | `+CGEV: PDN DEACT`, **without a cause.** After `+CGEV: NW DETACH` it doesn't come at all | Not found in the manual |
+| **nRF91,** AT commands | `%CESQ` and `%XSNRSQ`, Nordic's own | [`+CEREG`](https://docs.nordicsemi.com/r/bundle/ref_at_commands_nrf91x1/page/ref/at_commands/nw_service/cereg_read.html), with the cause in its mode 5 | [`+CGEV`](https://docs.nordicsemi.com/r/bundle/ref_at_commands_nrf91x1/page/ref/at_commands/packet_domain/cgev.html), and the cause apart, as [`+CNEC_ESM`](https://docs.nordicsemi.com/bundle/ref_at_commands/page/REF/at_commands/mobile_termination_errors/cnec_set.html) | `%XCONNSTAT` collects statistics; which ones wasn't looked up |
+| **[FreeRTOS's cellular library](https://github.com/FreeRTOS/FreeRTOS-Cellular-Interface/blob/main/source/include/cellular_types.h)** | `rsrp`, `rsrq`, `sinr`, `rssi` | The cause, in the service status | A callback | Nothing |
+| **ModemManager,** on Linux | [`rsrp`, `rsrq`, `snr`](https://www.freedesktop.org/software/ModemManager/doc/latest/ModemManager/gdbus-org.freedesktop.ModemManager1.Modem.Signal.html) | [`NetworkRejection`](https://www.freedesktop.org/software/ModemManager/doc/latest/ModemManager/gdbus-org.freedesktop.ModemManager1.Modem.Modem3gpp.html), since 1.24 | [`ConnectionError`](https://www.freedesktop.org/software/ModemManager/doc/latest/ModemManager/gdbus-org.freedesktop.ModemManager1.Bearer.html), a name and a text | `total-tx-bytes`, `total-rx-bytes` |
+
+**So:**
+
+- **They tell states and events, not counts.** In the contract's sketch each driver would count for itself: six counters, the times and the last loss. Every product would write that again, and each a little differently.
+- **Every field may be missing,** the causes most often. `pdp_drops` above the sum of `pdp_causes` is normal.
+- **The number of refusals is a least number.** A modem that is refused again and again may say so once, as its status doesn't change.
+
+### 49.4 The API for `link`
+
+```c
+typedef enum { IOTC_HEALTH_LINK_ETHERNET = 1, IOTC_HEALTH_LINK_CELLULAR, IOTC_HEALTH_LINK_WIFI, IOTC_HEALTH_LINK_OTHER } iotc_health_link_t;
+
+/* Any task: what the device uses now, and whether it has a network. */
+void iotc_health_link(iotc_health_t *h, iotc_health_link_t type, bool up);
+
+/* The platform layer: TCP segments sent with data, and those sent again, since the start. */
+iotc_status_t pal_segments(iotc_pal_t *p, uint32_t *sent, uint32_t *resent);    /* IOTC_E_NOT_FOUND: not known */
+```
+
+- **The application says when the network comes and goes,** from where it hears of it: Plus-TCP's network event hook, or the interface's state on Linux.
+- **With a modem as the only connection it needs no call:** the module takes the state from the modem's part. Once called, only the call counts, so a device with the modem in reserve says what it uses.
+- **Another type than before counts as a switch.**
+- **The wait for the first network after a start isn't a loss.** Every modem needs some seconds for it.
+- **Without a call and without a modem there is no `link`.**
+
+**The segments:** the socket is the platform layer's, so it counts them. Linux reads `TCP_INFO` when a report is written and before it closes a socket, and adds up. On FreeRTOS, Plus-TCP's trace macro `iptraceNETWORK_INTERFACE_OUTPUT` sees each packet. The board's `FreeRTOSIPConfig.h` sends it to a function of ours, which compares sequence numbers. A board that doesn't set the macro has no counts. The same goes for a modem that does TCP itself, as with the sockets of FreeRTOS's cellular library.
+
+**`segments` should count those with data only.** Pure acknowledgements are never sent again. With them the trial's 10% looked like 9.4%, and a device that mostly receives would look much better than it is. The schema's text will say so.
+
+### 49.5 The API for `cellular`
+
+A header of its own, `iotc/iotc_health_modem.h`, and storage of its own: a product without a modem doesn't pay for it.
+
+```c
+static iotc_health_modem_t modem;
+iotc_health_modem_init(&modem, &health);            /* after iotc_health_init() */
+
+/* Any task. None blocks: they only store, under the platform's lock. */
+void iotc_health_modem_state(iotc_health_modem_t *m, const iotc_health_modem_state_t *now);     /* at each change */
+void iotc_health_modem_refused(iotc_health_modem_t *m, iotc_health_layer_t layer, uint8_t cause);
+void iotc_health_modem_restarted(iotc_health_modem_t *m);
+void iotc_health_modem_signal(iotc_health_modem_t *m, const iotc_health_signal_t *s);           /* NULL: finds no network */
+void iotc_health_modem_data(iotc_health_modem_t *m, uint32_t tx_bytes, uint32_t rx_bytes);      /* as the modem counts */
+
+typedef struct {
+    bool registered;            /* with the network, by any technology */
+    bool data;                  /* the data connection is there */
+    bool asked;                 /* the device ended it itself: no loss */
+    bool roaming;
+    uint8_t tech, address;      /* 0: not known */
+    uint8_t cause;              /* why something was lost; 0: not known */
+    char operator_code[7];      /* "": not known */
+    uint32_t cell;              /* only compared with the last one, never told */
+} iotc_health_modem_state_t;
+```
+
+**The driver says what the modem said, and the module counts.** This replaces `iotc_health_cellular()` and `iotc_health_link_lost()` of the contract's sketch. From these calls the module gets the counts, the time with each technology, the lowest SINR and the last loss.
+
+- **`registered` and `data` are kept apart,** as the modem tells them apart, and in any order. The connection is up while both are true. A short loss of coverage often leaves the data connection standing: it is then an outage, but no `pdp_drops`.
+- **`last_loss.layer` is the lowest one that failed** during the outage: `pdp` becomes `network` if the registration goes too, and `radio` if the modem then finds no network.
+- **A cause may come before or after the loss.** The driver keeps an early one for its next call. A late one goes in a call with the same state.
+- **A crashed modem counts in `modem_resets` alone,** not as a lost registration and data connection as well. **The contract needs a new layer, `modem`,** number 3. Otherwise the last loss would blame the network. No release sends the report yet, so it breaks nothing.
+- **The modem's byte counts may start again:** a smaller number than before means that. In the report a kilobyte is 1,000 bytes.
+- **The levels are told only if they are new** since the last acknowledged report. A driver that has died would otherwise show the same good signal for ever. The levels in `last_loss` are the last ones before it.
+- **The times are the loop's,** as a problem's (48.3): the calls wake it when something begins or ends.
+
+**Nothing about places (HLT-9):** the cell's number stays in RAM, to be compared. A test looks for it in every report.
+
+### 49.6 Rules for a driver
+
+They go into health-report.md, section 3.
+
+1. **Run in a task of its own.** `AT+QCSQ` may take 0.3 s, and other commands of the BG95 up to 3 minutes.
+2. **Ask for the modem's own messages** (`AT+CEREG=2`, `AT+CGREG=2` for 2G, and `AT+CGEREP=2`) and pass them on at once. Asking once a minute misses what is shorter.
+3. **`registered` is true if any technology says so.** On a move from 4G to 2G, `+CEREG: 0` and `+CGREG: 1` belong together.
+4. **After `NW DETACH`,** or when the modem starts anew, the data connection is gone, though nothing else says so.
+5. **Read the signal soon after the client has sent something,** while the radio is on, and once when the registration is lost: only then can the module tell `radio` from `network`.
+6. **Give only 3GPP's causes.** With `<cause_type>` 1 the number is the maker's own: give 0.
+
+### 49.7 If it doesn't fit
+
+48.8 leaves out a part whole. **For `cellular` that is wrong:** its lists grow with the trouble. A made-up but likely device after a bad year, with two problems, seven different refusals and six causes, needs 1,287 bytes.
+
+**Proposed: the modem's part gives up its groups one by one.** First come the state, signal and counters. Then each of `last_loss`, `rejects`, `pdp_causes` and `tech_s`, in that order, if it fits. That device's report then has 1,168 bytes, without the last two. The counters run on, so what is left out one hour isn't lost: it goes when there is room.
+
+The order of the parts becomes: the client's, the work, the problems, `link`, the platform's, `cellular`, the product's own. The platform's few bytes come before the modem's many.
+
+A product with a modem should leave `IOTC_HEALTH_PAYLOAD_MAX` at 1,200. The log names what was left out, as today.
+
+### 49.8 The simulated modem, and an example driver
+
+**`tests/system/modem.py`** answers AT commands on a pseudo-terminal, and a test tells it what happens: no coverage, a refusal, an ended data connection, a crash. It answers slowly on purpose where the manual allows it.
+
+**`iotc-ref --modem DEVICE`** gets a small driver, `app/ref_modem.c`, for the BG95's commands. **It is an example, not a product's driver:** it only watches, and the client's data still goes over the computer's own network. Whoever writes a driver starts from it, and the rules of 49.6 are tested on it.
+
+**What a simulated modem can't show:** what real ones do differently from their manuals, and what the values mean in a bad place. The pilot does (health-report.md, section 9).
+
+### 49.9 Tests
+
+Each to be seen to fail without its part:
+
+| Test | What it shows |
+|---|---|
+| Random days with the simulated modem, compared with its own record | Every count and time |
+| Each loss, with the messages in each order, and the cause before, after or never | 49.5 |
+| Moves between technologies | No outage, and the time with each |
+| Ended by the device itself; a crash; byte counts that start again | What counts, and what doesn't |
+| Levels given once, and never again | They are told once |
+| A bad year, and each length around the limit | 49.7: always valid, never over 1,200 bytes |
+| Ethernet with the modem in reserve; a switch | `link` and `cellular` apart |
+| Calls from other tasks, on real threads | The lock, as in 48.13 |
+| The cell's number in no report | HLT-9 |
+| Segments with packets dropped on purpose, on Linux; the packet count on FreeRTOS, with given packets | 49.4 |
+| The system tests: `iotc-ref` with the simulated modem, slow and crashing | The report arrives, and the loop's longest step stays short |
+
+### 49.10 What changes for others
+
+- **Every other platform layer has to add `pal_segments()`,** if only to say "not known", and only if it links the module.
+- **The contract:** the new layer `modem`, and clearer texts for `segments`, `downs`, `registrations_lost` and `rejects`. No number changes.
+- **Nothing on the wire** for a product that calls none of this.
+
+### 49.11 The owner's answers (2026-12-27)
+
+All six as proposed.
+
+1. **The driver says what the modem said, and the module counts** (49.5), in place of the contract's sketch? Proposed: yes. It is less work for each product, and the numbers mean the same in all of them.
+2. **A crashed modem counts only as a reset, and `last_loss` gets the layer `modem`** (49.5)? Proposed: yes.
+3. **The modem's part gives up its groups one by one,** and the platform's part goes before it (49.7)? Proposed: yes.
+4. **The levels only if they are new since the last report that arrived** (49.5)? Proposed: yes. An old good signal misleads more than none.
+5. **The example driver in `iotc-ref`** (49.8), and no driver as a supported part of the library? Proposed: yes. Modems differ too much, and drivers for them exist.
+6. **Resent segments on FreeRTOS counted through Plus-TCP's trace macro** (49.4)? Proposed: yes. The alternative is to leave them out there, and with them the only measure of quality that is the same for every connection.
+
+### 49.12 Sub-steps
+
+- **49a:** `link`, with `pal_segments()` in both platform layers, and the contract's changes.
+- **49b:** `cellular`, with the simulated modem in the unit tests (HLT-6, HLT-9).
+- **49c:** the example driver, the simulated modem on a pseudo-terminal, and the system tests.
+- **After it:** the report in the reference firmware (health-report.md, section 9).

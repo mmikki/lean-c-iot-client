@@ -230,8 +230,8 @@ iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);
   problems at the same time.
 - **The module takes the peaks** (`iotc_peaks_take()`): the application doesn't.
 
-**Planned,** for the modem's driver, when it has new values. The names may
-change when it is built:
+**Planned,** for the modem's driver, when it has new values. The design in
+[api-design.md](api-design.md), section 49, replaces this sketch:
 
 ```c
 iotc_health_cellular_t now = IOTC_HEALTH_CELLULAR_UNKNOWN;                     /* every field: not known */
