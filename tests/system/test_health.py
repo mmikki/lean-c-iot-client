@@ -23,19 +23,24 @@ def report(cloud, handler) -> dict:
 
 @pytest.mark.emqx
 def test_a_registered_device_tells_how_it_is(device, link, handler, cloud, tmp_path):
-    """The client's own counts, the telemetry as its work, and the sensor
-    that failed."""
+    """Nothing before the registration is stored. Then the client's own
+    counts, the telemetry as its work, and the sensor that failed."""
     bridge = Bridge(cloud, SERIAL)
-    device.start(*RECONCILING, "--state-dir", tmp_path, "--io", "sim", "--io-fail-every", 2, "--health")
-    registration = handler.registration()
-    bridge.cloud.registered(SERIAL, registration["config"])
-    handler.ack(registration["req"])
-    device.wait_for_log("app.registered")
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
     bridge.take("state")
     bridge.desire({"enabled": True, "interval_s": 1})
-    for _ in range(3):
-        cloud.wait_for_publish(TELEMETRY)
+    cloud.wait_for_publish(TELEMETRY)
+    assert device.stop().code == 0
 
+    # Telemetry is due from the start now, and its readings are taken before
+    # the registration's answer: the report may go right after that.
+    device.start("--register", "--reg-ack-timeout", 20000, "--state-dir", tmp_path, "--io", "sim",
+                 "--io-fail-every", 2, "--health")  # fmt: skip
+    registration = handler.registration()
+    cloud.expect_no_publish(HEALTH, duration=3.5)
+    handler.ack(registration["req"])
+    device.wait_for_log("app.registered")
     told = report(cloud, handler)
     assert told["interval_s"] == 3600
     assert told["client"]["connects"] == 1 and told["client"]["ended"] == {}

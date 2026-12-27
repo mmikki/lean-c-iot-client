@@ -75,6 +75,7 @@ struct iotc_pal {
     uint8_t random[16];         /* given first, then next_random's counter */
     uint8_t random_len, random_pos;
     bool random_fails;
+    void (*on_random)(void);    /* called in each pal_random(), if set */
     bool wall_time_known;
     int64_t wall_time;
 

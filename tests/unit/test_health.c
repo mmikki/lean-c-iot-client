@@ -543,6 +543,42 @@ static void test_a_change_while_the_report_is_on_its_way_is_told_too(void)
     assert_says("\"code\":\"b\"");
 }
 
+/* As another task's call can: once the step has given the problems their
+ * times, and before it writes the report. */
+static void change_within_the_step(void)
+{
+    if (iotc_module_may_tell(&client)) {
+        problem("a", false);
+        problem("b", true);
+    }
+}
+
+static void begin_with_a_problem(void)
+{
+    attach_health();
+    problem("a", true);
+    pal.on_random = change_within_the_step;
+    pal.random_fails = true;            /* the first report goes at once */
+}
+
+static void test_a_change_just_before_the_report_is_written_is_told_as_now(void)
+{
+    memset(&broker, 0, sizeof(broker));
+    forget_counts();
+    cfg.keep_alive_s = 300;
+    after_init = begin_with_a_problem;
+    connected();
+    (void)settle_with_broker();
+    pal.on_random = NULL;
+    TEST_ASSERT_EQUAL_UINT(1, broker.reports);
+    assert_says("\"ended_s\":0}");
+    assert_says("{\"code\":\"b\",\"since_s\":0}");
+    run_s(3700);
+    TEST_ASSERT_EQUAL_UINT(2, broker.reports);
+    assert_doesnt_say("\"code\":\"a\"");
+    assert_doesnt_say("\"since_s\":0");      /* it has got its time since */
+}
+
 static void test_problems_have_eight_places(void)
 {
     static const char *const codes[] = { "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8" };
@@ -1102,6 +1138,7 @@ int main(void)
     RUN(test_a_problem_soon_after_a_report_waits_five_minutes);
     RUN(test_one_that_comes_and_goes_costs_little);
     RUN(test_a_change_while_the_report_is_on_its_way_is_told_too);
+    RUN(test_a_change_just_before_the_report_is_written_is_told_as_now);
     RUN(test_problems_have_eight_places);
     RUN(test_a_free_place_is_taken_before_an_ended_problems);
     RUN(test_a_server_that_ends_the_connection_at_each_report);

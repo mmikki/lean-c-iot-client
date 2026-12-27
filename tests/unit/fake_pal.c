@@ -225,6 +225,9 @@ iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **function
 
 iotc_status_t pal_random(iotc_pal_t *p, uint8_t *buf, size_t len)
 {
+    if (p->on_random != NULL) {
+        p->on_random();
+    }
     if (p->random_fails) {
         return IOTC_E_INTERNAL;
     }
