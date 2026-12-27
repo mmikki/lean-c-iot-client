@@ -148,6 +148,41 @@ static void test_a_connection_up_for_weeks_is_counted_whole_and_is_stable(void)
     TEST_ASSERT_FALSE(logged_stable("conn.failed"));
 }
 
+static uint32_t connected_s_at_end;
+
+static void read_stats_at_end(void *ctx, const iotc_event_t *e)
+{
+    iotc_stats_t stats;
+
+    on_event(ctx, e);
+    if (e->type == IOTC_EV_DISCONNECTED) {
+        iotc_stats(&client, &stats);
+        connected_s_at_end = stats.connected_s;
+    }
+}
+
+/* An application reads its counters when it hears of the end: the
+ * connection counts once, not as ended and as still there. */
+static void test_the_time_connected_is_right_when_the_end_is_reported(void)
+{
+    iotc_stats_t stats;
+
+    connected_s_at_end = 0;
+    cfg.on_event = read_stats_at_end;
+    cfg.keep_alive_s = 0;
+    connected();
+    pal.now_ms += 100000U;
+    lose();
+    TEST_ASSERT_EQUAL_UINT32(100, connected_s_at_end);
+    reconnect(false);
+    pal.now_ms += 50000U;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_disconnect(&client));
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(150, connected_s_at_end);
+    iotc_stats(&client, &stats);
+    TEST_ASSERT_EQUAL_UINT32(150, stats.connected_s);
+}
+
 static void test_the_backoff_keeps_growing_without_a_stable_connection(void)
 {
     uint32_t v;
@@ -1555,6 +1590,7 @@ int main(void)
     RUN_TEST(test_every_end_reports_the_reason_and_the_delay);
     RUN_TEST(test_the_backoff_starts_again_after_a_stable_connection);
     RUN_TEST(test_a_connection_up_for_weeks_is_counted_whole_and_is_stable);
+    RUN_TEST(test_the_time_connected_is_right_when_the_end_is_reported);
     RUN_TEST(test_the_backoff_keeps_growing_without_a_stable_connection);
     RUN_TEST(test_a_refused_connect_waits_the_refused_delay);
     RUN_TEST(test_a_busy_server_is_retried_with_the_normal_backoff);

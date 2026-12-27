@@ -114,8 +114,9 @@ may come from:
 |---|---|---|
 | `iotc_init()`, `iotc_attach()`, the model's init (`iotc_recon_init()` or `iotc_cfg_simple_init()`), then `iotc_reg_init()` | the client's task, before the first step | directly |
 | `iotc_step()` | the client's task only | directly, from the platform loop |
+| `iotc_peaks_take()` | the client's task only, one caller | directly: it starts the peaks again |
 | `iotc_connect()`, `iotc_disconnect()`, `iotc_publish()`, `iotc_subscribe()`, `iotc_unsubscribe()` | any task, and callbacks | checked at once, then queued; the loop does the work (API-2) |
-| `iotc_state()`, `iotc_stats()` | any task | a copy, taken under the PAL's lock |
+| `iotc_state()`, `iotc_stats()` | any task | a copy, taken without a lock: from another task than the client's, the numbers may be from two steps (section 47.6) |
 | `iotc_module_publish()`, `iotc_module_gate()` | modules, in the loop | directly |
 | Callbacks: events, received messages, module hooks, registration sections, configuration handlers | run in the loop | must return quickly and not block (EVT-6) |
 
@@ -189,6 +190,9 @@ unsigned int  iotc_wait_for(const iotc_t *c);
 iotc_conn_state_t iotc_state(const iotc_t *c);
 void              iotc_stats(const iotc_t *c, iotc_stats_t *out);   /* LOG-5, EVT-8 */
 const char       *iotc_serial(const iotc_t *c);  /* the IDevID's serialNumber (ID-10) */
+
+/* The client's task only. */
+void              iotc_peaks_take(iotc_t *c, iotc_peaks_t *out);    /* HLT-3 (section 47) */
 ```
 
 ### 4.3 Publish and subscribe
@@ -761,6 +765,7 @@ Each step ends with its tests green, and each builds on the one before:
     optimisation as an option (section 44).
 34. ~~**The emulated Linux device's TPM**~~ done (section 45).
 35. **The Linux client on arm64:** two jobs, on trial (section 46).
+36. ~~**The missing counters**~~ for the health report: done (section 47).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -782,7 +787,7 @@ comes up.
 | The arm64 jobs required before a merge | Five pull requests on trial first, then a change of the ruleset | 46.6, 46.7 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report: the missing counters, then the module | What a device tells of itself, so that operations see field problems. The contract is done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report's module | What a device tells of itself, so that operations see field problems. The contract and the client's counters are done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -7927,3 +7932,124 @@ All three as proposed.
 
 - **46a:** the `Containerfile`, the cache's key and the two jobs, and whatever they find.
 - **46b:** required, after the trial.
+
+## 47. The missing counters
+
+Status: **decided** by the owner on 2026-12-27 (47.8). It is HLT-3, the first step of [health-report.md](health-report.md), section 9, and completes LOG-5.
+
+### 47.1 What it is for
+
+The health report's `client` part has thirteen fields, and `iotc_stats()` gives eight of them. Missing are:
+
+| Field | What nobody can see today |
+|---|---|
+| `ended` | Why connections fail or end. Only the last reason is known, from the event |
+| `not_published` | How many messages were taken and then given up |
+| `rtt_min_ms`, `rtt_max_ms` | How fast the network is |
+| `ack_max_ms` | How fast the cloud is |
+
+`longest_step_us` is there, but only since the start. The report needs it since the last report: from the start, one old peak would hide every new one.
+
+### 47.2 Tried before this design
+
+A trial on 2026-12-27: 47.3 to 47.5 built, and tested roughly. The trial isn't kept.
+
+| Question | Answer |
+|---|---|
+| Do the unit tests pass, with both MQTT versions? | Yes, unchanged |
+| What does it cost on a Cortex-M4? | **206 B of flash and 88 B of RAM.** 34 B of the flash are `iotc_peaks_take()`, which a product without the health module doesn't link. The core, coreMQTT and platform layer are then at 29,647 B at most, with 3,121 B left of MEM-2's 32 KiB |
+| Does coreMQTT tell when a ping is answered? | No: with `MQTT_ProcessLoop()` it keeps PINGRESP to itself. But its `waitingForPingResp` goes from true to false in that call, and `pingReqSendTimeMs` says when the ping went |
+| Is the time connected right? | **Not always: a fault found on the way** (47.6) |
+
+### 47.3 Counters, from the client's start
+
+```c
+#define IOTC_REASONS 17         /* iotc_reason_t's values, for ended[] */
+
+typedef struct {
+    ...                             /* as today, nothing moves */
+    uint32_t not_published;         /* taken, then refused, failed or expired */
+    uint32_t ended[IOTC_REASONS];   /* attempts and connections ended, by iotc_reason_t */
+} iotc_stats_t;
+```
+
+- **`ended` counts each attempt and each connection once, when it ends.** So `connects` is always the sum of `ended`, plus one while an attempt or a connection is there. A test can check that after anything. `iotc_disconnect()` between two attempts ends none, and isn't counted.
+- **The application's own `iotc_disconnect()` counts too,** as `app`: otherwise the sum wouldn't hold.
+- **`connect_failures` stays.** With it, the cloud can tell failed attempts from lost connections where a reason fits both, as `lost` does.
+- **`not_published` is counted where the result is reported,** in one place, together with `published`. So the two add up to the `IOTC_EV_PUBLISHED` events. What `iotc_publish()` refuses at once isn't counted: the caller has that answer, and the message was never taken. The client's own messages count in both, as in `published` today; the schema's text will say so.
+- **32 bits each.** 16 would save 34 B, but a device that fails every few seconds passes 65,535 within days, and the cloud's difference would be wrong.
+- **`IOTC_REASONS` is a macro, not a value of the enum:** a `switch` over every reason then needs no case for it. A unit test (`test_log.c`) compares it with the reasons' names in the log.
+
+### 47.4 Peaks, since they were last taken
+
+```c
+/* The longest and shortest since iotc_peaks_take(). 0: not measured; less
+ * than 1 ms counts as 1. longest_step_us is as in iotc_stats_t: 0 is less
+ * than the clock can tell. */
+typedef struct {
+    uint32_t rtt_min_ms;        /* from a ping to its answer */
+    uint32_t rtt_max_ms;
+    uint32_t ack_max_ms;        /* from a QoS 1 publish to its PUBACK */
+    uint32_t longest_step_us;
+} iotc_peaks_t;
+
+/* The client's task only. Gives the peaks and starts new ones. One caller:
+ * the health module if it is attached, or else the application. */
+void iotc_peaks_take(iotc_t *c, iotc_peaks_t *out);
+```
+
+**Why taking starts them again,** and not the report's PUBACK: whatever happens between the report and its PUBACK would then be lost. On a quiet device that is the report's own wait, often the only one there is.
+
+```
+take ──▶ report sent ─────────── PUBACK ─────────▶ take
+         └── what happens here belongs to the next report ──┘
+```
+
+**A report that is given up loses nothing:** the module keeps the peaks it took until their report is acknowledged, and puts them together with the next ones. It has one report on its way at a time.
+
+**`iotc_stats_t.longest_step_us` stays as it is,** since the start: EVT-8 promises it, and a watchdog's limit is chosen by it.
+
+### 47.5 What exactly is measured
+
+- **The round trip** goes from the step that sends the ping to the step that reads the answer. If something blocks the loop, that is included, and `longest_step_us` shows it. An answer that nobody asked for isn't measured. A device whose own messages replace the pings has no round trip, and the field is left out.
+- **The wait for a PUBACK** goes from the last time the message was sent. The time offline isn't in it.
+- **A PUBACK that never comes counts as the full wait,** `IOTC_ACK_TIMEOUT_MS`, 30 s. The connection ends then, with the reason `lost`, like many others. Without this, the worst case would be the one that `ack_max_ms` never shows.
+- **A ping that is never answered** needs nothing: `ended.ping_timeout` counts it.
+
+### 47.6 Two faults found on the way
+
+**1. The time connected is counted twice for a moment.** While `IOTC_EV_DISCONNECTED` is reported, `iotc_stats()` gives the ended connection's time two times: 200 s in the trial after 100 s connected. After the event it is right again. An application that logs its counters at a disconnect, a natural moment, logs a wrong number. The reference applications don't. **The fix is one line:** the time counted starts again where it is counted.
+
+**2. `iotc_stats()` takes no lock, though section 3 says so.** Each number is whole, but another task may get numbers from two different moments. A lock in the reader alone wouldn't help, as the loop writes without one, and one around every step would make other tasks wait. **Proposed: correct the text.** From the client's task, as the health module calls it, the numbers always fit together.
+
+### 47.7 What changes for others
+
+- **Breaking, as the project counts it:** `iotc_stats_t` grows from 40 to 112 bytes. Code that uses it is rebuilt, and nothing in it has to change. A task that keeps one on its stack needs 72 B more. A later new reason makes it grow again, and that is listed under Breaking already.
+- **Nothing on the wire,** and no log event.
+- **The contract's text** for `not_published` and `ack_max_ms` says what 47.3 and 47.5 say. No field or number changes.
+
+**Tests,** each seen to fail without its part:
+
+| Test | What it shows |
+|---|---|
+| Every way an attempt or a connection ends | The right reason counts, and the sum holds. Also after `iotc_disconnect()` in each state |
+| Every way a message ends | `published` and `not_published` add up to the events |
+| Pings answered after different times, one unasked, none | The shortest and longest, or 0 |
+| PUBACK late, refused, never | The wait, or 30 s |
+| Peaks taken twice | The second starts from nothing, and what came between them is in it |
+| The counters read inside the event | The time connected is right (47.6) |
+| A clock that wraps | The waits are right |
+
+### 47.8 The owner's answers (2026-12-27)
+
+All four as proposed.
+
+1. **Peaks apart from the counters, starting again when they are taken?** Proposed: yes. It is one more function in the API, but a peak in `iotc_stats_t` could only run from the start.
+2. **A PUBACK that never comes counts as 30 s?** Proposed: yes.
+3. **Correct the time connected in the same pull request,** as a commit of its own with its test? Proposed: yes.
+4. **Correct the text about the lock, not the code?** Proposed: yes.
+
+### 47.9 Sub-steps
+
+- **47a, done (2026-12-27):** the time connected, with its test, and the text about the lock.
+- **47b, done (2026-12-27):** the counters and the peaks, with their tests; HLT-3 and LOG-5 are done. The unit tests' shared fixture checks the two sums of 47.3 after every test that uses it, so also after the ends and results that the older tests bring about.

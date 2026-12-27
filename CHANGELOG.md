@@ -9,6 +9,13 @@ the public API.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`iotc_stats_t` has new fields, `not_published` and `ended`,** at its end
+  (under Added): it grows from 40 to 112 bytes. Rebuild code that uses it
+  against the new header; nothing in it has to change. A task that keeps one on
+  its stack needs 72 B more.
+
 ### Added
 
 - **Link-time optimisation, a build option:** `-DIOTC_LTO=ON`, with GCC,
@@ -30,8 +37,19 @@ the public API.
   section 2): refused, a held device's report is lost, and some servers end the
   connection too.
 
+- **Why connections end, and how long answers take** (HLT-3, LOG-5).
+  `iotc_stats_t` has two new counters: `ended`, for each reason, and
+  `not_published`, the messages given up. `iotc_peaks_take()` gives the
+  shortest and longest round trip of a ping, the longest wait for a PUBACK and
+  the longest step since it was last called. The health report will send them.
+  They take 206 B of flash and 88 B of RAM.
+
 ### Fixed
 
+- **The time connected is right while a disconnect is reported.** An
+  application that called `iotc_stats()` in `IOTC_EV_DISCONNECTED` got the
+  ended connection's time counted twice in `connected_s`. After the event it
+  was right. Every release so far has this.
 - **A server that takes packets of at most 1 or 2 bytes no longer costs the
   connection after it.** With MQTT 5, the first connection after losing one
   to such a server, which only a broken or hostile one is, failed with

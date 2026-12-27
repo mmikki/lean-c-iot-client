@@ -38,17 +38,17 @@ of each task's stack.
 | Mbed TLS: cryptography | 42,285 |
 | coreMQTT, MQTT 5 | 12,484 |
 | Mbed TLS: TLS | 11,577 |
-| Core | 10,259 |
+| Core | 10,431 |
 | Mbed TLS: certificates | 7,139 |
 | The rest of the client, with the platform layer | about 7,400 |
-| **The client** | **91,151** |
+| **The client** | **91,323** |
 
-TLS 1.3 brings it to 102,818 B. The C library, 10,670 B, isn't counted.
+TLS 1.3 brings it to 102,990 B. The C library, 10,670 B, isn't counted.
 
 **The core, coreMQTT and the platform layer** have a budget of their own
-in MEM-2, 32 KiB (32,768 B). They take 29,441 B, so 3,327 B are left. With
+in MEM-2, 32 KiB (32,768 B). They take 29,613 B, so 3,155 B are left. With
 the registration module, which MEM-2 doesn't count, a product uses more of
-the core: 30,153 B.
+the core: 30,325 B.
 
 ## 2. What an integrator can choose today
 
@@ -178,7 +178,7 @@ By the owner on 2026-12-24, and done after 0.5.0:
   36 KiB, so the saving is margin for larger certificates.
 
 Recommended next: nothing urgent. The core, coreMQTT and the platform layer
-have 3,327 B left, where 0.6.0 had 627.
+have 3,155 B left, where 0.6.0 had 627.
 
 ## 5. Keeping this current
 

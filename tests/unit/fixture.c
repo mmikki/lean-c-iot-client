@@ -12,6 +12,8 @@ iotc_t client;
 iotc_config_t cfg;
 iotc_event_t events[MAX_EVENTS];
 unsigned int n_events;
+static uint32_t n_published;   /* IOTC_EV_PUBLISHED since connect_with() */
+static bool publishes_counted;
 size_t sent_pos;             /* how far the tests have read what the client sent */
 
 fixture_rx_t rx[MAX_RX];
@@ -59,6 +61,7 @@ void on_event(void *ctx, const iotc_event_t *e)
     if (n_events < MAX_EVENTS) {
         events[n_events++] = *e;
     }
+    n_published += e->type == IOTC_EV_PUBLISHED ? 1U : 0U;
     if (republish && e->type == IOTC_EV_PUBLISHED) {
         (void)iotc_publish(&client, &msg, NULL);
     }
@@ -79,6 +82,8 @@ void setUp(void)
     cfg.backoff.max_ms = 8000;
     cfg.on_event = on_event;
     n_events = 0;
+    memset(&client, 0, sizeof(client));
+    publishes_counted = false;
     n_rx = 0;
     republish = false;
     after_init = NULL;
@@ -89,9 +94,29 @@ void setUp(void)
     msg.payload_len = sizeof(payload) - 1U;
 }
 
+/* LOG-5's sums, which hold whatever a test did: each attempt and each
+ * connection ends once, for one reason, and each message has one result. */
+static void assert_the_counters_add_up(void)
+{
+    iotc_stats_t s;
+    uint32_t ended = 0;
+    bool active = client.state != IOTC_IDLE && client.state != IOTC_BACKOFF;
+
+    iotc_stats(&client, &s);
+    for (unsigned int i = 0; i < IOTC_REASONS; i++) {
+        ended += s.ended[i];
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(s.connects, ended + (active ? 1U : 0U), "attempts and their ends");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, s.ended[IOTC_REASON_NONE], "an end without a reason");
+    if (publishes_counted) {
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(n_published, s.published + s.not_published, "messages and their results");
+    }
+}
+
 void tearDown(void)
 {
     start_ms = 1000U;   /* if a wrap test failed half-way */
+    assert_the_counters_add_up();
 }
 
 uint32_t step(void)
@@ -123,6 +148,8 @@ void connect_with(void (*connack)(void))
     fake_packet_t k;
 
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    n_published = 0;
+    publishes_counted = cfg.on_event != NULL;
     if (after_init != NULL) {
         after_init();
     }

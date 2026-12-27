@@ -55,10 +55,17 @@ static iotc_t *client_of(MQTTContext_t *ctx)
     return (iotc_t *)((char *)ctx - offsetof(iotc_t, mqtt));
 }
 
+/* A message's result: every one comes through here, and is counted. */
 static void emit_published(iotc_t *c, uint32_t id, iotc_pub_result_t result, iotc_fail_t why,
                            const iotc_server_reason_t *server)
 {
     iotc_event_t e;
+
+    if (result == IOTC_PUB_SENT || result == IOTC_PUB_ACKNOWLEDGED) {
+        c->stats.published++;
+    } else {
+        c->stats.not_published++;
+    }
 
     memset(&e, 0, sizeof(e));
     e.type = IOTC_EV_PUBLISHED;
@@ -86,6 +93,38 @@ static void emit_sub(iotc_t *c, iotc_cmd_type_t type, iotc_sub_t *s, bool ok, ui
         e.u.subscription.server = *server;
     }
     iotc_emit(c, &e);
+}
+
+/* --- The waits, for the peaks (HLT-3) ------------------------------------------- */
+
+/* How long since then. Less than 1 ms counts as 1: 0 is "not measured". */
+static uint32_t waited_ms(const iotc_t *c, uint32_t since_ms)
+{
+    uint32_t ms = c->now_ms - since_ms;
+
+    return ms != 0U ? ms : 1U;
+}
+
+/* A publish's PUBACK came, or is overdue. */
+static void ack_waited(iotc_t *c, const iotc_slot_t *s)
+{
+    uint32_t ms = waited_ms(c, s->sent_ms);
+
+    if (ms > c->peaks.ack_max_ms) {
+        c->peaks.ack_max_ms = ms;
+    }
+}
+
+static void ping_answered(iotc_t *c)
+{
+    uint32_t ms = waited_ms(c, c->mqtt.pingReqSendTimeMs);
+
+    if (ms > c->peaks.rtt_max_ms) {
+        c->peaks.rtt_max_ms = ms;
+    }
+    if (c->peaks.rtt_min_ms == 0U || ms < c->peaks.rtt_min_ms) {
+        c->peaks.rtt_min_ms = ms;
+    }
 }
 
 /* Why coreMQTT refused to send. The transport failed, or, since the client
@@ -293,9 +332,7 @@ static void on_puback(iotc_t *c, uint16_t packet_id, const iotc_server_reason_t 
             bool ok = server->code < 0x80U;
             s->used = false;
             iotc_publish_untake(c, 1U);
-            if (ok) {
-                c->stats.published++;
-            }
+            ack_waited(c, s);
             emit_published(c, id, ok ? IOTC_PUB_ACKNOWLEDGED : IOTC_PUB_REFUSED, IOTC_FAIL_NONE, server);
             if (!ok) {
                 refused(c, IOTC_OP_PUBLISH, server);
@@ -463,6 +500,7 @@ static bool acks_overdue(iotc_t *c)
     for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
         if (c->slots[i].used && !c->slots[i].send &&
             iotc_time_reached(c->now_ms, c->slots[i].sent_ms + IOTC_ACK_TIMEOUT_MS)) {
+            ack_waited(c, &c->slots[i]);   /* else the worst wait would never show */
             iotc_conn_fail(c, IOTC_REASON_LOST, IOTC_DETAIL_PUBACK_TIMEOUT);
             return true;
         }
@@ -527,6 +565,7 @@ void iotc_session_step(iotc_t *c)
 
     for (n = 0; n < IOTC_RECV_PER_STEP; n++) {
         uint32_t before = c->net.rx_bytes;
+        bool pinged = c->mqtt.waitingForPingResp;
         MQTTStatus_t status;
 
         /* Room for what coreMQTT sends while it reads (core.h). Without
@@ -535,6 +574,10 @@ void iotc_session_step(iotc_t *c)
             break;
         }
         status = MQTT_ProcessLoop(&c->mqtt);
+        /* It keeps PINGRESP to itself, and only says so here. */
+        if (pinged && !c->mqtt.waitingForPingResp) {
+            ping_answered(c);
+        }
 #if !IOTC_MQTT_V311
         if (status == MQTTRecvFailed && !c->net.failed && iotc_session_drop_too_large(c)) {
             continue;
@@ -962,7 +1005,6 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
         slot->waited_days = 0;
         slot->msg = *m;
     } else {
-        c->stats.published++;
         emit_published(c, cmd->id, IOTC_PUB_SENT, IOTC_FAIL_NONE, NULL);
     }
     return true;
