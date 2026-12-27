@@ -4,7 +4,9 @@
 # arrives. Before it is used:
 # - the board port (this folder): startup, linker script, clocks, the
 #   Ethernet driver, and board_exit() printing `board: exit N` on the
-#   ST-LINK's virtual COM port;
+#   ST-LINK's virtual COM port. The linker script keeps 8 KB of RAM for the
+#   settings and token areas, which the startup code doesn't clear;
+# - the option bytes: a reset must not erase that RAM (SRAM2_RST);
 # - its area addresses in tests/firmware/area.py, which are QEMU's;
 # - the bench's network in the reference firmware, which is QEMU's
 #   (app/freertos/iotc_ref_fw.c).
@@ -24,8 +26,8 @@ kind = "process"
 name = "device"
 id = "SN-0001"   # the IDevID's serial number, as QEMU's file has it
 command = ["python3", "-I", "../../tests/firmware/serial_run.py", "--chip", "STM32C5A3ZGT6", "{firmware}"]
-# Settings and token areas: written at their addresses before each start.
-# serial_run.py writes an image only if the flash doesn't have it yet.
+# Settings and token areas: written to RAM before each start, so that they
+# don't wear out the flash (architecture, section 10.3).
 load = ["--load", "{firmware}@{address}"]
 contract = "../../docs/log-events.toml"
 plain_lines = true
