@@ -212,12 +212,15 @@ SCENARIOS = [first_connection, failed_write, local_edit_adopted, conflict, lost_
              firmware_update_over_drift]
 
 
+def title(scenario) -> str:
+    return scenario.__name__.replace("_", " ").capitalize()
+
+
 # --- The harness's sequence page --------------------------------------------------------
 #
 # tiny-test-harness draws a test's journal as an HTML page with a panel for the
-# selected record. Its template reads a JSON model of participants and steps;
-# here the model is made from the simulation's trace, and drawn by the
-# harness's own render().
+# selected record, from a model of participants and steps. Here the model is made
+# from the simulation's trace, and drawn by the harness's render().
 
 TOPICS = {"up": "d2c/{serial}/cfg/{t}", "down": "c2d/{serial}/cfg/{t}"}   # the message type is the last part
 
@@ -260,7 +263,7 @@ STATUS_STYLE = {"ok": "infra", "pending": "infra", "fetching": "infra", "drifted
                 "conflict": "rejected", "unknown_base": "warn", "write failed, not acknowledged": "rejected"}
 
 
-def model(name: str, doc: str, trace: list) -> dict:
+def model(name: str, trace: list) -> dict:
     steps, sent, received, connections = [], 0, 0, 0
     for i, (kind, serial, what, size) in enumerate(trace, start=1):
         step = {"seq": i, "t": i / 1000, "kind": "note", "source": "device", "target": None, "label": "",
@@ -310,14 +313,13 @@ def model(name: str, doc: str, trace: list) -> dict:
         "recorded_checks": 0,
         "data_use": [{"participant": "Device", "connections": connections, "sent": sent, "received": received}],
         "data_budgets": [], "tls": [], "source": None,
-        # The heading is the scenario's name; its description is its
-        # docstring, in the code card.
-        "title": name.replace("_", " ").capitalize(), "subtitle": name.replace("_", " ").capitalize(),
     }
 
 
 def html_pages(out: str) -> None:
-    """One page per scenario, drawn by the harness's template, and an index."""
+    """One page per scenario, drawn by the harness, and an index. A page's
+    heading is the scenario's name; its description is its docstring, in the
+    code card."""
     from tiny_test_harness.reports import sequence
 
     os.makedirs(out, exist_ok=True)
@@ -325,13 +327,11 @@ def html_pages(out: str) -> None:
     for scenario in SCENARIOS:
         w = scenario()
         w.check(settled=False)
-        m = model(scenario.__name__, scenario.__doc__, w.trace)
+        m = model(scenario.__name__, w.trace)
         m["source"] = sequence.test_source(m["test"]["id"], ROOT)   # the scenario's code
-        page = adapt(sequence.TEMPLATE.read_text())
-        page = page.replace("{{TITLE}}", m["title"]).replace("{{DATA}}", _embed(m))
         with open(os.path.join(out, scenario.__name__ + ".html"), "w") as f:
-            f.write(page)
-        links.append(f'<li><a href="{scenario.__name__}.html">{m["title"]}</a>: '
+            f.write(sequence.render(m, WORDS))
+        links.append(f'<li><a href="{scenario.__name__}.html">{title(scenario)}</a>: '
                      f'{" ".join(scenario.__doc__.split())}</li>')
     with open(os.path.join(out, "index.html"), "w") as f:
         f.write("<!DOCTYPE html><meta charset=\"utf-8\"><title>Sequence diagrams</title>"
@@ -339,40 +339,21 @@ def html_pages(out: str) -> None:
                 "<h1>Configuration reconciliation: sequence diagrams</h1><ul>" + "".join(links) + "</ul>")
 
 
-# The template's fixed texts speak of the harness's journal; here they are
-# about the simulation. Each must be found, so that a change to the
-# template shows here.
-ADAPT = {
-    "Bytes on the wire, including TLS, per connection the device opened.":
-        "Payload bytes as deterministic CBOR, without MQTT's and TLS's own.",
-    '<section class="card" id="tls-card" hidden>': '<section class="card" id="tls-card" hidden style="display:none">',
-    "<li>Each row is one journal record, in the order the harness stored them. The left column is the time "
-    "from the start of the test function.</li>":
-        "<li>Each row is one message or action of the PoC's simulation, in the order it happened. The left "
-        "column is only that order: the simulation has no clock between messages.</li>",
-    "<li>Times are when the harness received or sent something, not when the device did.</li>":
-        "<li>Select a message to see its topic and its payload, in CBOR's diagnostic notation. A domain's "
-        "content inside a message is shown decoded, as &lt;&lt;...&gt;&gt;; hashes are 16 bytes.</li>",
-    "<li>MQTT messages are drawn from the device through the broker. The journal records who received them, "
-    "not who published them.</li>":
-        "<li>The topics are provisional: the draft hasn't settled them (its section 4).</li>",
-    "<li>The device's internal work is visible only through its log events, drawn as notes on its "
-    "lifeline.</li>":
-        "<li>Notes on the cloud are a domain's status changing: ok, pending, fetching, drifted, conflict, "
-        "unknown base.</li>",
+# The page's own texts speak of the harness's journal; these are about the
+# simulation.
+WORDS = {
+    "data": "Payload bytes as deterministic CBOR, without MQTT's and TLS's own. "
+            "Sent and received are from the device's point of view.",
+    "notes": [
+        "Each row is one message or action of the PoC's simulation, in the order it happened. The left column "
+        "is only that order: the simulation has no clock between messages.",
+        "Select a message to see its topic and its payload, in CBOR's diagnostic notation. A domain's content "
+        "inside a message is shown decoded, as <<...>>; hashes are 16 bytes.",
+        "The topics are provisional: the draft hasn't settled them (its section 4).",
+        "Notes on the cloud are a domain's status changing: ok, pending, fetching, drifted, conflict, "
+        "unknown base.",
+    ],
 }
-
-
-def adapt(page: str) -> str:
-    for old, new in ADAPT.items():
-        assert page.count(old) == 1, old
-        page = page.replace(old, new)
-    return page
-
-
-def _embed(value) -> str:
-    import json
-    return json.dumps(value, separators=(",", ":")).replace("</", "<\\/")
 
 
 def main() -> None:
@@ -389,8 +370,7 @@ def main() -> None:
     for scenario in SCENARIOS:
         w = scenario()
         w.check(settled=False)
-        title = scenario.__name__.replace("_", " ").capitalize()
-        print(f"## {title}\n\n{' '.join(scenario.__doc__.split())}\n")
+        print(f"## {title(scenario)}\n\n{' '.join(scenario.__doc__.split())}\n")
         print("```mermaid\n" + mermaid(w.trace) + "\n```\n")
 
 
