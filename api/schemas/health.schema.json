@@ -62,7 +62,7 @@
     },
     "problems": {
       "x-number": 6,
-      "description": "What is wrong at this moment. Empty: the device looked, and found nothing.",
+      "description": "What is wrong at this moment, and what was since the last report that arrived (`ended_s`). Empty: the device looked, and found nothing.",
       "type": "array",
       "maxItems": 8,
       "items": {
@@ -70,8 +70,9 @@
         "required": ["code", "since_s"],
         "properties": {
           "code": { "x-number": 0, "description": "A short, fixed name: the client's, such as `fwd_stall`, or the product's own.", "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
-          "since_s": { "x-number": 1, "description": "How long it has lasted.", "$ref": "#/definitions/count" },
-          "count": { "x-number": 2, "description": "How often it happened in that time.", "$ref": "#/definitions/count" }
+          "since_s": { "x-number": 1, "description": "How long ago it began. One that comes and goes began the first time, until a report with its end arrives.", "$ref": "#/definitions/count" },
+          "count": { "x-number": 2, "description": "How often it happened in that time. Left out: once.", "$ref": "#/definitions/count" },
+          "ended_s": { "x-number": 3, "description": "How long ago it ended: it isn't there any more. In each report until one arrives. Left out: it goes on.", "$ref": "#/definitions/count" }
         },
         "additionalProperties": false
       }
@@ -196,7 +197,7 @@
       "client": { "connects": 4, "connect_failures": 1, "ended": { "resolve": 1, "ping_timeout": 2 }, "connected_s": 863120, "published": 14402, "not_published": 2, "received": 37, "dropped": 0, "gated": 0, "rtt_min_ms": 95, "rtt_max_ms": 2310, "ack_max_ms": 2840, "longest_step_us": 1800 },
       "platform": { "free_memory_min": 41200 },
       "app": { "expected": 14400, "done": 14393 },
-      "problems": [ { "code": "sensor_read", "since_s": 5400, "count": 118 } ],
+      "problems": [ { "code": "sensor_read", "since_s": 5400, "count": 118 }, { "code": "door_open", "since_s": 900, "ended_s": 610 } ],
       "link": { "type": "cellular", "downs": 3, "down_s": 512, "segments": 31200, "resent": 1870 },
       "cellular": {
         "tech": "lte_m", "tech_s": { "lte_m": 861200, "gsm": 2288 }, "operator": "24405", "roaming": false, "band": 20,

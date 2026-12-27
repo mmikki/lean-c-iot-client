@@ -11,6 +11,7 @@
  * The settings area gives the ports and the entropy's seed. Unity's lines
  * go to UART0; the run's exit code is the number of failures.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "FreeRTOS.h"
@@ -376,6 +377,35 @@ static void test_the_device_info_has_the_boot_reason_once_told(void)
     iotc_pal_freertos_set_boot_reason(&pal, NULL);
 }
 
+/* The least the heap ever had free (HLT-9): less once more was taken,
+ * and it stays so when that is given back. */
+static size_t least_free(void)
+{
+    char buf[64];
+    char want[64];
+    iotc_json_writer_t w;
+    size_t least = xPortGetMinimumEverFreeHeapSize();
+    size_t len;
+
+    iotc_json_begin(&w, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_health(&pal, &w));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_json_finish(&w, &len));
+    (void)snprintf(want, sizeof(want), "{\"free_memory_min\":%lu}", (unsigned long)least);
+    TEST_ASSERT_EQUAL_size_t(strlen(want), len);
+    TEST_ASSERT_EQUAL_STRING_LEN(want, buf, len);
+    return least;
+}
+
+static void test_the_health_part_has_the_least_free_memory(void)
+{
+    size_t before = least_free();
+    void *taken = pvPortMalloc(xPortGetFreeHeapSize() - before / 2U);
+
+    TEST_ASSERT_NOT_NULL(taken);
+    vPortFree(taken);
+    TEST_ASSERT_TRUE(least_free() < before);
+}
+
 static void test_task(void *arg)
 {
     (void)arg;
@@ -406,6 +436,7 @@ static void test_task(void *arg)
     RUN_TEST(test_the_log_is_a_compact_line);
     RUN_TEST(test_the_device_info_has_the_model_and_firmware);
     RUN_TEST(test_the_device_info_has_the_boot_reason_once_told);
+    RUN_TEST(test_the_health_part_has_the_least_free_memory);
     board_exit(UNITY_END());
 }
 

@@ -766,6 +766,7 @@ Each step ends with its tests green, and each builds on the one before:
 34. ~~**The emulated Linux device's TPM**~~ done (section 45).
 35. ~~**The Linux client on arm64**~~ done (section 46).
 36. ~~**The missing counters**~~ for the health report: done (section 47).
+37. ~~**The health report's module**~~ and its `health` domain: done (section 48).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -786,7 +787,7 @@ comes up.
 |---|---|---|
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report's module | What a device tells of itself, so that operations see field problems. The contract and the client's counters are done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters and the module are done (section 48), and in no release yet. Next are the connection's and the modem's parts, and the report in the reference firmware. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -8053,3 +8054,191 @@ All four as proposed.
 
 - **47a, done (2026-12-27):** the time connected, with its test, and the text about the lock.
 - **47b, done (2026-12-27):** the counters and the peaks, with their tests; HLT-3 and LOG-5 are done. The unit tests' shared fixture checks the two sums of 47.3 after every test that uses it, so also after the ends and results that the older tests bring about.
+
+## 48. The health report's module
+
+Status: **built.** Decided by the owner on 2026-12-27 (48.11); what the building changed is in 48.13. It is step 2 of [health-report.md](health-report.md), section 9, for HLT-2, HLT-4, HLT-5 and HLT-7.
+
+### 48.1 What it is for
+
+The contract says what a device tells about itself, and the client counts its part. Nothing sends it. This module does: every hour, and at once when a problem begins or ends.
+
+**Not here:** the `link` and `cellular` parts (HLT-6). They get a design of their own, tried with a simulated modem (48.12).
+
+### 48.2 Tried before this design
+
+A trial on 2026-12-27: the module without its configuration domain and log events, run through whole days of the unit tests' clock. The trial isn't kept.
+
+| Question | Answer |
+|---|---|
+| Does the hourly report replace a ping, as the contract wants? | **Not with the contract's rule:** 287 pings a day in place of 288. With 48.4's rule 264, one less for each report |
+| What if a problem comes and goes every 10 s, all day? | 288 reports with the contract's 5 minutes. 25 if the wait grows (48.5) |
+| What if the server ends the connection at each report, and the session is kept? | **21,284 reconnections a day,** at the tests' short backoff, if the client sends the unanswered report again. 8 on the first day and 1 on the next, if the module gives it up and waits longer each time (48.6) |
+| And if the server refuses it with a reason code? | 8 reports on the first day, and the connection stays |
+| Does it send while the device is on hold, and stay silent before the registration's answer? | Yes, both |
+| Is the uptime right after 60 days, when the clock has wrapped? | Yes |
+| Does everything fit in 1,200 bytes? | **Not always:** with every number and name at its longest, the client's part and eight problems alone are 1,460 bytes, and a likely bad case is about 900 before the modem's part (48.8) |
+| What does it cost on a Cortex-M4? | 2,700 B of flash and 1,540 B of RAM, 1,200 B of it the message. More than the guess in the contract (48.10) |
+
+The older unit tests of the parts it touches pass unchanged.
+
+### 48.3 The API
+
+A library of its own, `iotc_health` (`src/health/`, `include/iotc/iotc_health.h`). A product that doesn't link it pays nothing.
+
+```c
+static iotc_health_t health;                    /* the application's memory, like iotc_t */
+
+iotc_health_config_t cfg = {
+    .sections = my_sections, .n_sections = 1,   /* the product's own parts, or none */
+    .interval_s = 0,                            /* 0: 3600 */
+};
+iotc_health_init(&health, &client, &cfg);       /* attaches it: before the first iotc_step() */
+
+/* Any task: */
+void iotc_health_work(iotc_health_t *h, uint32_t expected, uint32_t done);          /* added to both */
+iotc_status_t iotc_health_problem(iotc_health_t *h, const char *code, bool active); /* begins or ends */
+```
+
+- **Work** is added up. An application that reads a sensor each minute calls `iotc_health_work(&health, 1, ok ? 1 : 0)`. If it can hang before the call, it gives the expected work from a timer, and the done work where it is done. Otherwise neither number moves, and the failure looks like a rest.
+- **A problem** is a fixed name. Calling with `true` again counts it once more, and sends nothing. The text must stay where it is, as a constant does: only its address is kept. A name the schema doesn't allow gives `IOTC_E_ARG`, and a ninth problem at the same time `IOTC_E_FULL`.
+- **Own sections** have the registration's form: a name, a function that writes, and its context. They are written in the client's task and mustn't block.
+- **The platform's part** is a new function beside `pal_device_info()`: `iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)`. The FreeRTOS layer gives the least free memory so far. The Linux layer writes nothing at first: a whole system's free memory says little about this program. **Every other platform layer has to add the function,** if only an empty one, but only if it links the module.
+
+**The calls from other tasks only store,** under the platform's lock, and wake the loop for a new or ended problem. The loop then gives the problem its time: other tasks may not read the platform's clock. The time must be the step's own, not the one the module kept from the step before. In the trial that gave a problem that had just begun an age of 38 s.
+
+### 48.4 When the regular report goes
+
+The contract says: once due, with the next message or in place of the next ping. **On a quiet device that replaces nothing.** An hour is twelve keep-alives of 300 s, so a ping goes at the same moment as the report falls due, just before it.
+
+```
+the contract's rule      ping ... ping ... ping+report      24 more transmissions a day
+the proposed rule        ping ... ping ... report           none more
+                                             └ 1 s before the ping would go
+```
+
+**Proposed: the report takes the place of the ping nearest to its time,** up to half a keep-alive early or late.
+
+- **If the device sends something of its own** once the report is due, the report follows it within a second, while the radio is on.
+- **If nothing comes** within half a keep-alive after its time, it goes anyway.
+- **An interval shorter than the keep-alive** needs none of this: each report goes at its time, and no ping is ever due.
+- **The first after a start** goes within a random minute of the registration's answer, and waits for no ping. So does one that fell due while there was no connection: after an outage the whole fleet comes back at once.
+
+The contract's 2.27 MB a month for a device with a modem already counts on this. With its own rule it would be 2.39 MB.
+
+### 48.5 When a problem begins or ends
+
+The report goes at once if the last one is at least 5 minutes old. Otherwise it waits until then, and says the latest.
+
+**Proposed: the wait doubles with each such report in a row,** 5, 10, 20, 40 minutes, up to the interval, and is 5 minutes again after a regular one. Without it, a loose contact costs 288 reports a day, about 10 MB a month with a modem. The first change still goes at once. The price: the end of a short problem may be told 10 minutes later.
+
+**A problem that is over before anyone was told** would never be seen, as `problems` lists what is wrong now. It would be exactly the kind that comes and goes. **Proposed: it stays in the list with a new field, `ended_s`,** how long ago it ended, until one report with it has been acknowledged. No release sends the report yet, so the field breaks nothing.
+
+### 48.6 One report on its way
+
+- **At most one at a time,** at QoS 1. It takes one of the client's four places for unacknowledged messages, for as long as the PUBACK takes. If there is no room, the application's messages come first, and it tries again a second later.
+- **It is written when it is sent,** so it always tells the present.
+- **If the connection ends before the PUBACK, the module gives it up,** and later writes a new one. Otherwise the client would send the old one again on each connection. A server that ends the connection because it doesn't allow the topic, as AWS IoT Core is said to do, would then end every connection.
+- **After a report without PUBACK, or refused,** the next waits 5 minutes, then twice as long each time, up to a day.
+- **Nothing is lost with it:** counters run on, the module keeps the peaks for the next report (47.4), and ended problems stay in the list.
+- **A server without QoS 1** gets no report. The log says so.
+
+### 48.7 What the core gives the module
+
+The module interface doesn't tell enough yet. Three small additions, for modules only:
+
+```c
+/* Connected, and each module that shut the gate has opened it or holds it:
+ * the registration was answered, stored or hold. */
+bool iotc_module_may_tell(const iotc_t *c);
+/* When the last packet went or came, the keep-alive, and when the next ping goes. */
+void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out);
+/* Don't send this message again; its result is reported. Only while not connected. */
+void iotc_module_give_up(iotc_t *c, uint32_t id);
+```
+
+A fourth, `iotc_module_name_ok()`, was the registration module's own: the check of a section's or a code's name.
+
+**So the module doesn't need to know the registration.** It asks about the gate, which is open in a product without registration.
+
+The JSON writer gets numbers with a sign (`iotc_json_i32()`, for dBm and degrees) and lists (`iotc_json_arr()`, for `problems`).
+
+### 48.8 If it doesn't fit
+
+The parts are written in this order: the client's, the work, the problems, the platform's, the product's own. **What doesn't fit is left out whole,** and the next is tried. A problem that doesn't fit is left out alone. So a report always goes, and is always valid.
+
+The log names what was left out. The report itself doesn't: the maker sees in the tests whether the product's own parts fit. `IOTC_HEALTH_PAYLOAD_MAX` (1,200) can be set lower to save RAM, not higher (HLT-7).
+
+### 48.9 The `health` domain, and the log
+
+**The cloud sets the interval** in a configuration domain, as the forwarder's rules: `iotc_health_recon_domain(&health)` gives it, and the application adds it to its list. The content is `{}` or `{"interval_s": 300 to 86400}`, with a schema in `api/schemas/recon/domains/`. It is kept over a restart like the others, and `{}` gives the application's interval back. A new interval counts from the last report. A product with the simple model sets its interval in the application.
+
+**The log** gets a module `health`, number 7, and three events:
+
+| Event | Level | Says |
+|---|---|---|
+| `health.sent` | debug | Why: start, regular, problem, or again after one that failed; its size |
+| `health.failed` | warning | Refused, not answered, no QoS 1, or larger than the server takes; and the wait |
+| `health.left_out` | warning | Which part didn't fit |
+
+Number 7 is the last that `IOTC_LOG_MODULE_SLOTS` (8) has room for. The next module has to raise it.
+
+### 48.10 What it costs, and the tests
+
+| | Flash | RAM |
+|---|---|---|
+| The module | 3,912 B | 1,552 B: the message 1,200, the rest 352 |
+| The JSON writer, if the registration doesn't bring it already | 791 B | |
+| The core's functions, only if the module is linked | 429 B | |
+| The domain, only if it is linked | 220 B | |
+
+Measured with `scripts/size.sh tls12+health`, in which the module has a line of its own, as the registration has. The domain was compiled alone. **The module is about 1,400 B of flash more than in the trial** (2,430 B, and a guess of 500 B for the domain and the log): the log events, the waits after a report that failed, and leaving parts out whole. The core, coreMQTT and platform layer are at 30,048 B with it, with 2,720 B left of MEM-2's 32 KiB, and 6 B larger than before without it.
+
+**Tests,** each to be seen to fail without its part:
+
+| Test | What it shows |
+|---|---|
+| Whole days: quiet, busy, with keep-alives of 60, 300 and 1,200 s, and without | One ping less for each report; never more than half a keep-alive from its time |
+| Each problem case: begins, ends, both within the wait, comes and goes all day, a ninth | 48.5 |
+| Not acknowledged, refused, connection ended at each report, session kept or not | 48.6, and that peaks and ended problems come again |
+| No room, and the application's messages waiting | The application's go first |
+| Before the answer, `stored`, `hold`, `refused`, and without registration | Who may tell |
+| Everything at its longest | Never over 1,200 bytes, and valid |
+| Other tasks calling, on real threads | The lock (48.13) |
+| Every report the tests make | Valid by the schema |
+| 60 days, over the clock's wrap | The times |
+| The system tests, with a real broker | The report arrives, on hold too, and the domain changes the interval |
+
+**What changes for others:** nothing breaks for a product without the module. The contract's timing rule and `ended_s` change in `health-report.md`, HLT-5, the schema and the AsyncAPI document.
+
+**What it doesn't solve:** if the client's own task hangs, nothing is sent. Only the cloud can notice that silence, and the watchdog end it. And whether the forwarder adds a summary, such as a stall that is going on, stays open (10.1).
+
+### 48.11 The owner's answers (2026-12-27)
+
+All six as proposed.
+
+1. **The report in place of the ping nearest to its time,** up to half a keep-alive early or late, in place of the contract's rule (48.4)? Proposed: yes. Otherwise it saves nothing on a quiet device.
+2. **The wait between problem reports doubles up to the interval** (48.5)? Proposed: yes. A flapping problem then costs about as much as none.
+3. **A new field `ended_s`** for a problem that ended and hasn't been told (48.5)? Proposed: yes.
+4. **A report without PUBACK is given up when the connection ends** (48.6)? Proposed: yes. Sent again, it could keep a device from ever staying connected.
+5. **1,540 B of RAM,** more than the 1 KB guessed (48.10)? Proposed: yes. Most is the message itself, only products with the module pay it, and it can be set lower.
+6. **`link` and `cellular` as the next design,** with a simulated modem? Proposed: yes. The modem's part is the largest and the one most used in the field, and should be tried before it is fixed.
+
+### 48.12 Sub-steps
+
+All three done.
+
+- **48a:** the JSON writer's and the core's additions, with their tests.
+- **48b:** the module, `pal_health()`, the log events, and the contract's changes (HLT-2, HLT-4, HLT-7).
+- **48c:** the `health` domain, and the system tests (HLT-5).
+- **After it:** the design of `link` and `cellular` (HLT-6), then the report in both reference applications.
+
+### 48.13 What the building changed
+
+- **An interval shorter than the keep-alive** has no "half of the shorter one" (48.4). With that, each report would have gone half an interval late, always.
+- **`iotc_module_quiet()` became `iotc_module_traffic()`** (48.7): the module needs the keep-alive too, to know how early a report may go.
+- **`app` is left out until the application has called `iotc_health_work()`.** Zeros would say "no work was due". A missing part says that the application gives none (HLT-4).
+- **Giving up a message whose session is lost** must not cancel another one: the server may have used its packet ID again. A test found it before the module used it.
+- **The lock is tested on real threads, not under the thread sanitizer.** The sanitizer doesn't start in the container: it failed 52 times in 60, because it needs addresses that aren't random, and a container may not switch that off. The test counts instead: 240,000 calls from other tasks while reports go, and none may be lost. Without either lock it fails. **It is weaker:** the sanitizer would also see a race that did no harm in that run.
+- **40 mistakes were put into the module and the core's part on purpose,** one at a time. The tests found 36. The four others showed what wasn't tested: a short outage, one of more than 49 days, the lock around the problems, and a problem that ends at the message's last byte. Now they find all 40.
+- **`iotc-ref --health`** came with it, for the system tests: the telemetry is its work, and a sensor that fails its problem. The firmware's follows with step 3 of [health-report.md](health-report.md), section 9.

@@ -104,6 +104,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 4 | `fwd`: the forwarding module (FWD-1), when the product has it |
 | 5 | `pal`: the platform layer, for what only it sees |
 | 6 | `recon`: the configuration reconciliation module (RCN-1), when the product has it |
+| 7 | `health`: the health report's module (HLT-2), when the product has it |
 
 ## Events of the core (module `core`)
 
@@ -193,6 +194,17 @@ itself, which the cloud keeps.
 | 0x0609 | `recon.edit` | info, or warn if refused | `domain`; `recon_result` | A local edit was taken, or refused with its reason (RCN-15). |
 | 0x060A | `recon.fallback` | error | `domain`: `mqtt`; `fallback`: `before` or `initial`; `rejected`: the change taken back; `failures`: the attempts counted; `reason`: the last one's ending; `ms`: from the first one's end to the last's | `IOTC_MQTT_FALLBACK_TRIES` attempts got through the TLS handshake but their CONNECT wasn't accepted, spread over at least `IOTC_MQTT_FALLBACK_SPAN_MS`, so the domain's content was taken back: to the content before the change on trial (`before`), or, from the cloud's content that had passed, to the initial content at `n` 0 (`initial`). Applied at once, for the next attempt, and named as `rejected` in each report of the domain until the next change (RCN-22). The device's own content is never taken back, so nothing is logged then. A server can cause each ending counted: many devices falling back on one broker at once point at the broker (issue #8). |
 
+## Events of the health report's module (module `health`)
+
+The report itself says how the device is
+([health-report.md](health-report.md)). These say what became of it.
+
+| ID | Name | Level | Fields | When |
+|---|---|---|---|---|
+| 0x0701 | `health.sent` | debug | `health_why`: `start`, `regular`, `problem` or `again`; `bytes`: the payload's | A report went (HLT-5). That it arrived isn't said: only if it didn't. |
+| 0x0702 | `health.failed` | warn | `health_why`: `refused`, `unanswered`, `no_qos1` or `too_large`; `delay_ms`: until the next, 0 with `no_qos1` | A report didn't arrive, or can't go. The next waits 5 minutes, then twice as long each time, up to a day. To a server without QoS 1 none goes on this connection. |
+| 0x0703 | `health.left_out` | warn | `section`: the part's name, or `problems` for one or more of them | A part didn't fit in the report, or its function failed: the report went without it (HLT-7). |
+
 ## Events of the platform layer (module `pal`)
 
 Written by a PAL straight to its log, at every runtime level: the PAL
@@ -270,6 +282,7 @@ doesn't see the core's level, and its events are rare.
 | 58 | `qos` | number |
 | 59 | `failures` | number |
 | 60 | `last_cause` | a stall cause |
+| 61 | `health_why` | a health report's reason |
 
 ## Vocabularies
 
@@ -410,6 +423,13 @@ refused a write, and nothing changed.
 
 **Fallback levels**, as `recon_fallback_t`: 0 `none`, 1 `before`,
 2 `initial`, as `recon.fallback` describes them.
+
+**Health report's reasons**, as `iotc_health_why_t`: why it went, 0 `start`:
+the first since the device's start, 1 `regular`, 2 `problem`: one began or
+ended, 3 `again`: the last didn't arrive; and why it didn't arrive, or
+can't go, 4 `refused`: by the server's PUBACK, 5 `unanswered`: the
+connection ended first, 6 `no_qos1`: the server takes none, 7 `too_large`:
+over the server's or the profile's limit.
 
 **coreMQTT statuses**, as coreMQTT 5.0.2's `MQTTStatus_t`, by its own names:
 0 `MQTTSuccess`, 1 `MQTTBadParameter`, 2 `MQTTNoMemory`, 3 `MQTTSendFailed`,

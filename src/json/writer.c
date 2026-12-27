@@ -8,7 +8,7 @@
 
 #include "iotc/iotc_json.h"
 
-/* has_member has one bit for each depth. */
+/* has_member and is_array have one bit for each depth. */
 #if IOTC_JSON_DEPTH_MAX > 31
 #error "IOTC_JSON_DEPTH_MAX is at most 31"
 #endif
@@ -62,16 +62,23 @@ static void put_string(iotc_json_writer_t *w, const char *s, size_t n)
     put_char(w, '"');
 }
 
-/* A member's start: the comma if needed, then "key": */
+/* A member's start: the comma if needed, then "key": unless it is an
+ * array's item. */
 static void put_key(iotc_json_writer_t *w, const char *key)
 {
     uint32_t bit = 1UL << w->depth;
+    if ((key == NULL) != ((w->is_array & bit) != 0U)) {
+        w->failed = true;
+        return;
+    }
     if ((w->has_member & bit) != 0U) {
         put_char(w, ',');
     }
     w->has_member |= bit;
-    put_string(w, key, strlen(key));
-    put_char(w, ':');
+    if (key != NULL) {
+        put_string(w, key, strlen(key));
+        put_char(w, ':');
+    }
 }
 
 void iotc_json_begin(iotc_json_writer_t *w, char *buf, size_t cap)
@@ -81,6 +88,7 @@ void iotc_json_begin(iotc_json_writer_t *w, char *buf, size_t cap)
     w->len = 0;
     w->depth = 0;
     w->has_member = 0;
+    w->is_array = 0;
     w->failed = cap < 2U;   /* not even room for {} */
     if (!w->failed) {
         put_char(w, '{');
@@ -88,16 +96,28 @@ void iotc_json_begin(iotc_json_writer_t *w, char *buf, size_t cap)
     }
 }
 
-void iotc_json_obj(iotc_json_writer_t *w, const char *key)
+static void open_member(iotc_json_writer_t *w, const char *key, bool array)
 {
     if (w->depth >= IOTC_JSON_DEPTH_MAX) {
         w->failed = true;
         return;
     }
     put_key(w, key);
-    put_char(w, '{');
+    put_char(w, array ? '[' : '{');
     w->depth++;
     w->has_member &= ~(1UL << w->depth);
+    w->is_array &= ~(1UL << w->depth);
+    w->is_array |= array ? 1UL << w->depth : 0U;
+}
+
+void iotc_json_obj(iotc_json_writer_t *w, const char *key)
+{
+    open_member(w, key, false);
+}
+
+void iotc_json_arr(iotc_json_writer_t *w, const char *key)
+{
+    open_member(w, key, true);
 }
 
 void iotc_json_end(iotc_json_writer_t *w)
@@ -106,7 +126,7 @@ void iotc_json_end(iotc_json_writer_t *w)
         w->failed = true;   /* nothing to close: the caller's bug */
         return;
     }
-    put_char(w, '}');
+    put_char(w, (w->is_array & (1UL << w->depth)) != 0U ? ']' : '}');
     w->depth--;
 }
 
@@ -121,17 +141,32 @@ void iotc_json_str(iotc_json_writer_t *w, const char *key, const char *value)
     iotc_json_strn(w, key, value, strlen(value));
 }
 
-void iotc_json_u32(iotc_json_writer_t *w, const char *key, uint32_t value)
+static void put_number(iotc_json_writer_t *w, const char *key, bool minus, uint32_t value)
 {
-    char digits[10];
+    char digits[11];
     size_t n = 0;
     do {
         digits[sizeof(digits) - 1U - n] = (char)('0' + (value % 10U));
         value /= 10U;
         n++;
     } while (value != 0U);
+    if (minus) {
+        digits[sizeof(digits) - 1U - n] = '-';
+        n++;
+    }
     put_key(w, key);
     put(w, digits + sizeof(digits) - n, n);
+}
+
+void iotc_json_u32(iotc_json_writer_t *w, const char *key, uint32_t value)
+{
+    put_number(w, key, false, value);
+}
+
+void iotc_json_i32(iotc_json_writer_t *w, const char *key, int32_t value)
+{
+    /* INT32_MIN has no positive counterpart: negated as unsigned. */
+    put_number(w, key, value < 0, value < 0 ? 0U - (uint32_t)value : (uint32_t)value);
 }
 
 void iotc_json_bool(iotc_json_writer_t *w, const char *key, bool value)

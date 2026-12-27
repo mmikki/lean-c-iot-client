@@ -488,7 +488,7 @@ static const char *config_error(const iotc_reg_config_t *cfg)
     }
     for (size_t i = 0; i < cfg->n_sections; i++) {
         const iotc_reg_section_t *s = &cfg->sections[i];
-        if (!iotc_reg_name_ok(s->name) || iotc_reg_reserved(s->name) || s->write == NULL) {
+        if (!iotc_module_name_ok(s->name) || iotc_reg_reserved(s->name) || s->write == NULL) {
             return s->name != NULL ? s->name : "";
         }
         for (size_t k = 0; k < i; k++) {

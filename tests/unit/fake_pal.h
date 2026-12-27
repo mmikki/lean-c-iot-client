@@ -75,6 +75,7 @@ struct iotc_pal {
     uint8_t random[16];         /* given first, then next_random's counter */
     uint8_t random_len, random_pos;
     bool random_fails;
+    void (*on_random)(void);    /* called in each pal_random(), if set */
     bool wall_time_known;
     int64_t wall_time;
 
@@ -84,6 +85,7 @@ struct iotc_pal {
 
     const char *model;          /* pal_device_info(): NULL writes nothing */
     iotc_status_t (*device_info)(iotc_json_writer_t *w);   /* if set, writes in model's place */
+    iotc_status_t (*health)(iotc_json_writer_t *w);        /* pal_health(): NULL writes nothing */
     void *(*pkcs11_wrap)(void *functions);   /* if set, pal_pkcs11() gives its list (p11_watch.h) */
     fake_store_t store;
 };

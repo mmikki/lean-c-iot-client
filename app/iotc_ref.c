@@ -18,7 +18,7 @@
  *            [--forwarder FILE] [--will TOPIC]
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
  *            [--io sim] [--io-fail-every N] [--update-socket PATH]
- *            [--monitor-check S] [--monitor-record PATH]
+ *            [--monitor-check S] [--monitor-record PATH] [--health]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
@@ -85,6 +85,12 @@
  * for days, and whose record --monitor-record names: after such a restart the
  * registration's application section has it, "monitor". Needs --register
  * (docs/api-design.md, section 39).
+ *
+ * --health adds the health report (iotc_health.h; docs/health-report.md),
+ * each hour on d2c/{serial}/health. Its work is the telemetry messages due,
+ * and those with every reading in them; a sensor that fails is its problem
+ * "sensor_read". With --register, the cloud's reconciled "health" domain
+ * sets the interval.
  *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
@@ -192,6 +198,8 @@ static iotc_json_t fwd_rules;           /* its fwd member: the rules, without th
 static void *fwd_memory;
 #endif
 static const char *forwarder;           /* --forwarder FILE */
+static iotc_health_t health_module;
+iotc_health_t *health;                  /* --health; NULL without */
 
 /* --- The application's log lines ----------------------------------------------- */
 
@@ -599,6 +607,27 @@ static bool look_at_check(uint32_t now, uint32_t *next)
     return false;
 }
 
+/* A telemetry message was due: the health report's work and problem. */
+static void tell_health(const char *telemetry, size_t len)
+{
+    const bool read = strstr(telemetry, ":null") == NULL;   /* every reading (ref_io.h) */
+
+    if (health != NULL) {
+        iotc_health_work(health, 1, len != 0U && read ? 1U : 0U);
+        (void)iotc_health_problem(health, "sensor_read", !read);
+    }
+}
+
+/* After iotc_init(), before the configuration model, which takes its domain. */
+static iotc_status_t start_health(void)
+{
+    iotc_health_config_t hc;
+
+    memset(&hc, 0, sizeof(hc));   /* hourly, and no sections of its own */
+    health = &health_module;
+    return iotc_health_init(health, &client, &hc);
+}
+
 /* After the configuration model, whose config section it writes. */
 static iotc_status_t start_registration(void)
 {
@@ -823,7 +852,7 @@ int main(int argc, char **argv)
         { "io", required_argument, NULL, 'I' }, { "io-fail-every", required_argument, NULL, 'E' },
         { "storage-retry-ms", required_argument, NULL, 'G' },
         { "update-socket", required_argument, NULL, 'Y' }, { "monitor-check", required_argument, NULL, 'J' },
-        { "monitor-record", required_argument, NULL, 'O' }, { NULL, 0, NULL, 0 },
+        { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' }, { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -847,6 +876,7 @@ int main(int argc, char **argv)
     const char *monitor_record = NULL;
     uint32_t check_every_s = 0;
     bool asks = false;
+    bool reports_health = false;
     const char *io_kind = NULL;
     uint32_t io_fail_every = 0;
     iotc_status_t status;
@@ -910,6 +940,7 @@ int main(int argc, char **argv)
         case 'Y': update_socket = optarg; break;
         case 'J': check_every_s = number(optarg); asks = true; break;
         case 'O': monitor_record = optarg; break;
+        case 'H': reports_health = true; break;
         case 'E': io_fail_every = number(optarg); break;
         case 'W':
             will.topic = optarg;
@@ -997,6 +1028,9 @@ int main(int argc, char **argv)
         status = start_forwarder();
     }
 #endif
+    if (status == IOTC_OK && reports_health) {
+        status = start_health();
+    }
     if (status == IOTC_OK && registering) {
         const void *fwd_domain = NULL;
 
@@ -1082,6 +1116,7 @@ int main(int argc, char **argv)
             if (len != 0U) {
                 publish(telemetry_topic, (const uint8_t *)body, len, qos);
             }
+            tell_health(body, len);
         }
         if (!stopping) {
             look_at_button(now);

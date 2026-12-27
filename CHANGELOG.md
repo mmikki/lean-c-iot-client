@@ -15,9 +15,27 @@ the public API.
   (under Added): it grows from 40 to 112 bytes. Rebuild code that uses it
   against the new header; nothing in it has to change. A task that keeps one on
   its stack needs 72 B more.
+- **`iotc_json_writer_t` grows by 4 bytes,** for lists. Rebuild code that
+  writes a section of the registration; nothing in it has to change.
 
 ### Added
 
+- **The health report** (HLT-2, HLT-4, HLT-5, HLT-7): an optional module,
+  `iotc/iotc_health.h`, that tells the cloud every hour how the device is, and
+  at once when a problem begins or ends, also while the device is held. The
+  application gives its work and its problems; the client adds its own counts.
+  It takes the place of a keep-alive ping where it can. The cloud can set the
+  interval in the new reconciled domain `health`
+  (`iotc/iotc_health_recon.h`). About 3.9 KB of flash and 1.5 KB of RAM, only
+  in a product that links it; `iotc-ref --health` shows it. A platform layer
+  of your own then needs `pal_health()`: one that writes nothing and returns
+  `IOTC_OK` will do. The parts for the
+  connection and the modem come later
+  ([docs/health-report.md](docs/health-report.md)).
+- **For modules of your own:** `iotc_module_may_tell()`,
+  `iotc_module_traffic()`, `iotc_module_give_up()` and `iotc_module_name_ok()`,
+  and lists and signed numbers in the JSON writer (`iotc_json_arr()`,
+  `iotc_json_i32()`).
 - **Link-time optimisation, a build option:** `-DIOTC_LTO=ON`, with GCC,
   takes about 3.5 KB less flash, for about 200 B more of the client task's
   stack. It covers the client and coreMQTT, not Mbed TLS. Off by default:
@@ -32,8 +50,8 @@ the public API.
   condition on `d2c/{serial}/health`, every hour and at once with a problem:
   its connection, its work, its problems and its modem
   ([docs/health-report.md](docs/health-report.md),
-  `api/schemas/health.schema.json`). **No device sends it yet. Allow the topic
-  in your limited policy now** ([docs/cloud-guide.md](docs/cloud-guide.md),
+  `api/schemas/health.schema.json`). **Allow the topic in your limited policy
+  before a device sends it** ([docs/cloud-guide.md](docs/cloud-guide.md),
   section 2): refused, a held device's report is lost, and some servers end the
   connection too.
 
@@ -41,7 +59,7 @@ the public API.
   `iotc_stats_t` has two new counters: `ended`, for each reason, and
   `not_published`, the messages given up. `iotc_peaks_take()` gives the
   shortest and longest round trip of a ping, the longest wait for a PUBACK and
-  the longest step since it was last called. The health report will send them.
+  the longest step since it was last called. The health report sends them.
   They take 206 B of flash and 88 B of RAM.
 
 ### Fixed

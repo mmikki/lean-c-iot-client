@@ -9,26 +9,6 @@
 
 static const char *const reserved[IOTC_REG_OWN_MEMBERS] = { "v", "req", "serial", "client", "platform", "config" };
 
-bool iotc_reg_name_ok(const char *name)
-{
-    size_t len;
-
-    if (name == NULL || !(name[0] >= 'a' && name[0] <= 'z')) {
-        return false;
-    }
-    len = strlen(name);
-    if (len > 32U) {
-        return false;
-    }
-    for (size_t i = 1; i < len; i++) {
-        char ch = name[i];
-        if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_')) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool iotc_reg_reserved(const char *name)
 {
     for (size_t i = 0; i < IOTC_REG_OWN_MEMBERS; i++) {

@@ -22,7 +22,8 @@
     X(IOTC_LOG_MODULE_REG, 3, "reg") \
     X(IOTC_LOG_MODULE_FWD, 4, "fwd") \
     X(IOTC_LOG_MODULE_PAL, 5, "pal") \
-    X(IOTC_LOG_MODULE_RECON, 6, "recon")
+    X(IOTC_LOG_MODULE_RECON, 6, "recon") \
+    X(IOTC_LOG_MODULE_HEALTH, 7, "health")
 
 /* Events: the module in the high byte. */
 #define IOTC_LOG_EVENTS(X) \
@@ -76,7 +77,10 @@
     X(IOTC_LOG_RECON_REFUSED, 0x0607, "recon.refused") \
     X(IOTC_LOG_RECON_IGNORED, 0x0608, "recon.ignored") \
     X(IOTC_LOG_RECON_EDIT, 0x0609, "recon.edit") \
-    X(IOTC_LOG_RECON_FALLBACK, 0x060A, "recon.fallback")
+    X(IOTC_LOG_RECON_FALLBACK, 0x060A, "recon.fallback") \
+    X(IOTC_LOG_HEALTH_SENT, 0x0701, "health.sent") \
+    X(IOTC_LOG_HEALTH_FAILED, 0x0702, "health.failed") \
+    X(IOTC_LOG_HEALTH_LEFT_OUT, 0x0703, "health.left_out")
 
 /* Vocabularies: what names a key's values. NONE: the value is itself. */
 #define IOTC_LOG_VOCABS(X) \
@@ -101,7 +105,8 @@
     X(IOTC_VOCAB_RECON_MSG, 18, "recon_msg") \
     X(IOTC_VOCAB_RECON_WHY, 19, "recon_why") \
     X(IOTC_VOCAB_RECON_RESULT, 20, "recon_result") \
-    X(IOTC_VOCAB_RECON_FALLBACK, 21, "recon_fallback")
+    X(IOTC_VOCAB_RECON_FALLBACK, 21, "recon_fallback") \
+    X(IOTC_VOCAB_HEALTH_WHY, 22, "health_why")
 
 /* Field keys, shared by every module. */
 #define IOTC_LOG_KEYS(X) \
@@ -164,7 +169,8 @@
     X(IOTC_KEY_REJECTED, 57, "rejected", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_QOS, 58, "qos", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_FAILURES, 59, "failures", IOTC_VOCAB_NONE) \
-    X(IOTC_KEY_LAST_CAUSE, 60, "last_cause", IOTC_VOCAB_STALL_CAUSE)
+    X(IOTC_KEY_LAST_CAUSE, 60, "last_cause", IOTC_VOCAB_STALL_CAUSE) \
+    X(IOTC_KEY_HEALTH_WHY, 61, "health_why", IOTC_VOCAB_HEALTH_WHY)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
@@ -353,7 +359,15 @@
     X(IOTC_VOCAB_RECON_RESULT, 10, "storage") \
     X(IOTC_VOCAB_RECON_FALLBACK, 0, "none") \
     X(IOTC_VOCAB_RECON_FALLBACK, 1, "before") \
-    X(IOTC_VOCAB_RECON_FALLBACK, 2, "initial")
+    X(IOTC_VOCAB_RECON_FALLBACK, 2, "initial") \
+    X(IOTC_VOCAB_HEALTH_WHY, 0, "start") \
+    X(IOTC_VOCAB_HEALTH_WHY, 1, "regular") \
+    X(IOTC_VOCAB_HEALTH_WHY, 2, "problem") \
+    X(IOTC_VOCAB_HEALTH_WHY, 3, "again") \
+    X(IOTC_VOCAB_HEALTH_WHY, 4, "refused") \
+    X(IOTC_VOCAB_HEALTH_WHY, 5, "unanswered") \
+    X(IOTC_VOCAB_HEALTH_WHY, 6, "no_qos1") \
+    X(IOTC_VOCAB_HEALTH_WHY, 7, "too_large")
 
 #define IOTC_LOG_ENUM_(sym, num, ...) sym = num,
 typedef enum { IOTC_LOG_EVENTS(IOTC_LOG_ENUM_) } iotc_log_id_t;
@@ -418,6 +432,18 @@ typedef enum {
     IOTC_REG_WHY_SERVER_TOO_SMALL,  /* the server's Maximum Packet Size is below the registration: none on this connection */
     IOTC_REG_WHY_NOT_ALLOWED        /* the server's CONNACK doesn't allow a subscription: none on this connection */
 } iotc_reg_why_t;
+
+/* Why a health report goes (health.sent), or didn't arrive (health.failed). */
+typedef enum {
+    IOTC_HEALTH_WHY_START,          /* the first since the device's start */
+    IOTC_HEALTH_WHY_REGULAR,        /* its interval has passed */
+    IOTC_HEALTH_WHY_PROBLEM,        /* a problem began or ended */
+    IOTC_HEALTH_WHY_AGAIN,          /* the last one didn't arrive */
+    IOTC_HEALTH_WHY_REFUSED,        /* by the server's PUBACK */
+    IOTC_HEALTH_WHY_UNANSWERED,     /* the connection ended before the PUBACK */
+    IOTC_HEALTH_WHY_NO_QOS1,        /* the server takes no QoS 1: none on this connection */
+    IOTC_HEALTH_WHY_TOO_LARGE       /* over the server's or the profile's limit */
+} iotc_health_why_t;
 
 /* Why the reconciliation module failed to start or ignored a message
  * (recon.failed, recon.ignored). */

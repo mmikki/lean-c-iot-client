@@ -135,6 +135,11 @@ void pal_log(iotc_pal_t *p, const iotc_log_event_t *e);
  * knows none. */
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);
 
+/* Only for a product with the health report's module (HLT-2): write the
+ * members of its platform part, as far as the platform knows them
+ * (api/schemas/health.schema.json). Writes nothing if it knows none. */
+iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);
+
 /* --- Storage (CFG-6), optional ------------------------------------------------------- */
 
 /* Records the modules keep across a restart, named [a-z][a-z0-9_]{0,31}:

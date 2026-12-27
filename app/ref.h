@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "iotc/iotc.h"
+#include "iotc/iotc_health.h"
 #include "iotc/iotc_reg.h"
 
 /* --- From app/iotc_ref.c ---------------------------------------------------------- */
@@ -26,6 +27,9 @@ extern uint32_t fallback_span_ms;
 /* --storage-retry-ms: how soon a start storage refused is tried again, for
  * tests; 0: the default. The reconciled model's only. */
 extern uint32_t storage_retry_ms;
+/* The health report's module with --health, or NULL. The reconciled model
+ * takes its domain, "health". */
+extern iotc_health_t *health;
 
 /* One JSON line on stderr: {"level":...,"module":"app","event":"app.<event>", then fields. */
 void app_log(const char *level, const char *event, const char *fields, ...);
@@ -46,7 +50,7 @@ extern const char *const ref_model_name;
  * or NULL. */
 const char *ref_model_options(bool state_dir, bool forwarder);
 
-/* After iotc_init() and the forwarder, before registration: the model
+/* After iotc_init(), the forwarder and the health report, before registration: the model
  * started, the kept domains applied. fwd is the forwarder's reconciled
  * domain, or NULL. */
 iotc_status_t ref_model_start(const void *fwd);

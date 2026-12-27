@@ -275,6 +275,170 @@ static void test_a_modules_publish_without_room_fails_and_gives_its_place_back(v
     TEST_ASSERT_EQUAL_UINT8(IOTC_QOS1_SLOTS - 1U, client.qos1_reserved);
 }
 
+/* --- What a device tells about itself (HLT-5) ------------------------- */
+
+static void test_a_device_may_tell_once_the_gate_is_open_or_held(void)
+{
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+    TEST_ASSERT_FALSE(iotc_module_may_tell(&client));   /* not connected */
+    connected_with_modules();
+    TEST_ASSERT_TRUE(iotc_module_may_tell(&client));    /* nobody shut the gate */
+    iotc_module_gate(&client, &a.m, false);
+    TEST_ASSERT_FALSE(iotc_module_may_tell(&client));
+    iotc_module_hold(&client, &a.m, true);
+    TEST_ASSERT_TRUE(iotc_module_may_tell(&client));
+    iotc_module_gate(&client, &b.m, false);             /* another, which doesn't hold it */
+    TEST_ASSERT_FALSE(iotc_module_may_tell(&client));
+    iotc_module_gate(&client, &b.m, true);
+    iotc_module_hold(&client, &a.m, false);
+    TEST_ASSERT_FALSE(iotc_module_may_tell(&client));
+    iotc_module_gate(&client, &a.m, true);
+    TEST_ASSERT_TRUE(iotc_module_may_tell(&client));
+    lose();
+    TEST_ASSERT_FALSE(iotc_module_may_tell(&client));
+}
+
+static void assert_traffic(uint32_t last, uint32_t ping)
+{
+    iotc_traffic_t t;
+
+    iotc_module_traffic(&client, &t);
+    TEST_ASSERT_EQUAL_UINT32(last, t.last_ms);
+    TEST_ASSERT_EQUAL_UINT32(ping, t.ping_ms);
+    TEST_ASSERT_EQUAL_UINT32(60000, t.keep_alive_ms);
+}
+
+static void test_a_module_knows_when_the_next_ping_goes(void)
+{
+    uint32_t t0;
+    fake_publish_t p;
+
+    connected_with_modules();
+    t0 = pal.now_ms;
+    assert_traffic(t0, t0 + 60000U);
+
+    pal.now_ms = t0 + 20000U;   /* sent, and not answered: nothing received since t0 */
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    assert_traffic(t0 + 20000U, t0 + 60000U);
+
+    p = sent_publish();
+    pal.now_ms = t0 + 25000U;
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    assert_traffic(t0 + 25000U, t0 + 80000U);           /* since the last sent, the older of the two */
+
+    pal.now_ms = t0 + 79999U;
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    pal.now_ms = t0 + 80000U;                           /* and it goes just then */
+    (void)settle();
+    TEST_ASSERT_EQUAL_HEX8(0xC0, sent().type);
+}
+
+static void test_names_are_the_contracts(void)
+{
+    TEST_ASSERT_TRUE(iotc_module_name_ok("a"));
+    TEST_ASSERT_TRUE(iotc_module_name_ok("fwd_stall2"));
+    TEST_ASSERT_TRUE(iotc_module_name_ok("a2345678901234567890123456789012"));
+    TEST_ASSERT_FALSE(iotc_module_name_ok("a23456789012345678901234567890123"));
+    TEST_ASSERT_FALSE(iotc_module_name_ok(NULL));
+    TEST_ASSERT_FALSE(iotc_module_name_ok(""));
+    TEST_ASSERT_FALSE(iotc_module_name_ok("2a"));
+    TEST_ASSERT_FALSE(iotc_module_name_ok("_a"));
+    TEST_ASSERT_FALSE(iotc_module_name_ok("aB"));
+    TEST_ASSERT_FALSE(iotc_module_name_ok("a-b"));
+}
+
+static uint32_t module_sends(void)
+{
+    uint32_t id = 0;
+
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_publish(&client, &a.m, &msg, &id));
+    (void)settle();
+    (void)sent_publish();
+    return id;
+}
+
+static void assert_given_up(uint32_t id)
+{
+    TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_FAILED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_FAIL_DISCONNECTED, last_event(IOTC_EV_PUBLISHED)->u.published.why);
+}
+
+static void test_a_publish_given_up_doesnt_go_again(void)
+{
+    uint32_t id;
+    uint32_t kept;
+    fake_publish_t p;
+
+    cfg.clean_session = false;
+    connected_with_modules();
+    id = module_sends();
+    kept = module_sends();
+    lose();
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));
+    iotc_module_give_up(&client, kept + 100U);   /* nobody's */
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));
+    iotc_module_give_up(&client, id);
+    assert_given_up(id);
+    TEST_ASSERT_EQUAL_UINT8(1, client.qos1_reserved);
+    reconnect(true);
+    p = sent_publish();                          /* the other alone */
+    TEST_ASSERT_TRUE(p.dup);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(kept, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+    TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);
+    /* coreMQTT's record went too: every place works again. */
+    for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        (void)module_sends();
+    }
+}
+
+/* The session lost, the publishes wait to go again as new, with packet IDs
+ * of the old session. One may be another's in the new one. */
+static void test_giving_up_one_that_waits_leaves_the_others_packet_id_alone(void)
+{
+    uint32_t first;
+    uint32_t second;
+    fake_publish_t p;
+
+    cfg.clean_session = false;
+    connected_with_modules();
+    first = module_sends();
+    second = module_sends();
+    lose();
+    reconnect(false);            /* a new session: both go as new, with new packet IDs */
+    p = sent_publish();
+    TEST_ASSERT_FALSE(p.dup);
+    (void)sent_publish();
+    lose();
+    /* As if only the first had gone: the second waits, its old packet ID
+     * the same as the first's new one. */
+    for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        iotc_slot_t *s = &client.slots[i];
+        if (s->used && s->id == second) {
+            (void)MQTT_CancelCallback(&client.mqtt, s->packet_id);
+            s->packet_id = p.packet_id;
+            s->send = true;
+            s->dup = false;
+        }
+    }
+    iotc_module_give_up(&client, second);
+    assert_given_up(second);
+    reconnect(true);
+    p = sent_publish();
+    TEST_ASSERT_TRUE_MESSAGE(p.dup, "the first's record is gone");
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(first, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+}
+
 /* --- For the client's own sections and domains (CFG-8, REG-10) ----------------- */
 
 static void test_log_levels_at_run_time_filter_each_module(void)
@@ -541,6 +705,11 @@ int main(void)
     RUN_TEST(test_a_modules_publish_passes_the_gate);
     RUN_TEST(test_a_modules_publish_is_checked_as_the_applications);
     RUN_TEST(test_a_modules_publish_without_room_fails_and_gives_its_place_back);
+    RUN_TEST(test_a_device_may_tell_once_the_gate_is_open_or_held);
+    RUN_TEST(test_a_module_knows_when_the_next_ping_goes);
+    RUN_TEST(test_names_are_the_contracts);
+    RUN_TEST(test_a_publish_given_up_doesnt_go_again);
+    RUN_TEST(test_giving_up_one_that_waits_leaves_the_others_packet_id_alone);
     RUN_TEST(test_log_levels_at_run_time_filter_each_module);
     RUN_TEST(test_log_levels_stay_within_the_build_and_the_known_range);
     RUN_TEST(test_mqtt_settings_take_effect_at_the_next_connection);

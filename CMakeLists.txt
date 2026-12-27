@@ -269,6 +269,18 @@ target_include_directories(iotc_recon PUBLIC include include/iotc/recon pal/incl
 target_link_libraries(iotc_recon PUBLIC iotc_reg tfpsacrypto)
 target_compile_options(iotc_recon PRIVATE ${IOTC_WARNINGS})
 
+# The health report's module (HLT-2; api-design.md, section 48): optional,
+# on the public API and the module interface only. The platform layer of a
+# program that links it has pal_health().
+add_library(iotc_health STATIC src/health/health.c src/health/report.c)
+target_include_directories(iotc_health PUBLIC include pal/include)
+target_link_libraries(iotc_health PUBLIC iotc_json coremqtt)
+target_compile_options(iotc_health PRIVATE ${IOTC_WARNINGS})
+# Its interval as a domain of the reconciled model (iotc_health_recon.h).
+add_library(iotc_health_recon STATIC src/health/domain.c)
+target_link_libraries(iotc_health_recon PUBLIC iotc_health iotc_recon)
+target_compile_options(iotc_health_recon PRIVATE ${IOTC_WARNINGS})
+
 # LittleFS, as it is, for the FreeRTOS PAL's store (CFG-6, RCN-14;
 # api-design.md, section 24): no heap, no prints. Its asserts stay on in
 # the host's tests.
@@ -333,13 +345,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
     set(ref_linux app/linux/ref_notify.c app/linux/ref_heard.c)
     add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c ${ref_linux})
-    target_link_libraries(iotc-ref PRIVATE iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
+    target_link_libraries(iotc-ref PRIVATE iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c ${ref_linux})
-    target_link_libraries(iotc-ref-simple PRIVATE iotc_cfg_simple iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
+    target_link_libraries(iotc-ref-simple PRIVATE iotc_health iotc_cfg_simple iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     # TEST ONLY: the next version, which an update of the emulated Linux device
     # installs (boards/linux-vm).
     add_executable(iotc-ref-next app/iotc_ref.c app/ref_recon.c ${ref_linux})
-    target_link_libraries(iotc-ref-next PRIVATE iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
+    target_link_libraries(iotc-ref-next PRIVATE iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     target_compile_definitions(iotc-ref-next PRIVATE APP_VERSION="1.1.0")
     foreach(app iotc-ref iotc-ref-simple iotc-ref-next)
         target_compile_options(${app} PRIVATE ${IOTC_WARNINGS})

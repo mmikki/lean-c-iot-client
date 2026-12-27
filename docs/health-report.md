@@ -4,11 +4,12 @@ What a device tells the cloud about itself, so that operations see a
 problem in the field before a customer does: what is in the report, when
 it is sent, what it costs, and why it was decided so.
 
-**Status:** designed and decided by the owner on 2026-12-27. The contract
+**Status:** decided by the owner on 2026-12-27, and built except for the
+connection's and the modem's parts (`link`, `cellular`). The contract
 is here: [health.schema.json](../api/schemas/health.schema.json), in
 [asyncapi.yaml](../api/asyncapi.yaml), and the requirements HLT-1 to HLT-9
-([requirements.md](requirements.md), section 4.13). **No release sends the
-report yet:** section 9 says what is next. A cloud should allow it already
+([requirements.md](requirements.md), section 4.13). **No release has it
+yet:** section 9 says what is next. A cloud should allow it already
 now ([cloud-guide.md](cloud-guide.md), sections 2 and 5).
 
 It is for three readers: the integrator, who gives the application's and
@@ -76,7 +77,9 @@ client's own messages too.
 **`problems` says what is wrong now.** A counter may show a stall only
 once it has ended ([cloud-interop.md](cloud-interop.md), question 5; issue
 #14), and it may last for hours. Each problem has a short, fixed code, such
-as the client's own `fwd_stall`.
+as the client's own `fwd_stall`. One that ended before anyone was told stays
+in the list, with `ended_s`, how long ago it ended, until a report with it has
+arrived. So a fault that comes and goes shows too.
 
 **Rules for the numbers:**
 
@@ -170,40 +173,67 @@ modem firmware shows only when one compares by it.
 
 1. **Every hour** by default. The cloud can set 5 minutes to 24 hours for
    each device, in a configuration domain `health`.
-2. **Not to the second.** Once due, it goes with the next message, or in
-   place of the next ping: at most one keep-alive later. So it doesn't wake
-   a radio for itself alone.
+2. **Not to the second.** It takes the place of the ping nearest to its time,
+   up to half a keep-alive early or late, or follows the next message once it
+   is due. So it doesn't wake a radio for itself alone. (Only later would
+   save nothing: on a quiet device the ping goes just before.)
 3. **At once when a problem begins or ends,** but not within 5 minutes of
-   the last report.
+   the last report. That wait doubles with each such report in a row, up to
+   the interval: a loose contact would otherwise cost 288 reports a day.
 4. **After a restart,** within a random minute of the registration's
-   answer, `stored` or `hold`. Not after each reconnection: after an outage
-   the whole fleet comes back at once.
+   answer, `stored` or `hold`. So does one that fell due while there was no
+   connection: after an outage the whole fleet comes back at once. Otherwise
+   a reconnection sends none.
 5. **At QoS 1.** The client pings when it has sent nothing, *or received
    nothing*, for a keep-alive (CONN-2). So only a message that is answered
    replaces a ping. The PUBACK also tells from when to count the peaks.
 6. **After the device's own data.** Without room it waits, and only the
    newest is sent.
+7. **Without a PUBACK it isn't sent again.** The next report says it all, 5
+   minutes later, then after twice as long each time, up to a day. A server
+   that ends the connection at each report would otherwise keep the device
+   from ever staying connected.
 
 **Silence says something too.** A device that is connected but has sent
 no report for two intervals and a keep-alive is broken inside.
 
-## 5. The API, planned
+## 5. The API
 
-An optional module, attached like registration. Without it, a product pays
-nothing. The names may change when it is built:
+An optional module, attached like registration (`iotc/iotc_health.h`, library
+`iotc_health`). Without it, a product pays nothing:
 
 ```c
-/* Every application: */
-void iotc_health_work(iotc_health_t *h, uint32_t expected, uint32_t done);     /* added to both */
-void iotc_health_problem(iotc_health_t *h, const char *code, bool active);     /* begins, or ends */
+static iotc_health_t health;
 
 /* If it has numbers of its own: sections, as the registration's (REG-10) */
-iotc_health_config_t cfg = { .sections = my_sections, .n_sections = 1, .interval_s = 3600 };
+iotc_health_config_t cfg = { .sections = my_sections, .n_sections = 1, .interval_s = 0 };   /* 0: 3600 */
+iotc_health_init(&health, &client, &cfg);           /* after iotc_init(), before the configuration model */
 
-/* The platform layer, beside pal_device_info(): */
+/* Every application, from any task: */
+iotc_health_work(&health, 1, ok ? 1 : 0);           /* expected and done: added to both */
+iotc_health_problem(&health, "sensor_read", !ok);   /* begins, or ends */
+
+/* With the reconciled configuration, one more domain in the application's list
+ * (iotc/iotc_health_recon.h, library iotc_health_recon): the cloud sets the interval */
+domains[n++] = iotc_health_recon_domain(&health);
+
+/* The platform layer, beside pal_device_info(); FreeRTOS's gives the least free memory: */
 iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);
+```
 
-/* The modem's driver, when it has new values: */
+- **Count the expected work where it can't hang with the work,** such as from
+  a timer. Otherwise neither number moves when the application dies, and the
+  failure looks like a rest.
+- **Without `iotc_health_work()` the report has no `app`,** so the cloud sees
+  that the application gives none.
+- **A code must be a constant:** only its address is kept. At most eight
+  problems at the same time.
+- **The module takes the peaks** (`iotc_peaks_take()`): the application doesn't.
+
+**Planned,** for the modem's driver, when it has new values. The names may
+change when it is built:
+
+```c
 iotc_health_cellular_t now = IOTC_HEALTH_CELLULAR_UNKNOWN;                     /* every field: not known */
 void iotc_health_cellular(iotc_health_t *h, const iotc_health_cellular_t *now);
 void iotc_health_link_lost(iotc_health_t *h, iotc_health_layer_t layer, uint8_t cause);
@@ -211,12 +241,15 @@ void iotc_health_link_lost(iotc_health_t *h, iotc_health_layer_t layer, uint8_t 
 
 - **The client decides when, the others only what.** So the timing, the
   cost and passing a hold are right in every product.
-- **Any task may call them:** they only store numbers.
+- **Any task may call `iotc_health_work()` and `iotc_health_problem()`:** they
+  only store numbers.
 - **The modem's values are a structure, not free text,** so names and units
   are the same in every product. The module keeps the minimum and the time
   with each technology.
-- **Its size isn't known yet.** A guess: 1 to 2 KB of flash and under 1 KB
-  of RAM, with the JSON writer that is there already.
+- **It takes 3.9 KB of flash and 1.5 KB of RAM** on a Cortex-M4, 1,200 B of
+  the RAM for the report itself (`scripts/size.sh tls12+health`), and 0.4 KB
+  of flash more in the client. In a product without registration, the JSON
+  writer adds 0.8 KB.
 
 ## 6. What it costs
 
@@ -333,7 +366,7 @@ that it can be judged again.
 
 **No report in place of every ping.** A ping is 181 bytes and free in the
 clouds. A report is 311 to 1,159 bytes and has a price. What stays of the
-idea: a report that is due replaces the next ping.
+idea: a report that is due replaces the ping nearest to it.
 
 **Work and problems from every application.** It takes thought: each
 product must decide what its work is. But without it, a dead application
@@ -352,10 +385,12 @@ those differ from product to product, and a held device can't send them.
 
 1. ~~The client's missing counters~~ done (HLT-3; [api-design.md](api-design.md),
    section 47).
-2. The module and its `health` domain (HLT-2, HLT-5).
-3. The report in both reference applications, with a simulated modem in the
-   tests.
-4. A pilot with real modems, in bad places too: a laboratory has a good
+2. ~~The module and its `health` domain~~ done (HLT-2, HLT-4, HLT-5, HLT-7;
+   api-design.md, section 48). `iotc-ref --health` sends it.
+3. The connection's and the modem's parts (HLT-6), tried with a simulated
+   modem.
+4. The report in the reference firmware too.
+5. A pilot with real modems, in bad places too: a laboratory has a good
    signal. It should measure the data on the operator's bill, the battery
    with and without the report, how often connections end with 300, 600 and
    1,200 s, which fields each modem knows, and which faults the report showed

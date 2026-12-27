@@ -88,7 +88,7 @@ target_sources(test_cfg_simple PRIVATE reg_fixture.c)
 target_link_libraries(test_cfg_simple PRIVATE iotc_cfg_simple)
 add_dependencies(test_cfg_simple api_vectors)
 iotc_unit_test(test_recon)
-target_link_libraries(test_recon PRIVATE iotc_recon iotc_reg)
+target_link_libraries(test_recon PRIVATE iotc_recon iotc_reg iotc_health_recon)
 # RCN-5: the module built beyond the client's receive buffer, which only
 # its start can check. Its objects are under tests/, which
 # scripts/coverage.py doesn't measure: the module is measured as built.
@@ -102,6 +102,22 @@ target_link_libraries(iotc_recon_variant PUBLIC iotc_reg tfpsacrypto)
 target_compile_options(iotc_recon_variant PRIVATE ${IOTC_WARNINGS})
 iotc_unit_test(test_recon_limits)
 target_link_libraries(test_recon_limits PRIVATE iotc_recon_variant)
+iotc_unit_test(test_health)
+target_link_libraries(test_health PRIVATE iotc_health)
+target_compile_definitions(test_health PRIVATE HEALTH_REPORTS="${CMAKE_CURRENT_BINARY_DIR}/health_reports.jsonl")
+# Every report that test_health.c made, against the contract's schema.
+add_test(NAME health_reports COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/check_health_reports.py
+         ${CMAKE_CURRENT_BINARY_DIR}/health_reports.jsonl)
+set_tests_properties(test_health PROPERTIES FIXTURES_SETUP health_reports)
+set_tests_properties(health_reports PROPERTIES FIXTURES_REQUIRED health_reports)
+# Its calls from other tasks (48.3), on real threads: the module alone, on
+# a client that the test plays. Not under the thread sanitizer, which can't
+# start in the container: it needs the addresses not to be random.
+add_executable(test_health_threads test_health_threads.c)
+target_compile_definitions(test_health_threads PRIVATE _GNU_SOURCE)
+target_compile_options(test_health_threads PRIVATE ${IOTC_WARNINGS})
+target_link_libraries(test_health_threads PRIVATE iotc_health unity pthread)
+add_test(NAME test_health_threads COMMAND test_health_threads)
 iotc_unit_test(test_store_lfs)
 target_sources(test_store_lfs PRIVATE sim_flash.c)
 target_link_libraries(test_store_lfs PRIVATE iotc_store_lfs)

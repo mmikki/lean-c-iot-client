@@ -21,6 +21,8 @@ REG = "registration module (src/reg)"
 SIMPLE = "simple configuration model (src/cfg_simple)"
 RECON = "reconciled configuration model (src/recon)"
 JSON = "JSON writer and reader (src/json)"
+HEALTH = "health report (src/health)"
+HEALTH_STATE = "its state (size_health.c)"
 REG_STATE = "state, a section, a domain (size_re*.c)"
 GROUPS = [
     # (archive, object or None for any, group)
@@ -37,6 +39,7 @@ GROUPS = [
     ("libiotc_cfg_simple.a", None, SIMPLE),
     ("libiotc_recon.a", None, RECON),
     ("libiotc_json.a", None, JSON),
+    ("libiotc_health.a", None, HEALTH),
     ("libcorejson.a", None, "coreJSON"),
 ]
 OURS = {CORE, TLS, TOKEN, LOG, "coreMQTT 5.0.2"}
@@ -63,6 +66,8 @@ def group_of(obj: str) -> str:
         return "C library, start-up"
     if "size_reg.c.obj" in obj or "size_recon.c.obj" in obj:
         return REG_STATE
+    if "size_health.c.obj" in obj:
+        return HEALTH_STATE
     if "size_main.c.obj" in obj:
         return STATE
     return "other"
@@ -129,18 +134,21 @@ def main() -> None:
     if "--json" in sys.argv:
         print(json.dumps(sizes))
         return
-    order = [name for _, _, name in GROUPS] + [STATE, REG_STATE, "C library, start-up", "other"]
+    order = [name for _, _, name in GROUPS] + [STATE, REG_STATE, HEALTH_STATE, "C library, start-up", "other"]
     print(f"  {'':50} {'flash':>7} {'RAM':>7}")
     for name in dict.fromkeys(order):
         if name in sizes:
             print(f"  {name:50} {sizes[name]['flash']:7} {sizes[name]['ram']:7}")
     over = []
+    registering = bool({REG, SIMPLE, RECON} & sizes.keys())
+    health = {HEALTH, HEALTH_STATE} if registering else {HEALTH, HEALTH_STATE, JSON}   # the writer's, once
     for label, members, pal, budget in (
             ("core, coreMQTT and PAL (MEM-2: 32 KiB)", OURS, PAL_FLASH, CORE_BUDGET),
             ("Mbed TLS", MBEDTLS, 0, None),
             ("all of the client (MEM-2: 96 KiB)", OURS | MBEDTLS | {STATE}, PAL_FLASH, ALL_BUDGET),
+            ("the health report, beside MEM-2 (HLT-1)", health, 0, None),
             ("registration and its model, beside MEM-2 (REG-1)", REGISTRATION, 0, None)):
-        if label.startswith("registration") and not REGISTRATION & sizes.keys():
+        if (label.startswith("registration") and not registering) or (label.startswith("the health") and HEALTH not in sizes):
             continue
         flash = sum(sizes[g]["flash"] for g in members if g in sizes) + pal
         ram = sum(sizes[g]["ram"] for g in members if g in sizes)

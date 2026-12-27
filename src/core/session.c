@@ -544,6 +544,17 @@ static void ping_if_silent(iotc_t *c)
     }
 }
 
+void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out)
+{
+    uint32_t tx = c->mqtt.lastPacketTxTime;
+    uint32_t rx = c->mqtt.lastPacketRxTime;
+    uint32_t first = iotc_time_earlier(tx, rx);
+
+    out->last_ms = first == tx ? rx : tx;
+    out->keep_alive_ms = keep_alive_ms(c);
+    out->ping_ms = first + out->keep_alive_ms;   /* as iotc_session_deadline() */
+}
+
 /* A time over 24.8 days old would look like one ahead (architecture, 4.1).
  * Only a kept publish waits so long: the queue empties while the connection
  * is down. */
@@ -751,6 +762,20 @@ static void drop_kept(iotc_t *c, iotc_slot_t *s, bool recorded, iotc_pub_result_
     s->send = false;
     iotc_publish_untake(c, 1U);
     emit_published(c, s->id, result, why, NULL);
+}
+
+void iotc_module_give_up(iotc_t *c, uint32_t id)
+{
+    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        iotc_slot_t *s = &c->slots[i];
+
+        if (s->used && s->id == id) {
+            /* One that waits to go as new, its session lost, has no record:
+             * its packet ID may be another's by now. */
+            drop_kept(c, s, !s->send || s->dup, IOTC_PUB_FAILED, IOTC_FAIL_DISCONNECTED);
+            return;
+        }
+    }
 }
 
 /* The kept publish to send next: the one first sent before the others, as

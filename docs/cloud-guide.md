@@ -624,11 +624,11 @@ monitor on, publish `{"id":"5f3a90c1"}` on `d2c/{serial}/check`, and expect the 
 
 ### The health report
 
-A device will say how it is on `d2c/{serial}/health`, every hour and at
+A device with the health module says how it is on `d2c/{serial}/health`, every hour and at
 once with a problem: its connection, its work, its problems, and its modem
 if it has one ([health-report.md](health-report.md),
 [health.schema.json](../api/schemas/health.schema.json)). **No release
-sends it yet. Allow it now** (section 2). Refused, a held device's report is
+has the module yet. Allow the topic now** (section 2). Refused, a held device's report is
 lost, just when you need it. On a server that ends the connection after an
 unauthorized publish (section 2), the device loses its connection with each
 report. And if a connection ends within a minute of a refusal, for whatever
@@ -641,6 +641,13 @@ reason, the device waits its long delay before it comes back (CONN-9).
   `app.expected` rises; anything in `problems`; and silence, a device that
   is connected but has sent nothing for two of its `interval_s` and a
   keep-alive. Collect the other numbers until you know what is normal.
+- **A problem with `ended_s` is over.** It came and went between two reports.
+  Several of the same code are a fault that comes and goes.
+- **Set the interval for each device,** from 300 to 86400 s, with
+  `{"interval_s": 900}` in the reconciled domain `health`
+  ([health.schema.json](../api/schemas/recon/domains/health.schema.json)); `{}`
+  gives the application's own back, an hour by default. A device has the
+  domain only if its application gives it: look for it in its state report.
 - **Take the difference of two reports.** The counters run from the
   device's start. If `uptime_s` got smaller, it has restarted: begin again.
 - **Compare like with like:** by `link.type`, then by `tech` and `operator`,

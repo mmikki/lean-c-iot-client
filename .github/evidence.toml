@@ -45,6 +45,9 @@ paths = ["src/core/**", "src/coremqtt/**", "src/json/**", "src/profiles/**"]
 [areas.reg]
 paths = ["src/reg/**"]
 
+[areas.health]
+paths = ["src/health/**"]
+
 [areas.fwd]
 paths = ["src/fwd/**"]
 
@@ -198,6 +201,7 @@ opaque = [
     "iotc_recon_t",
     "iotc_cfg_simple_t",
     "iotc_fwd_t",
+    "iotc_health_t",
     "iotc_fwd_linux_t",
     "iotc_json_writer_t",
 ]

@@ -248,9 +248,12 @@ operations:
     description: |
       At QoS 1: the PUBACK stands in for a PINGRESP, so a report takes the
       place of a keep-alive ping, and it tells the device from when to
-      count its peaks anew. Every hour by default, with the next message or
-      in place of the next ping; at once when a problem begins or ends, but
-      not within 5 minutes of the last (HLT-5).
+      count its peaks anew. Every hour by default, right after another
+      message or in place of the ping nearest to its time, up to half a
+      keep-alive early or late; at once when a problem begins or ends, but
+      not within 5 minutes of the last, a wait that doubles with each such
+      report in a row (HLT-5). One without a PUBACK isn't sent again: a
+      later one says it all.
 
       The cloud stores it and answers nothing. Allow it in the limited
       policy before any device sends it: a held device's report is lost

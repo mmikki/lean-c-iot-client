@@ -4,11 +4,13 @@
  * --state-dir, its domain "telemetry", the same settings as the simple
  * model's in deterministic CBOR, {"enabled": true, "interval_s": N}, kept
  * in --state-dir's records; with --forwarder, the forwarder's rules, fwd
- * (FWD-25). A new device starts each from the empty map: telemetry off,
+ * (FWD-25); with --health, the health report's interval, health (HLT-5).
+ * A new device starts each from the empty map: telemetry off,
  * no rules (FWD-31). Each telemetry content applied logs app.recon_applied.
  */
 #include <string.h>
 
+#include "iotc/iotc_health_recon.h"
 #include "iotc/iotc_recon.h"
 #include "recon_cbor.h"
 #include "ref.h"
@@ -75,10 +77,10 @@ const char *ref_model_options(bool state_dir, bool forwarder)
     return state_dir ? NULL : "--register needs --state-dir: the reconciled domains are kept (RCN-14)";
 }
 
-/* After the forwarder, whose domain it applies. */
+/* After the forwarder and the health report, whose domains it applies. */
 iotc_status_t ref_model_start(const void *fwd)
 {
-    static iotc_recon_domain_t domains[2] = {
+    static iotc_recon_domain_t domains[3] = {
         { "telemetry", 1, telemetry_valid, telemetry_apply, NULL, NULL, 0, NULL },
     };
     iotc_recon_config_t rc;
@@ -90,6 +92,9 @@ iotc_status_t ref_model_start(const void *fwd)
     rc.storage_retry_ms = storage_retry_ms;
     if (fwd != NULL) {
         domains[rc.n_domains++] = *(const iotc_recon_domain_t *)fwd;   /* FWD-25 */
+    }
+    if (health != NULL) {
+        domains[rc.n_domains++] = iotc_health_recon_domain(health);
     }
     return iotc_recon_init(&recon, &client, &rc);   /* no verifier: no local edits */
 }

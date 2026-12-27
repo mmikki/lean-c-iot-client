@@ -102,6 +102,54 @@ static void test_nesting_stops_at_the_configured_depth(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_json_finish(&w, &len));
 }
 
+static void test_signed_numbers_cover_their_whole_range(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_i32(&w, "min", INT32_MIN);
+    iotc_json_i32(&w, "dbm", -84);
+    iotc_json_i32(&w, "zero", 0);
+    iotc_json_i32(&w, "max", INT32_MAX);
+    assert_written("{\"min\":-2147483648,\"dbm\":-84,\"zero\":0,\"max\":2147483647}");
+}
+
+static void test_arrays_hold_items_without_keys(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_arr(&w, "empty");
+    TEST_ASSERT_TRUE(iotc_json_empty(&w));
+    iotc_json_end(&w);
+    iotc_json_arr(&w, "problems");
+    iotc_json_obj(&w, NULL);
+    iotc_json_str(&w, "code", "fan");
+    iotc_json_end(&w);
+    TEST_ASSERT_FALSE(iotc_json_empty(&w));
+    iotc_json_obj(&w, NULL);
+    iotc_json_end(&w);
+    iotc_json_u32(&w, NULL, 7);
+    iotc_json_str(&w, NULL, "x");
+    iotc_json_arr(&w, NULL);
+    iotc_json_bool(&w, NULL, true);
+    iotc_json_end(&w);
+    iotc_json_end(&w);
+    iotc_json_obj(&w, "after");   /* as deep as the array was, and an object again */
+    iotc_json_u32(&w, "n", 1);
+    iotc_json_end(&w);
+    assert_written("{\"empty\":[],\"problems\":[{\"code\":\"fan\"},{},7,\"x\",[true]],\"after\":{\"n\":1}}");
+}
+
+static void test_a_key_too_many_or_too_few_is_the_callers_bug(void)
+{
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_u32(&w, NULL, 1);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_json_finish(&w, &len));
+
+    iotc_json_begin(&w, buf, sizeof(buf));
+    iotc_json_arr(&w, "a");
+    iotc_json_u32(&w, "k", 1);
+    iotc_json_end(&w);
+    TEST_ASSERT_EQUAL_INT(IOTC_E_TOO_LARGE, iotc_json_finish(&w, &len));
+}
+
 static void test_a_copy_of_the_writer_takes_back_an_empty_object(void)
 {
     iotc_json_writer_t before;
@@ -141,6 +189,9 @@ int main(void)
     RUN_TEST(test_no_size_writes_past_the_buffer_or_a_partial_message);
     RUN_TEST(test_unbalanced_objects_are_the_callers_bug);
     RUN_TEST(test_nesting_stops_at_the_configured_depth);
+    RUN_TEST(test_signed_numbers_cover_their_whole_range);
+    RUN_TEST(test_arrays_hold_items_without_keys);
+    RUN_TEST(test_a_key_too_many_or_too_few_is_the_callers_bug);
     RUN_TEST(test_a_copy_of_the_writer_takes_back_an_empty_object);
     RUN_TEST(test_the_status_tells_at_once_that_something_didnt_fit);
     return UNITY_END();

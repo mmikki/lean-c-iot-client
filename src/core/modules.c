@@ -58,6 +58,17 @@ void iotc_module_hold(iotc_t *c, iotc_module_t *m, bool held)
     m->held_ = held && m->gate_closed_;
 }
 
+/* Every module that shut the gate holds it: true too if none did. */
+static bool open_or_held(const iotc_t *c)
+{
+    for (const iotc_module_t *m = c->modules; m != NULL; m = m->next_) {
+        if (m->gate_closed_ && !m->held_) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Whether a message on a subscription passes the gate (REG-15): it is
  * open, the subscription is a module's, or it is marked while_held and
  * every module that shut the gate holds it. */
@@ -66,11 +77,28 @@ bool iotc_modules_let_in(const iotc_t *c, const iotc_sub_t *s)
     if (c->gated == 0U || s->module_) {
         return true;
     }
-    if (!s->while_held) {
+    return s->while_held && open_or_held(c);
+}
+
+bool iotc_module_may_tell(const iotc_t *c)
+{
+    return c->state == IOTC_CONNECTED && open_or_held(c);
+}
+
+bool iotc_module_name_ok(const char *name)
+{
+    size_t len;
+
+    if (name == NULL || !(name[0] >= 'a' && name[0] <= 'z')) {
         return false;
     }
-    for (const iotc_module_t *m = c->modules; m != NULL; m = m->next_) {
-        if (m->gate_closed_ && !m->held_) {
+    len = strlen(name);
+    if (len > 32U) {
+        return false;
+    }
+    for (size_t i = 1; i < len; i++) {
+        char ch = name[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_')) {
             return false;
         }
     }

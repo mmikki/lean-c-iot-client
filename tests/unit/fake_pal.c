@@ -225,6 +225,9 @@ iotc_status_t pal_pkcs11(iotc_pal_t *p, const char *module_path, void **function
 
 iotc_status_t pal_random(iotc_pal_t *p, uint8_t *buf, size_t len)
 {
+    if (p->on_random != NULL) {
+        p->on_random();
+    }
     if (p->random_fails) {
         return IOTC_E_INTERNAL;
     }
@@ -277,6 +280,11 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
         iotc_json_str(w, "model", p->model);
     }
     return IOTC_OK;
+}
+
+iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)
+{
+    return p->health != NULL ? p->health(w) : IOTC_OK;
 }
 
 /* --- Storage (CFG-6) ------------------------------------------------------------- */

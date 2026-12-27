@@ -451,6 +451,18 @@ static void test_the_device_info_has_the_boot_reason_once_told(void)
     iotc_pal_linux_set_boot_reason(&pal, NULL);
 }
 
+/* Linux has a program's figures in no one place: nothing, and the report
+ * goes without the part (HLT-9). */
+static void test_the_health_part_is_empty(void)
+{
+    char buf[64];
+    iotc_json_writer_t w;
+
+    iotc_json_begin(&w, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_health(&pal, &w));
+    TEST_ASSERT_TRUE(iotc_json_empty(&w));
+}
+
 /* --- Storage (CFG-6) --------------------------------------------------------------- */
 
 static void test_without_a_state_dir_nothing_is_stored(void)
@@ -531,6 +543,7 @@ int main(void)
     RUN_TEST(test_log_lines_that_are_refused_are_counted);
     RUN_TEST(test_the_device_info_has_the_model);
     RUN_TEST(test_the_device_info_has_the_boot_reason_once_told);
+    RUN_TEST(test_the_health_part_is_empty);
     RUN_TEST(test_without_a_state_dir_nothing_is_stored);
     RUN_TEST(test_a_record_is_a_file_written_whole_read_back_and_erased);
     return UNITY_END();
