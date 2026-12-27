@@ -639,20 +639,19 @@ analysis, the system tests and the firmware tests in QEMU.
     them, 4 KB each, which the start-up code doesn't clear: the largest so
     far are 780 B of settings and 996 B of token.
     - **Why:** nearly every start has new settings, and every test a new
-      token. In a run of all 116 firmware tests, with 398 starts, the
-      settings would be written to flash 347 times and the token 135 times.
-      At 10,000 cycles a page (the STM32C5A3's datasheet, table 42), the
-      settings' page would last 29 runs.
+      token. In a run of the firmware tests on one board, with 199 starts,
+      the settings would be written to flash about 160 times and the token
+      71 times. At 10,000 cycles a page (the STM32C5A3's datasheet, table
+      42), the settings' page would last about 60 runs.
     - **Not chosen: the seed apart from the settings.** The time, ports and
-      each test's own settings change too, so at least 269 writes would
+      each test's own settings change too, so at least 120 writes would
       remain. The board needs no seed: it has a random number generator.
       Its data flash (EDATA) has the same 10,000 cycles.
     - **To check on the board first:** that a reset keeps the RAM. An option
       byte, SRAM2_RST, can make it erase it (ST's AN6308).
-    - **The firmware is what wears the flash next:** the runner writes an
-      image for flash only if the flash doesn't have it yet, but the tests
-      change between four firmwares, 39 times in that run. That is about
-      250 runs; tests grouped by firmware would need only a few changes.
+    - **The firmware itself** hardly wears the flash: the runner writes an
+      image for flash only if the flash doesn't have it yet, and in pytest's
+      order that is 6 times in a run, for four firmwares.
   - **Still QEMU's:** the area addresses (`tests/firmware/area.py`) and
     the reference firmware's network (10.0.2.15, with the gateway and
     DNS server at 10.0.2.2). The board port sets the board's.
