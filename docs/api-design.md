@@ -782,7 +782,7 @@ comes up.
 | The arm64 jobs required before a merge | Five pull requests on trial first, then a change of the ruleset | 46.6, 46.7 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| Operations: seeing field problems in pilots and production | What a device tells of itself, and who notices. To be thought through before a pilot, with whether the forwarder sends a summary of its own | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report: the missing counters, then the module | What a device tells of itself, so that operations see field problems. The contract is done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -1348,7 +1348,8 @@ shows how a product uses the API, and it is what the tests start.
       `app.stopped`, each a JSON line on stderr. It holds eight messages'
       payloads, each freed on its `IOTC_EV_PUBLISHED` (API-5). It exits 0
       after SIGTERM or SIGINT, 2 for a wrong configuration, and 1 when
-      `iotc_init()` refuses it. Keep-alive is 60 s unless `--keep-alive`
+      `iotc_init()` refuses it. Keep-alive is 300 s (60 s until 2026-12-27;
+      [health-report.md](health-report.md), section 7) unless `--keep-alive`
       says otherwise: the generic profile takes 0 as off.
     - **It subscribes on `IOTC_EV_CONNECTED`.** `iotc_subscribe()` is
       refused before a connection (`IOTC_E_STATE`). The first draft
@@ -2076,7 +2077,7 @@ listen on port 53, for `broker.test`.
           certificate, at the tests' DNS server on port 53. Every test
           therefore looks the broker up. The first try takes 2 s
           (UP-11), and the PAL's retry answers it.
-        - The wake test publishes at QoS 0 with a keep-alive of 60 s, so
+        - The wake test publishes at QoS 0 with a long keep-alive, so
           only `pal_wake()` can send each message at once. Without the
           wake in `iotc_publish()` it fails.
         - The full firmware suite passed 4 runs out of 4.

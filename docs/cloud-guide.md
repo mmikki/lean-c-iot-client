@@ -46,6 +46,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Acknowledge a state report only after storing it | 4 | The device stops resending on the acknowledgement. |
 | Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
+| Allow `d2c/{serial}/health` in the limited policy before any device sends it | 2, 5 | A held device's report is what you need most. A refused one is lost, and can cost the device its connection. |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | Any device with a valid IDevID can connect, register and report its configuration. |
 | Deauthorize rather than revoke, and end the connection of a device you hold or deauthorize | 5, 8 | A revoked IDevID can never be let in again, and a changed authorization ends nothing by itself. |
 | Give the server certificates that live for weeks, with a new key at each renewal | 2 | The device doesn't check whether a server's certificate is revoked (TLS-11): a stolen one works until it expires. |
@@ -64,13 +65,13 @@ from its certificate and uses it in its topics, `d2c/{serial}/...` and
 server must check both against the certificate, never trust them.
 
 **Two policies: limited, and released.** Every device is limited
-until you release it (section 5): it may register, and take its
-configuration and maintenance, and nothing else. Released, it may use
+until you release it (section 5): it may register, take its
+configuration and maintenance, and say how it is, and nothing else. Released, it may use
 the rest of its own namespace. Never anything outside it.
 
 | The device may | Limited | Released, in addition |
 |---|---|---|
-| Publish | `d2c/{serial}/register`, `d2c/{serial}/cfg/...`, and `d2c/{serial}/fw/get` if it reads its updates over MQTT (section 7) | everything under `d2c/{serial}/` |
+| Publish | `d2c/{serial}/register`, `d2c/{serial}/cfg/...`, `d2c/{serial}/health` (section 5), and `d2c/{serial}/fw/get` if it reads its updates over MQTT (section 7) | everything under `d2c/{serial}/` |
 | Subscribe | under `c2d/{serial}/` | — |
 | Receive | `c2d/{serial}/register/ack`, `c2d/{serial}/cfg/...`, `c2d/{serial}/maint`, and `c2d/{serial}/fw/...` likewise | everything under `c2d/{serial}/` |
 
@@ -96,6 +97,7 @@ CA or by the JITR function to each certificate:
 { "Effect": "Allow", "Action": "iot:Publish",
   "Resource": [ "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/register",
                 "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/cfg/*",
+                "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/health",
                 "arn:aws:iot:REGION:ACCOUNT:topic/d2c/${iot:Certificate.Subject.SerialNumber}/fw/get" ] },
 { "Effect": "Allow", "Action": "iot:Subscribe",
   "Resource": "arn:aws:iot:REGION:ACCOUNT:topicfilter/c2d/${iot:Certificate.Subject.SerialNumber}/*" },
@@ -138,6 +140,7 @@ acl_file acl
 # Limited: every device.
 pattern write d2c/%u/register
 pattern write d2c/%u/cfg/#
+pattern write d2c/%u/health
 pattern write d2c/%u/fw/get
 pattern read c2d/%u/register/ack
 pattern read c2d/%u/cfg/#
@@ -422,7 +425,7 @@ their content leaves out is the client's built-in value:
 
 | Domain | Built-in values |
 |---|---|
-| `mqtt` | The keep-alive the application sets (the reference application: 60 s); reconnect backoff from 1 s to 60 s; after a refusal, from 10 minutes, doubling with each refusal in a row up to 6 hours (CONN-9, CONN-10). A product may change them at build time, and documents its own. |
+| `mqtt` | The keep-alive the application sets (the reference application: 300 s; [health-report.md](health-report.md), section 7, says why); reconnect backoff from 1 s to 60 s; after a refusal, from 10 minutes, doubling with each refusal in a row up to 6 hours (CONN-9, CONN-10). A product may change them at build time, and documents its own. |
 | `debug` | Every module at the most detailed level the device was built with (`IOTC_LOG_LEVEL`: `debug` by default; LOG-3). A product may build with less, and documents its own. |
 
 **Changing a domain.** Compare each reported state with what you want.
@@ -537,7 +540,7 @@ here. **The system isn't safe without this monitoring.** Watch for:
 
 | Measure | Where | The device | For |
 |---|---|---|---|
-| **Hold** | The broker's limited policy (section 2), and the registration's answer `hold` (section 3) | Stays connected; registers, takes configuration and, if its application asks, maintenance; can publish nothing else | A device not yet released; one that is out of date, or took a bad configuration; one you suspect but still want to inspect and reconfigure (a quarantine) |
+| **Hold** | The broker's limited policy (section 2), and the registration's answer `hold` (section 3) | Stays connected; registers, takes configuration and, if its application asks, maintenance; says how it is; can publish nothing else | A device not yet released; one that is out of date, or took a bad configuration; one you suspect but still want to inspect and reconfigure (a quarantine) |
 | **Deauthorize** | The first component that meets its identity: a TLS terminator, or the server's authentication | Refused at each connection, less and less often: with the defaults, after about 10, 20, 40 and 80 minutes, then every 3 to 6 hours (CONN-9, CONN-10). Let in again, it connects at its next try, or at once after a power cycle | A device you won't serve now, but may want back: lost, stolen, cloned |
 | **Revoke** | The CA's revocation list, or OCSP | The same as deauthorized, for good | A key known to be compromised, and nothing else (section 8) |
 
@@ -618,6 +621,37 @@ monitor on, publish `{"id":"5f3a90c1"}` on `d2c/{serial}/check`, and expect the 
 - **Count the restarts over the fleet.** After one, the registration's application section has
   `"monitor":{"restarts":2,"silent_s":777600}`: how many in a row, and the silence before them. A rise means
   that something is wrong, though each device came back.
+
+### The health report
+
+A device will say how it is on `d2c/{serial}/health`, every hour and at
+once with a problem: its connection, its work, its problems, and its modem
+if it has one ([health-report.md](health-report.md),
+[health.schema.json](../api/schemas/health.schema.json)). **No release
+sends it yet. Allow it now** (section 2). Refused, a held device's report is
+lost, just when you need it. On a server that ends the connection after an
+unauthorized publish (section 2), the device loses its connection with each
+report. And if a connection ends within a minute of a refusal, for whatever
+reason, the device waits its long delay before it comes back (CONN-9).
+
+- **Store it, and answer nothing.** The device knows from the PUBACK that
+  it arrived. Give monitoring access to this topic alone, not to the
+  devices' data.
+- **Alarm on few things first:** `app.done` that stands still while
+  `app.expected` rises; anything in `problems`; and silence, a device that
+  is connected but has sent nothing for two of its `interval_s` and a
+  keep-alive. Collect the other numbers until you know what is normal.
+- **Take the difference of two reports.** The counters run from the
+  device's start. If `uptime_s` got smaller, it has restarted: begin again.
+- **Compare like with like:** by `link.type`, then by `tech` and `operator`,
+  and by the software's version from the registration. Many devices with
+  the same problem at once point at the network, a release or your own
+  side, not at the devices.
+- **Don't refuse a report for a field you don't know.** A newer device may
+  send more.
+- **Don't believe it blindly.** The device may be broken, or not honest.
+  Check it against the schema, limit how much a device may send, and never
+  let a report release a device.
 
 ## 6. The forwarder's traffic
 

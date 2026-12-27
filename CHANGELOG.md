@@ -21,6 +21,15 @@ the public API.
   section 2, says how to set the TPM up in the factory. The emulated Linux
   device's tests now show it, with the key in a TPM through the kernel.
 
+- **The health report's contract:** what a device will tell of its own
+  condition on `d2c/{serial}/health`, every hour and at once with a problem:
+  its connection, its work, its problems and its modem
+  ([docs/health-report.md](docs/health-report.md),
+  `api/schemas/health.schema.json`). **No device sends it yet. Allow the topic
+  in your limited policy now** ([docs/cloud-guide.md](docs/cloud-guide.md),
+  section 2): refused, a held device's report is lost, and some servers end the
+  connection too.
+
 ### Fixed
 
 - **A server that takes packets of at most 1 or 2 bytes no longer costs the
@@ -37,6 +46,12 @@ the public API.
 
 ### Changed
 
+- **The reference applications' keep-alive is 300 s, not 60 s,** which saves
+  80 % of the pings' data on a mobile connection. A dead connection is found
+  after up to 5 minutes. A broker that allows less refuses the connection with
+  MQTT 3.1.1: use `--keep-alive`. The library's own default hasn't changed: it
+  has none. On FreeRTOS, the network stack's own keep-alive may still send every
+  20 s ([docs/health-report.md](docs/health-report.md), section 7).
 - **2.7 KB less flash with MQTT 5:** the client finishes connecting without
   coreMQTT's `MQTT_Connect()`, which built and checked everything a second
   time (D-14). coreMQTT still makes the CONNECT and parses the CONNACK. A

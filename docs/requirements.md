@@ -269,7 +269,7 @@ on the basis of the numbers.
 | LOG-2 | M | P | The events form a versioned log contract, so tests can rely on them (tiny-test-harness LOG-3, LOG-4). | Done | `test_log.c`; `check_log_contract.py`; every event in the system, firmware and Linux device tests, against `log-events.toml` |
 | LOG-3 | M | P | Log levels and text can be removed at build time to save space. | Done | `test_log.c`, `qemu_run.py` |
 | LOG-4 | M | P | Logs never contain secrets: no PINs, keys or message payloads unless a debug build asks for them. | Done | `test_forwarder.py` (`test_the_logs_hold_no_secrets`) |
-| LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. | Done | `iotc_stats()`, `test_connect.c` |
+| LOG-5 | S | P | The client keeps counters, such as connections, failures by cause, messages sent and received, and the time spent connected, for the application to read or publish. | Partial | `iotc_stats()`, `test_connect.c`. Failures are counted together, and only the last one's cause is known: by cause comes with HLT-3 |
 
 ### 4.10 Registration, and the simple configuration model
 
@@ -471,6 +471,24 @@ with what it wants, and sends a change that expects the state it saw.
 | RCN-17 | M | R | The limits are build-time settings: the most domains, the largest content, local edits or not, the audit queue's length, and the largest message. The device announces them (RCN-4), and the cloud checks a change against them before it sends it (design, 2.11). | Done | `recon_config.h`, `test_reconciliation.py`, the PoC's `test_limits.py` |
 | RCN-18 | M | P | The module reports what it does through log events (LOG-1): its start, its state, each message received and sent, each content applied or refused and why, local edits, and messages it ignores. Contents and licences are never logged. | Done | `test_recon.c`, `test_log.c`; log-events.md, module `recon` |
 | RCN-19 | M | P | The module is tested against the PoC's cloud over a real broker: the reference application's telemetry domain, reconciled (`iotc-ref --register`). | Done | `test_reconciliation.py` |
+
+### 4.13 The health report
+
+What a device tells the cloud about itself, for operations. Decided by the
+owner on 2026-12-27; [health-report.md](health-report.md) has the design and
+the reasons. The contract comes first, the module after it.
+
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| HLT-1 | S | R | The report is a JSON message on `d2c/{serial}/health`, with a schema. Each field and value has a fixed number as well, for a later CBOR form, and a number is never used again for another. | Done | `api/schemas/health.schema.json`, `api/asyncapi.yaml`; `api/check_api.py` |
+| HLT-2 | S | R | An optional module sends the report, attached like registration. A product without it pays nothing. | Open | |
+| HLT-3 | S | R | The client writes its own part: attempts, failures and connections ended by reason, the time connected, messages sent, given up, received and dropped, the round trip of a ping, the longest wait for a PUBACK, and the longest step. Counters run from the start, peaks from the last acknowledged report. | Open | `iotc_stats()` has some of it (LOG-5) |
+| HLT-4 | S | R | The application gives its work expected and done, and its problems now. A report without the work shows that the application doesn't give it. | Open | |
+| HLT-5 | S | R | The report goes at QoS 1, every hour by default, which the cloud can change; with the next message, or in place of the next ping; at once when a problem begins or ends, but not within 5 minutes of the last; and after a restart, once the registration is answered `stored` or `hold`. It never goes before the device's own data. | Open | |
+| HLT-6 | S | R | The connection is a part of its own, the same for each kind, and a modem another, in every device that has one: technology, strength and quality, registrations and PDP contexts lost with their causes, data used, and the moment of the last loss. Reading them never blocks the loop (EVT-2). | Open | The fields: `health.schema.json` |
+| HLT-7 | S | P | A report is at most 1,200 bytes, so that it fits in one packet on a mobile network too. | Open | The schema's examples: `api/check_api.py` |
+| HLT-8 | S | R | A limited device may send its report: the cloud guide's limited policy allows that topic, and no other beside those it had (CLOUD-7). | Done | cloud-guide.md, section 2; `test_authorization.py` |
+| HLT-9 | S | P | The report tells nothing about people or places, and has no secrets: no cell, no address, no number of the SIM or the modem. | Open | The schema has none; `additionalProperties` refuses them in the parts it describes |
 
 ## 5. Quality requirements
 

@@ -12,6 +12,10 @@ It checks that:
   to a schema file;
 - every message example passes its payload schema;
 - every channel's address parameters are declared, and only those;
+- the health report's fields each have a number, `x-number`, which no other
+  of the same object has, and which isn't in its `x-reserved`; its values
+  with numbers have one each, the reasons the log contract's; and its
+  examples are within HLT-7's size;
 - with --asyncapi-schema, each document is valid against AsyncAPI's own
   JSON Schema for 3.0.0 (3.0.0-without-$id.json from
   github.com/asyncapi/spec-json-schemas).
@@ -28,6 +32,7 @@ import argparse
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -38,6 +43,8 @@ from referencing import Registry, Resource
 
 API = Path(__file__).resolve().parent
 SCHEMAS = API / "schemas"
+LOG_CONTRACT = API.parent / "docs" / "log-events.toml"
+HEALTH_MAX = 1200  # bytes, without spaces (HLT-7)
 DOCUMENTS = (API / "asyncapi.yaml", API / "asyncapi-recon.yaml", API / "asyncapi-simple.yaml")
 
 
@@ -112,6 +119,44 @@ def refs(node: Any, where: str = "") -> list[tuple[str, str]]:
     return found
 
 
+def check_numbers(node: Any, where: str = "") -> list[str]:
+    """The numbers of a schema's fields and values, for a CBOR form."""
+    problems: list[str] = []
+    if isinstance(node, list):
+        return [p for n, item in enumerate(node) for p in check_numbers(item, f"{where}/{n}")]
+    if not isinstance(node, dict):
+        return problems
+    if isinstance(fields := node.get("properties"), dict):
+        taken = {number: "x-reserved" for number in node.get("x-reserved", [])}
+        for name, field in fields.items():
+            number = field.get("x-number")
+            if not isinstance(number, int) or number < 0:
+                problems.append(f"{where}/{name}: no x-number")
+            elif number in taken:
+                problems.append(f"{where}/{name}: x-number {number} is {taken[number]}'s")
+            else:
+                taken[number] = name
+    if "enum" in node:
+        numbers = node.get("x-numbers", {})
+        if list(numbers) != node["enum"] or len(set(numbers.values())) != len(numbers):
+            problems.append(f"{where}: x-numbers doesn't give each value a number of its own")
+    for key, value in node.items():
+        if key not in ("examples", "x-numbers"):
+            problems += check_numbers(value, f"{where}/{key}")
+    return problems
+
+
+def check_health(schema: dict[str, Any]) -> list[str]:
+    problems = check_numbers(schema)
+    reasons = tomllib.loads(LOG_CONTRACT.read_text())["values"]["reason"]
+    if schema["definitions"]["reason"]["x-numbers"] != {name: n for n, name in enumerate(reasons) if n}:
+        problems.append("definitions/reason: not docs/log-events.toml's reasons, without `none`")
+    for n, example in enumerate(schema["examples"]):
+        if (size := len(json.dumps(example, separators=(",", ":")).encode())) > HEALTH_MAX:
+            problems.append(f"example {n}: {size} bytes, over {HEALTH_MAX}")
+    return [f"schemas/health.schema.json: {p}" for p in problems]
+
+
 def check(asyncapi_schema: Path | None) -> list[str]:
     problems: list[str] = []
     schemas = load_schemas()
@@ -133,6 +178,7 @@ def check(asyncapi_schema: Path | None) -> list[str]:
             for error in validator.iter_errors(example):
                 problems.append(f"{name}: example {n}: {error.message}")
 
+    problems += check_health(schemas[SCHEMAS / "health.schema.json"])
     for path in DOCUMENTS:
         problems += check_document(path, schemas, reg, asyncapi_schema)
     return problems

@@ -102,7 +102,7 @@ enum {
     TAG_KEY,                    /* the key's label */
     TAG_PIN,                    /* the token's user PIN; never logged */
     TAG_CLIENT_ID,              /* default: the IDevID's serialNumber */
-    TAG_KEEP_ALIVE,             /* u32, s; default 60 */
+    TAG_KEEP_ALIVE,             /* u32, s; default 300 */
     TAG_CLEAN,                  /* u32: 1 for a clean session */
     TAG_SESSION_EXPIRY,         /* u32, s */
     TAG_PUBLISH_EVERY,          /* u32, ms; 0: no telemetry */
@@ -859,7 +859,7 @@ static void client_task(void *arg)
             anchors[cfg.trust.n_anchors++].len = len;
         }
     }
-    cfg.keep_alive_s = (uint16_t)area_u32(settings, TAG_KEEP_ALIVE, 60);
+    cfg.keep_alive_s = (uint16_t)area_u32(settings, TAG_KEEP_ALIVE, 300);
     cfg.clean_session = area_u32(settings, TAG_CLEAN, 0) != 0U;
     cfg.session_expiry_s = area_u32(settings, TAG_SESSION_EXPIRY, 0);
     cfg.backoff.base_ms = area_u32(settings, TAG_BACKOFF_BASE, 0);

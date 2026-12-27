@@ -48,7 +48,7 @@ def test_presents_its_idevid_over_each_tls_version(device, link, mqtt_proxy, clo
     assert peer["hardware_module_name"] == {"hw_type": "2.999.1", "hw_serial": SERIAL}
     connect = mqtt_proxy.wait_for_packet("CONNECT", sender="client")
     assert connect.fields["client_id"] == SERIAL
-    assert connect.fields["keep_alive"] == 60
+    assert connect.fields["keep_alive"] == 300
     assert connect.fields["protocol_level"] == (4 if V311 else 5)
     assert not connect.violations
     assert cloud.wait_for_publish(TELEMETRY).json() == {"seq": 0}

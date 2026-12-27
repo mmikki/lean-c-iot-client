@@ -97,7 +97,7 @@ def test_the_client_s_own_domains_set_its_log_levels_and_its_next_connection(
     bridge.registered(handler)
     bridge.take("state")
 
-    bridge.desire({"keep_alive_s": 300}, domain="mqtt")
+    bridge.desire({"keep_alive_s": 600}, domain="mqtt")
     device.wait_for_log("recon.applied", domain="mqtt", schema=1)
     assert bridge.take("state")["domains"]["mqtt"]["n"] == 1
     bridge.desire({"keep_alive_s": 29}, domain="mqtt")  # under the limit
@@ -111,11 +111,11 @@ def test_the_client_s_own_domains_set_its_log_levels_and_its_next_connection(
     device.expect_no_log("recon.applied", duration=2)  # recon's info, off now
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
     assert bridge.record.status["debug"] == OK
-    assert bridge.record.status["mqtt"] == REJECTED  # its last desire; the device keeps 300
+    assert bridge.record.status["mqtt"] == REJECTED  # its last desire; the device keeps 600
     assert device.stop().code == 0
 
     device.start(*RECONCILING, "--state-dir", tmp_path)
-    mqtt_proxy.wait_for_packet("CONNECT", sender="client", where={"keep_alive": 300})
+    mqtt_proxy.wait_for_packet("CONNECT", sender="client", where={"keep_alive": 600})
 
 
 def test_a_content_invalid_for_the_device_is_rejected_and_not_applied(device, link, handler, cloud, tmp_path):
@@ -487,7 +487,7 @@ def test_mqtt_content_the_broker_refuses_is_taken_back(device, link, mqtt_proxy,
     bridge.registered(handler)
     bridge.take("state")
 
-    bridge.desire({"keep_alive_s": 300}, domain="mqtt")
+    bridge.desire({"keep_alive_s": 600}, domain="mqtt")
     device.wait_for_log("recon.applied", domain="mqtt", schema=1)
     assert bridge.take("state")["domains"]["mqtt"]["n"] == 1  # on trial: this connection was answered before
 
@@ -496,7 +496,7 @@ def test_mqtt_content_the_broker_refuses_is_taken_back(device, link, mqtt_proxy,
     refused = []
     while True:  # each CONNECT with the content on trial refused, until one comes without it
         caught = connects.wait(timeout=20)
-        if caught.fields["keep_alive"] != 300:
+        if caught.fields["keep_alive"] != 600:
             connects.cancel()
             caught.forward()
             break
@@ -518,7 +518,7 @@ def test_mqtt_content_the_broker_refuses_is_taken_back(device, link, mqtt_proxy,
     assert registration["config"]["state"] == digest(report["domains"])
     assert bridge.record.status["mqtt"] == REJECTED  # held for the agent: never sent again by itself
     assert not bridge.cloud.out
-    assert [p.fields["keep_alive"] for p in mqtt_proxy.packets("CONNECT", sender="client")][-1] == 60
+    assert [p.fields["keep_alive"] for p in mqtt_proxy.packets("CONNECT", sender="client")][-1] == 300
 
 
 def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler, cloud, tmp_path):
@@ -531,12 +531,12 @@ def test_a_broker_with_a_lower_keep_alive_maximum(device, link, broker, handler,
     device.start(*RECONCILING, "--state-dir", tmp_path, "--fallback-span-ms", FALLBACK_SPAN_MS)
     bridge.registered(handler)
     bridge.take("state")
-    bridge.desire({"keep_alive_s": 300}, domain="mqtt")
+    bridge.desire({"keep_alive_s": 600}, domain="mqtt")
     device.wait_for_log("recon.applied", domain="mqtt", schema=1)
     assert bridge.take("state")["domains"]["mqtt"]["n"] == 1
 
     with open(broker.config_file, "a") as conf:
-        conf.write("max_keepalive 120\n")
+        conf.write("max_keepalive 400\n")  # the built-in 300 s is within it
     broker.restart()  # the connection lost after its answer: not counted
     # Mosquitto 2.0.21 may end an MQTT 5 connection with a keep-alive over
     # its maximum at once ("exceeded timeout"), before its registration is
