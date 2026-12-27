@@ -343,6 +343,9 @@ SEEDS = int(os.environ.get("IOTC_HOSTILE_SEEDS", "4"))
 SEED_BASE = int(os.environ.get("IOTC_HOSTILE_SEED_BASE", "0"))
 MUTATION_RATE = 0.3   # of the server's packets: enough get through for the session to go on
 MUTATION_S = 6.0
+# Between two log lines' times, which are when the test read them: a busy
+# computer can read the first one late.
+READ_LATE_S = 0.2
 
 
 @pytest.mark.parametrize("seed", range(SEED_BASE, SEED_BASE + SEEDS))
@@ -350,7 +353,7 @@ def test_a_server_whose_packets_are_mutated_at_random(seed, device, link, mqtt_p
     """For 6 s, a third of what the server sends is changed: bits flipped,
     bodies cut or lengthened, lengths broken, packets repeated. Commands
     flow meanwhile. Whatever the device makes of it, it doesn't crash or
-    leak, connects at most as its backoff allows, and once the server is
+    leak, waits the delay it drew after each failure, and once the server is
     honest again, it answers."""
     device.start("--keep-alive", KEEP_ALIVE_S)
     device.wait_for_log("app.subscribed", ok=True)
@@ -365,10 +368,26 @@ def test_a_server_whose_packets_are_mutated_at_random(seed, device, link, mqtt_p
     mutation.cancel()
 
     assert mutation.records, "nothing was mutated"
+    waits_its_delays(device)
+    # The delays are random: 15 connections happen, more than 20 hardly ever.
     connects = len(mqtt_proxy.packets("CONNECT", sender="client")) - connects
-    assert connects <= 15, f"{connects} connections in {MUTATION_S:g} s: a loop"
+    assert connects <= 25, f"{connects} connections in {MUTATION_S:g} s: a loop"
     answers_ping_in_the_end(cloud, timeout=6 * KEEP_ALIVE_S)
     assert device.stop().code == 0
+
+
+def waits_its_delays(device) -> None:
+    """After each failure, the next attempt came no sooner than the delay
+    the failure was logged with (CONN-3)."""
+    failure = None
+    for event in device.log_events():
+        if event.event == "conn.failed":
+            failure = event
+        elif failure and event.event == "conn.state" and event.get("state") == "resolving":
+            waited = event.record.mono_time - failure.record.mono_time
+            delay = failure["delay_ms"] / 1000
+            assert waited >= delay - READ_LATE_S, f"tried again after {waited:.3f} s, not {delay:g} s"
+            failure = None
 
 
 def answers_ping_in_the_end(cloud, timeout: float) -> None:
