@@ -236,7 +236,7 @@ static void on_address(ref_modem_t *d, const char *text)
 
     if (strchr(text, ':') != NULL) {
         d->now.address = IOTC_HEALTH_ADDRESS_IPV6;
-    } else if (sscanf(text, "%u,%u.%u.", &id, &a, &b) == 3 && id == CID) {   /* NOLINT(cert-err34-c): three numbers or none */
+    } else if (sscanf(text, "%u,%u.%u.", &id, &a, &b) == 3 && id == CID) {
         const bool own = a == 10U || (a == 172U && b >= 16U && b < 32U) || (a == 192U && b == 168U) ||
                          (a == 100U && b >= 64U && b < 128U);
 
