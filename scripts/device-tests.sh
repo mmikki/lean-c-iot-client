@@ -1,24 +1,47 @@
 #!/bin/sh
-# The tests of an emulated device, the firmware (tests/firmware) or the Linux
-# system (tests/linux_vm), in parts at the same time, each in a container of
-# its own: most of their time is waiting for a device that starts. Each part
+# The tests of a device, the reference application (tests/system) or an
+# emulated one, the firmware (tests/firmware) or the Linux system
+# (tests/linux_vm), in parts at the same time, each in a container of
+# its own: most of their time is waiting. Each part
 # takes the next test that none has taken (tests/parts.py), so they end at
-# about the same time. On the host, after scripts/firmware.sh or
-# scripts/linux-vm.sh:
+# about the same time. On the host, after building the application, or
+# after scripts/firmware.sh or scripts/linux-vm.sh:
 #   scripts/device-tests.sh firmware|linux_vm [pytest's options]
-# IOTC_PARTS sets how many, 4 by default: each Linux device has 512 MB and two
-# processors. IOTC_FW names the firmware's build, build/fw by default.
+#   scripts/device-tests.sh system PRESET [NAME=value ...] [pytest's options]
+# The second runs PRESET's application, with these variables set.
+# IOTC_PARTS sets how many parts. By default 8 for the system tests, which
+# hardly use the processor, and 4 for the rest: each Linux device has 512 MB
+# and two processors, and EMQX takes much of both. IOTC_FW names the firmware's build, build/fw by default.
 set -eu
 cd "$(dirname "$0")/.."
 suite=$1
 shift
+kvm=0 many=4 vars="IOTC_FW=${IOTC_FW:-build/fw}" out=build/$suite san=0
 case "$suite" in
-firmware) kvm=0 ;;
+firmware) ;;
 linux_vm) kvm=1 ;;
+system)
+    preset=$1
+    shift
+    many=8
+    out=build/system-$preset
+    vars="IOTC_REF=build/$preset/iotc-ref"
+    case "$preset" in *311) vars="$vars IOTC_MQTT_V311=1" ;; esac
+    case "$preset" in *fwd) vars="$vars IOTC_FWD=1" ;; esac
+    case "$preset" in asan*) san=1 ;; esac
+    while :; do
+        case "${1:-}" in IOTC_BROKER=emqx) many=4 ;; esac
+        case "${1:-}" in
+        IOTC_BROKER=* | IOTC_TOKEN=*) out=$out-${1#*=} vars="$vars $1" ;;
+        IOTC_*=*) vars="$vars $1" ;;
+        *) break ;;
+        esac
+        shift
+    done
+    ;;
 *) echo "no such tests: $suite" >&2; exit 2 ;;
 esac
-parts=${IOTC_PARTS:-4}
-out=build/$suite
+parts=${IOTC_PARTS:-$many}
 taken=$out-taken
 # Once, before the parts: the container's image, if it has to be built.
 scripts/podman.sh true
@@ -26,7 +49,18 @@ rm -rf "$out"-[0-9]*.log "$out"-[0-9]*.xml "$taken"
 mkdir -p "$taken"
 n=1 pids=
 while [ "$n" -le "$parts" ]; do
-    IOTC_KVM=$kvm scripts/podman.sh env PYTHONPATH=tests IOTC_FW="${IOTC_FW:-build/fw}" IOTC_TAKEN="$taken" TTH_JOURNAL="$out-$n.db" \
+    reports=
+    if [ "$san" = 1 ]; then
+        # A folder for each part: a report is named by its process's number,
+        # which another part's can have too, and is the running test's.
+        logs=$out-san-$n
+        rm -rf "$logs"
+        mkdir -p "$logs"
+        reports="IOTC_SANITIZER_LOGS=/work/$logs ASAN_OPTIONS=log_path=/work/$logs/asan:detect_leaks=1"
+        reports="$reports UBSAN_OPTIONS=log_path=/work/$logs/ubsan:print_stacktrace=1"
+    fi
+    # shellcheck disable=SC2086  # words
+    IOTC_KVM=$kvm scripts/podman.sh env PYTHONPATH=tests $vars $reports IOTC_TAKEN="$taken" TTH_JOURNAL="$out-$n.db" \
         python3 -m pytest -p no:cacheprovider -p parts -q --durations=5 --junit-xml="$out-$n.xml" \
         "tests/$suite" "$@" > "$out-$n.log" 2>&1 &
     pids="$pids $!"
@@ -43,7 +77,8 @@ for pid in $pids; do
     n=$((n + 1))
 done
 # Every test that was collected was taken, and reported by the part that took it.
-all=$(scripts/podman.sh python3 -m pytest -p no:cacheprovider -q --collect-only "tests/$suite" "$@" | grep -c '::')
+# shellcheck disable=SC2086
+all=$(scripts/podman.sh env $vars python3 -m pytest -p no:cacheprovider -q --collect-only "tests/$suite" "$@" | grep -c '::')
 ran=$(cat "$out"-[0-9]*.xml | grep -o '<testcase ' | wc -l)
 echo "--- $ran of $all tests ran"
 [ "$ran" -ge "$all" ] && [ "$all" -gt 0 ] || failed=1

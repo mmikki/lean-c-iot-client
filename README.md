@@ -151,7 +151,7 @@ tests/linux_vm/   the Linux device's tests, in QEMU
 tests/fuzz/       fuzz targets and their seeds
 tests/size/       the code-size build (MEM-2)
 tests/log/        a compact log and its decoding
-scripts/          check.sh, device-tests.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
+scripts/          check.sh, device-tests.sh, unit-tests.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
 ```
 
 [docs/architecture.md](docs/architecture.md), section 3, has the full

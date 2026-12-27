@@ -1,15 +1,16 @@
 # Every check a change must pass: scripts/check.sh, in the same container
 # as on a developer's machine (README.md, "Building and checking"). Its
-# default steps are split over three jobs that run at the same time, so a
+# default steps are split over four jobs that run at the same time, so a
 # change waits for the slowest, not their sum:
 # - check: the contract, the builds, unit tests, coverage, fuzzing, size
 #   and static analysis (TEST-1);
 # - system: the system tests against Mosquitto, for both MQTT versions and
 #   the forwarder (TEST-2);
-# - device: the system tests with the key in a software TPM, and the two
-#   emulated devices in QEMU, the firmware and the Linux system.
-# Beside them, the job emqx runs the step emqx: the system tests marked
-# emqx against EMQX (docs/api-design.md, section 27); and the job
+# - device: the two emulated devices in QEMU, the firmware and the Linux
+#   system.
+# Beside them, the job emqx runs the system tests' two other variants, those
+# marked emqx against EMQX (docs/api-design.md, section 27), and all with the
+# key in a software TPM (the default step tpm); and the job
 # sanitizers the step sanitizers: the unit and system tests on builds with
 # the address, leak and undefined behaviour sanitizers
 # (docs/test-strategy.md, section 6). The jobs arm64 and arm64-tpm run the
@@ -50,9 +51,9 @@ jobs:
           - name: system
             steps: system
           - name: device
-            steps: tpm firmware linux
+            steps: firmware linux
           - name: emqx
-            steps: emqx
+            steps: emqx tpm
           - name: sanitizers
             steps: sanitizers
           - name: arm64
