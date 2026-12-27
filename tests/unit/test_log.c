@@ -71,6 +71,7 @@ static void test_states_reasons_and_operations_are_named_as_their_enums(void)
 
     names_are(IOTC_KEY_STATE, states, COUNT(states));
     names_are(IOTC_KEY_REASON, reasons, COUNT(reasons));
+    TEST_ASSERT_EQUAL_UINT(COUNT(reasons), IOTC_REASONS);   /* else iotc_stats_t's ended is too short */
     names_are(IOTC_KEY_OPERATION, operations, COUNT(operations));
     names_are(IOTC_KEY_DETAIL, details, COUNT(details));
 }

@@ -165,11 +165,14 @@ typedef enum {
     IOTC_REASON_TLS_RECORD          /* the server sent more at once than the TLS receive buffer holds */
 } iotc_reason_t;
 
-/* Counters (LOG-5) and the loop's timing (EVT-8). */
+/* How many values iotc_reason_t has, IOTC_REASON_NONE among them. */
+#define IOTC_REASONS 17
+
+/* Counters (LOG-5) and the loop's timing (EVT-8), from iotc_init() on. */
 typedef struct {
     uint32_t connects;              /* attempts, from a lookup on */
     uint32_t connect_failures;      /* attempts that never reached CONNECTED */
-    uint32_t published;
+    uint32_t published;             /* messages sent, at QoS 1 once acknowledged; the modules' too */
     uint32_t received;
     uint32_t dropped;               /* too large to receive (MQTT-8) */
     uint32_t gated;                 /* received while the gate was shut, and dropped (REG-15) */
@@ -177,12 +180,30 @@ typedef struct {
     uint32_t steps;
     uint32_t last_step_us;          /* iotc_step()'s time, to the PAL clock's ms */
     uint32_t longest_step_us;
+    uint32_t not_published;         /* taken, then refused, failed or expired: with published, every
+                                     * IOTC_EV_PUBLISHED */
+    /* Attempts and connections ended, by iotc_reason_t. Together they are
+     * connects, less one while there is an attempt or a connection. */
+    uint32_t ended[IOTC_REASONS];
 } iotc_stats_t;
+
+/* The longest and the shortest since the last iotc_peaks_take(). 0: not
+ * measured; a wait of less than 1 ms counts as 1. */
+typedef struct {
+    uint32_t rtt_min_ms;            /* from a PINGREQ to its PINGRESP */
+    uint32_t rtt_max_ms;
+    uint32_t ack_max_ms;            /* from a QoS 1 publish, as last sent, to its PUBACK; one that never
+                                     * came counts as the wait for it, IOTC_ACK_TIMEOUT_MS */
+    uint32_t longest_step_us;       /* as iotc_stats_t's: 0 is less than the clock can tell */
+} iotc_peaks_t;
 
 /* Any task. No lock: from another task than the client's, each of
  * iotc_stats()'s numbers is whole, but not all may be from the same step. */
 iotc_conn_state_t iotc_state(const iotc_t *c);
 void iotc_stats(const iotc_t *c, iotc_stats_t *out);
+/* The client's task only. Gives the peaks and starts new ones, so it has one
+ * caller: a module that reports them, or else the application. */
+void iotc_peaks_take(iotc_t *c, iotc_peaks_t *out);
 /* The IDevID's subject serialNumber (ID-10), after iotc_init(). */
 const char *iotc_serial(const iotc_t *c);
 

@@ -169,6 +169,7 @@ struct iotc {
     char serial[IOTC_SERIAL_MAX + 1];  /* the IDevID's serialNumber (ID-10) */
 
     iotc_stats_t stats;
+    iotc_peaks_t peaks;         /* since iotc_peaks_take() */
 };
 
 #endif /* IOTC_PRIVATE_H */

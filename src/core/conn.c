@@ -194,6 +194,9 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
 #endif
     delay = why == IOTC_REASON_APP ? 0U : next_delay(c, stable, &refusal);
 
+    if (c->state != IOTC_BACKOFF) {   /* between two attempts, iotc_disconnect() ends none */
+        c->stats.ended[why]++;
+    }
     if (was_connected) {
         count_connected(c);
     } else if (why != IOTC_REASON_APP) {

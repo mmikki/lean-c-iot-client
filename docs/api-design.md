@@ -114,6 +114,7 @@ may come from:
 |---|---|---|
 | `iotc_init()`, `iotc_attach()`, the model's init (`iotc_recon_init()` or `iotc_cfg_simple_init()`), then `iotc_reg_init()` | the client's task, before the first step | directly |
 | `iotc_step()` | the client's task only | directly, from the platform loop |
+| `iotc_peaks_take()` | the client's task only, one caller | directly: it starts the peaks again |
 | `iotc_connect()`, `iotc_disconnect()`, `iotc_publish()`, `iotc_subscribe()`, `iotc_unsubscribe()` | any task, and callbacks | checked at once, then queued; the loop does the work (API-2) |
 | `iotc_state()`, `iotc_stats()` | any task | a copy, taken without a lock: from another task than the client's, the numbers may be from two steps (section 47.6) |
 | `iotc_module_publish()`, `iotc_module_gate()` | modules, in the loop | directly |
@@ -189,6 +190,9 @@ unsigned int  iotc_wait_for(const iotc_t *c);
 iotc_conn_state_t iotc_state(const iotc_t *c);
 void              iotc_stats(const iotc_t *c, iotc_stats_t *out);   /* LOG-5, EVT-8 */
 const char       *iotc_serial(const iotc_t *c);  /* the IDevID's serialNumber (ID-10) */
+
+/* The client's task only. */
+void              iotc_peaks_take(iotc_t *c, iotc_peaks_t *out);    /* HLT-3 (section 47) */
 ```
 
 ### 4.3 Publish and subscribe
@@ -761,7 +765,7 @@ Each step ends with its tests green, and each builds on the one before:
     optimisation as an option (section 44).
 34. ~~**The emulated Linux device's TPM**~~ done (section 45).
 35. **The Linux client on arm64:** two jobs, on trial (section 46).
-36. **The missing counters** for the health report: planned (section 47).
+36. ~~**The missing counters**~~ for the health report: done (section 47).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -783,7 +787,7 @@ comes up.
 | The arm64 jobs required before a merge | Five pull requests on trial first, then a change of the ruleset | 46.6, 46.7 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report: the missing counters, then the module | What a device tells of itself, so that operations see field problems. The contract is done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | Section 47, the counters; [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report's module | What a device tells of itself, so that operations see field problems. The contract and the client's counters are done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -7974,7 +7978,7 @@ typedef struct {
 - **`connect_failures` stays.** With it, the cloud can tell failed attempts from lost connections where a reason fits both, as `lost` does.
 - **`not_published` is counted where the result is reported,** in one place, together with `published`. So the two add up to the `IOTC_EV_PUBLISHED` events. What `iotc_publish()` refuses at once isn't counted: the caller has that answer, and the message was never taken. The client's own messages count in both, as in `published` today; the schema's text will say so.
 - **32 bits each.** 16 would save 34 B, but a device that fails every few seconds passes 65,535 within days, and the cloud's difference would be wrong.
-- **`IOTC_REASONS` is a macro, not a value of the enum:** a `switch` over every reason then needs no case for it. The build stops if it doesn't match the last reason.
+- **`IOTC_REASONS` is a macro, not a value of the enum:** a `switch` over every reason then needs no case for it. A unit test (`test_log.c`) compares it with the reasons' names in the log.
 
 ### 47.4 Peaks, since they were last taken
 
@@ -8047,5 +8051,5 @@ All four as proposed.
 
 ### 47.9 Sub-steps
 
-- **47a:** the time connected, with its test, and the text about the lock.
-- **47b:** the counters and the peaks, with their tests; HLT-3 and LOG-5 are then done.
+- **47a, done (2026-12-27):** the time connected, with its test, and the text about the lock.
+- **47b, done (2026-12-27):** the counters and the peaks, with their tests; HLT-3 and LOG-5 are done. The unit tests' shared fixture checks the two sums of 47.3 after every test that uses it, so also after the ends and results that the older tests bring about.

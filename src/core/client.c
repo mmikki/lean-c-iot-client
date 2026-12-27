@@ -308,6 +308,9 @@ iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
     if (took_us > c->stats.longest_step_us) {
         c->stats.longest_step_us = took_us;
     }
+    if (took_us > c->peaks.longest_step_us) {
+        c->peaks.longest_step_us = took_us;
+    }
     return IOTC_OK;
 }
 
@@ -340,6 +343,12 @@ void iotc_stats(const iotc_t *c, iotc_stats_t *out)
     if (c->state == IOTC_CONNECTED || c->state == IOTC_DISCONNECTING) {
         out->connected_s += (c->connected_ms + (c->now_ms - c->up_ms)) / 1000U;   /* the connection now */
     }
+}
+
+void iotc_peaks_take(iotc_t *c, iotc_peaks_t *out)
+{
+    *out = c->peaks;
+    memset(&c->peaks, 0, sizeof(c->peaks));
 }
 
 const char *iotc_serial(const iotc_t *c)

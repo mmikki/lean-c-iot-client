@@ -350,9 +350,8 @@ those differ from product to product, and a held device can't send them.
 
 ## 9. What is next
 
-1. The client's missing counters: `ended` (today only the last reason is
-   known), `not_published`, `rtt_min_ms`, `rtt_max_ms` and `ack_max_ms`; and
-   peaks that begin again (HLT-3).
+1. ~~The client's missing counters~~ done (HLT-3; [api-design.md](api-design.md),
+   section 47).
 2. The module and its `health` domain (HLT-2, HLT-5).
 3. The report in both reference applications, with a simulated modem in the
    tests.

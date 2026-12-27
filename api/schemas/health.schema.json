@@ -26,13 +26,13 @@
         },
         "connected_s": { "x-number": 3, "description": "Time connected in all, the connection now included.", "$ref": "#/definitions/count" },
         "published": { "x-number": 4, "description": "Messages sent, at QoS 1 once acknowledged. The client's own, such as registrations and these reports, count too: compare `app` with `app`, not with this.", "$ref": "#/definitions/count" },
-        "not_published": { "x-number": 5, "description": "Messages taken from the application and given up.", "$ref": "#/definitions/count" },
+        "not_published": { "x-number": 5, "description": "Messages taken and given up: refused by the server, failed or expired. The client's own count too, as in `published`. One that the application's call refused at once was never taken.", "$ref": "#/definitions/count" },
         "received": { "x-number": 6, "$ref": "#/definitions/count" },
         "dropped": { "x-number": 7, "description": "Received, and too large for the device (MQTT-8).", "$ref": "#/definitions/count" },
         "gated": { "x-number": 8, "description": "Received while the gate was shut, and dropped (REG-15).", "$ref": "#/definitions/count" },
         "rtt_min_ms": { "x-number": 9, "description": "The shortest time from a PINGREQ to its PINGRESP since the last acknowledged report: the network, without the cloud's work. Absent if no ping was needed.", "$ref": "#/definitions/count" },
         "rtt_max_ms": { "x-number": 10, "description": "The longest.", "$ref": "#/definitions/count" },
-        "ack_max_ms": { "x-number": 11, "description": "The longest wait for a PUBACK since the last acknowledged report: the network and the cloud's work.", "$ref": "#/definitions/count" },
+        "ack_max_ms": { "x-number": 11, "description": "The longest wait for a PUBACK since the last acknowledged report: the network and the cloud's work. One that never came counts as the client's limit, 30 s by default.", "$ref": "#/definitions/count" },
         "longest_step_us": { "x-number": 12, "description": "The client's longest step since the last acknowledged report (EVT-8).", "$ref": "#/definitions/count" }
       },
       "additionalProperties": false
