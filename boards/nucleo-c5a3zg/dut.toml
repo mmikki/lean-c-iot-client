@@ -35,5 +35,6 @@ plain_lines = true
 # in QEMU. power, which every process has: the harness kills and starts the
 # runner, which resets the board but doesn't cut its power. True power
 # cycling through uhubctl is the runner's to do, if the bench needs it: a
-# board DUT could, but has no exit code.
+# board DUT could, but has no exit code. No host-flash: that is QEMU's, so
+# the tests that need it are skipped (architecture, section 10.3).
 capabilities = ["ethernet", "exit"]

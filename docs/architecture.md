@@ -658,12 +658,11 @@ analysis, the system tests and the firmware tests in QEMU.
     a file on the host, which the firmware opens through semihosting
     (`flash_file`, `chip_file`). They are all of the boot loader's, the
     update's, the reconciliation's, the monitor's and the restart's tests,
-    and one each in `test_ref.py` and `test_memory.py`. Nothing marks them,
-    so on the board they would fail, not be skipped. They need a capability
-    of their own that only QEMU's DUT file has (such as `host-flash`), and
-    then, one by one, the board's own flash in place of the file where that
-    shows something new. The power cuts at a chosen flash operation stay
-    QEMU's.
+    and one each in `test_ref.py` and `test_memory.py`. They say so with
+    `needs("host-flash")`, a capability that only QEMU's DUT file has, and
+    are skipped on the board. Left to do: one by one, the board's own flash
+    in place of the file where that shows something new. The power cuts at
+    a chosen flash operation stay QEMU's.
   - **The container:** `scripts/podman.sh` passes no USB device and no
     network of the bench's into it, and the image has neither probe-rs nor
     uhubctl. Decide whether the bench's tests run in it, with these added,

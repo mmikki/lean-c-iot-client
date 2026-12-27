@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from system_conftest import COMMAND, SERIAL, logged
 from test_restart import registered, why
+
+pytestmark = pytest.mark.needs("host-flash")
 
 CHECK, CHECK_ACK = f"d2c/{SERIAL}/check", f"c2d/{SERIAL}/check/ack"
 CHECK_S, RESTART_S, LONGEST_S = 3, 10, 25

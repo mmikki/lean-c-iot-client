@@ -11,6 +11,8 @@ from test_bootloader import damaged
 from test_restart import CUT_EXIT
 from updatable import refused, report
 
+pytestmark = pytest.mark.needs("host-flash")
+
 HANGS = b"\xfe\xe7"  # b .
 CRASHES = b"\x00\xde"  # udf #0
 USAGE_FAULT = 93  # QEMU's end (boards/mps2-an386/startup.c); on a board, a reset

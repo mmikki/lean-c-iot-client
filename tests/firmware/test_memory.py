@@ -170,7 +170,7 @@ def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
         (second["heap_peak"], last["heap_peak"])
 
 
-@pytest.mark.needs("exit")
+@pytest.mark.needs("exit", "host-flash")
 def test_with_reconciliation_and_the_store(device, link, handler, cloud, tmp_path):
     """The PAL with its store, and the client task's stack, with LittleFS
     formatting a new flash at the start and writing a change."""

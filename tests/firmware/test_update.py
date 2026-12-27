@@ -13,6 +13,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from system_conftest import logged
 from updatable import refused, report
 
+pytestmark = pytest.mark.needs("host-flash")
+
 
 @pytest.mark.parametrize("result", ["stored", "hold"], ids=["in service", "held"])
 def test_an_update_runs_on_trial_and_stays(result, updatable, request):

@@ -9,6 +9,8 @@ import shutil
 import pytest
 from system_conftest import COMMAND, MAINT, logged
 
+pytestmark = pytest.mark.needs("host-flash")
+
 CUT_EXIT = 75  # flash_file.h, FLASH_FILE_CUT_EXIT
 HANG_CLIENT, HANG_TELEMETRY = 1, 2  # app/freertos/iotc_ref_fw.c
 
