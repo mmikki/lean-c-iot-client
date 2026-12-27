@@ -34,9 +34,8 @@ This has three consequences:
 | **4. The device, emulated** | The device's own software: its platform layer, network stack, token and storage, its memory figures, and the tests that need the firmware's exit code | QEMU x86-64 virtual machine, with systemd, the shipped unit and a TPM, done | QEMU `mps2-an386`, done | Every change |
 | **5. The device itself** | The board port (drivers, clocks, flash), real timings, the key store's hardware, physical inputs and outputs, and long runs | Raspberry Pi 5 with a TPM 2.0 module, planned | NUCLEO-C5A3ZG, planned | Pushes to main, nightly, and before a release |
 
-Status on 2026-12-26: levels 1 to 4 run on every change. The arm64 jobs
-don't block a merge yet ([api-design.md](api-design.md), section 46). The hardware
-bench, level 5, is planned in [architecture.md](architecture.md),
+Status on 2026-12-27: levels 1 to 4 run on every change, and block a merge.
+The hardware bench, level 5, is planned in [architecture.md](architecture.md),
 section 10.3.
 
 ```mermaid
@@ -199,8 +198,8 @@ flowchart LR
 ```
 
 - **Every pull request** runs levels 1 to 4 on GitHub's hosted runners,
-  as `scripts/check.sh` (seven jobs at the same time), and must pass them
-  to merge, but for the two on arm64, which are on trial. They need no hardware, so a change never waits for the bench.
+  as `scripts/check.sh` (eight jobs at the same time), and must pass them
+  to merge. They need no hardware, so a change never waits for the bench.
 - **The bench** runs level 5 on pushes to main, nightly, and by hand
   before a release. Its result doesn't block a merge: one bench serves
   every change, and a bench that is down shouldn't stop the work.
