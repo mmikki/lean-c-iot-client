@@ -316,9 +316,12 @@ def broker(
 def logged(journal, event: str, after: int, timeout: float = 5, **fields) -> Record:
     """The device's first log event with these fields after journal record
     `after`: unlike Device.wait_for_log, which reads on from the last
-    event it returned, it can look back to a point the test marked."""
+    event it returned, it can look back to a point the test marked, and
+    with 0 to the test's start: the journal holds the tests before it too."""
+    test = journal.test_id
     record = journal.wait(
-        lambda r: r.channel == "device" and r.type == "log.event" and r.attributes.get("event") == event
+        lambda r: r.test_id == test and r.channel == "device" and r.type == "log.event"
+        and r.attributes.get("event") == event
         and all(r.attributes.get(k) == v for k, v in fields.items()),
         after=after, timeout=timeout,
     )  # fmt: skip
