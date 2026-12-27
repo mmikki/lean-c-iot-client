@@ -136,7 +136,8 @@ class Device(Firmware):
 
     def check_starts(self) -> None:
         starts = len(self.dut.log.log_events("app.started"))
-        asked = len([r for r in self.dut.log.journal.records() if r.type == "dut.started"])
+        journal = self.dut.log.journal   # the tests' before this one too
+        asked = len([r for r in journal.records() if r.test_id == journal.test_id and r.type == "dut.started"])
         assert starts <= asked + self.expected_restarts, f"the firmware started {starts} times, asked to {asked}"
 
     def start(self, **settings: str | int | bytes | list[bytes]) -> Record:
