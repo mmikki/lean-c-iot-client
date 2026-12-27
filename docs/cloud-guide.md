@@ -650,6 +650,10 @@ reason, the device waits its long delay before it comes back (CONN-9).
   domain only if its application gives it: look for it in its state report.
 - **Take the difference of two reports.** The counters run from the
   device's start. If `uptime_s` got smaller, it has restarted: begin again.
+- **What isn't there isn't 0.** The modem's levels come only when they are
+  new, and a modem in much trouble may leave out its longest lists
+  (`tech_s` first, then `pdp_causes` and `rejects`) for want of room. They
+  count on, and come back in a later report.
 - **Compare like with like:** by `link.type`, then by `tech` and `operator`,
   and by the software's version from the registration. Many devices with
   the same problem at once point at the network, a release or your own

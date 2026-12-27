@@ -287,6 +287,13 @@ iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)
     return p->health != NULL ? p->health(w) : IOTC_OK;
 }
 
+iotc_status_t pal_segments(iotc_pal_t *p, uint32_t *sent, uint32_t *resent)
+{
+    *sent = p->segments_sent;
+    *resent = p->segments_resent;
+    return p->segments_known ? IOTC_OK : IOTC_E_NOT_FOUND;
+}
+
 /* --- Storage (CFG-6) ------------------------------------------------------------- */
 
 static int record_index(const iotc_pal_t *p, const char *name)

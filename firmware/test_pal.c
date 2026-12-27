@@ -171,6 +171,24 @@ static void test_a_close_lets_what_was_sent_go_out(void)
     TEST_ASSERT_FALSE(iotc_pal_freertos_closing(&pal));
 }
 
+/* HLT-6: Plus-TCP's trace macro sees what goes out (pal/freertos/segments.h).
+ * QEMU's network loses nothing. */
+static void test_the_segments_are_counted(void)
+{
+    uint32_t before = 0;
+    uint32_t sent = 0;
+    uint32_t resent = 7;
+    uint8_t buf[16];
+
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_segments(&pal, &before, &resent));
+    TEST_ASSERT_EQUAL_INT(0, connect_to(peer_port));
+    TEST_ASSERT_EQUAL_INT(5, pal_sock_send(&pal, (const uint8_t *)"hello", 5));
+    TEST_ASSERT_EQUAL_INT(3, recv_waiting(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_segments(&pal, &sent, &resent));
+    TEST_ASSERT_EQUAL_UINT32(before + 1U, sent);
+    TEST_ASSERT_EQUAL_UINT32(0, resent);
+}
+
 /* --- Waiting and waking ---------------------------------------------------- */
 
 static void test_the_wait_ends_at_its_deadline(void)
@@ -420,6 +438,7 @@ static void test_task(void *arg)
     RUN_TEST(test_no_socket_is_an_error_not_a_crash);
     RUN_TEST(test_an_ipv6_address_is_refused);
     RUN_TEST(test_a_close_lets_what_was_sent_go_out);
+    RUN_TEST(test_the_segments_are_counted);
     RUN_TEST(test_the_wait_ends_at_its_deadline);
     RUN_TEST(test_a_deadline_already_past_doesnt_wait);
     RUN_TEST(test_a_wake_from_another_task_ends_the_wait);

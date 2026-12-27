@@ -6,7 +6,7 @@
  * api/schemas/health.schema.json.
  *
  * It takes the client's peaks (iotc_peaks_take()), so the application
- * doesn't. The platform layer needs pal_health().
+ * doesn't. The platform layer needs pal_health() and pal_segments().
  */
 #ifndef IOTC_HEALTH_H
 #define IOTC_HEALTH_H
@@ -44,6 +44,22 @@ typedef struct {
     size_t n_sections;
     uint32_t interval_s;                    /* 0: IOTC_HEALTH_INTERVAL_S */
 } iotc_health_config_t;
+
+/* What the device is connected with (HLT-6). */
+typedef enum {
+    IOTC_HEALTH_LINK_ETHERNET = 1,
+    IOTC_HEALTH_LINK_CELLULAR,
+    IOTC_HEALTH_LINK_WIFI,
+    IOTC_HEALTH_LINK_OTHER
+} iotc_health_link_t;
+
+/* The modem's part (iotc_health_modem.h), through which a product without
+ * a modem doesn't link it. Private. */
+typedef struct {
+    iotc_status_t (*write)(iotc_json_writer_t *w, void *part);
+    void (*give_times)(void *part);     /* under pal_lock(), as the next */
+    void (*arrived)(void *part);
+} iotc_health_part_t;
 
 /* A problem's place. Private. */
 typedef struct {
@@ -93,6 +109,22 @@ typedef struct {
     uint32_t expected;
     uint32_t done;
     iotc_health_item_t problems[IOTC_HEALTH_PROBLEMS];
+    struct {
+        uint8_t type;               /* iotc_health_link_t; 0: nobody has said */
+        bool said;                  /* by iotc_health_link(), so the modem's state doesn't count */
+        bool up;
+        bool down;                  /* lost, and not yet back */
+        bool lost_new;              /* the loop has yet to give it its time */
+        bool back_new;
+        uint32_t downs;
+        uint32_t down_s;            /* without the outage that goes on */
+        uint32_t since_s;
+        uint32_t switches;
+    } link;
+
+    /* Set once, by iotc_health_modem_init(). */
+    void *modem;
+    const iotc_health_part_t *modem_part;
 
     char payload[IOTC_HEALTH_PAYLOAD_MAX];
 } iotc_health_t;
@@ -116,5 +148,12 @@ void iotc_health_work(iotc_health_t *h, uint32_t expected, uint32_t done);
  * IOTC_E_ARG for a code that the contract doesn't take, and IOTC_E_FULL for
  * a ninth problem at the same time. */
 iotc_status_t iotc_health_problem(iotc_health_t *h, const char *code, bool active);
+
+/* Any task (HLT-6). What the device uses now, and whether it has a network
+ * there: at the start, and at each change. Another type than before counts
+ * as a switch. Without a network from the start isn't a loss: every modem
+ * needs some seconds. A device whose modem is its only connection needn't
+ * call it: the modem's part says it (iotc_health_modem.h). */
+void iotc_health_link(iotc_health_t *h, iotc_health_link_t type, bool up);
 
 #endif /* IOTC_HEALTH_H */

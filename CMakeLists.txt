@@ -271,8 +271,8 @@ target_compile_options(iotc_recon PRIVATE ${IOTC_WARNINGS})
 
 # The health report's module (HLT-2; api-design.md, section 48): optional,
 # on the public API and the module interface only. The platform layer of a
-# program that links it has pal_health().
-add_library(iotc_health STATIC src/health/health.c src/health/report.c)
+# program that links it has pal_health() and pal_segments().
+add_library(iotc_health STATIC src/health/health.c src/health/report.c src/health/modem.c)
 target_include_directories(iotc_health PUBLIC include pal/include)
 target_link_libraries(iotc_health PUBLIC iotc_json coremqtt)
 target_compile_options(iotc_health PRIVATE ${IOTC_WARNINGS})
@@ -280,6 +280,13 @@ target_compile_options(iotc_health PRIVATE ${IOTC_WARNINGS})
 add_library(iotc_health_recon STATIC src/health/domain.c)
 target_link_libraries(iotc_health_recon PUBLIC iotc_health iotc_recon)
 target_compile_options(iotc_health_recon PRIVATE ${IOTC_WARNINGS})
+
+# The reference application's example driver for a modem (app/ref_modem.h;
+# api-design.md, section 49.8).
+add_library(iotc_ref_modem STATIC app/ref_modem.c)
+target_include_directories(iotc_ref_modem PUBLIC app)
+target_link_libraries(iotc_ref_modem PUBLIC iotc_health)
+target_compile_options(iotc_ref_modem PRIVATE ${IOTC_WARNINGS})
 
 # LittleFS, as it is, for the FreeRTOS PAL's store (CFG-6, RCN-14;
 # api-design.md, section 24): no heap, no prints. Its asserts stay on in
@@ -312,7 +319,8 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pkg_check_modules(CARES REQUIRED IMPORTED_TARGET libcares)
     find_package(Threads REQUIRED)
-    add_library(iotc_pal_linux STATIC pal/linux/iotc_pal_linux.c pal/linux/proxy.c pal/linux/resolver.c pal/linux/store.c)
+    add_library(iotc_pal_linux STATIC pal/linux/iotc_pal_linux.c pal/linux/proxy.c pal/linux/resolver.c pal/linux/segments.c
+        pal/linux/store.c)
     target_include_directories(iotc_pal_linux PUBLIC pal/linux)
     target_include_directories(iotc_pal_linux SYSTEM PRIVATE ${P11KIT_INCLUDE_DIRS})   # C_GetFunctionList's type
     target_link_libraries(iotc_pal_linux PUBLIC iotc_json iotc_log_json PRIVATE PkgConfig::CARES Threads::Threads
@@ -343,7 +351,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The reference application (api-design.md, sections 14 and 25), one
     # for each configuration model: iotc-ref, reconciled, the default, and
     # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
-    set(ref_linux app/linux/ref_notify.c app/linux/ref_heard.c)
+    set(ref_linux app/linux/ref_notify.c app/linux/ref_heard.c app/linux/ref_tty.c)
     add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c ${ref_linux})
     target_link_libraries(iotc-ref PRIVATE iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c ${ref_linux})
@@ -354,6 +362,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(iotc-ref-next PRIVATE iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     target_compile_definitions(iotc-ref-next PRIVATE APP_VERSION="1.1.0")
     foreach(app iotc-ref iotc-ref-simple iotc-ref-next)
+        target_link_libraries(${app} PRIVATE iotc_ref_modem)
         target_compile_options(${app} PRIVATE ${IOTC_WARNINGS})
         if(IOTC_MEASURE)
             target_compile_definitions(${app} PRIVATE IOTC_REF_MEASURE)

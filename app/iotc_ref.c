@@ -19,6 +19,7 @@
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
  *            [--io sim] [--io-fail-every N] [--update-socket PATH]
  *            [--monitor-check S] [--monitor-record PATH] [--health]
+ *            [--modem DEVICE]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
@@ -90,7 +91,10 @@
  * each hour on d2c/{serial}/health. Its work is the telemetry messages due,
  * and those with every reading in them; a sensor that fails is its problem
  * "sensor_read". With --register, the cloud's reconciled "health" domain
- * sets the interval.
+ * sets the interval. --modem DEVICE adds the connection and the modem to it:
+ * an example driver (app/ref_modem.h) watches a Quectel BG95 on that serial
+ * port, as if it carried the client's connection, which still goes over the
+ * computer's own network.
  *
  * --telemetry-serial publishes telemetry, and --command-serial subscribes to
  * commands, under another serial number than the device's own, for the
@@ -128,6 +132,7 @@
 #include "ref_maint.h"
 #include "ref_monitor.h"
 #include "linux/ref_heard.h"
+#include "linux/ref_tty.h"
 #include "linux/ref_update.h"
 #include "linux/ref_notify.h"
 #ifdef IOTC_REF_FWD
@@ -200,6 +205,7 @@ static void *fwd_memory;
 static const char *forwarder;           /* --forwarder FILE */
 static iotc_health_t health_module;
 iotc_health_t *health;                  /* --health; NULL without */
+static iotc_health_modem_t modem;       /* --modem */
 
 /* --- The application's log lines ----------------------------------------------- */
 
@@ -435,6 +441,9 @@ static void on_event(void *ctx, const iotc_event_t *e)
         break;
     }
     case IOTC_EV_PUBLISHED:
+        if (e->u.published.result == IOTC_PUB_ACKNOWLEDGED) {
+            ref_tty_radio_on();
+        }
         for (int i = 0; i < SLOTS; i++) {
             if (slots[i].busy && slots[i].id == e->u.published.id) {
                 slots[i].busy = false;   /* the buffer is ours again */
@@ -619,13 +628,21 @@ static void tell_health(const char *telemetry, size_t len)
 }
 
 /* After iotc_init(), before the configuration model, which takes its domain. */
-static iotc_status_t start_health(void)
+static iotc_status_t start_health(const char *modem_port)
 {
     iotc_health_config_t hc;
+    iotc_status_t status;
 
     memset(&hc, 0, sizeof(hc));   /* hourly, and no sections of its own */
     health = &health_module;
-    return iotc_health_init(health, &client, &hc);
+    status = iotc_health_init(health, &client, &hc);
+    if (status == IOTC_OK && modem_port != NULL) {
+        status = iotc_health_modem_init(&modem, health);
+        if (status == IOTC_OK && !ref_tty_start(modem_port, &modem)) {
+            status = IOTC_E_INTERNAL;
+        }
+    }
+    return status;
 }
 
 /* After the configuration model, whose config section it writes. */
@@ -852,7 +869,8 @@ int main(int argc, char **argv)
         { "io", required_argument, NULL, 'I' }, { "io-fail-every", required_argument, NULL, 'E' },
         { "storage-retry-ms", required_argument, NULL, 'G' },
         { "update-socket", required_argument, NULL, 'Y' }, { "monitor-check", required_argument, NULL, 'J' },
-        { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' }, { NULL, 0, NULL, 0 },
+        { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' },
+        { "modem", required_argument, NULL, 'Q' }, { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -877,6 +895,7 @@ int main(int argc, char **argv)
     uint32_t check_every_s = 0;
     bool asks = false;
     bool reports_health = false;
+    const char *modem_port = NULL;
     const char *io_kind = NULL;
     uint32_t io_fail_every = 0;
     iotc_status_t status;
@@ -941,6 +960,7 @@ int main(int argc, char **argv)
         case 'J': check_every_s = number(optarg); asks = true; break;
         case 'O': monitor_record = optarg; break;
         case 'H': reports_health = true; break;
+        case 'Q': modem_port = optarg; break;
         case 'E': io_fail_every = number(optarg); break;
         case 'W':
             will.topic = optarg;
@@ -958,6 +978,9 @@ int main(int argc, char **argv)
     }
     if (asks && (check_every_s == 0U || !registering)) {
         return config_error("--monitor-check: seconds, with --register");
+    }
+    if (modem_port != NULL && !reports_health) {
+        return config_error("--modem: with --health");
     }
     if (io_kind != NULL) {
         ref_io_sim(&sim_table, &sim, io_fail_every, on_led);
@@ -1029,7 +1052,7 @@ int main(int argc, char **argv)
     }
 #endif
     if (status == IOTC_OK && reports_health) {
-        status = start_health();
+        status = start_health(modem_port);
     }
     if (status == IOTC_OK && registering) {
         const void *fwd_domain = NULL;
@@ -1168,6 +1191,7 @@ int main(int argc, char **argv)
         free(fwd_memory);
     }
 #endif
+    ref_tty_stop();
     iotc_pal_linux_free(&pal);
     for (size_t i = 0; i < cfg.trust.n_anchors; i++) {
         free((void *)(uintptr_t)anchors[i].data);

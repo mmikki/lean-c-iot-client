@@ -113,11 +113,36 @@ set_tests_properties(health_reports PROPERTIES FIXTURES_REQUIRED health_reports)
 # Its calls from other tasks (48.3), on real threads: the module alone, on
 # a client that the test plays. Not under the thread sanitizer, which can't
 # start in the container: it needs the addresses not to be random.
+add_library(played_client STATIC played_client.c)
+target_compile_definitions(played_client PRIVATE _GNU_SOURCE)
+target_link_libraries(played_client PUBLIC iotc_health unity pthread)
+target_compile_options(played_client PRIVATE ${IOTC_WARNINGS})
 add_executable(test_health_threads test_health_threads.c)
 target_compile_definitions(test_health_threads PRIVATE _GNU_SOURCE)
 target_compile_options(test_health_threads PRIVATE ${IOTC_WARNINGS})
-target_link_libraries(test_health_threads PRIVATE iotc_health unity pthread)
+target_link_libraries(test_health_threads PRIVATE played_client)
 add_test(NAME test_health_threads COMMAND test_health_threads)
+# The connection's and the modem's parts (49), on the same played client;
+# and the example driver, against a simulated modem that knows the truth.
+foreach(name test_health_modem test_ref_modem)
+    add_executable(${name} ${name}.c)
+    target_compile_definitions(${name} PRIVATE HEALTH_REPORTS="${CMAKE_CURRENT_BINARY_DIR}/${name}.jsonl")
+    target_compile_options(${name} PRIVATE ${IOTC_WARNINGS})
+    target_link_libraries(${name} PRIVATE played_client)
+    add_test(NAME ${name} COMMAND ${name})
+    add_test(NAME ${name}_reports COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/check_health_reports.py
+             ${CMAKE_CURRENT_BINARY_DIR}/${name}.jsonl)
+    set_tests_properties(${name} PROPERTIES FIXTURES_SETUP ${name})
+    set_tests_properties(${name}_reports PROPERTIES FIXTURES_REQUIRED ${name})
+endforeach()
+target_link_libraries(test_ref_modem PRIVATE iotc_ref_modem)
+# The FreeRTOS PAL's count of TCP segments (pal/freertos/segments.h), which
+# has no FreeRTOS in it.
+add_executable(test_segments test_segments.c ${PROJECT_SOURCE_DIR}/pal/freertos/segments.c)
+target_include_directories(test_segments PRIVATE ${PROJECT_SOURCE_DIR}/pal/freertos)
+target_compile_options(test_segments PRIVATE ${IOTC_WARNINGS})
+target_link_libraries(test_segments PRIVATE unity)
+add_test(NAME test_segments COMMAND test_segments)
 iotc_unit_test(test_store_lfs)
 target_sources(test_store_lfs PRIVATE sim_flash.c)
 target_link_libraries(test_store_lfs PRIVATE iotc_store_lfs)

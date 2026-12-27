@@ -142,6 +142,38 @@ static void test_no_socket_is_an_error_not_a_crash(void)
     pal_sock_close(&pal);
 }
 
+/* HLT-6: not known before a connection, then counted over all of them. What
+ * is sent again needs a network that loses: tests/unit/test_segments.c has
+ * the packets, and this platform's number is the kernel's own. */
+static void test_the_segments_are_counted_over_connections(void)
+{
+    uint32_t sent = 7;
+    uint32_t resent = 7;
+
+    TEST_ASSERT_EQUAL_INT(IOTC_E_NOT_FOUND, pal_segments(&pal, &sent, &resent));
+    listen_on_loopback();
+    for (uint32_t i = 1; i <= 3U; i++) {
+        uint8_t buf[4];
+        int peer = connect_to_listener();
+
+        TEST_ASSERT_TRUE(peer >= 0);
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_segments(&pal, &sent, &resent));
+        TEST_ASSERT_EQUAL_UINT32(2U * i - 2U, sent);
+        for (int n = 0; n < 2; n++) {           /* each has its own: the peer takes one first */
+            TEST_ASSERT_EQUAL_INT(3, pal_sock_send(&pal, (const uint8_t *)"abc", 3));
+            TEST_ASSERT_EQUAL_INT(3, (int)recv(peer, buf, sizeof(buf), 0));
+        }
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_segments(&pal, &sent, &resent));
+        TEST_ASSERT_EQUAL_UINT32(2U * i, sent);
+        TEST_ASSERT_EQUAL_UINT32(0, resent);
+        (void)close(peer);
+        pal_sock_close(&pal);
+        pal_sock_close(&pal);                   /* not twice */
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, pal_segments(&pal, &sent, &resent));
+        TEST_ASSERT_EQUAL_UINT32(2U * i, sent);
+    }
+}
+
 /* --- Waiting and waking ---------------------------------------------------- */
 
 static void test_the_wait_ends_at_its_deadline(void)
@@ -526,6 +558,7 @@ int main(void)
     RUN_TEST(test_connects_and_carries_bytes_both_ways);
     RUN_TEST(test_a_refused_connection_fails_in_the_poll);
     RUN_TEST(test_no_socket_is_an_error_not_a_crash);
+    RUN_TEST(test_the_segments_are_counted_over_connections);
     RUN_TEST(test_the_wait_ends_at_its_deadline);
     RUN_TEST(test_a_deadline_already_past_doesnt_wait);
     RUN_TEST(test_a_wake_from_another_thread_ends_the_wait);

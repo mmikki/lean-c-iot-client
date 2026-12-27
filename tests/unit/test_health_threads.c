@@ -1,69 +1,19 @@
 /* The health report's calls from other tasks (HLT-4; api-design.md, 48.3),
  * on real threads while reports go: a count lost or a problem mixed up,
- * for want of pal_lock(), fails the test. The client is played here: it is
- * always connected, and acknowledges each report a step later. */
+ * for want of pal_lock(), fails the test. The client is played
+ * (played_client.h). */
 #include <pthread.h>
 #include <string.h>
 
 #include "iotc/iotc_health.h"
-#include "iotc_pal.h"
+#include "iotc/iotc_health_modem.h"
+#include "played_client.h"
 #include "unity.h"
 
 #define THREADS 4
 #define CALLS 20000U
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static iotc_health_t health;
-static iotc_t client;
-static uint32_t sent;               /* the report on its way, or 0 */
-static char last[IOTC_HEALTH_PAYLOAD_MAX + 1];
-
-/* --- The client and the platform ---------------------------------------------- */
-
-void pal_lock(iotc_pal_t *p) { (void)p; (void)pthread_mutex_lock(&lock); }
-void pal_unlock(iotc_pal_t *p) { (void)p; (void)pthread_mutex_unlock(&lock); }
-void pal_wake(iotc_pal_t *p) { (void)p; }
-uint32_t pal_now_ms(iotc_pal_t *p) { (void)p; return 0; }
-iotc_status_t pal_random(iotc_pal_t *p, uint8_t *b, size_t n) { (void)p; memset(b, 0, n); return IOTC_OK; }
-iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w) { (void)p; (void)w; return IOTC_OK; }
-
-void iotc_stats(const iotc_t *c, iotc_stats_t *out) { (void)c; memset(out, 0, sizeof(*out)); }
-void iotc_peaks_take(iotc_t *c, iotc_peaks_t *out) { (void)c; memset(out, 0, sizeof(*out)); }
-const char *iotc_serial(const iotc_t *c) { (void)c; return "SX1"; }
-iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m) { (void)c; (void)m; return IOTC_OK; }
-iotc_pal_t *iotc_module_pal(const iotc_t *c) { (void)c; return NULL; }
-bool iotc_module_name_ok(const char *name) { return name != NULL; }
-bool iotc_module_topic_ok(const iotc_t *c, const char *t, size_t n, bool f) { (void)c; (void)t; (void)n; (void)f; return true; }
-bool iotc_module_may_tell(const iotc_t *c) { (void)c; return true; }
-void iotc_module_give_up(iotc_t *c, uint32_t id) { (void)c; (void)id; }
-void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out) { (void)c; memset(out, 0, sizeof(*out)); }
-
-void iotc_module_conn_info(const iotc_t *c, iotc_conn_info_t *out)
-{
-    (void)c;
-    memset(out, 0, sizeof(*out));
-    out->server_max_qos = 1;
-}
-
-void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_log_field_t *fields, uint8_t n)
-{
-    (void)c, (void)level, (void)id, (void)fields, (void)n;
-}
-
-iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_msg_t *msg, uint32_t *id)
-{
-    static uint32_t ids;
-
-    (void)c, (void)m;
-    if (msg == NULL || id == NULL) {
-        return IOTC_E_ARG;   /* the module gives both */
-    }
-    memcpy(last, msg->payload, msg->payload_len);
-    last[msg->payload_len] = '\0';
-    sent = ++ids;
-    *id = sent;
-    return IOTC_OK;
-}
+static iotc_health_modem_t modem;
 
 /* --- The test ---------------------------------------------------------------------- */
 
@@ -82,46 +32,56 @@ static void *task(void *arg)
     return NULL;
 }
 
-static void step(uint32_t *now)
+/* The modem's driver, a task of its own: 5,000 losses of the registration,
+ * and as many of the data connection. */
+static void *driver(void *arg)
 {
-    *now += 300000U;                /* so that each change may go */
-    (void)health.m.on_step(&health.m, *now);
-    if (sent != 0U) {
-        iotc_event_t e;
+    iotc_health_modem_state_t now;
 
-        memset(&e, 0, sizeof(e));
-        e.type = IOTC_EV_PUBLISHED;
-        e.u.published.id = sent;
-        e.u.published.result = IOTC_PUB_ACKNOWLEDGED;
-        sent = 0;
-        health.m.on_event(&health.m, &e);
+    (void)arg;
+    memset(&now, 0, sizeof(now));
+    for (uint32_t i = 0; i < CALLS; i++) {
+        now.registered = (i & 3U) != 1U;
+        now.data = (i & 3U) != 3U;
+        now.cell = 1U + (i & 1U);
+        now.cause = now.data ? 0 : 36;
+        iotc_health_modem_state(&modem, &now);
+        iotc_health_modem_refused(&modem, IOTC_HEALTH_LAYER_NETWORK, 15);
+        iotc_health_modem_data(&modem, i * 1000U, i * 500U);
+        iotc_health_modem_signal(&modem, NULL);
     }
+    return NULL;
 }
 
 static void test_other_tasks_may_call_while_reports_go(void)
 {
     static char codes[THREADS][3] = { "p1", "p2", "p3", "p4" };
-    iotc_health_config_t cfg;
     pthread_t t[THREADS];
-    uint32_t now = 0;
+    pthread_t modems;
 
-    memset(&cfg, 0, sizeof(cfg));
-    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_health_init(&health, &client, &cfg));
+    played_start();
+    played_answers = true;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_health_modem_init(&modem, &health));
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&modems, NULL, driver, NULL));
     for (size_t i = 0; i < THREADS; i++) {
         TEST_ASSERT_EQUAL_INT(0, pthread_create(&t[i], NULL, task, codes[i]));
     }
     for (unsigned int i = 0; i < 2000U; i++) {
-        step(&now);
+        played_run_s(300);              /* so that each change may go */
     }
     for (size_t i = 0; i < THREADS; i++) {
         TEST_ASSERT_EQUAL_INT(0, pthread_join(t[i], NULL));
     }
+    TEST_ASSERT_EQUAL_INT(0, pthread_join(modems, NULL));
     for (unsigned int i = 0; i < 40U; i++) {   /* two regular reports: the last ends, then none */
-        step(&now);
+        played_run_s(300);
     }
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last, "\"app\":{\"expected\":160000,\"done\":80000}"), last);
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last, "\"problems\":[{\"code\":\"shared\","), last);
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last, "\"count\":80000}]"), last);   /* the others have ended */
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last_report, "\"app\":{\"expected\":160000,\"done\":80000}"), last_report);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last_report, "\"problems\":[{\"code\":\"shared\","), last_report);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last_report, "\"count\":80000}]"), last_report);   /* the others have ended */
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last_report, "\"registrations_lost\":5000,\"pdp_drops\":5000,\"pdp_failures\":0,"
+                                                     "\"cell_changes\":19999,\"modem_resets\":0,\"tx_kb\":19999,\"rx_kb\":9999"), last_report);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(last_report, "\"rejects\":{\"15\":20000},\"pdp_causes\":{\"36\":5000}"), last_report);
 }
 
 int main(void)

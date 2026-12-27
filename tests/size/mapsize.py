@@ -22,6 +22,7 @@ SIMPLE = "simple configuration model (src/cfg_simple)"
 RECON = "reconciled configuration model (src/recon)"
 JSON = "JSON writer and reader (src/json)"
 HEALTH = "health report (src/health)"
+MODEM = "its part about the modem (modem.c)"
 HEALTH_STATE = "its state (size_health.c)"
 REG_STATE = "state, a section, a domain (size_re*.c)"
 GROUPS = [
@@ -39,6 +40,7 @@ GROUPS = [
     ("libiotc_cfg_simple.a", None, SIMPLE),
     ("libiotc_recon.a", None, RECON),
     ("libiotc_json.a", None, JSON),
+    ("libiotc_health.a", ("modem.c.obj",), MODEM),
     ("libiotc_health.a", None, HEALTH),
     ("libcorejson.a", None, "coreJSON"),
 ]
@@ -52,7 +54,7 @@ REGISTRATION = {REG, SIMPLE, RECON, JSON, "coreJSON", REG_STATE}
 # PAL is stubs, so the FreeRTOS PAL's measured code (scripts/memory.sh
 # firmware, which fails once it is more than this figure) is added to both
 # lines until a device's can be measured.
-PAL_FLASH = 1884
+PAL_FLASH = 2130
 CORE_BUDGET = 32 * 1024
 ALL_BUDGET = 96 * 1024
 
@@ -141,7 +143,7 @@ def main() -> None:
             print(f"  {name:50} {sizes[name]['flash']:7} {sizes[name]['ram']:7}")
     over = []
     registering = bool({REG, SIMPLE, RECON} & sizes.keys())
-    health = {HEALTH, HEALTH_STATE} if registering else {HEALTH, HEALTH_STATE, JSON}   # the writer's, once
+    health = {HEALTH, MODEM, HEALTH_STATE} | (set() if registering else {JSON})   # the writer's, once
     for label, members, pal, budget in (
             ("core, coreMQTT and PAL (MEM-2: 32 KiB)", OURS, PAL_FLASH, CORE_BUDGET),
             ("Mbed TLS", MBEDTLS, 0, None),

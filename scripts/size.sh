@@ -3,7 +3,8 @@
 # MEM-2's configuration, TLS 1.2 (tls12), and with TLS 1.3 too (tls13);
 # tls12+recon adds the registration module with the reconciled
 # configuration model, and tls12+reg with the simple one, on their own
-# line (REG-1), and tls12+health the health report (HLT-1); fwd
+# line (REG-1), and tls12+health the health report (HLT-1), and
+# tls12+modem that with the part about the modem (HLT-6); fwd
 # measures the forwarding module's (FWD-1). MEM-2's configuration, tls12,
 # fails when over its budgets (mapsize.py --check; check.sh's step size).
 # lto compares MEM-2's configuration with link-time optimisation.
@@ -44,11 +45,11 @@ if [ "${1:-}" = lto ]; then
     [ "$on" -lt "$off" ]
     exit
 fi
-for config in ${1:-tls12 tls13 tls12+recon tls12+reg tls12+health}; do
-    dir=build/m4-$config reg=OFF recon=OFF health=OFF
-    case $config in *+reg) reg=ON ;; *+recon) recon=ON ;; *+health) health=ON ;; esac
+for config in ${1:-tls12 tls13 tls12+recon tls12+reg tls12+health tls12+modem}; do
+    dir=build/m4-$config reg=OFF recon=OFF health=OFF modem=OFF
+    case $config in *+reg) reg=ON ;; *+recon) recon=ON ;; *+health) health=ON ;; *+modem) health=ON modem=ON ;; esac
     cmake -S tests/size -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DIOTC_SIZE_CONFIG="${config%+*}" \
-        -DIOTC_SIZE_REG=$reg -DIOTC_SIZE_RECON=$recon -DIOTC_SIZE_HEALTH=$health \
+        -DIOTC_SIZE_REG=$reg -DIOTC_SIZE_RECON=$recon -DIOTC_SIZE_HEALTH=$health -DIOTC_SIZE_MODEM=$modem \
         -DCMAKE_TOOLCHAIN_FILE="$PWD/tests/size/arm-none-eabi.cmake" >/dev/null
     cmake --build "$dir" --target iotc-size.elf >/dev/null
     echo "Cortex-M4, -Os, $config (bytes):"

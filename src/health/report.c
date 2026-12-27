@@ -1,8 +1,8 @@
 /*
  * The health report's text (HLT-1, HLT-7): the client's part, the work, the
- * problems, the platform's part and the application's sections, in that
- * order, so what matters most is the last to be left out.
- * docs/api-design.md, section 48.8.
+ * problems, the connection, the platform's part, the modem's (modem.c) and
+ * the application's sections, in that order, so what matters most is the
+ * last to be left out. docs/api-design.md, sections 48.8 and 49.7.
  */
 #include <string.h>
 
@@ -22,7 +22,7 @@ bool iotc_health_reserved(const char *name)
     return false;
 }
 
-static void left_out(const iotc_health_t *h, const char *part)
+void iotc_health_left_out(const iotc_health_t *h, const char *part)
 {
     if (IOTC_LOG_ON(IOTC_LOG_WARN)) {
         const iotc_log_field_t f[1] = { IOTC_F_STR(IOTC_KEY_SECTION, part) };
@@ -141,7 +141,7 @@ static void write_problems(iotc_health_t *h, iotc_json_writer_t *w, const iotc_h
     }
     iotc_json_end(w);
     if (!all) {
-        left_out(h, "problems");
+        iotc_health_left_out(h, "problems");
     }
 }
 
@@ -152,6 +152,41 @@ static iotc_status_t write_platform(iotc_json_writer_t *w, void *ctx)
     const iotc_health_t *h = ctx;
 
     return pal_health(iotc_module_pal(h->c), w);
+}
+
+/* The connection (HLT-6). Nothing if nobody has said what it is. */
+static iotc_status_t write_link(iotc_json_writer_t *w, void *ctx)
+{
+    static const char *const types[] = { "other", "ethernet", "cellular", "wifi", "other" };
+    iotc_health_t *h = ctx;
+    uint32_t segments = 0;
+    uint32_t resent = 0;
+    uint32_t type;
+    uint32_t downs;
+    uint32_t down_s;
+    uint32_t switches;
+
+    pal_lock(iotc_module_pal(h->c));
+    iotc_health_link_times(h);
+    type = h->link.type;
+    downs = h->link.downs;
+    down_s = h->link.down_s + (h->link.down ? h->uptime_s - h->link.since_s : 0U);
+    switches = h->link.switches;
+    pal_unlock(iotc_module_pal(h->c));
+    if (type == 0U) {
+        return IOTC_OK;
+    }
+    iotc_json_str(w, "type", types[type <= IOTC_HEALTH_LINK_OTHER ? type : IOTC_HEALTH_LINK_OTHER]);
+    iotc_json_u32(w, "downs", downs);
+    iotc_json_u32(w, "down_s", down_s);
+    if (pal_segments(iotc_module_pal(h->c), &segments, &resent) == IOTC_OK) {
+        iotc_json_u32(w, "segments", segments);
+        iotc_json_u32(w, "resent", resent);
+    }
+    if (switches != 0U) {
+        iotc_json_u32(w, "switches", switches);
+    }
+    return IOTC_OK;
 }
 
 static void write_part(const iotc_health_t *h, iotc_json_writer_t *w, const iotc_health_section_t *s)
@@ -170,13 +205,14 @@ static void write_part(const iotc_health_t *h, iotc_json_writer_t *w, const iotc
         }
     }
     if (status != IOTC_OK || !empty || iotc_json_status(w) != IOTC_OK) {
-        left_out(h, s->name);
+        iotc_health_left_out(h, s->name);
     }
     *w = before;
 }
 
 size_t iotc_health_write(iotc_health_t *h)
 {
+    const iotc_health_section_t link = { "link", write_link, h };
     const iotc_health_section_t platform = { "platform", write_platform, h };
     iotc_health_item_t items[IOTC_HEALTH_PROBLEMS];
     iotc_json_writer_t w;
@@ -209,7 +245,13 @@ size_t iotc_health_write(iotc_health_t *h)
         iotc_json_end(&w);
     }
     write_problems(h, &w, items);
+    write_part(h, &w, &link);
     write_part(h, &w, &platform);
+    if (h->modem_part != NULL) {
+        const iotc_health_section_t modem = { "cellular", h->modem_part->write, h->modem };
+
+        write_part(h, &w, &modem);
+    }
     for (size_t i = 0; i < h->cfg.n_sections; i++) {
         write_part(h, &w, &h->cfg.sections[i]);
     }

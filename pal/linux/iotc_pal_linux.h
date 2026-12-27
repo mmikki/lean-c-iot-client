@@ -57,6 +57,9 @@ struct iotc_pal {
     int wake_fd;                /* an eventfd: pal_wake() */
     uint32_t log_lost;          /* iotc_pal_linux_log_lost()'s; atomic */
     int sock;                   /* the client's socket, or -1 */
+    bool segments_known;        /* pal_segments()'s, of the sockets closed so far */
+    uint32_t segments_sent;
+    uint32_t segments_resent;
     int watch_fd;               /* iotc_pal_linux_watch()'s, or -1 */
     unsigned int watch_want;
     void *pkcs11;               /* the token's library, from dlopen() */

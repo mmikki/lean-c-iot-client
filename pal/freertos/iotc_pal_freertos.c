@@ -22,6 +22,7 @@
 
 #include "iotc/iotc_json.h"
 #include "iotc_log_compact.h"
+#include "segments.h"
 
 #define CLOSE_LINGER_MS 2000U
 
@@ -177,6 +178,7 @@ int pal_sock_connect(iotc_pal_t *p, const iotc_addr_t *a, uint16_t port)
     p->sock_bits = eSELECT_READ | eSELECT_EXCEPT;
     FreeRTOS_FD_SET(p->sock, p->set, p->sock_bits);
     p->connecting = true;
+    iotc_pal_freertos_segments_to(a->addr, to.sin_port);
     r = FreeRTOS_connect(p->sock, &to, sizeof(to));
     if (r != 0 && r != -pdFREERTOS_ERRNO_EWOULDBLOCK && r != -pdFREERTOS_ERRNO_EINPROGRESS) {
         pal_sock_close(p);
@@ -457,6 +459,13 @@ iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)
     (void)p;
     iotc_json_u32(w, "free_memory_min", (uint32_t)xPortGetMinimumEverFreeHeapSize());
     return IOTC_OK;
+}
+
+/* Known if the board's FreeRTOSIPConfig.h has the trace macro (segments.h). */
+iotc_status_t pal_segments(iotc_pal_t *p, uint32_t *sent, uint32_t *resent)
+{
+    (void)p;
+    return iotc_pal_freertos_segments(sent, resent) ? IOTC_OK : IOTC_E_NOT_FOUND;
 }
 
 /* --- Storage (CFG-6, RCN-14): LittleFS on the board's flash, if it has one ----------------------- */

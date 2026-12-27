@@ -11,14 +11,15 @@
 # Not measured here, as they only join a program to its system and are
 # run whole: app/linux/iotc_update.c and iotc_monitor.c (their decisions
 # are update_rules.c and ref_monitor.c; tests/linux_vm runs them), and
-# ref_heard.c and ref_notify.c (tests/system, test_monitor.py and
-# test_restart.py).
+# ref_heard.c, ref_notify.c and ref_tty.c (tests/system, test_monitor.py,
+# test_restart.py and test_health.py).
 
 app/update_rules.c             100  98   # the decisions of iotc-update, since 2026-12-23
 app/ref_commands.c             100  98   # the reference applications' commands, measured since 2026-12-22
 app/ref_fetch.c                100  96   # their download over MQTT, since 2026-12-23
 app/ref_io.c                   100  98   # their sensors, button and LED, since 2026-12-23
 app/ref_maint.c                100  98   # their maintenance orders, since 2026-12-23
+app/ref_modem.c                100  96   # the example driver for a modem, since 2026-12-27
 app/ref_monitor.c              100  97   # their system monitor's rules, since 2026-12-23
 app/linux/ref_update.c          98  92   # iotc-ref's side of iotc-update's socket, since 2026-12-24
 app/linux/small_file.c          97  77   # since 2026-12-24; not reached: a call that is interrupted, or a disk that fails
@@ -28,6 +29,7 @@ pal/common/iotc_log_names.c     90  87
 pal/common/iotc_store_lfs.c     92  72   # flash failures besides power cuts: the board's tests
 pal/linux/iotc_pal_linux.c      82  63
 pal/linux/proxy.c                8   1   # the HTTP CONNECT proxy: the system tests (test_connection.py)
+pal/linux/segments.c           100  66   # since 2026-12-27; not reached: a kernel that gives less
 pal/linux/resolver.c            56  33   # c-ares: the system tests (test_connection.py)
 pal/linux/store.c               87  65
 src/cfg_simple/cfg_simple.c     99  86
@@ -47,8 +49,9 @@ src/fwd/fwd_linux.c             94  80
 src/fwd/local_leg.c             98  86
 src/fwd/rules.c                 99  98
 src/health/domain.c            100  90   # the health report's module, since 2026-12-27
-src/health/health.c             99  95
-src/health/report.c             99  95
+src/health/health.c             99  96
+src/health/modem.c             100  97
+src/health/report.c             99  97
 src/identity/identity.c         94  73
 src/identity/iotc_p11_driver.c  83  55
 src/identity/p11.c              85  60

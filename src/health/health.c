@@ -97,6 +97,35 @@ iotc_status_t iotc_health_problem(iotc_health_t *h, const char *code, bool activ
     return full ? IOTC_E_FULL : IOTC_OK;
 }
 
+void iotc_health_link_now(iotc_health_t *h, iotc_health_link_t type, bool up, bool asked)
+{
+    h->link.type = (uint8_t)type;
+    if (h->link.up && !up && !asked) {
+        h->link.downs++;
+        h->link.lost_new = true;
+    } else if (!h->link.up && up) {
+        h->link.back_new = true;
+    }
+    h->link.up = up;
+}
+
+void iotc_health_link(iotc_health_t *h, iotc_health_link_t type, bool up)
+{
+    bool changed;
+
+    pal_lock(iotc_module_pal(h->c));
+    changed = h->link.up != up;
+    if (h->link.said && h->link.type != (uint8_t)type) {
+        h->link.switches++;
+    }
+    h->link.said = true;
+    iotc_health_link_now(h, type, up, false);
+    pal_unlock(iotc_module_pal(h->c));
+    if (changed) {
+        pal_wake(iotc_module_pal(h->c));
+    }
+}
+
 /* --- Time --------------------------------------------------------------------- */
 
 /* At each step, which come at least every IDLE_MS: neither the uptime nor
@@ -139,6 +168,30 @@ static bool time_problems(iotc_health_t *h)
     return changed;
 }
 
+void iotc_health_link_times(iotc_health_t *h)
+{
+    if (h->link.down && h->link.back_new) {
+        h->link.down = false;
+        h->link.down_s += h->uptime_s - h->link.since_s;
+    }
+    if (h->link.lost_new && !h->link.up) {
+        h->link.down = true;
+        h->link.since_s = h->uptime_s;
+    }
+    h->link.lost_new = false;
+    h->link.back_new = false;
+}
+
+static void time_connections(iotc_health_t *h)
+{
+    pal_lock(iotc_module_pal(h->c));
+    iotc_health_link_times(h);
+    if (h->modem_part != NULL) {
+        h->modem_part->give_times(h->modem);
+    }
+    pal_unlock(iotc_module_pal(h->c));
+}
+
 /* --- What became of a report (48.6) ------------------------------------------------ */
 
 static void failed(const iotc_health_t *h, iotc_health_why_t why, uint32_t delay_ms)
@@ -174,6 +227,9 @@ static void arrived(iotc_health_t *h)
         if (p->told && !p->active) {
             memset(p, 0, sizeof(*p));
         }
+    }
+    if (h->modem_part != NULL) {
+        h->modem_part->arrived(h->modem);
     }
     pal_unlock(iotc_module_pal(h->c));
 }
@@ -348,6 +404,7 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
 
     count_time(h, now);
     changed = time_problems(h);
+    time_connections(h);
     if (!iotc_module_may_tell(h->c)) {
         h->telling = false;
         return next;
