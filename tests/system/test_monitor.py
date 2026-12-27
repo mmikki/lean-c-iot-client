@@ -65,6 +65,7 @@ def test_a_refused_connection_is_an_answer(run, device, link, mqtt_proxy, handle
     device.start(*REGISTERING, "--state-dir", tmp_path / "state", "--monitor-check", 60)
     connack.wait().replace(Packet("CONNACK", {"session_present": False, "reason_code": 5 if V311 else 0x87}))
     device.wait_for_log("conn.failed", reason="connack_refused")
+    device.wait_for_log("conn.state", state="backoff")   # logged once the application has had the event
     assert int((run / "heard").read_text()) > 0
 
 
@@ -73,6 +74,7 @@ def test_a_busy_server_is_no_answer(run, device, link, mqtt_proxy, handler, tmp_
     device.start(*REGISTERING, "--state-dir", tmp_path / "state", "--monitor-check", 60)
     connack.wait().replace(Packet("CONNACK", {"session_present": False, "reason_code": 3 if V311 else 0x89}))
     device.wait_for_log("conn.failed")
+    device.wait_for_log("conn.state", state="backoff")   # as above
     assert not (run / "heard").exists()
 
 

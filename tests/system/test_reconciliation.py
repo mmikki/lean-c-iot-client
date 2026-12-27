@@ -293,6 +293,7 @@ def test_a_command_queued_while_away_is_dropped_before_stored(device, link, hand
     device.wait_for_log("app.registered")
     cloud.publish(COMMAND, ping("now"), qos=1)
     pong(cloud.wait_for_publish(REPLY), "now")
+    device.wait_for_log("app.command", command="ping")   # the reply can come before the log line
     assert len(device.log_events("app.command")) == 1
 
 
