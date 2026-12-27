@@ -46,6 +46,9 @@ src/fwd/fwd.c                   98  89
 src/fwd/fwd_linux.c             94  80
 src/fwd/local_leg.c             98  86
 src/fwd/rules.c                 99  98
+src/health/domain.c            100  90   # the health report's module, since 2026-12-27
+src/health/health.c             99  95
+src/health/report.c             99  95
 src/identity/identity.c         94  73
 src/identity/iotc_p11_driver.c  83  55
 src/identity/p11.c              85  60

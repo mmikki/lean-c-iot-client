@@ -47,7 +47,7 @@ sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read. [docs/log-events.toml](docs/log-events.toml) is the same for programs: the tests check every event against it |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
-| [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons. Not sent yet |
+| [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons. In no release yet |
 | [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
 | [docs/cloud-interop.md](docs/cloud-interop.md) | What the client does with what a server tells it, how Mosquitto and EMQX differ, and the questions it raised |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); the schemas in [api/schemas/](api/schemas/) |
@@ -139,6 +139,7 @@ src/reg/          the registration module
 src/recon/        configuration reconciliation, the default configuration model
 src/cfg_simple/   the simple configuration model, for teaching
 src/json/         the JSON writer, and the reader on coreJSON
+src/health/       the health report's module: how the device is, for the cloud
 src/fwd/          the forwarding module: the local leg, rules, the forwarder, its Linux part
 app/              the reference application, for Linux (iotc-ref, iotc-ref-simple) and FreeRTOS
 firmware/, boards/  the reference firmware, its boot loader (MCUboot), and its boards: QEMU's mps2-an386; the NUCLEO's harness file; the Linux device in QEMU

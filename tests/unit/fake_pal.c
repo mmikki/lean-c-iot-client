@@ -279,6 +279,11 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
     return IOTC_OK;
 }
 
+iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)
+{
+    return p->health != NULL ? p->health(w) : IOTC_OK;
+}
+
 /* --- Storage (CFG-6) ------------------------------------------------------------- */
 
 static int record_index(const iotc_pal_t *p, const char *name)

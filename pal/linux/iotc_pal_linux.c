@@ -345,3 +345,13 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
     }
     return IOTC_OK;
 }
+
+/* Nothing yet: the system's free memory says little about this program,
+ * and how worn its flash is only the board's maker can tell. */
+// cppcheck-suppress constParameterPointer
+iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)
+{
+    (void)p;
+    (void)w;
+    return IOTC_OK;
+}

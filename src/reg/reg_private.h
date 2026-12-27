@@ -6,9 +6,6 @@
 
 #include "iotc/iotc_reg.h"
 
-/* A section's name: ^[a-z][a-z0-9_]{0,31}$ (register.schema.json). */
-bool iotc_reg_name_ok(const char *name);
-
 /* The members the registration always has: v, req, serial, client,
  * platform and config. With the application's, at most 16. */
 bool iotc_reg_reserved(const char *name);

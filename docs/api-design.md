@@ -766,7 +766,7 @@ Each step ends with its tests green, and each builds on the one before:
 34. ~~**The emulated Linux device's TPM**~~ done (section 45).
 35. **The Linux client on arm64:** two jobs, on trial (section 46).
 36. ~~**The missing counters**~~ for the health report: done (section 47).
-37. **The health report's module:** designed, being built (section 48).
+37. ~~**The health report's module**~~ and its `health` domain: done (section 48).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -788,7 +788,7 @@ comes up.
 | The arm64 jobs required before a merge | Five pull requests on trial first, then a change of the ruleset | 46.6, 46.7 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report's module | What a device tells of itself, so that operations see field problems. The contract and the client's counters are done, and the module's design is decided (section 48); no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters and the module are done (section 48), and in no release yet. Next are the connection's and the modem's parts, and the report in the reference firmware. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -8057,7 +8057,7 @@ All four as proposed.
 
 ## 48. The health report's module
 
-Status: **decided** by the owner on 2026-12-27 (48.11). It is step 2 of [health-report.md](health-report.md), section 9, for HLT-2, HLT-4, HLT-5 and HLT-7.
+Status: **built.** Decided by the owner on 2026-12-27 (48.11); what the building changed is in 48.13. It is step 2 of [health-report.md](health-report.md), section 9, for HLT-2, HLT-4, HLT-5 and HLT-7.
 
 ### 48.1 What it is for
 
@@ -8121,7 +8121,7 @@ the proposed rule        ping ... ping ... report           none more
 
 - **If the device sends something of its own** once the report is due, the report follows it within a second, while the radio is on.
 - **If nothing comes** within half a keep-alive after its time, it goes anyway.
-- **An interval shorter than the keep-alive** holds too: half of the shorter one counts. The reports then replace every ping.
+- **An interval shorter than the keep-alive** needs none of this: each report goes at its time, and no ping is ever due.
 - **The first after a start** goes within a random minute of the registration's answer, and waits for no ping. So does one that fell due while there was no connection: after an outage the whole fleet comes back at once.
 
 The contract's 2.27 MB a month for a device with a modem already counts on this. With its own rule it would be 2.39 MB.
@@ -8151,11 +8151,13 @@ The module interface doesn't tell enough yet. Three small additions, for modules
 /* Connected, and each module that shut the gate has opened it or holds it:
  * the registration was answered, stored or hold. */
 bool iotc_module_may_tell(const iotc_t *c);
-/* When the last packet went or came, and when the next ping goes. False: no pings. */
-bool iotc_module_quiet(const iotc_t *c, uint32_t *last_ms, uint32_t *ping_ms);
-/* Don't send this message again; its result is reported. */
+/* When the last packet went or came, the keep-alive, and when the next ping goes. */
+void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out);
+/* Don't send this message again; its result is reported. Only while not connected. */
 void iotc_module_give_up(iotc_t *c, uint32_t id);
 ```
+
+A fourth, `iotc_module_name_ok()`, was the registration module's own: the check of a section's or a code's name.
 
 **So the module doesn't need to know the registration.** It asks about the gate, which is open in a product without registration.
 
@@ -8175,8 +8177,8 @@ The log names what was left out. The report itself doesn't: the maker sees in th
 
 | Event | Level | Says |
 |---|---|---|
-| `health.sent` | debug | Why: start, regular or problem; its size |
-| `health.failed` | warning | Refused, not answered, or no QoS 1; and the wait |
+| `health.sent` | debug | Why: start, regular, problem, or again after one that failed; its size |
+| `health.failed` | warning | Refused, not answered, no QoS 1, or larger than the server takes; and the wait |
 | `health.left_out` | warning | Which part didn't fit |
 
 Number 7 is the last that `IOTC_LOG_MODULE_SLOTS` (8) has room for. The next module has to raise it.
@@ -8185,11 +8187,12 @@ Number 7 is the last that `IOTC_LOG_MODULE_SLOTS` (8) has room for. The next mod
 
 | | Flash | RAM |
 |---|---|---|
-| The module | 2,430 B | 1,540 B: the message 1,200, the rest 340 |
-| The JSON writer's additions | 130 B | |
-| The core's three functions | 240 B at most, only if the module is linked | |
+| The module | 3,912 B | 1,552 B: the message 1,200, the rest 352 |
+| The JSON writer, if the registration doesn't bring it already | 791 B | |
+| The core's functions, only if the module is linked | 429 B | |
+| The domain, only if it is linked | 220 B | |
 
-These are the trial's numbers, rounded. The domain and the log events come on top, perhaps 500 B. The core, coreMQTT and platform layer are then at 29,850 B, with 2,918 B left of MEM-2's 32 KiB. The module itself gets a line of its own in `scripts/size.sh`, as the registration has.
+Measured with `scripts/size.sh tls12+health`, in which the module has a line of its own, as the registration has. The domain was compiled alone. **The module is about 1,400 B of flash more than in the trial** (2,430 B, and a guess of 500 B for the domain and the log): the log events, the waits after a report that failed, and leaving parts out whole. The core, coreMQTT and platform layer are at 30,048 B with it, with 2,720 B left of MEM-2's 32 KiB, and 6 B larger than before without it.
 
 **Tests,** each to be seen to fail without its part:
 
@@ -8201,7 +8204,7 @@ These are the trial's numbers, rounded. The domain and the log events come on to
 | No room, and the application's messages waiting | The application's go first |
 | Before the answer, `stored`, `hold`, `refused`, and without registration | Who may tell |
 | Everything at its longest | Never over 1,200 bytes, and valid |
-| Other tasks calling, under the thread sanitizer | The lock |
+| Other tasks calling, on real threads | The lock (48.13) |
 | Every report the tests make | Valid by the schema |
 | 60 days, over the clock's wrap | The times |
 | The system tests, with a real broker | The report arrives, on hold too, and the domain changes the interval |
@@ -8223,7 +8226,19 @@ All six as proposed.
 
 ### 48.12 Sub-steps
 
+All three done.
+
 - **48a:** the JSON writer's and the core's additions, with their tests.
 - **48b:** the module, `pal_health()`, the log events, and the contract's changes (HLT-2, HLT-4, HLT-7).
 - **48c:** the `health` domain, and the system tests (HLT-5).
 - **After it:** the design of `link` and `cellular` (HLT-6), then the report in both reference applications.
+
+### 48.13 What the building changed
+
+- **An interval shorter than the keep-alive** has no "half of the shorter one" (48.4). With that, each report would have gone half an interval late, always.
+- **`iotc_module_quiet()` became `iotc_module_traffic()`** (48.7): the module needs the keep-alive too, to know how early a report may go.
+- **`app` is left out until the application has called `iotc_health_work()`.** Zeros would say "no work was due". A missing part says that the application gives none (HLT-4).
+- **Giving up a message whose session is lost** must not cancel another one: the server may have used its packet ID again. A test found it before the module used it.
+- **The lock is tested on real threads, not under the thread sanitizer.** The sanitizer doesn't start in the container: it failed 52 times in 60, because it needs addresses that aren't random, and a container may not switch that off. The test counts instead: 240,000 calls from other tasks while reports go, and none may be lost. Without either lock it fails. **It is weaker:** the sanitizer would also see a race that did no harm in that run.
+- **40 mistakes were put into the module and the core's part on purpose,** one at a time. The tests found 36. The four others showed what wasn't tested: a short outage, one of more than 49 days, the lock around the problems, and a problem that ends at the message's last byte. Now they find all 40.
+- **`iotc-ref --health`** came with it, for the system tests: the telemetry is its work, and a sensor that fails its problem. The firmware's follows with step 3 of [health-report.md](health-report.md), section 9.

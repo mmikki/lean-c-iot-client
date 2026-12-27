@@ -82,9 +82,10 @@ rejected = "integer"
 qos = "integer"
 failures = "integer"
 last_cause = "stall_cause"
+health_why = "health_why"
 
 [values]
-log_module = ["core", "identity", "reg", "fwd", "pal", "recon"]
+log_module = ["core", "identity", "reg", "fwd", "pal", "recon", "health"]
 state = [
     "idle", "resolving", "tcp_connecting", "tls_handshake", "mqtt_connecting", "connected",
     "disconnecting", "backoff",
@@ -142,6 +143,7 @@ recon_result = [
     "invalid", "full", "storage",
 ]
 recon_fallback = ["none", "before", "initial"]
+health_why = ["start", "regular", "problem", "again", "refused", "unanswered", "no_qos1", "too_large"]
 
 [events."log.contract"]
 id = 0x0101
@@ -460,3 +462,21 @@ id = 0x060A
 doc = "The `mqtt` domain's content was taken back, after attempts the server didn't accept."
 level = "error"
 fields = ["domain", "fallback", "rejected", "failures", "reason", "ms"]
+
+[events."health.sent"]
+id = 0x0701
+doc = "A health report went. Whether it arrived shows only if it didn't."
+level = "debug"
+fields = ["health_why", "bytes"]
+
+[events."health.failed"]
+id = 0x0702
+doc = "A health report didn't arrive, or can't go. `delay_ms` until the next; 0 with `no_qos1`: the next connection tries."
+level = "warn"
+fields = ["health_why", "delay_ms"]
+
+[events."health.left_out"]
+id = 0x0703
+doc = "A part of the health report failed or didn't fit, and the report went without it."
+level = "warn"
+fields = ["section"]

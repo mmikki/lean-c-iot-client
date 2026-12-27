@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "fixture.h"
+#include "iotc/iotc_health_recon.h"
 #include "iotc/iotc_recon.h"
 #include "iotc/iotc_reg.h"
 #include "recon_cbor.h"
@@ -101,8 +102,26 @@ static void defaults(void)
     TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_crypto_init());
 }
 
+/* The next start has the health report's module too, and its domain, once. */
+static bool with_health;
+static iotc_health_t health;
+
 static void attach(void)
 {
+    static iotc_recon_domain_t three[3];
+
+    if (with_health) {
+        iotc_health_config_t hcfg;
+
+        with_health = false;
+        memset(&hcfg, 0, sizeof(hcfg));
+        hcfg.interval_s = 7200;
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_health_init(&health, &client, &hcfg));
+        memcpy(three, domains, sizeof(domains));
+        three[2] = iotc_health_recon_domain(&health);
+        rcfg.domains = three;
+        rcfg.n_domains = 3;
+    }
     TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_recon_init(&recon, &client, &rcfg));
 }
 
@@ -863,6 +882,47 @@ static void test_an_mqtt_content_with_any_part_wrong_is_refused_whole(void)
     }
 }
 
+static void restart(void);
+
+/* --- The health report's domain (HLT-5) -------------------------------------- */
+
+static const uint8_t health_900[] = { 0xa1, 0x6a, 'i', 'n', 't', 'e', 'r', 'v', 'a', 'l', '_', 's', 0x19, 0x03, 0x84 };
+
+static void test_the_health_domain_sets_the_reports_interval(void)
+{
+    with_health = true;
+    (void)online();
+    TEST_ASSERT_EQUAL_UINT32(7200, health.interval_s);   /* the empty map: the application's */
+    change_of("health", 1, 0, 0, health_900, sizeof(health_900));
+    TEST_ASSERT_EQUAL_UINT32(900, health.interval_s);
+    with_health = true;
+    restart();
+    (void)online();
+    TEST_ASSERT_EQUAL_UINT32(900, health.interval_s);    /* kept */
+    change_of("health", 2, 1, 0, empty_map, sizeof(empty_map));
+    TEST_ASSERT_EQUAL_UINT32(7200, health.interval_s);
+}
+
+static void test_a_health_content_with_any_part_wrong_is_refused(void)
+{
+    static const bad_t bad[] = {
+        BAD("299 s", 0xa1, 0x6a, 'i', 'n', 't', 'e', 'r', 'v', 'a', 'l', '_', 's', 0x19, 0x01, 0x2b),
+        BAD("over a day", 0xa1, 0x6a, 'i', 'n', 't', 'e', 'r', 'v', 'a', 'l', '_', 's', 0x1a, 0x00, 0x01, 0x51, 0x81),
+        BAD("text", 0xa1, 0x6a, 'i', 'n', 't', 'e', 'r', 'v', 'a', 'l', '_', 's', 0x63, '9', '0', '0'),
+        BAD("unknown setting", 0xa1, 0x61, 'x', 0x19, 0x03, 0x84),
+        BAD("and one more", 0xa2, 0x61, 'x', 0x01, 0x6a, 'i', 'n', 't', 'e', 'r', 'v', 'a', 'l', '_', 's', 0x19, 0x03,
+            0x84),
+        BAD("not a map", 0x01),
+    };
+
+    with_health = true;
+    (void)online();
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(RECON_E_INVALID, licensed_edit("health", bad[k].content, bad[k].len), bad[k].what);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(7200, health.interval_s, bad[k].what);
+    }
+}
+
 /* --- Local edits (2.8) ------------------------------------------------------------------------- */
 
 static void test_a_local_edit_with_a_licence_is_applied_reported_and_audited(void)
@@ -1586,6 +1646,8 @@ int main(void)
     RUN_TEST(test_a_debug_content_with_any_part_wrong_is_refused_whole);
     RUN_TEST(test_the_client_s_mqtt_domain_sets_the_next_connection_s_settings);
     RUN_TEST(test_an_mqtt_content_with_any_part_wrong_is_refused_whole);
+    RUN_TEST(test_the_health_domain_sets_the_reports_interval);
+    RUN_TEST(test_a_health_content_with_any_part_wrong_is_refused);
     RUN_TEST(test_a_domain_record_damaged_in_storage_starts_again_from_its_initial_content);
     RUN_TEST(test_after_a_restart_the_client_s_domains_apply_what_storage_kept);
     RUN_TEST(test_a_local_edit_with_a_licence_is_applied_reported_and_audited);

@@ -18,6 +18,9 @@
 #ifdef IOTC_SIZE_REG
 #include "size_reg.h"
 #endif
+#ifdef IOTC_SIZE_HEALTH
+#include "size_health.h"
+#endif
 
 struct iotc_pal {
     int unused;
@@ -42,6 +45,7 @@ void pal_unlock(iotc_pal_t *p) { (void)p; }
 iotc_status_t pal_random(iotc_pal_t *p, uint8_t *b, size_t n) { (void)p; memset(b, result, n); return (iotc_status_t)result; }
 iotc_status_t pal_wall_time(iotc_pal_t *p, int64_t *s) { (void)p; *s = result; return (iotc_status_t)result; }
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w) { (void)p; (void)w; return (iotc_status_t)result; }
+iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w) { (void)p; (void)w; return (iotc_status_t)result; }
 iotc_status_t pal_store_read(iotc_pal_t *p, const char *n, uint8_t *b, size_t c, size_t *l) { (void)p; (void)n; (void)b; (void)c; *l = 0; return (iotc_status_t)result; }
 iotc_status_t pal_store_read_at(iotc_pal_t *p, const char *n, size_t o, uint8_t *b, size_t l, size_t *g) { (void)p; (void)n; (void)o; (void)b; (void)l; *g = 0; return (iotc_status_t)result; }
 iotc_status_t pal_store_write(iotc_pal_t *p, const char *n, const iotc_blob_t *b, size_t c) { (void)p; (void)n; (void)b; (void)c; return (iotc_status_t)result; }
@@ -121,6 +125,9 @@ int main(void)
     }
 #ifdef IOTC_SIZE_REG
     size_reg_init(&client);
+#endif
+#ifdef IOTC_SIZE_HEALTH
+    size_health_init(&client);
 #endif
     (void)iotc_attach(&client, &mod);
     iotc_module_gate(&client, &mod, false);

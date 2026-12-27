@@ -53,6 +53,12 @@ iotc_status_t iotc_module_subscribe(iotc_t *c, iotc_sub_t *s);
  * registration, such as configuration reconciliation, waits for it. */
 bool iotc_module_gate_open(const iotc_t *c);
 
+/* Whether the device may tell about itself: connected, and every module
+ * that shut the gate has opened it or holds it (iotc_module_hold()), as
+ * once the registration was answered, `stored` or `hold`. Always when
+ * connected, in a product without registration. */
+bool iotc_module_may_tell(const iotc_t *c);
+
 /* --- A module's own work ------------------------------------------------------ */
 
 /* The client's PAL, for what a module asks of it itself: random bytes, the
@@ -63,8 +69,28 @@ iotc_pal_t *iotc_module_pal(const iotc_t *c);
  * when no connection uses it: NULL after. */
 uint8_t *iotc_module_scratch(iotc_t *c, size_t *len);
 
+/* Whether name is one that the contract takes for a section or a code:
+ * ^[a-z][a-z0-9_]{0,31}$ (common.schema.json). NULL isn't. */
+bool iotc_module_name_ok(const char *name);
+
 /* The time of the step that is running, for hooks other than on_step. */
 uint32_t iotc_module_now(const iotc_t *c);
+
+/* For a message that shouldn't wake a radio for itself alone. Only while
+ * connected. */
+typedef struct {
+    uint32_t last_ms;           /* when the last packet was sent or received */
+    uint32_t keep_alive_ms;     /* the server's, if it set one; 0: no pings */
+    uint32_t ping_ms;           /* when the next ping goes, if nothing more is sent or received */
+} iotc_traffic_t;
+void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out);
+
+/* Give up a QoS 1 publish of iotc_module_publish()'s without a PUBACK, which
+ * would go again on the next connection. Its result is reported during the
+ * call: IOTC_PUB_FAILED. Only from on_disconnected, or while not connected:
+ * on a connection its PUBACK could still come. An id without such a publish
+ * changes nothing. */
+void iotc_module_give_up(iotc_t *c, uint32_t id);
 
 /* Whether s is subscribed on this connection: its SUBACK has come, and
  * after a lost session it has been made again (MQTT-6), which gives no

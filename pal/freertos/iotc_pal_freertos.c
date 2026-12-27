@@ -450,6 +450,15 @@ iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w)
     return IOTC_OK;
 }
 
+/* The heap's smallest free space since the start, in bytes (heap_4). */
+// cppcheck-suppress constParameterPointer
+iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w)
+{
+    (void)p;
+    iotc_json_u32(w, "free_memory_min", (uint32_t)xPortGetMinimumEverFreeHeapSize());
+    return IOTC_OK;
+}
+
 /* --- Storage (CFG-6, RCN-14): LittleFS on the board's flash, if it has one ----------------------- */
 
 iotc_status_t pal_store_read(iotc_pal_t *p, const char *name, uint8_t *buf, size_t cap, size_t *len)

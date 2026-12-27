@@ -20,6 +20,7 @@ typedef struct {
     size_t len;
     uint8_t depth;
     uint32_t has_member;    /* bit n: the object at depth n has a member already */
+    uint32_t is_array;      /* bit n: at depth n it is an array */
     bool failed;
 } iotc_json_writer_t;
 
@@ -27,17 +28,22 @@ typedef struct {
 void iotc_json_begin(iotc_json_writer_t *w, char *buf, size_t cap);
 /* Open an object member: "key":{ */
 void iotc_json_obj(iotc_json_writer_t *w, const char *key);
-/* Close the innermost object. */
+/* Open an array member: "key":[ . Its items are written as members are,
+ * with a NULL key. NULL elsewhere, or a key in an array, is the caller's
+ * bug, and the message fails. */
+void iotc_json_arr(iotc_json_writer_t *w, const char *key);
+/* Close the innermost object or array. */
 void iotc_json_end(iotc_json_writer_t *w);
 /* Members. Strings are escaped. */
 void iotc_json_str(iotc_json_writer_t *w, const char *key, const char *value);
 void iotc_json_strn(iotc_json_writer_t *w, const char *key, const char *value, size_t len);
 void iotc_json_u32(iotc_json_writer_t *w, const char *key, uint32_t value);
+void iotc_json_i32(iotc_json_writer_t *w, const char *key, int32_t value);
 void iotc_json_bool(iotc_json_writer_t *w, const char *key, bool value);
 /* IOTC_E_TOO_LARGE once anything hasn't fit, else IOTC_OK: to tell which
  * part of a message overflowed. */
 iotc_status_t iotc_json_status(const iotc_json_writer_t *w);
-/* Whether the innermost open object has no member yet. */
+/* Whether the innermost open object or array has no member yet. */
 bool iotc_json_empty(const iotc_json_writer_t *w);
 /* A copy of the writer is a point to go back to: assigning it back leaves
  * out what was written since, such as an object that stayed empty. */

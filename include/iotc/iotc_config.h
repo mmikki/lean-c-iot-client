@@ -188,6 +188,11 @@
 #ifndef IOTC_REG_PAYLOAD_MAX
 #define IOTC_REG_PAYLOAD_MAX 512
 #endif
+/* The health report's module (api-design.md, section 48): a report's bytes,
+ * at most HLT-7's 1,200. Its own part and the work always fit in 900. */
+#ifndef IOTC_HEALTH_PAYLOAD_MAX
+#define IOTC_HEALTH_PAYLOAD_MAX 1200
+#endif
 /* The simple configuration model's are in iotc_cfg_simple.h, the
  * reconciled model's in recon/recon_config.h. */
 

@@ -81,6 +81,7 @@ Mbed TLS's: it sees the TLS transport only as coreMQTT's
 include/iotc/          public API (iotc.h), module interface, JSON,
                        registration, configuration (iotc_recon.h and
                        recon/, iotc_cfg_simple.h), forwarding,
+                       the health report (iotc_health.h),
                        build-time settings (iotc_config.h)
 src/core/              state machine, session, command queue, modules
 src/json/              JSON writer, and reader on coreJSON
@@ -88,6 +89,7 @@ src/reg/               registration (optional, REG-1)
 src/recon/             configuration reconciliation, the default model
 src/cfg_simple/        the simple configuration model, for teaching
 src/fwd/               forwarding to a local broker (Linux)
+src/health/            the health report (optional, HLT-2)
 src/tls/               Mbed TLS transport, trust anchors, time policy
 src/identity/          PKCS#11 identity, the IDevID checks, the signing bridge
 src/profiles/          aws_iot.c, azure_iothub.c, generic.c
@@ -415,6 +417,7 @@ iotc_status_t pal_wall_time(iotc_pal_t *p, int64_t *unix_s);   /* fails if unkno
 void     pal_log(iotc_pal_t *p, const iotc_log_event_t *e);
 void     pal_lock(iotc_pal_t *p); void pal_unlock(iotc_pal_t *p);  /* from any task */
 iotc_status_t pal_device_info(iotc_pal_t *p, iotc_json_writer_t *w);  /* REG-10 */
+iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);       /* HLT-1, with the health module */
 ```
 
 | Function | Linux | FreeRTOS |

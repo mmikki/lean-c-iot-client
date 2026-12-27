@@ -105,6 +105,18 @@ static void test_the_registrations_names_are_its_enums(void)
     names_are(IOTC_KEY_CFG_RESULT, cfg_results, COUNT(cfg_results));
 }
 
+static void test_the_health_reports_names_are_its_enum(void)
+{
+    static const named_t whys[] = {
+        { IOTC_HEALTH_WHY_START, "start" }, { IOTC_HEALTH_WHY_REGULAR, "regular" },
+        { IOTC_HEALTH_WHY_PROBLEM, "problem" }, { IOTC_HEALTH_WHY_AGAIN, "again" },
+        { IOTC_HEALTH_WHY_REFUSED, "refused" }, { IOTC_HEALTH_WHY_UNANSWERED, "unanswered" },
+        { IOTC_HEALTH_WHY_NO_QOS1, "no_qos1" }, { IOTC_HEALTH_WHY_TOO_LARGE, "too_large" },
+    };
+
+    names_are(IOTC_KEY_HEALTH_WHY, whys, COUNT(whys));
+}
+
 static void test_the_forwarders_names_are_its_enums(void)
 {
     static const named_t whys[] = {
@@ -363,6 +375,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_states_reasons_and_operations_are_named_as_their_enums);
     RUN_TEST(test_the_registrations_names_are_its_enums);
+    RUN_TEST(test_the_health_reports_names_are_its_enum);
     RUN_TEST(test_the_forwarders_names_are_its_enums);
     RUN_TEST(test_the_reconciliations_names_are_its_enums);
     RUN_TEST(test_coremqtt_statuses_are_named_as_its_enum);
