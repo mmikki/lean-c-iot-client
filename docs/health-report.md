@@ -438,7 +438,9 @@ those differ from product to product, and a held device can't send them.
 3. ~~The connection's and the modem's parts~~ done (HLT-6, HLT-9;
    api-design.md, section 49), and tried with a simulated modem.
    `iotc-ref --health --modem DEVICE` has an example driver.
-4. The report in the reference firmware too.
+4. The report in the reference firmware too: designed (api-design.md,
+   section 50), not built. It also settles the reference board's second
+   keep-alive (section 7).
 5. A pilot with real modems, in bad places too: a laboratory has a good
    signal. It should measure the data on the operator's bill, the battery
    with and without the report, how often connections end with 300, 600 and
