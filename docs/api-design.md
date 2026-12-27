@@ -787,6 +787,7 @@ comes up.
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 | The health report's module | What a device tells of itself, so that operations see field problems. The contract and the client's counters are done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| Mark the firmware tests whose flash is a host file, so that a board skips them | The Nucleo's first run shows only its own failures | [architecture.md](architecture.md), 10.3 |
 
 **Waits for the boards**
 
@@ -796,6 +797,7 @@ comes up.
 | The signed update's protections on the Nucleo: hidden pages, write protection, the jump, the watchdog (41b) | 41.8, 41.11 |
 | Closing a chip in production, by hand on a second Nucleo (41c) | 41.5, 41.8 |
 | The limits of the Pi's TPM: how many power cuts lock it, before and after its setup | 45.3 |
+| Whether the bench's tests run in the container, which has no USB device, probe-rs or uhubctl yet | [architecture.md](architecture.md), 10.3 |
 | The Raspberry Pi bench and its runner; RAUC with the Pi's boot loader | [architecture.md](architecture.md), 10.3; 38.9 |
 | The boards' sensors, button and LED (34c) | 34.7 |
 | Numbers or checksums on log lines | [Issue #47](https://github.com/mmikki/lean-c-iot-client/issues/47) |

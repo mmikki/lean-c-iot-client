@@ -571,7 +571,6 @@ for it.
 
 | Item | Postponed | What the owner needs to do | What waits for it |
 |---|---|---|---|
-| **Report the upstream issues** UP-1, UP-3, UP-4 and UP-6, checked on 2026-12-07 and new (upstream-issues.md). | 2026-12-07 | Review the drafts and approve posting them. At the same time: check UP-8 (restartable ECC's out-of-date description), whether Mbed TLS issues 9784 and 9817 (interruptible ECDHE in TLS) have moved, and decide whether to ask c-ares about its 128 KiB read buffer (UP-7). | Fixes upstream, so our workarounds can go. D-16 is revisited if ECDHE becomes interruptible. |
 | **Spike milestone 3, against AWS IoT Core** with JITR. | 2026-12-07 | Provide a test account with JITR set up for a test manufacturer's CA (CLOUD-5). | Which certificates the IDevID chain needs (ID-6); smaller TLS records and what they save (R-3, TLS-9, MEM-1's 32 KiB); whether AWS IoT Core presents an RSA chain, which D-15 can't verify (R-14). The client's cloud tests. |
 
 ### 10.3 The hardware test bench
@@ -655,6 +654,20 @@ analysis, the system tests and the firmware tests in QEMU.
   - **Still QEMU's:** the area addresses (`tests/firmware/area.py`) and
     the reference firmware's network (10.0.2.15, with the gateway and
     DNS server at 10.0.2.2). The board port sets the board's.
+  - **Tests that can't run on the board as they are:** those whose flash is
+    a file on the host, which the firmware opens through semihosting
+    (`flash_file`, `chip_file`). They are all of the boot loader's, the
+    update's, the reconciliation's, the monitor's and the restart's tests,
+    and one each in `test_ref.py` and `test_memory.py`. Nothing marks them,
+    so on the board they would fail, not be skipped. They need a capability
+    of their own that only QEMU's DUT file has (such as `host-flash`), and
+    then, one by one, the board's own flash in place of the file where that
+    shows something new. The power cuts at a chosen flash operation stay
+    QEMU's.
+  - **The container:** `scripts/podman.sh` passes no USB device and no
+    network of the bench's into it, and the image has neither probe-rs nor
+    uhubctl. Decide whether the bench's tests run in it, with these added,
+    or on the Pi itself.
   - **Settings and token areas:** written by the runner at their fixed
     addresses in RAM. The tests already flash them with `flash(area, address)`,
     which for QEMU becomes a `-device loader`.
