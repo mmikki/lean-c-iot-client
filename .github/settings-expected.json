@@ -60,10 +60,13 @@
           "strict_required_status_checks_policy": false,
           "do_not_enforce_on_create": false,
           "required_status_checks": [
+            "arm64 (app 15368)",
+            "arm64-tpm (app 15368)",
             "check (app 15368)",
             "device (app 15368)",
             "emqx (app 15368)",
             "evidence (app 15368)",
+            "linux (app 15368)",
             "sanitizers (app 15368)",
             "system (app 15368)"
           ]

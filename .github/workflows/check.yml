@@ -1,13 +1,13 @@
 # Every check a change must pass: scripts/check.sh, in the same container
 # as on a developer's machine (README.md, "Building and checking"). Its
-# default steps are split over four jobs that run at the same time, so a
+# default steps are split over five jobs that run at the same time, so a
 # change waits for the slowest, not their sum:
 # - check: the contract, the builds, unit tests, coverage, fuzzing, size
 #   and static analysis (TEST-1);
 # - system: the system tests against Mosquitto, for both MQTT versions and
 #   the forwarder (TEST-2);
-# - device: the two emulated devices in QEMU, the firmware and the Linux
-#   system.
+# - device: the firmware, on an emulated board in QEMU;
+# - linux: the emulated Linux device in QEMU, a whole system.
 # Beside them, the job emqx runs the system tests' two other variants, those
 # marked emqx against EMQX (docs/api-design.md, section 27), and all with the
 # key in a software TPM (the default step tpm); and the job
@@ -15,7 +15,8 @@
 # the address, leak and undefined behaviour sanitizers
 # (docs/test-strategy.md, section 6). The jobs arm64 and arm64-tpm run the
 # steps that depend on the processor again, on a 64-bit Arm machine, as the
-# Raspberry Pi is (docs/api-design.md, section 46). None cancels another when it fails.
+# Raspberry Pi is (docs/api-design.md, section 46). Each must pass before a
+# merge (docs/maintaining.md, section 2). None cancels another when it fails.
 #
 # The repository uses SHA-256 object IDs, which actions/checkout doesn't
 # handle, so the job checks out with git. The container image and the
@@ -51,7 +52,9 @@ jobs:
           - name: system
             steps: system
           - name: device
-            steps: firmware linux
+            steps: firmware
+          - name: linux
+            steps: linux
           - name: emqx
             steps: emqx tpm
           - name: sanitizers
@@ -128,7 +131,7 @@ jobs:
       # The Linux device in QEMU is about six times faster with it. The
       # runner is a virtual machine of its own, thrown away after the job.
       - name: Let the Linux device use KVM
-        if: matrix.name == 'device'
+        if: matrix.name == 'linux'
         run: |
           if [ -e /dev/kvm ]; then
               sudo chmod 666 /dev/kvm

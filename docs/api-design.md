@@ -764,7 +764,7 @@ Each step ends with its tests green, and each builds on the one before:
 33. **Less flash:** connecting without `MQTT_Connect()`, and link-time
     optimisation as an option (section 44).
 34. ~~**The emulated Linux device's TPM**~~ done (section 45).
-35. **The Linux client on arm64:** two jobs, on trial (section 46).
+35. ~~**The Linux client on arm64**~~ done (section 46).
 36. ~~**The missing counters**~~ for the health report: done (section 47).
 
 Each step is planned, and recorded as built, in its own section; the
@@ -784,7 +784,6 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| The arm64 jobs required before a merge | Five pull requests on trial first, then a change of the ruleset | 46.6, 46.7 |
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 | The health report's module | What a device tells of itself, so that operations see field problems. The contract and the client's counters are done; no release sends the report yet. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
@@ -7931,8 +7930,8 @@ All three as proposed.
 
 ### 46.7 Sub-steps
 
-- **46a:** the `Containerfile`, the cache's key and the two jobs, and whatever they find.
-- **46b:** required, after the trial.
+- **46a, done (2026-12-26):** the `Containerfile`, the cache's key and the two jobs, and whatever they find.
+- **46b, done (2026-12-27):** required. Both jobs passed on the five pull requests of the trial, #62 to #66. `arm64` failed once after it, on main: a test took a line in the log of an earlier test for its own. The fault was the test's, not of the client or of arm64. The step `linux` left the job `device` for one of its own at the same time, as `device` had become the slowest.
 
 ## 47. The missing counters
 
