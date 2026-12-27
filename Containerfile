@@ -10,7 +10,7 @@
 # at another path that Ubuntu hosts' AppArmor profile for
 # /usr/sbin/mosquitto doesn't confine (tiny-test-harness,
 # docs/using-in-your-project.md). For the system tests (tests/system),
-# tiny-test-harness 0.20.0 in a virtualenv on PATH, from its release tag,
+# tiny-test-harness 0.20.0 in a virtualenv on PATH, from its release,
 # with python-pkcs11 for its SoftToken; pytest, paho-mqtt, trustme and h11
 # come from Debian. For the firmware (step 7): the Arm compiler with
 # newlib, and QEMU for the mps2-an386 board; scripts/size.sh uses the
@@ -26,16 +26,19 @@
 # For the Linux device in QEMU: QEMU for x86-64, UEFI firmware, GRUB, RAUC,
 # and what makes its disk. That device and EMQX are for x86-64: on arm64, where
 # the client's own tests run too (docs/api-design.md, section 46), they are left out.
+# Every download tries again after a failure, and is checked: apt and pip try
+# again by themselves, and apt checks Debian's signatures; the rest is pinned
+# here, by SHA-256 or by commit. Debian's packages are the newest of its release.
 # Run everything through scripts/podman.sh, which mounts the repository at
 # /work.
 FROM docker.io/library/debian:trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       build-essential clang libclang-rt-19-dev clang-tidy cppcheck cmake ninja-build git ca-certificates \
+       build-essential clang libclang-rt-19-dev clang-tidy cppcheck cmake ninja-build git ca-certificates curl \
        python3 python3-jsonschema python3-yaml python3-jinja2 \
        pkg-config libp11-kit-dev softhsm2 opensc openssl python3-cryptography libc-ares-dev mosquitto \
-       python3-venv python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
+       python3-venv python3-setuptools python3-pytest python3-paho-mqtt python3-trustme python3-h11 \
        gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm \
        qemu-system-x86 qemu-utils mmdebstrap e2fsprogs \
        ovmf $(dpkg --print-architecture | sed -n 's/^amd64$/grub-efi-amd64-bin/p') grub-common fdisk dosfstools mtools rauc squashfs-tools \
@@ -45,24 +48,45 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 
+# The wheels' SHA-256 are PyPI's; python-pkcs11's are for amd64 and arm64.
+# tiny-test-harness is v0.20.0's commit, built with Debian's setuptools, so
+# that nothing else is downloaded; git doesn't try again by itself.
+ARG HARNESS_COMMIT=e21f5d5089c1f1f8016e4c17fe099f2135c88a10326e58821a619eb3fa0c6b3b
 RUN python3 -m venv --system-site-packages /opt/venv \
+    && printf '%s\n' \
+       "h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86" \
+       "python-pkcs11==0.10.1 --hash=sha256:7270f8844463f2ac713df63a21d4a8c7111c57ca5edfb8bf34156e45d7cb855b --hash=sha256:6c05e23631b0e95585a7936392df12ac68fc5051e24f12a952bf536d5cf83baf" \
+       > /tmp/wheels.txt \
     && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check \
-       "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@v0.20.0" "python-pkcs11>=0.10"
+       --require-hashes --only-binary=:all: --no-deps -r /tmp/wheels.txt \
+    && rm /tmp/wheels.txt \
+    && n=1 \
+    && until /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-build-isolation --no-deps \
+           "tiny-test-harness @ git+https://github.com/mmikki/tiny-test-harness@${HARNESS_COMMIT}"; do \
+           [ "$n" -lt 5 ] || exit 1; sleep $((n * 5)); n=$((n + 1)); \
+       done \
+    && /opt/venv/bin/pip check
 ENV PATH=/opt/venv/bin:$PATH
+
+# curl, trying again after any failure: 5 times, 1 s to 16 s apart.
+ARG GET="curl -fsSL --connect-timeout 30 --retry 5 --retry-all-errors"
 
 ARG EMQX_VERSION=6.3.3
 ARG EMQX_SHA256=b9efe1139f38c28fcf868b3e2ac9abf5d753e8503ec39f48c916243cf5278a7a
 RUN [ "$(dpkg --print-architecture)" = amd64 ] || exit 0; \
-    python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/emqx.tar.gz')" \
+    $GET -o /tmp/emqx.tar.gz \
        "https://www.emqx.com/downloads/enterprise/${EMQX_VERSION}/emqx-enterprise-${EMQX_VERSION}-debian13-amd64.tar.gz" \
     && echo "${EMQX_SHA256}  /tmp/emqx.tar.gz" | sha256sum -c - \
     && mkdir /opt/emqx && tar xzf /tmp/emqx.tar.gz -C /opt/emqx && rm /tmp/emqx.tar.gz
 
 # AsyncAPI's own JSON Schema for 3.0.0, pinned, for check_api.py
 # --asyncapi-schema.
-ADD https://raw.githubusercontent.com/asyncapi/spec-json-schemas/v6.11.1/schemas/3.0.0-without-%24id.json \
-    /opt/asyncapi/3.0.0-without-id.json
-RUN chmod a+r /opt/asyncapi/3.0.0-without-id.json
+ARG ASYNCAPI_SHA256=abe96881dbfaad495ccbb6bd8d3fb43ca18a13b9d7564849ccb66f39d5e5b20f
+RUN mkdir /opt/asyncapi \
+    && $GET -o /opt/asyncapi/3.0.0-without-id.json \
+       https://raw.githubusercontent.com/asyncapi/spec-json-schemas/v6.11.1/schemas/3.0.0-without-%24id.json \
+    && echo "${ASYNCAPI_SHA256}  /opt/asyncapi/3.0.0-without-id.json" | sha256sum -c - \
+    && chmod a+r /opt/asyncapi/3.0.0-without-id.json
 
 # The system of the Linux device that tests run in QEMU (boards/linux-vm,
 # docs/api-design.md, sections 36 and 45): a minimal Debian with systemd, the
