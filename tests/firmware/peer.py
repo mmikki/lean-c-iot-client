@@ -69,4 +69,5 @@ class Peer:
                             attributes={"received": received.decode(errors="replace"), "end": end})  # fmt: skip
 
     def connections(self) -> list[dict]:
-        return [r.attributes for r in self.journal.records() if r.channel == self.name and r.type == "peer.connection"]
+        return [r.attributes for r in self.journal.records()
+                if r.test_id == self.journal.test_id and r.channel == self.name and r.type == "peer.connection"]

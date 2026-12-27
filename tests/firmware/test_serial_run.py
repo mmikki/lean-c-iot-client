@@ -99,6 +99,22 @@ def test_an_image_already_in_flash_isnt_written_again(tmp_path):
     assert len(downloads) == 1
 
 
+def test_an_image_for_ram_is_written_at_every_start_after_the_flash(tmp_path):
+    """RAM loses it with the power, and probe-rs uses RAM to write flash."""
+    settings, other = tmp_path / "settings.area", tmp_path / "other.bin"
+    settings.write_bytes(b"IOTS")
+    for content in (b"one", b"one", b"two"):
+        other.write_bytes(content)
+        board = Board(tmp_path, f"{settings}@0x2003e000", f"{other}@0x080f0000")
+        board.say("board: exit 0\n")
+        assert board.finish()[0] == 0
+    calls = [c.split()[-1].rsplit("/")[-1] if c.startswith("download") else "reset"
+             for c in board.calls.read_text().splitlines()]  # fmt: skip
+    assert calls == ["fw.axf", "other.bin", "settings.area", "reset",
+                     "settings.area", "reset",
+                     "other.bin", "settings.area", "reset"]  # fmt: skip
+
+
 def test_sigterm_asks_the_firmware_to_stop(tmp_path):
     board = Board(tmp_path)
     board.process.send_signal(signal.SIGTERM)

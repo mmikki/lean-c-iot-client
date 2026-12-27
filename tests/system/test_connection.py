@@ -42,7 +42,8 @@ def test_presents_its_idevid_over_each_tls_version(device, link, mqtt_proxy, clo
     version = {ssl.TLSVersion.TLSv1_2: "TLS 1.2", ssl.TLSVersion.TLSv1_3: "TLS 1.3"}[proxy_tls_max]
     assert link.wait_for_server_hello().attributes["version"] == version
     device.wait_connected()
-    handshakes = [r for r in mqtt_proxy.journal.records() if r.channel == "mqtt" and r.type == "tls.handshake"]
+    handshakes = [r for r in mqtt_proxy.journal.records()
+                  if r.test_id == mqtt_proxy.journal.test_id and r.channel == "mqtt" and r.type == "tls.handshake"]
     peer = handshakes[0].attributes["peer_certificate"]
     assert peer["serial_number"] == SERIAL
     assert peer["hardware_module_name"] == {"hw_type": "2.999.1", "hw_serial": SERIAL}

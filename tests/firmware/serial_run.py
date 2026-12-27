@@ -11,7 +11,10 @@ NUCLEO-C5A3ZG through its ST-LINK (boards/nucleo-c5a3zg/dut.toml):
 1. Flashes the firmware, and each --load image at its address, with
    probe-rs. An image already in flash, as this runner last wrote it, isn't
    written again, to spare the flash: a record of what was written is kept
-   in IOTC_BENCH_STATE, by default ~/.cache/iotc-bench/CHIP.json.
+   in IOTC_BENCH_STATE, by default ~/.cache/iotc-bench/CHIP.json. An image
+   for RAM, as the settings and token areas are, is written at every start,
+   as the board may have lost it with its power; and after those for flash,
+   as probe-rs uses RAM to write them.
 2. Opens the serial port, raw at 115200 baud, then resets the board.
 3. Decodes the compact log records (LOG-3) into the JSON lines that
    tiny-test-harness reads on standard error; other lines pass through as
@@ -57,6 +60,7 @@ spec.loader.exec_module(log_decode)
 
 GRACE_S = 5  # as qemu_run.py's: the firmware's own stop takes 3 s at most
 EXIT = re.compile(r"^board: exit (-?[0-9]+)$")
+RAM = range(0x20000000, 0x40000000)  # a Cortex-M's, by its architecture
 STOPPED = 143  # 128 + SIGTERM, when the firmware didn't say how it ended
 
 
@@ -77,14 +81,19 @@ def state_path(chip: str) -> pathlib.Path:
 
 
 def flash(args: argparse.Namespace) -> None:
-    """The firmware, then each image, unless the flash has it already."""
+    """The firmware, then each image, unless the flash has it already. Those
+    for RAM last, and always."""
     path = state_path(args.chip)
     try:
         written = json.loads(path.read_text())
     except (OSError, ValueError):
         written = {}
-    images = [(args.firmware, None), *args.load]
-    for image, address in images:
+
+    def download(image: str, address: int | None) -> None:
+        extra = [] if address is None else ["--binary-format", "bin", "--base-address", f"{address:#x}"]
+        probe_rs(args, "download", "--connect-under-reset", "--disable-progressbars", *extra, image)
+
+    for image, address in [(args.firmware, None), *(load for load in args.load if load[1] not in RAM)]:
         key = "elf" if address is None else f"{address:#x}"
         digest = hashlib.sha256(pathlib.Path(image).read_bytes()).hexdigest()
         if written.get(key) == digest:
@@ -92,10 +101,12 @@ def flash(args: argparse.Namespace) -> None:
         written.pop(key, None)  # unknown until it is written
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(written))
-        extra = [] if address is None else ["--binary-format", "bin", "--base-address", f"{address:#x}"]
-        probe_rs(args, "download", "--connect-under-reset", "--disable-progressbars", *extra, image)
+        download(image, address)
         written[key] = digest
         path.write_text(json.dumps(written))
+    for image, address in args.load:
+        if address in RAM:
+            download(image, address)
 
 
 def open_port(port: str) -> int:
