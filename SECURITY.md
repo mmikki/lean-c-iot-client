@@ -20,7 +20,8 @@ branches for older releases.
 ## The libraries the client uses
 
 The client is pinned to tagged releases of its libraries, in
-[`scripts/fetch.sh`](scripts/fetch.sh) (CODE-3). We follow the security
+[`scripts/fetch.sh`](scripts/fetch.sh) (CODE-3), by the releases' commits:
+a tag can be moved, a commit can't. We follow the security
 releases of the two that face the network (SEC-3), and of the reference
 firmware's boot loader, which decides what software may start:
 

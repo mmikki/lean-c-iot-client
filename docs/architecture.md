@@ -103,7 +103,7 @@ api/                   the device–cloud contract: asyncapi.yaml (shared),
                        schemas/, check_api.py
 third_party/           Unity, coreJSON, coreMQTT,
                        Mbed TLS 4.1 LTS, c-ares (Linux only): fetched and
-                       pinned by tag by scripts/fetch.sh (CODE-3). Not git
+                       pinned by commit by scripts/fetch.sh (CODE-3). Not git
                        submodules: this repository uses SHA-256 object IDs,
                        and git can't hold a submodule from a SHA-1 one.
 tests/unit/            host unit tests of the core, with a fake PAL
