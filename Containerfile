@@ -10,7 +10,7 @@
 # at another path that Ubuntu hosts' AppArmor profile for
 # /usr/sbin/mosquitto doesn't confine (tiny-test-harness,
 # docs/using-in-your-project.md). For the system tests (tests/system),
-# tiny-test-harness 0.21.0 in a virtualenv on PATH, from its release,
+# tiny-test-harness 0.21.1 in a virtualenv on PATH, from its release,
 # with python-pkcs11 for its SoftToken; pytest, paho-mqtt, trustme and h11
 # come from Debian. For the firmware (step 7): the Arm compiler with
 # newlib, and QEMU for the mps2-an386 board; scripts/size.sh uses the
@@ -49,9 +49,9 @@ RUN apt-get update \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 
 # The wheels' SHA-256 are PyPI's; python-pkcs11's are for amd64 and arm64.
-# tiny-test-harness is v0.21.0's commit, built with Debian's setuptools, so
+# tiny-test-harness is v0.21.1's commit, built with Debian's setuptools, so
 # that nothing else is downloaded; git doesn't try again by itself.
-ARG HARNESS_COMMIT=1801f1f5eb48f7efd058bf18ec5edeb739a54a9adeeedff908c42fc29e9464b4
+ARG HARNESS_COMMIT=ea760c702524e88863859e909289251a0b1ae0a0ea74d19d9235b258ed99c151
 RUN python3 -m venv --system-site-packages /opt/venv \
     && printf '%s\n' \
        "h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86" \
