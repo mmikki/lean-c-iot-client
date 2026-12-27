@@ -34,6 +34,7 @@ static struct {
     ref_fetch_t fetch;
     upd_record_t rec;
     uint32_t trial_ms, trial_end;
+    uint32_t fetch_ms;
     bool on;                          /* a boot loader started this firmware */
     bool answered;
     bool changed;                     /* the result, since the last fw_update_look() */
@@ -259,7 +260,8 @@ static void look_back(void)
     }
 }
 
-iotc_status_t fw_update_start(iotc_t *client, iotc_pal_t *pal, uint32_t trial_ms, fw_update_log_t log)
+iotc_status_t fw_update_start(iotc_t *client, iotc_pal_t *pal, uint32_t trial_ms, uint32_t fetch_ms,
+                              fw_update_log_t log)
 {
     const char place = running_place();
     iotc_status_t status;
@@ -268,6 +270,7 @@ iotc_status_t fw_update_start(iotc_t *client, iotc_pal_t *pal, uint32_t trial_ms
     u.pal = pal;
     u.log = log;
     u.trial_ms = trial_ms;
+    u.fetch_ms = fetch_ms;
     if (!running_version(u.version) || flash_area_open(place == 'A' ? 1 : 2, &u.own) != 0 ||
         flash_area_open(place == 'A' ? 2 : 1, &u.other) != 0) {
         return IOTC_E_STATE;
@@ -336,6 +339,7 @@ bool fw_update_order(const char *id, const char *version)
         keep(UPD_INSTALLING);
         ref_fetch_start(&u.fetch, u.topic, version, u.rec.slot, PIECE,
                         flash_area_get_size(u.other) - CHIP_PAGE, pal_now_ms(u.pal));
+        u.fetch.limit_ms = u.fetch_ms;
         if (rate != 0U) {
             u.fetch.gap_ms = (2000U + rate - 1U) / rate;   /* the question and the answer both count */
         }

@@ -178,6 +178,23 @@ def test_a_file_without_end_is_refused(updatable):
     refused(updatable, "1.1.0")
 
 
+def test_a_download_given_up_while_away_is_registered_once(updatable, link, handler, journal):
+    """The next registration says it failed, and is the only one."""
+    updatable.start(fetch_limit=20)
+    updatable.offer("1.1.0")
+    updatable.pieces.spoil = lambda n, topic, data: []  # nobody answers
+    updatable.order("1.1.0")
+    logged(journal, "app.updating", updatable.mark, timeout=10)
+    link.refuse_connections()
+    link.drop_connections()
+    logged(journal, "app.update", updatable.mark, timeout=40, result="failed")
+    link.accept_connections()
+    assert updatable.registered(timeout=60)["update"] == report("1.1.0", "failed")
+    again = journal.wait(lambda r: r.type == "log.event" and r.attributes.get("event") == "conn.closed",
+                         after=updatable.mark, timeout=5)  # fmt: skip
+    assert again is None, "it connected again, to register the same"
+
+
 def test_a_device_that_is_refused_or_not_answered_asks_for_nothing(updatable, device, handler, journal):
     updatable.start()
     updatable.offer("1.1.0")

@@ -127,7 +127,8 @@ enum {
     TAG_MONITOR_RESTART,        /* u32, s; default 3 days */
     TAG_MONITOR_LONGEST,        /* u32, s; default 14 days */
     TAG_TRIAL,                  /* u32, s; default 15 minutes: how long a new version has */
-    TAG_CHIP_CUT                /* u32: TEST ONLY, cut the power at that operation on the chip's flash */
+    TAG_CHIP_CUT,               /* u32: TEST ONLY, cut the power at that operation on the chip's flash */
+    TAG_FETCH_LIMIT             /* u32, s: TEST ONLY; default an hour: how long an update's download may take */
 };
 
 #define MAX_ANCHORS 4
@@ -571,6 +572,7 @@ static iotc_status_t write_app_section(iotc_json_writer_t *w, void *ctx)
     if (maint.last[0] != '\0') {
         iotc_json_str(w, "last_order", maint.last);   /* read at the start: it was carried out */
     }
+    register_again = false;   /* this one has the result as it is now */
     if (last != NULL) {
         iotc_json_obj(w, "update");
         iotc_json_str(w, "id", last->id);
@@ -888,7 +890,8 @@ static void client_task(void *arg)
         status = start_registration();
     }
     if (status == IOTC_OK && registering && chip_path[0] != '\0') {
-        status = fw_update_start(&client, &pal, area_u32(settings, TAG_TRIAL, FW_UPDATE_TRIAL_MS / 1000U) * 1000U, app_log);
+        status = fw_update_start(&client, &pal, area_u32(settings, TAG_TRIAL, FW_UPDATE_TRIAL_MS / 1000U) * 1000U,
+                                 area_u32(settings, TAG_FETCH_LIMIT, REF_FETCH_LIMIT_MS / 1000U) * 1000U, app_log);
         maint.updates = status == IOTC_OK;
     }
     if (status != IOTC_OK) {
