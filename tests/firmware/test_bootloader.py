@@ -17,6 +17,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 CUT_EXIT = 75  # flash_file.h, FLASH_FILE_CUT_EXIT
 OTHER_MODEL = "00000000-0000-4000-8000-000000000001"
 
+pytestmark = pytest.mark.needs("host-flash")
+
 
 class Loader(Firmware):
     def __init__(self, dut, tmp_path):

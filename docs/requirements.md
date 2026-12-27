@@ -758,23 +758,22 @@ harness is. What the harness already offers:
 
 We develop the harness too, so gaps found here are fixed there:
 
-- **IDevID test certificates** (ID-7): done in the harness, not yet
-  released (harness TLS-9, branch `idevid-certificates`). Its
+- **IDevID test certificates** (ID-7): done in the harness (harness
+  TLS-9, 0.4.0). Its
   `CertificateAuthority` issues IDevIDs from a manufacturer's root and
   intermediate CA, with the serial number, HardwareModuleName, no expiry
   and the key types 802.1AR allows, and the records show the identity.
-  Still missing: setting up a token as a factory would, with the key
-  generated in it and the certificates written next to it. PoC-1 does that
-  with `pkcs11-tool`.
+  It also sets up a token as a factory would, with the key generated in it
+  and the certificates written next to it (harness TLS-10).
 - **TPM tokens** (R-5): a tpm2-pkcs11 token on a software TPM, for the
   Raspberry Pi's key store without the Pi. Done: first in the client's own
   tests, then moved into the harness as `TpmToken` (0.7.0), which the
   system tests use with `IOTC_TOKEN=tpm`.
 - **Serial logs and hardware control for the real boards** (harness LOG-1,
   DEV-4 to DEV-6): built in the harness, and the firmware tests use them
-  with QEMU (`boards/mps2-an386/dut.toml`). Each board still needs its own
-  `[dut]` file, and a way to give `SerialLog` the compact log's decoder
-  from a file.
+  with QEMU (`boards/mps2-an386/dut.toml`). The Nucleo has its own `[dut]`
+  file, `boards/nucleo-c5a3zg/dut.toml`, and is a process there too, run by
+  `serial_run.py` ([architecture.md](architecture.md), section 10.3).
 - **Measuring the DUT's memory use** stays outside the harness. It comes
   from the build and the target (MEM-1 to MEM-6).
 

@@ -27,6 +27,8 @@ import dcbor  # noqa: E402  the PoC's deterministic CBOR
 from cloud import FETCHING, OK, REJECTED, UNKNOWN_BASE  # noqa: E402
 from recon import EMPTY, h  # noqa: E402
 
+pytestmark = pytest.mark.needs("host-flash")
+
 CUT_EXIT = 75  # flash_file.h, FLASH_FILE_CUT_EXIT
 # One registration a run: a resend, the ack being late, would be left for
 # the next run's handler.register(), which would answer the stale one.

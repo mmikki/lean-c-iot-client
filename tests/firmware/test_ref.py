@@ -115,6 +115,7 @@ def test_sends_its_readings_a_press_and_switches_its_led(device, link, broker, c
     assert [e.get("on") for e in device.log_events("app.led")] == [True, False]  # its safe state
 
 
+@pytest.mark.needs("host-flash")
 @pytest.mark.parametrize("word, event", [("hold", "app.registration_held"), ("refused", "app.registration_refused")])
 def test_a_device_taken_out_of_service_switches_its_led_off(word, event, device, link, handler, cloud, tmp_path):
     """Its safe state, which it takes by itself (cloud-guide.md, section 7).

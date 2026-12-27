@@ -79,6 +79,8 @@ class Firmware:
     are the DUT's log's; the others, such as stop() and wait_for_exit(), its
     adapter's. The `dut` fixture closes it."""
 
+    needs: set[str] = set()   # what the running test says it needs
+
     def __init__(self, dut: Dut, name: str):
         self.dut = dut
         dut.flash(firmware(name))
@@ -99,7 +101,11 @@ class Firmware:
         return self.dut.power_on()
 
     def flash_area(self, path: Path, magic: bytes, address: int, items: area.Items) -> Record:
-        """Write an area (area.py) and flash it at its address."""
+        """Write an area (area.py) and flash it at its address. A test whose
+        flash is a host file must say so, or it would fail on a board."""
+        tags = {tag for tag, *_ in (items.items() if isinstance(items, dict) else items)}
+        if magic == area.SETTINGS_MAGIC and tags & HOST_FILES:
+            assert "host-flash" in self.needs, 'mark it needs("host-flash"): its flash is a file on this host'
         return self.dut.flash(area.write(path, magic, items), address)
 
 
@@ -119,6 +125,11 @@ TAGS = {name: area.FIRST_OWN + n for n, name in enumerate((
 ))}  # fmt: skip
 TAGS |= {"boot_worn": 13, "boot_cut": 14, "chip_file": 15}  # the boot loader's (firmware/bootloader/main.c)
 PIN = "4321"
+HOST_FILES = {TAGS["flash_file"], TAGS["chip_file"]}  # flash that is a file on this host
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    Firmware.needs = {name for mark in item.iter_markers("needs") for name in mark.args}
 
 
 class Device(Firmware):

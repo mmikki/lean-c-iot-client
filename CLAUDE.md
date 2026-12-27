@@ -14,8 +14,8 @@ sections 2 and 3.
 
 - **Its checks:** `scripts/check.sh` runs on the host and starts the
   container itself; never run two at once. CI runs its default steps as the jobs
-  `check`, `system` and `device`, at the same time, beside the jobs
-  `emqx` and `sanitizers` (`scripts/check.sh emqx`, `sanitizers`), and `arm64` and `arm64-tpm`,
+  `check`, `system`, `device`, `linux` and `emqx`, at the same time, beside the job
+  `sanitizers` (`scripts/check.sh sanitizers`), and `arm64` and `arm64-tpm`,
   which repeat some steps on 64-bit Arm. `scripts/podman.sh` runs a
   command in the container, with the repository at `/work`; temporary
   files go under `build/`.
