@@ -175,7 +175,8 @@ flowchart LR
 ```
 
 Solid lines run today, dashed lines are planned. On the Nucleo, the
-firmware tests run unchanged:
+firmware tests run unchanged, except those whose flash is a file on the
+host ([architecture.md](architecture.md), section 10.3):
 
 ```sh
 TTH_DUT=boards/nucleo-c5a3zg/dut.toml IOTC_FW=build/fw-nucleo \
