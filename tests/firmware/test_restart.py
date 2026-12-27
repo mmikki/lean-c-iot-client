@@ -83,7 +83,7 @@ def test_a_task_that_hangs_ends_in_the_watchdogs_reset(task, device, link, handl
 
 
 def test_an_idle_device_feeds_its_watchdog(device, link, handler, cloud, journal, tmp_path):
-    """Nothing happens for two of its limits, with a keep-alive of 60 s."""
+    """Nothing happens for two of its limits, with a keep-alive of 300 s."""
     mark = journal.last_seq
     begin(device, tmp_path, watchdog=3000)
     registered(device, handler, mark, journal)

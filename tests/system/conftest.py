@@ -123,18 +123,20 @@ EMQX_RULES = [
 ]
 
 # Limited until released (cloud guide, section 2; CLOUD-7): every device
-# may register, report its configuration and take configuration and
-# maintenance; a released one, its whole namespace. The `policy` fixture
+# may register, report its configuration and its health, and take
+# configuration and maintenance; a released one, its whole namespace. The `policy` fixture
 # applies them.
 LIMITED_ACL = [
     "pattern write d2c/%u/register", "pattern write d2c/%u/cfg/#", "pattern write d2c/%u/fw/get",
+    "pattern write d2c/%u/health",
     "pattern read c2d/%u/register/ack", "pattern read c2d/%u/cfg/#", "pattern read c2d/%u/maint",
     "pattern read c2d/%u/fw/#",
     "user cloud", "topic readwrite #",
 ]  # fmt: skip
 LIMITED_EMQX_RULES = [
     '{allow, {username, "cloud"}, all, ["#"]}.',
-    '{allow, all, publish, ["d2c/${username}/register", "d2c/${username}/cfg/#", "d2c/${username}/fw/get"]}.',
+    '{allow, all, publish, ["d2c/${username}/register", "d2c/${username}/cfg/#", "d2c/${username}/fw/get", '
+    '"d2c/${username}/health"]}.',
     '{allow, all, subscribe, ["c2d/${username}/#"]}.',
 ]
 

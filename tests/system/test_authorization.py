@@ -69,6 +69,20 @@ def test_a_device_is_limited_until_released(device, link, policy, handler, cloud
 
 
 @pytest.mark.emqx
+def test_a_limited_device_may_say_how_it_is(policy, cloud, other_device):
+    """The health report passes the limited policy, for the device's own
+    topic only (HLT-8). No device sends it yet: another MQTT client with an
+    IDevID stands in."""
+    other_device.publish("d2c/SN-0002/telemetry", {"seq": 0})
+    other_device.publish(f"d2c/{SERIAL}/health", {"v": 1})
+    other_device.publish("d2c/SN-0002/health/more", {"v": 1})
+    other_device.publish("d2c/SN-0002/health", {"v": 1})
+    assert cloud.wait_for_publish("d2c/SN-0002/health").json() == {"v": 1}
+    for topic in ("d2c/SN-0002/telemetry", f"d2c/{SERIAL}/health", "d2c/SN-0002/health/more"):
+        cloud.expect_no_publish(topic, duration=0.2)  # sent before it, on the same connection
+
+
+@pytest.mark.emqx
 def test_a_kick_is_retried_at_once_and_a_refusal_after_it_waits(device, link, mqtt_proxy, journal):
     """The cloud ends the connection when it changes the device's
     authorization (cloud guide, section 5): MQTT 5's DISCONNECT for an

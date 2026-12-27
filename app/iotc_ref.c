@@ -7,7 +7,7 @@
  *
  *   iotc-ref --host NAME --port N --ca FILE.der [--ca FILE.der ...]
  *            --module LIB.so --token LABEL --key LABEL [--pin-file FILE]
- *            [--client-id ID] [--profile generic|aws] [--keep-alive S, 60]
+ *            [--client-id ID] [--profile generic|aws] [--keep-alive S, 300]
  *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
  *            [--backoff-refused-max MS] [--fallback-span-ms MS]
@@ -854,7 +854,7 @@ int main(int argc, char **argv)
 
     memset(&pc, 0, sizeof(pc));
     memset(&cfg, 0, sizeof(cfg));
-    cfg.keep_alive_s = 60;   /* 0 turns keep-alive off */
+    cfg.keep_alive_s = 300;  /* 0 turns keep-alive off (docs/health-report.md, section 7) */
     cfg.trust.anchors = anchors;
     cfg.on_event = on_event;
     while ((opt = getopt_long(argc, argv, "", options, NULL)) != -1) {

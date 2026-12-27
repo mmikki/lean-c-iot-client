@@ -135,7 +135,7 @@ def test_a_device_taken_out_of_service_switches_its_led_off(word, event, device,
 
 def test_a_publish_from_another_task_wakes_the_loop_at_once(device, link, broker, cloud):
     """The telemetry task publishes at QoS 0, so nothing comes back to wake
-    the client's loop: with a keep-alive of 60 s, only pal_wake() sends each
+    the client's loop: with a keep-alive of 300 s, only pal_wake() sends each
     one at once."""
     device.start(publish_every=300, qos=0)
     device.wait_connected()

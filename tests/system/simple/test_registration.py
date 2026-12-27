@@ -30,7 +30,7 @@ def test_registers_then_takes_each_domain_and_acknowledges_it(device, link, hand
     assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
     handler.configure("debug", "7", {"level": {"default": "info", "reg": "debug"}})
     assert handler.config_ack("debug") == {"v": 1, "version": "7", "result": "applied"}
-    handler.configure("mqtt", "3", {"keep_alive_s": 300})
+    handler.configure("mqtt", "3", {"keep_alive_s": 600})
     assert handler.config_ack("mqtt") == {"v": 1, "version": "3", "result": "applied_next_connection"}
 
 
@@ -238,7 +238,7 @@ def test_the_domains_applied_are_kept_across_a_restart(device, link, mqtt_proxy,
     state.mkdir()
     device.start(*REGISTERING, "--state-dir", state)
     assert handler.register()["config"] == {"debug": "0", "mqtt": "0", "telemetry": "0"}
-    handler.configure("mqtt", "3", {"keep_alive_s": 300})
+    handler.configure("mqtt", "3", {"keep_alive_s": 600})
     assert handler.config_ack("mqtt")["result"] == "applied_next_connection"
     handler.configure("telemetry", "12", {"enabled": True, "interval_s": 2})
     assert handler.config_ack("telemetry")["result"] == "applied"
@@ -251,7 +251,7 @@ def test_the_domains_applied_are_kept_across_a_restart(device, link, mqtt_proxy,
     device.wait_for_log("cfg.restored", domain="mqtt", cfg_result="applied_next_connection")
     device.wait_for_log("app.config", domain="telemetry", version="12", every_ms=2000, restored=True)
     assert handler.register()["config"] == {"debug": "0", "mqtt": "3", "telemetry": "12"}
-    mqtt_proxy.wait_for_packet("CONNECT", sender="client", where={"keep_alive": 300})
+    mqtt_proxy.wait_for_packet("CONNECT", sender="client", where={"keep_alive": 600})
 
 
 def test_a_domain_that_cant_be_kept_is_applied_all_the_same(device, link, handler, cloud, tmp_path):
@@ -274,6 +274,6 @@ def test_a_damaged_record_is_erased_and_the_domain_sent_again_is_kept(device, li
     device.wait_for_log("cfg.restored", domain="mqtt", cfg_result="refused", why="invalid")
     assert not (state / "mqtt.cfg").exists()
     assert handler.register()["config"]["mqtt"] == "0"
-    handler.configure("mqtt", "3", {"keep_alive_s": 300})
+    handler.configure("mqtt", "3", {"keep_alive_s": 600})
     assert handler.config_ack("mqtt")["result"] == "applied_next_connection"
     assert (state / "mqtt.cfg").read_bytes()[:4] == b"IOTC"

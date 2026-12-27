@@ -42,7 +42,7 @@ info:
     local file (FWD-33).
 
     **Delivery.** Every message here is QoS 0 and not retained, except the
-    forwarded ones. Delivery is
+    forwarded ones, maintenance and the health report. Delivery is
     made safe by the application's own acknowledgements instead: the sender
     sends again until it has one, and the receiver handles a resend
     idempotently (client-plan.md, section 4.1).
@@ -51,7 +51,8 @@ info:
     registration is answered `stored` on the current connection, the
     device's gate is shut, both ways:
     - it sends only its registration and its configuration model's
-      messages;
+      messages, and, once the registration is answered `stored` or
+      `hold`, its health report;
     - it takes only the registration's acknowledgement and its
       configuration model's messages. Anything else that arrives, on the
       application's topics or the forwarder's, is acknowledged and
@@ -75,6 +76,13 @@ info:
     can admit it beside `register` and the configuration's topics
     (cloud-guide.md, sections 2 and 5), and so that who may publish there can be
     narrower than who may send commands.
+
+    **Health** (HLT-1; docs/health-report.md). Every hour, and at once when
+    a problem begins or ends, the device says how it is on
+    `d2c/{serial}/health`, also while held: that is when operations need it
+    most. **No release sends it yet:** the contract comes first, so that a
+    cloud can take it, and above all allow it, before the first device
+    does.
 
     **Payloads** are UTF-8 JSON, described by the JSON Schemas in `schemas/`.
     Every message must fit the device's receive buffer, which it reports as
@@ -131,6 +139,19 @@ channels:
     messages:
       registrationAck:
         $ref: '#/components/messages/registrationAck'
+
+  health:
+    address: 'd2c/{serial}/health'
+    title: Health report
+    description: |
+      How the device is: its connection, its work and its problems (HLT-1).
+      Not sent by any release yet.
+    parameters:
+      serial:
+        $ref: '#/components/parameters/serial'
+    messages:
+      healthReport:
+        $ref: '#/components/messages/healthReport'
 
   forwardUp:
     address: 'd2c/{serial}/fwd/{path}'
@@ -217,6 +238,28 @@ operations:
         $ref: '#/channels/registerAck'
       messages:
         - $ref: '#/channels/registerAck/messages/registrationAck'
+
+  sendHealth:
+    action: send
+    channel:
+      $ref: '#/channels/health'
+    title: Report health
+    summary: Say how the device is, also while held.
+    description: |
+      At QoS 1: the PUBACK stands in for a PINGRESP, so a report takes the
+      place of a keep-alive ping, and it tells the device from when to
+      count its peaks anew. Every hour by default, with the next message or
+      in place of the next ping; at once when a problem begins or ends, but
+      not within 5 minutes of the last (HLT-5).
+
+      The cloud stores it and answers nothing. Allow it in the limited
+      policy before any device sends it: a held device's report is lost
+      otherwise, and if the connection ends within a minute of the
+      refusal, the device waits its long delay (CONN-9).
+    bindings:
+      $ref: '#/components/operationBindings/qos1'
+    messages:
+      - $ref: '#/channels/health/messages/healthReport'
 
   sendForwarded:
     action: send
@@ -328,6 +371,37 @@ components:
         - name: refused
           payload: { v: 1, req: 9c1f2a07, result: refused, reason: serial does not match the certificate }
 
+    healthReport:
+      name: healthReport
+      title: Health report
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/health.schema.json'
+      examples:
+        - name: healthy
+          summary: A device on Ethernet, with nothing wrong.
+          payload:
+            v: 1
+            uptime_s: 864000
+            interval_s: 3600
+            client: { connects: 2, connect_failures: 0, ended: { lost: 1 }, connected_s: 863990, published: 14402, not_published: 0, received: 37, dropped: 0, gated: 0, rtt_min_ms: 18, rtt_max_ms: 41, ack_max_ms: 120, longest_step_us: 1800 }
+            platform: { free_memory_min: 41200 }
+            app: { expected: 14400, done: 14400 }
+            problems: []
+            link: { type: ethernet, downs: 1, down_s: 9, segments: 31200, resent: 12 }
+        - name: noisy-place
+          summary: A modem with a strong signal in a noisy place, and a sensor that fails.
+          payload:
+            v: 1
+            uptime_s: 86400
+            interval_s: 3600
+            client: { connects: 9, connect_failures: 3, ended: { tcp: 3, ping_timeout: 5 }, connected_s: 84100, published: 1391, not_published: 6, received: 4, dropped: 0, gated: 0, rtt_min_ms: 110, rtt_max_ms: 4100, ack_max_ms: 5200, longest_step_us: 1900 }
+            app: { expected: 1440, done: 1322 }
+            problems: [{ code: sensor_read, since_s: 5400, count: 118 }]
+            link: { type: cellular, downs: 5, down_s: 940, segments: 3300, resent: 410 }
+            cellular: { tech: lte_m, rsrp_dbm: -84, sinr_db: -2, sinr_min_db: -6, registrations_lost: 5, last_loss: { layer: radio, lasted_s: 7300, down_s: 190, rsrp_dbm: -86, sinr_db: -7 } }
+
     forwarded:
       name: forwarded
       title: A forwarded message
@@ -359,6 +433,11 @@ components:
     qos0:
       mqtt:
         qos: 0
+        retain: false
+        bindingVersion: 0.2.0
+    qos1:
+      mqtt:
+        qos: 1
         retain: false
         bindingVersion: 0.2.0
 
