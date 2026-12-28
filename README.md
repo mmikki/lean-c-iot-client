@@ -30,6 +30,19 @@ audit; and the simple model, kept for teaching, in which the cloud sends
 each domain whole with a version. [docs/configuration-models.md](docs/configuration-models.md)
 sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 
+## Related projects
+
+The client is the centre of a small set of projects. To see them work
+together, start with [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cloud-demo):
+`./demo.sh up` runs a cloud and its devices on one computer.
+
+| Project | What it is |
+|---|---|
+| [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cloud-demo) | A small cloud for this client's devices, with a web page to operate them. For demonstration only |
+| [lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) | A reference server in place of a broker: an MQTT gateway in Rust, with PostgreSQL behind it. Early, and not for production |
+| [tls-handshake-lab](https://github.com/mmikki/tls-handshake-lab) | Learn TLS by running real handshakes and seeing inside them |
+| [tiny-test-harness](https://github.com/mmikki/tiny-test-harness) | The tests' harness: it plays a device's network peers and records everything in one timeline |
+
 ## Documents
 
 | Document | What it holds |
@@ -159,15 +172,6 @@ scripts/          check.sh, device-tests.sh, unit-tests.sh, tour.sh, fetch.sh, p
 
 [docs/architecture.md](docs/architecture.md), section 3, describes
 the same layout in a few more words.
-
-## Related projects
-
-| Project | What it is |
-|---|---|
-| [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cloud-demo) | A small cloud for this client's devices, with a web page to operate them. For demonstration only |
-| [lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) | A reference server in place of a broker: an MQTT gateway in Rust, with PostgreSQL behind it. Early, and not for production |
-| [tls-handshake-lab](https://github.com/mmikki/tls-handshake-lab) | Learn TLS by running real handshakes and seeing inside them |
-| [tiny-test-harness](https://github.com/mmikki/tiny-test-harness) | The tests' harness: it plays a device's network peers and records everything in one timeline |
 
 ## Licence
 
