@@ -11,8 +11,12 @@ QEMU's exit code, which is the firmware's (boards/mps2-an386/board.h).
 SIGTERM and SIGINT ask the firmware to stop, as SIGTERM asks iotc-ref: a
 byte on UART0, which the reference firmware reads. QEMU is stopped if the
 firmware hasn't exited GRACE_S later, or at a second signal.
+
+With QEMU_LAN=PATH, QEMU listens on the socket PATH.qmp, by which lan.py
+pulls the board's network cable, and writes the board's packets to PATH.pcap.
 """
 import importlib.util
+import os
 import pathlib
 import signal
 import subprocess
@@ -27,10 +31,17 @@ spec.loader.exec_module(log_decode)
 GRACE_S = 5  # the firmware's own stop takes 3 s at most, then 2 s to send what is left
 
 
+def lan(path: str | None) -> list[str]:
+    if not path:
+        return []
+    return ["-nic", "user,id=lan", "-object", f"filter-dump,id=dump,netdev=lan,file={path}.pcap",
+            "-qmp", f"unix:{path}.qmp,server=on,wait=off"]
+
+
 def command(firmware: str, extra: list[str]) -> list[str]:
     return ["qemu-system-arm", "-machine", "mps2-an386", "-cpu", "cortex-m4", "-kernel", firmware,
             "-display", "none", "-monitor", "none", "-serial", "stdio",
-            "-semihosting-config", "enable=on,target=native", *extra]
+            "-semihosting-config", "enable=on,target=native", *lan(os.environ.get("QEMU_LAN")), *extra]
 
 
 def main(argv: list[str]) -> int:

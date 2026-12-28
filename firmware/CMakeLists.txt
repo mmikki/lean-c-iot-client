@@ -245,8 +245,8 @@ iotc_firmware(test_pal test_pal.c)
 target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
 
 iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c ${ROOT}/app/freertos/fw_update.c)
-target_link_libraries(iotc_ref.axf PRIVATE iotc_recon iotc_reg iotc iotc_pal_freertos iotc_pal_freertos_mbedtls iotc_token
-    test_entropy board_net area flash_file iotc_ref_commands mcuboot_check running)
+target_link_libraries(iotc_ref.axf PRIVATE iotc_health_recon iotc_health iotc_recon iotc_reg iotc iotc_pal_freertos
+    iotc_pal_freertos_mbedtls iotc_token test_entropy board_net area flash_file iotc_ref_commands mcuboot_check running)
 iotc_firmware_images(iotc_ref)
 if(IOTC_FW_MEASURE)
     target_compile_definitions(iotc_ref.axf PRIVATE IOTC_REF_MEASURE)

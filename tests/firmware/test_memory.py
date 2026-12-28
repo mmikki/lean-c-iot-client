@@ -12,8 +12,10 @@ each connection and at the stop; the figures go to MEASURE_OUT as JSON.
   which the pool, its peak and FreeRTOS's heap in use are as after the
   second connection, and the heap's peak at most one socket higher (R-19).
   The first also imports the token's key, which then stays.
-- The store and reconciliation (api-design.md, section 24): the PAL with
-  LittleFS in it, and the stack a format and the store's writes take.
+- R-19: a second socket while the client connects again, and none after.
+- The store, reconciliation and the health report (api-design.md, sections
+  24 and 50): the PAL with LittleFS in it, and the stack a format, the
+  store's writes and a report take.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import ssl
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,6 +37,7 @@ from system_conftest import COMMAND, REPLY, SERIAL, SERVER_NAMES, TELEMETRY, pin
 # A PUBLISH that fills one TLS record of 16,384 bytes, its largest: the
 # payload, and the topic, the header and the properties' length.
 FULL_RECORD_PAYLOAD = 16384 - 64
+HEALTH = f"d2c/{SERIAL}/health"
 
 pytestmark = pytest.mark.skipif(os.environ.get("IOTC_FW_MEASURE") != "1", reason="the measurement firmware only")
 
@@ -44,8 +48,8 @@ HEADER = 8 * 4  # the pool's block header on a Cortex-M4: eight 32-bit words
 # measured in MEM-4, 2026-12-12).
 ONE_SOCKET = 2 * (2 * 1460) + 1024
 FIELDS = ("pool_size", "pool_peak", "pool_peak_blocks", "pool_used", "pool_blocks", "client_size", "pal_size",
-          "reg_size", "stack", "stack_size", "telemetry_stack", "heap_size", "heap_used", "heap_peak", "ip_stack",
-          "ip_stack_size", "emac_stack_free", "buffers", "buffers_min_free")
+          "reg_size", "health_size", "stack", "stack_size", "telemetry_stack", "heap_size", "heap_used", "heap_peak",
+          "ip_stack", "ip_stack_size", "emac_stack_free", "buffers", "buffers_min_free")
 
 
 @pytest.fixture
@@ -138,16 +142,15 @@ def session(device, mqtt_proxy, cloud, **settings) -> dict:
 
 def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
     reconnects = int(os.environ.get("MEM4_RECONNECTS", "1000"))
-    device.start(publish_every=100)
+    device.start(publish_every=100, keep_alive=10)
     first = device.wait_for_log("app.memory", when="connected", timeout=20)
     cloud.wait_for_publish(TELEMETRY)
 
     def reconnect(after: int):
         """The next connection after a drop. Its count may skip one, as a
-        failed attempt counts too. About 1 drop in 100, QEMU's network loses
-        the close, and the device finds out only by Plus-TCP's keep-alive,
-        20 s later (ipconfigTCP_KEEP_ALIVE_INTERVAL); the client's own
-        timeouts are 30 s."""
+        failed attempt counts too. QEMU's network has lost about 1 close in
+        100, and the device then finds out by its next message or ping, or
+        by the client's own timeouts, 30 s."""
         link.drop_connections()
         while True:
             memory = device.wait_for_log("app.memory", when="connected", timeout=45)
@@ -164,24 +167,48 @@ def test_reconnects_leave_memory_as_it_was(device, link, broker, cloud):
     save("reconnects", {"reconnects": reconnects, "second": second, "last": last})
     for k in ("pool_used", "pool_blocks", "pool_peak", "heap_used"):
         assert last[k] == second[k], (k, second[k], last[k])
-    # The heap's peak may hold one socket more: when the close is lost, the
-    # old socket lives until Plus-TCP's keep-alive while the new one opens.
+    # The heap's peak may hold one socket more: a connection the client gave
+    # up has up to 2 s to send its last bytes, while the new one opens
+    # (CLOSE_LINGER_MS in pal/freertos/iotc_pal_freertos.c).
     assert second["heap_peak"] <= last["heap_peak"] <= second["heap_peak"] + ONE_SOCKET, \
         (second["heap_peak"], last["heap_peak"])
+
+
+@pytest.mark.needs("cable")
+def test_a_second_socket_only_while_it_connects_again(device, link, broker, lan):
+    """R-19: the network is back just as the client gives the connection up.
+    The old socket then still has its last bytes to send."""
+    device.start(keep_alive=10)
+    before = device.wait_for_log("app.memory", when="connected", timeout=20)
+    lan.cable(False)
+    device.wait_for_log("conn.failed", reason="ping_timeout", timeout=20)
+    lan.cable(True)
+    two = device.wait_for_log("app.memory", when="connected", timeout=20)
+    save("two sockets", {"heap_peak": two["heap_peak"]})
+    assert before["heap_used"] + ONE_SOCKET - 1024 < two["heap_used"] <= before["heap_used"] + ONE_SOCKET
+
+    time.sleep(3)   # longer than the old socket has
+    link.drop_connections()
+    after = device.wait_for_log("app.memory", when="connected", timeout=45)
+    assert after["heap_used"] == before["heap_used"]
+    assert after["heap_peak"] <= before["heap_peak"] + ONE_SOCKET
 
 
 @pytest.mark.needs("exit", "host-flash")
 def test_with_reconciliation_and_the_store(device, link, handler, cloud, tmp_path):
     """The PAL with its store, and the client task's stack, with LittleFS
-    formatting a new flash at the start and writing a change."""
+    formatting a new flash at the start and writing a change, and with the
+    health report, which goes within a random minute."""
     bridge = Bridge(cloud, SERIAL)
-    device.start(register=1, reg_ack_timeout=30000, flash_file=str(tmp_path / "flash.bin"))
+    device.start(register=1, reg_ack_timeout=30000, flash_file=str(tmp_path / "flash.bin"), health=1, io=1)
     device.wait_for_log("store.formatted")
     bridge.registered(handler, timeout=20)
     bridge.take("state", timeout=20)
     bridge.desire({"enabled": True, "interval_s": 1})
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000)
     bridge.take("state")
+    cloud.wait_for_publish(HEALTH, 70)
+    device.wait_for_log("health.sent")
 
     assert device.stop(timeout=10).code == 0
     save("tls1.3-recon-store", figures_of(device.wait_for_log("app.memory", when="stopped")))

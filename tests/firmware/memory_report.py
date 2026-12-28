@@ -27,6 +27,7 @@ KIB = 1024
 MEM1 = 52 * KIB  # the budget (owner, 2026-12-24)
 # One Plus-TCP socket on the heap, as in test_memory.py (R-19).
 ONE_SOCKET = 2 * (2 * 1460) + 1024
+OTHER = ("reconnects", "two sockets")  # results that aren't a run's figures
 
 
 def kb(n: int) -> str:
@@ -43,30 +44,33 @@ def main(results_path: str, map_path: str) -> None:
     most = 0
     print(f"  {'':22} {'static':>7} {'iotc_t':>7} {'PAL':>5} {'pool':>7} {'stack':>6} {'total':>16} "
           f"{'with the pool as built':>24}")
-    for name, r in sorted((k, v) for k, v in results.items() if k != "reconnects"):
+    for name, r in sorted((k, v) for k, v in results.items() if k not in OTHER):
         base = client_static + r["client_size"] + r["pal_size"] + r["stack"]
         total, built = base + r["pool_needed"], base + r["pool_size"]
         most = max(most, built)
         print(f"  {name:22} {client_static:7} {r['client_size']:7} {r['pal_size']:5} {r['pool_needed']:7} "
               f"{r['stack']:6} {kb(total)} {kb(built)}")
-    worst = max((v for k, v in results.items() if k != "reconnects"), key=lambda v: v["pool_needed"])
+    worst = max((v for k, v in results.items() if k not in OTHER), key=lambda v: v["pool_needed"])
     rest = client_static + worst["client_size"] + worst["pal_size"] + worst["stack"]
     print(f"  pool peak with headers, at most: {worst['pool_needed']} B; MEM-1 leaves the pool "
           f"{MEM1 - rest} B")
     print(f"  with the pool as built, at most: {kb(most).strip()}, {MEM1 - most} B within")
-    print(f"  client task's stack: {max(v['stack'] for k, v in results.items() if k != 'reconnects')} B "
+    print(f"  client task's stack: {max(v['stack'] for k, v in results.items() if k not in OTHER)} B "
           f"used of {worst['stack_size']} B")
     reg = results.get("tls1.3-recon-store")
     if reg:
         print(f"  registration module, beside it: iotc_reg_t {reg['reg_size']} B, static "
               f"{sizes.get(mapram.REG, {}).get('ram', 0)} B")
+        health = sizes[mapram.HEALTH]
+        print(f"  health report, beside it too: iotc_health_t {reg['health_size']} B, static {health['ram']} B; "
+              f"code {health['flash']} B")
 
     print("MEM-6, the network stack's RAM (budgeted apart):")
-    heap_peak = max(v["heap_peak"] for k, v in results.items() if k != "reconnects")
+    heap_peak = max(v["heap_peak"] for k, v in results.items() if k not in OTHER)
     print(f"  Plus-TCP static {tcp_static} B + FreeRTOS heap peak {heap_peak} B (of {worst['heap_size']} B) "
           f"= {kb(tcp_static + heap_peak)}")
-    if "reconnects" in results:
-        rc_peak = results["reconnects"]["last"]["heap_peak"]
+    if "two sockets" in results:
+        rc_peak = results["two sockets"]["heap_peak"]
         print(f"  with two sockets in a reconnect (R-19): heap peak {rc_peak} B = {kb(tcp_static + rc_peak)}")
     print(f"  IP task stack {worst['ip_stack']} B used of {worst['ip_stack_size']} B; EMAC task "
           f"{worst['emac_stack_free']} B free; network buffers: at least {worst['buffers_min_free']} of "
@@ -83,7 +87,7 @@ def main(results_path: str, map_path: str) -> None:
         for k in ("pool_used", "pool_blocks", "pool_peak", "heap_used", "heap_peak"):
             same = "same" if rc["last"][k] == rc["second"][k] else "DIFFERENT"
             if k == "heap_peak" and rc["second"][k] < rc["last"][k] <= rc["second"][k] + ONE_SOCKET:
-                same = "one socket more: a lost close (R-19)"
+                same = "one socket more (R-19)"
             print(f"  {k:12} {rc['second'][k]:7} {rc['last'][k]:7}  {same}")
     if most > MEM1:
         sys.exit(f"MEM-1: the client takes {most} B with the pool as built, over its {MEM1} B")

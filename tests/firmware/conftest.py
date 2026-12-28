@@ -65,6 +65,7 @@ from system_conftest import (  # noqa: E402,F401  fixtures, found by name
 
 import area  # noqa: E402
 from dns_server import DnsServer  # noqa: E402
+from lan import Lan  # noqa: E402
 
 
 def firmware(name: str) -> Path:
@@ -121,7 +122,7 @@ TAGS = {name: area.FIRST_OWN + n for n, name in enumerate((
     "publish_every", "qos", "backoff_base", "backoff_max", "backoff_refused", "dns_timeout", "dns_tries",
     "model", "register", "reg_ack_timeout", "unix_time", "flash_file", "flash_cut", "io",
     "io_fail_every", "watchdog", "hang", "flash_fail", "monitor_check", "monitor_restart", "monitor_longest",
-    "trial", "chip_cut", "fetch_limit",
+    "trial", "chip_cut", "fetch_limit", "health",
 ))}  # fmt: skip
 TAGS |= {"boot_worn": 13, "boot_cut": 14, "chip_file": 15}  # the boot loader's (firmware/bootloader/main.c)
 PIN = "4321"
@@ -190,6 +191,15 @@ def device(dut, tmp_path, manufacturer, server_ca, link, dns) -> Iterator[Device
     device = Device(dut, tmp_path, settings, token)
     yield device
     device.check_starts()
+
+
+@pytest.fixture
+def lan(tmp_path, monkeypatch) -> Lan:
+    """QEMU's network, before the device starts: mark the test needs("cable")."""
+    assert "cable" in Firmware.needs, 'mark it needs("cable")'
+    path = tmp_path / "lan"
+    monkeypatch.setenv("QEMU_LAN", str(path))
+    return Lan(path)
 
 
 @pytest.fixture

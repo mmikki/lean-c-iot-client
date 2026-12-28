@@ -56,8 +56,11 @@
 #define ipconfigUSE_TCP_WIN                       1
 #define ipconfigTCP_HANG_PROTECTION               1
 #define ipconfigTCP_HANG_PROTECTION_TIME          30
-#define ipconfigTCP_KEEP_ALIVE                    1
-#define ipconfigTCP_KEEP_ALIVE_INTERVAL           20   /* seconds */
+/* TCP's own keep-alive is off, Plus-TCP's default: MQTT's finds a dead
+ * connection, at the time chosen for it, and TCP's would send a probe every
+ * 20 s whatever that is (docs/health-report.md, section 7). A product that
+ * sets MQTT's to 0 needs it on: nothing else finds a dead idle connection. */
+#define ipconfigTCP_KEEP_ALIVE                    0
 
 /* The tasks and the stack's memory: the spike's small configuration
  * (MEM-6), measured again in 7e. */

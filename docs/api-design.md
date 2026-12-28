@@ -787,7 +787,7 @@ comes up.
 |---|---|---|
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48) and the connection's and the modem's parts (section 49) are done, and in no release yet. Next is the report in the reference firmware (designed in section 50, not built), and a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48), the connection's and the modem's parts (section 49) and the report in the reference firmware (section 50) are done, and in no release yet. Next is a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -2169,7 +2169,8 @@ listen on port 53, for `broker.test`.
       Plus-TCP) isn't known yet. One early run also saw publishes end
       FAILED during such a gap, and that didn't come back in 3,000
       drops: left open. `test_memory.py` waits up to 45 s for each
-      reconnect.
+      reconnect. Since 2026-12-28 Plus-TCP's keep-alive is off, and the
+      client finds such a connection by itself (50.4).
 
 QEMU doesn't run at a real board's speed, so the longest step (EVT-4,
 R-8) waits for the hardware (architecture, section 10.1, item 5).
@@ -8431,7 +8432,7 @@ All six as proposed.
 
 ## 50. The health report in the reference firmware
 
-Status: **decided** by the owner on 2026-12-28 (50.8), not built yet. It is step 4 of [health-report.md](health-report.md), section 9.
+Status: **decided** by the owner on 2026-12-28 (50.8), and built; 50.10 says what changed meanwhile. It is step 4 of [health-report.md](health-report.md), section 9.
 
 ### 50.1 What it is for
 
@@ -8539,6 +8540,18 @@ All five as proposed.
 
 ### 50.9 Sub-steps
 
+Both done.
+
 - **50a:** the TCP keep-alive off, R-19 and health-report.md corrected, and the tests that relied on it.
 - **50b:** the report, `board_net_up()`, the tests with the cable, and the sizes in the memory report.
 - **After it:** a pilot with real modems (health-report.md, section 9).
+
+### 50.10 What building it changed
+
+- **It costs 4.8 KB of flash and 1.7 KB of RAM,** as the trial said: 4.7 KB of the flash is the module and its domain. The client task's stack is at 2,800 B, no more than before.
+- **The FreeRTOS platform layer is at 2,232 B:** the firmware now links its two functions for the report, 102 B. MEM-2's check counts them for every product, also one without the report, and has 2,801 B left.
+- **The tests can pull the network cable, and see the packets** (`tests/firmware/lan.py`). A board's own tests skip them, by the capability `cable`.
+- **"Not a packet" is not quite so.** On Ethernet the network stack still asks for its gateway's address now and then (ARP). The test allows that.
+- **1,000 reconnects without TCP's keep-alive** left the memory as it was, and none needed a second socket. A test of its own now makes the second one (R-19), which chance had to show before.
+- **Five mistakes were put into the firmware on purpose,** and the old 20 s once: the cable always in, failed work counted as done, no problem told, no domain, and the report always on. The tests found all six.
+- **Not tested:** a real cable and a real board's driver, and a close lost by QEMU's network without TCP's keep-alive, as it didn't lose one.
