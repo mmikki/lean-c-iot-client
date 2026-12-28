@@ -627,8 +627,8 @@ monitor on, publish `{"id":"5f3a90c1"}` on `d2c/{serial}/check`, and expect the 
 A device with the health module says how it is on `d2c/{serial}/health`, every hour and at
 once with a problem: its connection, its work, its problems, and its modem
 if it has one ([health-report.md](health-report.md),
-[health.schema.json](../api/schemas/health.schema.json)). **No release
-has the module yet. Allow the topic now** (section 2). Refused, a held device's report is
+[health.schema.json](../api/schemas/health.schema.json)). The module
+is there since release 0.7.0. **Allow the topic before the first device sends one** (section 2). Refused, a held device's report is
 lost, just when you need it. On a server that ends the connection after an
 unauthorized publish (section 2), the device loses its connection with each
 report. And if a connection ends within a minute of a refusal, for whatever
