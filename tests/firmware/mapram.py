@@ -4,8 +4,8 @@ of the map.
 
     python3 tests/firmware/mapram.py build/fw-measure/iotc_ref.map [--json]
 
-The application's object holds the client's iotc_t, its iotc_reg_t and the
-tasks' static stacks; FreeRTOS's holds its heap, configTOTAL_HEAP_SIZE,
+The application's object holds the client's iotc_t, its iotc_reg_t, its
+iotc_health_t and the tasks' static stacks; FreeRTOS's holds its heap, configTOTAL_HEAP_SIZE,
 where the network stack takes its buffers, sockets and IP task.
 """
 import importlib.util
@@ -22,9 +22,10 @@ CLIENT = "client: core, TLS transport, identity, coreMQTT, log"
 POOL = "Mbed TLS's pool (IOTC_TLS_POOL)"
 MBEDTLS = "Mbed TLS"
 REG = "registration module, JSON"
+HEALTH = "health report"
 PAL = "FreeRTOS PAL"
 TOKEN = "software token, areas"
-APP = "application: iotc_t, iotc_reg_t, stacks"
+APP = "application: iotc_t, iotc_reg_t, iotc_health_t, stacks"
 KERNEL = "FreeRTOS: kernel, heap"
 TCP = "FreeRTOS-Plus-TCP (static)"
 BOARD = "board, test entropy"
@@ -41,6 +42,8 @@ GROUPS = [
     ("libtfpsacrypto.a", None, MBEDTLS),
     ("libiotc_reg.a", None, REG),
     ("libiotc_json.a", None, REG),
+    ("libiotc_health.a", None, HEALTH),
+    ("libiotc_health_recon.a", None, HEALTH),
     ("libcorejson.a", None, REG),
     ("libiotc_pal_freertos.a", None, PAL),
     ("libiotc_pal_freertos_mbedtls.a", None, PAL),
@@ -52,7 +55,7 @@ GROUPS = [
     ("libboard_net.a", None, BOARD),
     ("libtest_entropy.a", None, BOARD),
 ]
-ORDER = [CLIENT, POOL, MBEDTLS, REG, PAL, TOKEN, APP, KERNEL, TCP, BOARD, LIBC, "other"]
+ORDER = [CLIENT, POOL, MBEDTLS, REG, HEALTH, PAL, TOKEN, APP, KERNEL, TCP, BOARD, LIBC, "other"]
 
 
 def group_of(obj: str) -> str:

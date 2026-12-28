@@ -54,7 +54,7 @@ REGISTRATION = {REG, SIMPLE, RECON, JSON, "coreJSON", REG_STATE}
 # PAL is stubs, so the FreeRTOS PAL's measured code (scripts/memory.sh
 # firmware, which fails once it is more than this figure) is added to both
 # lines until a device's can be measured.
-PAL_FLASH = 2130
+PAL_FLASH = 2232   # with the health report's calls, 102 B, which a product without it hasn't
 CORE_BUDGET = 32 * 1024
 ALL_BUDGET = 96 * 1024
 

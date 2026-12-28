@@ -787,7 +787,7 @@ comes up.
 |---|---|---|
 | CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48) and the connection's and the modem's parts (section 49) are done, and in no release yet. Next is the report in the reference firmware, and a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48), the connection's and the modem's parts (section 49) and the report in the reference firmware (section 50) are done, and in no release yet. Next is a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -2169,7 +2169,8 @@ listen on port 53, for `broker.test`.
       Plus-TCP) isn't known yet. One early run also saw publishes end
       FAILED during such a gap, and that didn't come back in 3,000
       drops: left open. `test_memory.py` waits up to 45 s for each
-      reconnect.
+      reconnect. Since 2026-12-28 Plus-TCP's keep-alive is off, and the
+      client finds such a connection by itself (50.4).
 
 QEMU doesn't run at a real board's speed, so the longest step (EVT-4,
 R-8) waits for the hardware (architecture, section 10.1, item 5).
@@ -8428,3 +8429,129 @@ All six as proposed.
 - **Its limit:** a loss that is over before both questions are answered, in well under a second, isn't counted. Without the questions, each move between technologies would be.
 - **What it costs now:** 3.0 KB of flash and 236 B of RAM for the modem's part, and 0.5 KB for `link`.
 - **Not tested:** segments sent again on a real lossy network, in the automatic tests. Linux's number is the kernel's own, compared once by hand (49.2), and the count on FreeRTOS gets given packets.
+
+## 50. The health report in the reference firmware
+
+Status: **decided** by the owner on 2026-12-28 (50.8), and built; 50.10 says what changed meanwhile. It is step 4 of [health-report.md](health-report.md), section 9.
+
+### 50.1 What it is for
+
+`iotc-ref` sends the report, the reference firmware doesn't yet. The firmware is what an integrator starts from on a microcontroller, and the only place where the report's cost, its stack and the connection's part are seen on FreeRTOS.
+
+It also settles the board's second keep-alive, TCP's own, which cancels what the 300 s of MQTT's save (health-report.md, section 7).
+
+**Not here:** the modem's part, as the board has none, and no new fields. The contract doesn't change.
+
+### 50.2 Tried before this design
+
+A trial on 2026-12-28, in QEMU, with the report built into a copy of the measurement firmware. QEMU can pull the board's network cable while it runs. The trial isn't kept.
+
+| Question | Answer |
+|---|---|
+| Does the report work there? | **Yes.** The first had 416 bytes and was valid, with a failing sensor as its problem |
+| Is a pulled cable told rightly? | Yes, if the board is asked. Out for 8 s: `downs` 1, `down_s` 9, and 18 segments sent again. Out for 40 s: `downs` 1, `down_s` 40, and the lost connection in `client` |
+| **Does Plus-TCP say that the cable is out?** | **No.** This board's driver never reports it, so the network event hook, as 49.4 has it, would say "up" for ever. The driver can be asked, and then answers rightly |
+| What does it cost? | 50.6 |
+| **What does the TCP keep-alive find that the client doesn't?** | An idle connection that died, sooner. Nothing else (50.4) |
+| **Does it hold a socket for less time?** | **No.** Architecture's R-19 says so, and is wrong (50.5) |
+
+### 50.3 What the firmware reports
+
+- **A setting, `TAG_HEALTH`,** at the end of the list, off by default as `--health` is in `iotc-ref`: a cloud must allow the topic first. With the registration on, the `health` domain is there too, so that the cloud can change the interval.
+- **The work** is the telemetry: each message due is expected, and done if every sensor was read. **The problem** is `sensor_read`, as in `iotc-ref`. While the device isn't connected no telemetry is due, so none is expected.
+- **The work is counted by the task that does it,** against the rule in health-report.md, section 3. If that task hangs, both numbers stand still. Here the watchdog restarts the board after 30 s, long before the next hourly report. A comment in the code says so, as a product without such a watchdog needs a timer.
+- **`ref_telemetry()` will say whether every sensor was read.** `iotc-ref` searches the message for `:null` instead. On the board that search alone brings 1,468 B of the C library.
+- **The connection** is Ethernet. The board layer gets `board_net_up()`, which asks the driver for the cable's state, and the telemetry task asks it once a second. Shorter losses aren't seen. A board whose driver reports the change can use the event hook, and a comment says so.
+- **The platform's part** is the least that was free of FreeRTOS's heap. Mbed TLS's pool is apart, and not in it.
+
+### 50.4 The second keep-alive
+
+Measured with Plus-TCP's 20 s, without it, and with 1,500 s, which is longer than the longest MQTT keep-alive the cloud can set:
+
+| | 20 s, as now | Off | 1,500 s |
+|---|---|---|---|
+| An idle connection | A probe and its answer, 80 bytes, every 23 s: **about 9 MB a month** | Nothing | Nothing |
+| The other end is gone, and the device idle | Found after 87 s, in one run | By MQTT's ping: at most the keep-alive and 5 s, so **305 s** with 300 s. Measured with 30 s: 33 s | As off |
+| The same, with a message waiting | 31 s, by the client's own limit | 31 s | 31 s |
+| The close was lost, the other end answers, the device idle | At the next probe, so within 23 s | At the next ping | At the next ping |
+| The same, with a message to send | At once | At once | At once |
+| The heap's peak with two sockets | 16,696 B | 16,680 B | 16,696 B |
+| Flash | | 192 B less | |
+
+**Off.**
+
+- **MQTT's keep-alive does the same work,** and the cloud can set it for each device. The time to find a dead idle connection is then the one chosen for it, 300 s, and not another that nobody chose.
+- **Linux is so already:** its platform layer doesn't turn TCP's keep-alive on.
+- **Plus-TCP has it off by default.**
+- **A long interval gives nothing.** Each packet starts its time again, so behind MQTT's pings it never fires.
+
+**What speaks against it:** a command to a quiet device waits longer if the connection has died, up to 305 s in place of 87 s. A product that can't have that sets a shorter MQTT keep-alive. **One with MQTT's keep-alive at 0 needs TCP's:** otherwise nothing finds a dead idle connection. The comment in `FreeRTOSIPConfig.h` will say so.
+
+### 50.5 Two sockets at once
+
+R-19 says that the old socket stays until Plus-TCP's keep-alive ends it. **The trial shows another cause.** When the client gives a connection up, the platform layer lets the old socket finish for up to 2 s (`CLOSE_LINGER_MS`), so that the last bytes get out. The client often connects again within that time, and the new socket is then the second. The peak came with each of the three settings, when the network was back just as the client gave up. It didn't come in about 1,070 ordinary drops.
+
+**So turning the keep-alive off costs no memory,** and the owner's decision of 2026-12-12 stands: an integrator's heap has room for a second socket. Only R-19's explanation, and the same words in health-report.md and `test_memory.py`, need correcting.
+
+**Not proposed:** closing the old socket at once if the other end is silent. It would lower the peak by 6.4 KB. But the platform layer would have to be told why a connection ended, and each platform would change.
+
+### 50.6 What it costs
+
+| | Flash | RAM |
+|---|---|---|
+| The module and its domain | 4.3 KB | 1,584 B |
+| The rest: the firmware's own code, the client's and platform layer's additions | about 0.6 KB | 80 B |
+| **Together** | **about 4.9 KB** | **1.7 KB** |
+
+The trial added 6.4 KB of flash, with the 1.5 KB of the search that 50.3 avoids. The firmware has the JSON writer already, for the registration.
+
+- **There is room:** the image was 218 KB of the 318 KB an update may have.
+- **The client task's stack:** 2,804 B used of 6,144. The heap's peak didn't change.
+- **MEM-1 stays as it is.** The report's RAM is given beside it, as the registration's is. Counted in, the client would be at 50,830 B of 53,248.
+
+### 50.7 Tests
+
+In `tests/firmware`, each to be seen to fail without its part:
+
+| Test | What it shows |
+|---|---|
+| The first report, with a failing sensor | It arrives, valid, with the work and the problem |
+| The cable pulled, for a time shorter and longer than the client's limits | `downs`, `down_s` and `resent` |
+| The `health` domain | The cloud changes the interval |
+| Without `TAG_HEALTH` | No report, and no domain |
+| An idle connection watched for longer than 23 s | Not a packet (50.4) |
+| The network gone while idle, with a short MQTT keep-alive | The client finds it by itself |
+| The network back just as the client gives up | At most two sockets, and one again afterwards (R-19) |
+
+- **`scripts/memory.sh firmware`** gets the report's sizes, with the report on in one of its runs, and at least 1,000 reconnects once, as MEM-4 asks.
+- **Two existing tests rely on the 20 s:** `test_ref.py` waits 30 s for a drop, and `test_memory.py` 45 s. In December's first runs, QEMU's network lost about 1 close in 100. The trial saw none, so **what happens then without the keep-alive isn't measured for those tests.** They get a short MQTT keep-alive.
+
+**What QEMU can't show:** a real cable's bad contact, and a real driver's answer to it.
+
+### 50.8 The owner's answers (2026-12-28)
+
+All five as proposed.
+
+1. **TCP's own keep-alive off on the reference board** (50.4)? Proposed: yes. An idle device then sends about 9 MB a month less, and a dead idle connection is found after at most 305 s in place of 87 s.
+2. **The cable's state asked from the driver once a second** (50.3)? Proposed: yes. The alternative is the event hook alone, which on this board never says "down".
+3. **The work counted by the telemetry task itself,** with the watchdog for a hang (50.3)? Proposed: yes. The alternative is a timer, which is the general rule but shows nothing more here.
+4. **`TAG_HEALTH` off by default** (50.3)? Proposed: yes, as in `iotc-ref`.
+5. **The old socket's 2 s left as they are,** and R-19's explanation corrected (50.5)? Proposed: yes.
+
+### 50.9 Sub-steps
+
+Both done.
+
+- **50a:** the TCP keep-alive off, R-19 and health-report.md corrected, and the tests that relied on it.
+- **50b:** the report, `board_net_up()`, the tests with the cable, and the sizes in the memory report.
+- **After it:** a pilot with real modems (health-report.md, section 9).
+
+### 50.10 What building it changed
+
+- **It costs 4.8 KB of flash and 1.7 KB of RAM,** as the trial said: 4.7 KB of the flash is the module and its domain. The client task's stack is at 2,800 B, no more than before.
+- **The FreeRTOS platform layer is at 2,232 B:** the firmware now links its two functions for the report, 102 B. MEM-2's check counts them for every product, also one without the report, and has 2,801 B left.
+- **The tests can pull the network cable, and see the packets** (`tests/firmware/lan.py`). A board's own tests skip them, by the capability `cable`.
+- **"Not a packet" is not quite so.** On Ethernet the network stack still asks for its gateway's address now and then (ARP). The test allows that.
+- **1,000 reconnects without TCP's keep-alive** left the memory as it was, and none needed a second socket. A test of its own now makes the second one (R-19), which chance had to show before.
+- **Five mistakes were put into the firmware on purpose,** and the old 20 s once: the cable always in, failed work counted as done, no problem told, no domain, and the report always on. The tests found all six.
+- **Not tested:** a real cable and a real board's driver, and a close lost by QEMU's network without TCP's keep-alive, as it didn't lose one.

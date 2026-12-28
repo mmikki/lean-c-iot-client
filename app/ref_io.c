@@ -26,7 +26,7 @@ static bool add(char *out, size_t cap, size_t *len, const char *format, ...)
 }
 
 static bool add_reading(char *out, size_t cap, size_t *len, const char *key, bool (*read)(void *, int32_t *),
-                        void *ctx)
+                        void *ctx, bool *failed)
 {
     int32_t v = 0;
 
@@ -34,18 +34,20 @@ static bool add_reading(char *out, size_t cap, size_t *len, const char *key, boo
         return true;   /* the device hasn't it */
     }
     if (!read(ctx, &v)) {
+        *failed = true;
         return add(out, cap, len, ",\"%s\":null", key);
     }
     return add(out, cap, len, ",\"%s\":%" PRId32, key, v);
 }
 
-size_t ref_telemetry(const ref_io_t *io, uint32_t seq, char *out, size_t cap)
+size_t ref_telemetry(const ref_io_t *io, uint32_t seq, char *out, size_t cap, bool *failed)
 {
     size_t len = 0;
 
+    *failed = false;
     if (add(out, cap, &len, "{\"seq\":%" PRIu32, seq) &&
-        (io == NULL || (add_reading(out, cap, &len, "temp_mc", io->temperature, io->ctx) &&
-                        add_reading(out, cap, &len, "supply_mv", io->supply, io->ctx))) &&
+        (io == NULL || (add_reading(out, cap, &len, "temp_mc", io->temperature, io->ctx, failed) &&
+                        add_reading(out, cap, &len, "supply_mv", io->supply, io->ctx, failed))) &&
         add(out, cap, &len, "}")) {
         return len;
     }

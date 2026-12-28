@@ -34,8 +34,9 @@ typedef struct {
 #define REF_EVENT_MAX 40U
 
 /* The telemetry message, with a reading taken now, in out: its length, or
- * 0 if it doesn't fit cap. io: NULL for none. */
-size_t ref_telemetry(const ref_io_t *io, uint32_t seq, char *out, size_t cap);
+ * 0 if it doesn't fit cap. io: NULL for none. *failed: whether a sensor
+ * gave no reading, for the health report. */
+size_t ref_telemetry(const ref_io_t *io, uint32_t seq, char *out, size_t cap, bool *failed);
 
 /* The button's presses. At most one event each REF_BUTTON_MS, with the
  * latest count: a stuck or bouncing button can't flood the cloud. */

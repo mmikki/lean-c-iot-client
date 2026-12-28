@@ -239,7 +239,8 @@ iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);
 
 - **Count the expected work where it can't hang with the work,** such as from
   a timer. Otherwise neither number moves when the application dies, and the
-  failure looks like a rest.
+  failure looks like a rest. The reference firmware counts both in one task,
+  because its watchdog restarts the board if that task hangs.
 - **Without `iotc_health_work()` the report has no `app`,** so the cloud sees
   that the application gives none.
 - **A code must be a constant:** only its address is kept. At most eight
@@ -368,16 +369,16 @@ each device, from 30 to 1,200 s (the `mqtt` domain, CFG-8), and
 `ended.ping_timeout` in the report shows whether it was too long.
 
 **Look for a second keep-alive below it.** The network stack may have one
-of its own, for TCP, which the client doesn't control. The reference
-board's does: `boards/mps2-an386/FreeRTOSIPConfig.h` sets
-`ipconfigTCP_KEEP_ALIVE_INTERVAL` to 20 s, FreeRTOS-Plus-TCP's own default.
-A probe and its answer are 80 bytes, so an idle device would send and
-receive about 10 MB a month with it, and never let the radio sleep. **On
-Ethernet that doesn't matter. On a mobile connection it cancels all that
-300 s saves:** lengthen it there, or turn it off. It has a use: it finds a
-dead connection within half a minute, also one that is only waiting to
-close (architecture, R-19). Without it, that takes the client's own
-timeouts, and a socket may be held longer: measure the heap again.
+of its own, for TCP, which the client doesn't control. FreeRTOS-Plus-TCP's
+is `ipconfigTCP_KEEP_ALIVE`, off by default, and 20 s if turned on. A probe
+and its answer are 80 bytes, so an idle device would send and receive about
+9 MB a month with it, and never let the radio sleep. **On a mobile
+connection it cancels all that 300 s saves.** So the reference board has it
+off, since 2026-12-28 ([api-design.md](api-design.md), 50.4, with what was
+measured). What it did better: it found a dead idle connection after 87 s,
+where MQTT's ping takes up to 305 s. A longer interval than MQTT's never
+fires, as each ping starts it again. **With MQTT's keep-alive at 0, turn it
+on:** nothing else finds a dead idle connection.
 
 ## 8. Why it was decided so
 
@@ -438,7 +439,9 @@ those differ from product to product, and a held device can't send them.
 3. ~~The connection's and the modem's parts~~ done (HLT-6, HLT-9;
    api-design.md, section 49), and tried with a simulated modem.
    `iotc-ref --health --modem DEVICE` has an example driver.
-4. The report in the reference firmware too.
+4. ~~The report in the reference firmware too~~ done (api-design.md,
+   section 50), with the setting `TAG_HEALTH`. The reference board's second
+   keep-alive is off (section 7).
 5. A pilot with real modems, in bad places too: a laboratory has a good
    signal. It should measure the data on the operator's bill, the battery
    with and without the report, how often connections end with 300, 600 and
