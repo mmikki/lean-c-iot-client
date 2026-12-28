@@ -627,8 +627,8 @@ monitor on, publish `{"id":"5f3a90c1"}` on `d2c/{serial}/check`, and expect the 
 A device with the health module says how it is on `d2c/{serial}/health`, every hour and at
 once with a problem: its connection, its work, its problems, and its modem
 if it has one ([health-report.md](health-report.md),
-[health.schema.json](../api/schemas/health.schema.json)). **No release
-has the module yet. Allow the topic now** (section 2). Refused, a held device's report is
+[health.schema.json](../api/schemas/health.schema.json)). The module
+is there since release 0.7.0. **Allow the topic before the first device sends one** (section 2). Refused, a held device's report is
 lost, just when you need it. On a server that ends the connection after an
 unauthorized publish (section 2), the device loses its connection with each
 report. And if a connection ends within a minute of a refusal, for whatever
@@ -649,7 +649,12 @@ reason, the device waits its long delay before it comes back (CONN-9).
   gives the application's own back, an hour by default. A device has the
   domain only if its application gives it: look for it in its state report.
 - **Take the difference of two reports.** The counters run from the
-  device's start. If `uptime_s` got smaller, it has restarted: begin again.
+  device's start. After a restart, begin again from 0. A smaller `uptime_s`
+  isn't the only sign: a device that restarted soon after a report may have
+  run longer since. Without a restart, `uptime_s` grows by the time between the two
+  reports, and after one it is at most that time. So take it as restarted
+  if `uptime_s` is less than that time and half of the `uptime_s` before,
+  added together: this leaves room for a slow network and an inexact clock.
 - **What isn't there isn't 0.** The modem's levels come only when they are
   new, and a modem in much trouble may leave out its longest lists
   (`tech_s` first, then `pdp_causes` and `rejects`) for want of room. They
@@ -659,10 +664,15 @@ reason, the device waits its long delay before it comes back (CONN-9).
   the same problem at once point at the network, a release or your own
   side, not at the devices.
 - **Don't refuse a report for a field you don't know.** A newer device may
-  send more.
+  send more. Our schema describes one release and allows nothing else, so
+  by itself it refuses such a report. Ignore its errors about names that it
+  doesn't have: those of `additionalProperties` where that is `false`, and
+  of `propertyNames` inside a part, such as a new reason in `client.ended`.
+  Limit such names yourself, to 32 characters of `a-z`, `0-9` and `_`. Any
+  other error refuses the report.
 - **Don't believe it blindly.** The device may be broken, or not honest.
-  Check it against the schema, limit how much a device may send, and never
-  let a report release a device.
+  Check it against the schema, as above, limit how much a device may send,
+  and never let a report release a device.
 
 ## 6. The forwarder's traffic
 
