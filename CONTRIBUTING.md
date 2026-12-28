@@ -31,10 +31,16 @@ the owner included.
   the documents it affects. A change to what the device sends or accepts
   changes `api/` too.
 - **Begin the description with `Intent:`**: one line on what the change
-  is for, and the plan, issue or section it comes from. Then what changed,
-  how you checked it, and any judgement call you made without asking.
+  is for, and the plan, issue or section it comes from; and `Areas:`, the
+  areas of [.github/evidence.toml](.github/evidence.toml) that it touches.
+  Then what changed, how you checked it, and any judgement call you made
+  without asking.
+- **Read the evidence pack,** a comment that a script writes on each pull
+  request: what the change touches, and what it weakens. Explain each of its
+  flags by its ID under `## Explanation`
+  ([how](https://github.com/mmikki/dev-process/blob/main/evidence/README.md)).
 - **CI must pass**: the jobs `check`, `system`, `device`, `linux`, `emqx`,
-  `sanitizers`, `arm64` and `arm64-tpm`.
+  `sanitizers`, `arm64` and `arm64-tpm`, and the evidence pack's `evidence`.
 - **The owner approves it,** after its last push; a push after the
   approval voids it. Once approved and green, GitHub merges it as one
   squashed commit, with the pull request's title and description as its
@@ -42,7 +48,7 @@ the owner included.
 
 The process, and why it is built this way, is in
 [dev-process](https://github.com/mmikki/dev-process/blob/main/docs/release-process.md),
-shared with tiny-test-harness; [docs/maintaining.md](docs/maintaining.md)
+shared with the related projects; [docs/maintaining.md](docs/maintaining.md)
 says how a release of this project is made.
 
 ## AI-assisted contributions
