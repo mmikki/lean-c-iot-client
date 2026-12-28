@@ -6,7 +6,7 @@
 # models' raised on 2026-12-16, before 0.2.0, by their own unit tests
 # (test_recon_device.c, test_recon_cbor.c), not by suites CI runs apart;
 # all raised to their figures, rounded down, before 0.3.0, and again
-# before 0.4.0, 0.5.0 and 0.6.0.
+# before 0.4.0, 0.5.0, 0.6.0 and 0.7.0.
 #
 # Not measured here, as they only join a program to its system and are
 # run whole: app/linux/iotc_update.c and iotc_monitor.c (their decisions
@@ -27,7 +27,7 @@ pal/common/iotc_log_compact.c   94  73   # pal/common measured since 2026-12-15
 pal/common/iotc_log_json.c      95  91
 pal/common/iotc_log_names.c     90  87
 pal/common/iotc_store_lfs.c     92  72   # flash failures besides power cuts: the board's tests
-pal/linux/iotc_pal_linux.c      82  63
+pal/linux/iotc_pal_linux.c      83  64
 pal/linux/proxy.c                8   1   # the HTTP CONNECT proxy: the system tests (test_connection.py)
 pal/linux/segments.c           100  66   # since 2026-12-27; not reached: a kernel that gives less
 pal/linux/resolver.c            56  33   # c-ares: the system tests (test_connection.py)
@@ -36,13 +36,13 @@ src/cfg_simple/cfg_simple.c     99  86
 src/cfg_simple/config.c         95  91
 src/cfg_simple/domains.c        98  94
 src/cfg_simple/store.c          98  88
-src/core/client.c               97  86
+src/core/client.c               97  87
 src/core/conn.c                 96  87
 src/core/events.c              100  83
-src/core/modules.c              99  92
-src/core/mqtt_conn.c            93  77   # guards: a CONNECT coreMQTT can't size or that differs from ours, a CONNACK cut short, a send queue too full to read
+src/core/modules.c              99  93
+src/core/mqtt_conn.c            96  85   # guards: a CONNECT coreMQTT can't size or that differs from ours, a CONNACK cut short, a send queue too full to read
 src/core/queue.c                98  89
-src/core/session.c              98  85
+src/core/session.c              98  86
 src/core/status.c               92  90
 src/fwd/fwd.c                   98  89
 src/fwd/fwd_linux.c             94  80
@@ -65,7 +65,7 @@ src/recon/recon_device.c        99  95
 src/recon/recon_own.c           96  85   # test_recon.c; test_reconciliation.py against the PoC's cloud
 src/recon/recon_psa.c           95  88
 src/reg/reg.c                   96  88
-src/reg/sections.c              92  74
+src/reg/sections.c              92  80
 src/tls/pool.c                 100 100
 src/tls/pool_watch.c           100 100
 src/tls/transport_tls.c         89  70   # a write that would block, a send that fails, an alert Mbed TLS doesn't name: the socket's, in the system tests

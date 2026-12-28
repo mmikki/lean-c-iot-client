@@ -5,7 +5,7 @@ It is for whoever fits the client into a small device, and for choosing
 what to improve next. The limits themselves are requirements MEM-1 to
 MEM-6 in [requirements.md](requirements.md).
 
-Measured on 2026-12-25 for a Cortex-M4: RAM in QEMU with
+Measured on 2026-12-28 for a Cortex-M4: RAM in QEMU with
 `scripts/memory.sh firmware`, flash with `scripts/size.sh`. Each saving
 below says whether it was **measured**, **calculated** from measured
 sizes, or **not measured**. Savings don't always add up: the pool only
@@ -18,18 +18,18 @@ gets smaller if its highest moment does.
 | Part | Bytes | Share |
 |---|---|---|
 | Mbed TLS's pool, as built | 36,864 | 75% |
-| `iotc_t`: MQTT buffer, queues, state | 4,408 | 9% |
+| `iotc_t`: MQTT buffer, queues, state | 4,492 | 9% |
 | Platform layer, 3,072 of it the flash store's three buffers | 3,512 | 7% |
-| The client task's stack, the part used | 2,700 | 6% |
+| The client task's stack, the part used | 2,800 | 6% |
 | The client's static data | 1,606 | 3% |
-| **The client** | **49,090** | 4,158 B left |
+| **The client** | **49,274** | 3,974 B left |
 
 The largest single block is inside the pool: the 16 KiB buffer for one
 incoming TLS record.
 
-Beside the client, and not in MEM-1: the network stack 13,244 B (MEM-6),
-registration with the reconciled configuration 948 B, and the unused part
-of each task's stack.
+Beside the client, and not in MEM-1: the network stack 13,228 B (MEM-6),
+registration with the reconciled configuration 948 B, the health report
+1,584 B if it is linked in, and the unused part of each task's stack.
 
 **Flash,** with TLS 1.2 only, against MEM-2's 96 KiB (98,304 B):
 
@@ -38,17 +38,20 @@ of each task's stack.
 | Mbed TLS: cryptography | 42,285 |
 | coreMQTT, MQTT 5 | 12,484 |
 | Mbed TLS: TLS | 11,577 |
-| Core | 10,431 |
+| Core | 10,439 |
 | Mbed TLS: certificates | 7,139 |
-| The rest of the client, with the platform layer | about 7,400 |
-| **The client** | **91,323** |
+| The rest of the client, with the platform layer | about 7,800 |
+| **The client** | **91,679** |
 
-TLS 1.3 brings it to 102,990 B. The C library, 10,670 B, isn't counted.
+TLS 1.3 brings it to 103,346 B. The C library, 10,670 B, isn't counted.
 
 **The core, coreMQTT and the platform layer** have a budget of their own
-in MEM-2, 32 KiB (32,768 B). They take 29,613 B, so 3,155 B are left. With
+in MEM-2, 32 KiB (32,768 B). They take 29,969 B, so 2,799 B are left. With
 the registration module, which MEM-2 doesn't count, a product uses more of
-the core: 30,325 B.
+the core: 30,743 B.
+
+**The health report** is counted apart, as it is optional: 5,224 B of flash,
+and 8,292 B with the part about a modem.
 
 ## 2. What an integrator can choose today
 
@@ -56,14 +59,14 @@ These are build settings. Each gives something up.
 
 | Choice | Saves | Gives up |
 |---|---|---|
-| TLS 1.2 only | 11,667 B of flash and 184 B of stack (measured) | TLS 1.3 |
+| TLS 1.2 only | 11,667 B of flash and 172 B of stack (measured) | TLS 1.3 |
 | MQTT 3.1.1 (`IOTC_MQTT_V311`) | About 8.4 KB of flash (measured in PoC-2, for coreMQTT) | Reason codes, message expiry, and knowing that another device took the session |
 | No flash store, on a device that keeps nothing or has a store of its own | About 3.4 KB of RAM (calculated), and LittleFS's flash | The reconciled configuration needs a store |
 | Smaller `IOTC_MQTT_BUFFER` (1,024 B) | The difference, in RAM | The largest packet the device can receive |
 | Smaller `IOTC_TX_QUEUE` (2,048 B) | The difference, in RAM | The largest packet it can send |
 | Link-time optimisation (`IOTC_LTO`), with GCC. The client and coreMQTT only, not Mbed TLS | 3,512 B of flash (measured) | About 200 B of the client task's stack (2,920 B used, not 2,712), and easy debugging. Test the whole product with it: it can bring out faults that a build without it hides |
 | Lower `IOTC_LOG_LEVEL` | Flash (not measured) | Detail when looking for faults |
-| Smaller task stacks. The reference firmware's client task uses 2,700 of 6,144 B, and its telemetry task 600 of 4,096 B | Up to several KB of the device's RAM. MEM-1 doesn't show it, as it counts only what is used | Safety margin. Measure with the product's own callbacks and its updates first |
+| Smaller task stacks. The reference firmware's client task uses 2,800 of 6,144 B, and its telemetry task 600 of 4,096 B | Up to several KB of the device's RAM. MEM-1 doesn't show it, as it counts only what is used | Safety margin. Measure with the product's own callbacks and its updates first |
 | One trusted root, and short certificate chains | About 1.2 KB of the pool for each certificate less (calculated) | A spare root eases a change of root: weigh this one carefully |
 
 **Don't shrink the pool because it looks unused.** Its highest use depends
@@ -71,7 +74,7 @@ on the certificates (measured, TLS 1.3, of 36,864 B):
 
 | Certificates | Pool's highest use | Free |
 |---|---|---|
-| Small, as in most tests | 29,820 B | 7,044 B |
+| Small, as in most tests | 29,816 B | 7,048 B |
 | The largest documented | 33,088 B | 3,776 B |
 
 The largest are the server's as large as AWS IoT Core's on P-256 (1,140 and
@@ -178,7 +181,7 @@ By the owner on 2026-12-24, and done after 0.5.0:
   36 KiB, so the saving is margin for larger certificates.
 
 Recommended next: nothing urgent. The core, coreMQTT and the platform layer
-have 3,155 B left, where 0.6.0 had 627.
+have 2,799 B left, where 0.6.0 had 627.
 
 ## 5. Keeping this current
 

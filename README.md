@@ -4,9 +4,9 @@ A small MQTT client in C for IoT devices: MQTT over TLS with an IEEE
 802.1AR device identity behind PKCS#11, on Linux and FreeRTOS, in a strict
 event loop with no dynamic allocation.
 
-**Status:** 0.6.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
-registration, configuration and forwarding modules, on Linux and on
-FreeRTOS in QEMU. Configuration reconciliation is the configuration
+**Status:** 0.7.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
+registration, configuration, health report and forwarding modules, on
+Linux and on FreeRTOS in QEMU. Configuration reconciliation is the configuration
 model, with the first one kept for teaching, and FreeRTOS keeps it on
 flash. The registration is the cloud's checkpoint: a held device takes
 only configuration, and maintenance if its application asks, and the
@@ -47,7 +47,7 @@ sets them side by side; `iotc-ref` and `iotc-ref-simple` run them.
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read. [docs/log-events.toml](docs/log-events.toml) is the same for programs: the tests check every event against it |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
-| [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons. In no release yet |
+| [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons |
 | [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
 | [docs/cloud-interop.md](docs/cloud-interop.md) | What the client does with what a server tells it, how Mosquitto and EMQX differ, and the questions it raised |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); the schemas in [api/schemas/](api/schemas/) |
@@ -90,7 +90,7 @@ runs:
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected; and the log contract agrees with its numbers and its document (`scripts/check_log_contract.py`) |
 | `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
-| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the forwarder's local leg and rules, and the reference applications' orders, updates and records |
+| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the health report's interval and what a modem says, the forwarder's local leg and rules, and the reference applications' orders, updates and records |
 | `cppcheck`, `tidy` | Static analysis; `cppcheck` also checks the rules of MISRA C:2012 that suit this code (`scripts/misra/`) |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
 | `memory` | Mbed TLS's pool on 64-bit Linux holds what a connection needs, with small certificates and with the largest documented, and says so when a server's are too large (`tls_memory`), over TLS 1.2 and 1.3; and the same for the build with small TLS records (`IOTC_TLS_SMALL_RECORDS`), whose server must keep to them (`scripts/memory.sh`). MQTT 5 only |

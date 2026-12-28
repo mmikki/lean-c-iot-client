@@ -8,9 +8,9 @@ it is sent, what it costs, and why it was decided so.
 `wifi`, which waits for a product that needs it. **The modem's part has been
 tried with a simulated modem only.** The contract is here: [health.schema.json](../api/schemas/health.schema.json), in
 [asyncapi.yaml](../api/asyncapi.yaml), and the requirements HLT-1 to HLT-9
-([requirements.md](requirements.md), section 4.13). **No release has it
-yet:** section 9 says what is next. A cloud should allow it already
-now ([cloud-guide.md](cloud-guide.md), sections 2 and 5).
+([requirements.md](requirements.md), section 4.13). **Released in 0.7.0;**
+section 9 says what is next. A cloud must allow its topic before a device
+sends it ([cloud-guide.md](cloud-guide.md), sections 2 and 5).
 
 It is for three readers: the integrator, who gives the application's and
 the modem's part (sections 2 to 5); the cloud's builder (section 4, and the
