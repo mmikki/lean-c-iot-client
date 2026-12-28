@@ -12,7 +12,7 @@ import sys
 import time
 
 import pytest
-from conftest import COMMAND, MAINT, RECONCILING, REPLY, ROOT, SERIAL, TELEMETRY, V311, logged, ping, pong
+from conftest import BROKER, COMMAND, MAINT, RECONCILING, REPLY, ROOT, SERIAL, TELEMETRY, V311, logged, ping, pong
 from recon_bridge import Bridge, check, digest
 from tiny_test_harness.journal import ExpectationFailed
 from tiny_test_harness.mqtt_codec import Packet
@@ -253,16 +253,22 @@ def test_a_held_device_is_put_right_then_released(device, link, handler, cloud, 
 # --- Nothing reaches the application before stored (REG-15) --------------------------------
 
 
-def away(link, device) -> None:
+def away(link, device, broker) -> None:
     """The device's connection lost, and no other let through until
-    link.accept_connections(): its session stays with the broker."""
+    link.accept_connections(): its session stays with the broker. The
+    broker has noticed it too: EMQX delivers a message it sent into the lost
+    connection again, even once its Message Expiry has run out."""
     link.refuse_connections()
     link.drop_connections()
     device.wait_for_log("app.unregistered")
+    if BROKER == "emqx":
+        broker.wait_until_away(SERIAL)
+    else:
+        broker.wait_for_log(f"Client {SERIAL} closed its connection")
 
 
 @pytest.mark.emqx
-def test_a_command_queued_while_away_is_dropped_before_stored(device, link, handler, cloud, journal, tmp_path):
+def test_a_command_queued_while_away_is_dropped_before_stored(device, link, broker, handler, cloud, journal, tmp_path):
     """A command the broker queued for the device's kept session, while the
     device was away, arrives right after CONNACK, before the registration:
     dropped, and so is one sent while held. One sent after stored is
@@ -272,7 +278,7 @@ def test_a_command_queued_while_away_is_dropped_before_stored(device, link, hand
     bridge.registered(handler)
     bridge.take("state")
     device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
-    away(link, device)
+    away(link, device, broker)
 
     cloud.publish(COMMAND, ping("stale"), qos=1)  # queued: the session outlives the connection
     mark = journal.last_seq
@@ -326,7 +332,7 @@ def test_maintenance_reaches_a_held_device_and_not_a_refused_one(device, link, h
 
 @pytest.mark.emqx
 @pytest.mark.skipif(V311, reason="MQTT 5's Message Expiry")
-def test_an_expired_command_never_arrives(device, link, handler, cloud, journal, tmp_path):
+def test_an_expired_command_never_arrives(device, link, broker, handler, cloud, journal, tmp_path):
     """The cloud guide's expiry (section 7): the broker discards a queued
     command whose Message Expiry ran out, so the device never sees it;
     one without is queued and dropped before stored, as above."""
@@ -335,14 +341,14 @@ def test_an_expired_command_never_arrives(device, link, handler, cloud, journal,
     bridge.registered(handler)
     device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
     device.wait_for_log("app.registered")  # the device's log is read in order
-    away(link, device)
+    away(link, device, broker)
 
     cloud.publish(COMMAND, ping("expired"), qos=1, message_expiry=1)
     cloud.publish(COMMAND, ping("kept"), qos=1)
     time.sleep(2)  # past the first one's expiry, while it is queued
     mark = journal.last_seq
     link.accept_connections()
-    logged(journal, "mqtt.gated", mark, topic_len=len(COMMAND))
+    logged(journal, "mqtt.gated", mark, timeout=10, topic_len=len(COMMAND))
     registration = handler.registration()  # the queue was delivered before it
     handler.ack(registration["req"])
     device.wait_for_log("app.registered")

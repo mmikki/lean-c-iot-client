@@ -202,6 +202,16 @@ authorization {{
         """End a client's connection, as an operator does."""
         self.ctl("clients", "kick", client_id)
 
+    def wait_until_away(self, client_id: str, timeout: float = 30.0) -> None:
+        """Return once EMQX has noticed that a client's connection is gone:
+        its session is kept, and what is sent to it from now on is queued.
+        EMQX logs nothing at this point, so its command line is asked."""
+        deadline = time.monotonic() + timeout
+        while "connected=false" not in (output := self.ctl("clients", "show", client_id)):
+            if time.monotonic() > deadline:
+                raise HarnessError(f"{self.name}: {client_id} is still connected after {timeout} s: {output}")
+            time.sleep(0.05)
+
     def log_lines(self, containing: str = "") -> list[Record]:
         return [r for r in self.journal.records(self._start) if self._mine(r) and containing in r.attributes["line"]]
 
