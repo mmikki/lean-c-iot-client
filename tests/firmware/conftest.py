@@ -143,14 +143,20 @@ class Device(Firmware):
         self.flash_area(tmp_path / "token.area", area.TOKEN_MAGIC, area.TOKEN_ADDR, token)
 
     # Resets the test expects, of the firmware by itself. More would be a
-    # fault that the watchdog's reset hides.
+    # fault that the watchdog's reset hides; fewer, a reset that never came.
+    # A test that ends or cuts the power after one waits for its start first.
     expected_restarts = 0
+    # Starts the test asks for that end before the application says
+    # app.started: refused settings, nothing to start, a power cut.
+    expected_unstarted = 0
 
     def check_starts(self) -> None:
         starts = len(self.dut.log.log_events("app.started"))
         journal = self.dut.log.journal   # the tests' before this one too
         asked = len([r for r in journal.records() if r.test_id == journal.test_id and r.type == "dut.started"])
-        assert starts <= asked + self.expected_restarts, f"the firmware started {starts} times, asked to {asked}"
+        assert starts == asked + self.expected_restarts - self.expected_unstarted, (
+            f"the firmware started {starts} times: asked to {asked}, {self.expected_restarts} resets expected, "
+            f"and {self.expected_unstarted} starts that end early")
 
     def start(self, **settings: str | int | bytes | list[bytes]) -> Record:
         items = [(area.SEED, secrets.token_bytes(32))]

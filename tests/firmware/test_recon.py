@@ -247,6 +247,7 @@ def test_a_power_cut_at_any_flash_operation_reconciles_to_what_the_cloud_wants(d
     found = {}
     for cut in range(1, ops + 1):
         shutil.copyfile(kept, flash)
+        device.expected_unstarted += cut <= at_start
         bridge, handler = run(flash, copy.deepcopy(cloud_kept), flash_cut=cut)
         wanted = False
         if cut > at_start:
