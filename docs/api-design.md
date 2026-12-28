@@ -773,7 +773,7 @@ list above is the index. A new step is added here when it is planned.
 
 ### 10.1 Open work
 
-The one list of what is left to do, last checked on 2026-12-26. Each line
+The one list of what is left to do, last checked on 2026-12-28. Each line
 says what waits, and the details stay where the last column points. The
 order within a table isn't a priority: the owner decides that.
 
@@ -786,7 +786,6 @@ comes up.
 | Item | What it gives | Details |
 |---|---|---|
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48), the connection's and the modem's parts (section 49) and the report in the reference firmware (section 50) are done, and released in 0.7.0. Next is a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -808,12 +807,13 @@ comes up.
 | Item | What is needed | Details |
 |---|---|---|
 | AWS IoT Core, milestone 3: ID-6, CLOUD-5, TLS-9, and the limits its profile assumes | A test account with JITR | [architecture.md](architecture.md), 10.2; [cloud-interop.md](cloud-interop.md), question 8 |
+| The health report's pilot with real modems. The report itself is released in 0.7.0 (sections 47 to 50), its modem part tried with a simulated modem only | Modems and SIM cards, and places with a bad signal | [health-report.md](health-report.md), section 9 |
 
 **Waits for others**
 
 | Item | Details |
 |---|---|
-| Answers on UP-1, UP-3, UP-6, UP-10 and UP-20 (coreMQTT), UP-4 (corePKCS11), UP-7 (c-ares), UP-8 (TF-PSA-Crypto), UP-11, UP-12 and UP-18 (FreeRTOS-Plus-TCP), UP-16 (Mbed TLS, by email) and UP-17 (MCUboot). UP-3, UP-6, UP-10, UP-11, UP-12 and UP-15 have fixes by others, none merged by 2026-12-26 | [upstream-issues.md](upstream-issues.md) |
+| Answers on UP-1, UP-3, UP-6, UP-10 and UP-20 (coreMQTT), UP-4 (corePKCS11), UP-7 (c-ares), UP-8 (TF-PSA-Crypto), UP-11, UP-12 and UP-18 (FreeRTOS-Plus-TCP), UP-16 (Mbed TLS, by email) and UP-17 (MCUboot). UP-3, UP-6, UP-10, UP-11, UP-12 and UP-15 have fixes by others, none merged by 2026-12-28 | [upstream-issues.md](upstream-issues.md) |
 | CLOUD-3, Azure IoT Hub: its MQTT 5 profile generally available | [cloud-interop.md](cloud-interop.md), question 9 |
 | Small TLS records with TLS 1.3 (TLS-9): Mbed TLS refuses the server's answer, reported on 2026-12-24. A fix by someone else is open | [upstream-issues.md](upstream-issues.md), UP-19 |
 | TLS-10, session resumption: a cloud that supports it, and reconnect times from hardware | [requirements.md](requirements.md) |
@@ -825,6 +825,7 @@ comes up.
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
 | Local edits have no licence verifier in the reference applications, which refuse every one | `app/ref_recon.c` |
 | The reconciled model's default limits | [config-reconciliation.md](config-reconciliation.md), section 4 |
+| Whether the forwarder adds a summary of its own to the health report | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 | A lower bound for the Server Keep Alive a server may impose | Idea |
 | Setting the clock from the registration's answer | Idea |
 | Skipping CI's long jobs for a pull request that changes only documents | Idea; it changes what the gate checks |

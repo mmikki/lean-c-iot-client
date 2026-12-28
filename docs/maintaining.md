@@ -53,6 +53,9 @@ item is there because a release once depended on it.
   release, not only the parts the change touched: `git diff
   vLAST..HEAD --stat` lists the code; each heading of a document whose
   subject changed is checked.
+- [ ] No document says of something in this release that it is still to
+  come. Search for "no release", "not yet", "to be built", "planned" and
+  "next release", and read each place found.
 - [ ] The contract (`api/`) matches what the device sends and accepts:
   `scripts/check.sh api asyncapi` passes, and each new field is in a
   schema and an example.

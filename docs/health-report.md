@@ -84,8 +84,9 @@ arrived. So a fault that comes and goes shows too.
 **Rules for the numbers:**
 
 - **Counters run from the device's start.** A lost report loses nothing:
-  the next says it all, and the cloud takes the difference. A smaller
-  `uptime_s` than before means that the device restarted.
+  the next says it all, and the cloud takes the difference. After a restart
+  they begin again from 0. A smaller `uptime_s` than before shows one, but not
+  every one: the [cloud guide](cloud-guide.md), section 5, has the full rule.
 - **Peaks** (`rtt_min_ms`, `rtt_max_ms`, `ack_max_ms`, `longest_step_us`,
   `sinr_min_db`) run from the last acknowledged report. From the start, one
   old peak would hide every new one.

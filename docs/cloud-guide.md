@@ -663,6 +663,12 @@ reason, the device waits its long delay before it comes back (CONN-9).
   and by the software's version from the registration. Many devices with
   the same problem at once point at the network, a release or your own
   side, not at the devices.
+
+The [demo cloud](https://github.com/mmikki/lean-iot-cloud-demo) does this
+with the real client: it stores the reports, finds restarts and raises
+alarms, and can break a device on purpose to show them
+([its health.md](https://github.com/mmikki/lean-iot-cloud-demo/blob/main/docs/health.md)).
+It is for demonstration only.
 - **Don't refuse a report for a field you don't know.** A newer device may
   send more. Our schema describes one release and allows nothing else, so
   by itself it refuses such a report. Ignore its errors about names that it
