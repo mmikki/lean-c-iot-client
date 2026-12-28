@@ -187,6 +187,7 @@ def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker)
 def test_publish_every_is_refused_with_registration(device, link):
     """Telemetry is a capability: with registration, the cloud's telemetry
     domain enables it (CFG-10)."""
+    device.expected_unstarted = 1
     device.start(register=1, publish_every=1000)
     device.wait_for_log("app.config_error", message="publish_every: not with register (CFG-10)")
     device.wait_for_exit(timeout=10, code=2)

@@ -149,6 +149,7 @@ def test_a_security_fix_shuts_the_old_ones_out(updatable, device, journal):
     device.power_off()
     updatable.chip.put("A", updatable.signed("1.0.0", "A", confirm=True))
     updatable.chip.put("B", damaged(updatable.chip.place("B")))
+    device.expected_unstarted = 1
     updatable.begin()
     line = journal.wait(lambda r: "boot: nothing to start" in str(r.attributes.get("line")),
                         after=updatable.mark, timeout=15)  # fmt: skip

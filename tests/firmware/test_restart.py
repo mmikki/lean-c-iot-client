@@ -121,6 +121,7 @@ def test_a_power_cut_while_the_order_is_kept(device, link, handler, cloud, journ
     mark = journal.last_seq
     assert ordered() == "restart"
     after = logged(journal, "app.stopped", mark).attributes["flash_ops"]
+    logged(journal, "app.started", mark)
     device.power_off()
     assert before < after <= before + 10
 
@@ -131,9 +132,12 @@ def test_a_power_cut_while_the_order_is_kept(device, link, handler, cloud, journ
         assert ordered() == "restart"
         device.wait_for_exit(timeout=10, code=CUT_EXIT)
         found[cut] = run()["app"].get("last_order")
+        mark = journal.last_seq
         again = ordered()
         assert (found[cut], again) in ((None, "restart"), ("r-17", "done")), cut
-        device.expected_restarts += again == "restart"
+        if again == "restart":
+            device.expected_restarts += 1
+            logged(journal, "app.started", mark)
         device.power_off()
     assert found[before + 1] is None, found
     assert len(device.log_events("store.formatted")) == 1  # the first start's

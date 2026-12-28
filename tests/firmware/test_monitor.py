@@ -80,9 +80,10 @@ def test_a_count_that_can_not_be_kept_waits_the_longest(device, link, handler, c
     mark = journal.last_seq
     begin(device, tmp_path, flash_fail=1)
     logged(journal, "app.monitor_not_kept", mark, timeout=2 * RESTART_S)
-    restart = logged(journal, "app.monitor_restarting", mark, timeout=LONGEST_S).attributes
+    restarting = logged(journal, "app.monitor_restarting", mark, timeout=LONGEST_S)
+    restart = restarting.attributes
     assert not restart["kept"] and restart["silent_s"] >= LONGEST_S
-    logged(journal, "app.started", mark, timeout=15)
+    logged(journal, "app.started", restarting.seq, timeout=15)
     device.power_off()
 
 
