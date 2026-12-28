@@ -18,11 +18,11 @@
 # Raspberry Pi is (docs/api-design.md, section 46). Each must pass before a
 # merge (docs/maintaining.md, section 2). None cancels another when it fails.
 #
-# The repository uses SHA-256 object IDs, which actions/checkout doesn't
-# handle, so the job checks out with git. The container image and the
-# pinned libraries are cached, keyed on the files that define them, and the
-# image on the processor too; when the Containerfile changes, every job builds
-# the image, and the first to finish saves it.
+# The repository uses SHA-256 object IDs, which actions/checkout handles only
+# since v7. The job checks out with git, as it did before that. The container
+# image and the pinned libraries are cached, keyed on the files that define
+# them, and the image on the processor too; when the Containerfile changes,
+# every job builds the image, and the first to finish saves it.
 name: check
 
 on:
