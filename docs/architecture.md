@@ -92,12 +92,14 @@ src/fwd/               forwarding to a local broker (Linux)
 src/health/            the health report (optional, HLT-2)
 src/tls/               Mbed TLS transport, trust anchors, time policy
 src/identity/          PKCS#11 identity, the IDevID checks, the signing bridge
-src/profiles/          aws_iot.c, azure_iothub.c, generic.c
+src/profiles/          aws_iot.c, generic.c
 pal/include/           the PAL interface
 pal/linux/             BSD sockets, poll(), eventfd, clock_gettime()
-pal/freertos/          FreeRTOS tasks and notifications
-pal/freertos/net/      lwip.c, plus_tcp.c
-ports/                 board and emulator projects: qemu-mps2, stm32u5, rpi
+pal/freertos/          FreeRTOS tasks and notifications, FreeRTOS-Plus-TCP;
+                       token/, its PKCS#11 token on PSA
+firmware/              the reference firmware, and its boot loader
+boards/                board and emulator projects: mps2-an386 (QEMU),
+                       nucleo-c5a3zg, linux-vm
 app/                   the reference application: iotc-ref (reconciled)
                        and iotc-ref-simple; app/freertos/, its firmware
 api/                   the device–cloud contract: asyncapi.yaml (shared),

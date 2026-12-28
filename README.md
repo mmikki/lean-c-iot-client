@@ -91,6 +91,7 @@ runs:
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected; and the log contract agrees with its numbers and its document (`scripts/check_log_contract.py`) |
 | `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
 | `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the health report's interval and what a modem says, the forwarder's local leg and rules, and the reference applications' orders, updates and records |
+| `poc` | The tests of the configuration reconciliation's proof of concept (`poc/config-reconciliation`), with its device in Python and in C |
 | `cppcheck`, `tidy` | Static analysis; `cppcheck` also checks the rules of MISRA C:2012 that suit this code (`scripts/misra/`) |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
 | `memory` | Mbed TLS's pool on 64-bit Linux holds what a connection needs, with small certificates and with the largest documented, and says so when a server's are too large (`tls_memory`), over TLS 1.2 and 1.3; and the same for the build with small TLS records (`IOTC_TLS_SMALL_RECORDS`), whose server must keep to them (`scripts/memory.sh`). MQTT 5 only |
@@ -156,8 +157,17 @@ tests/log/        a compact log and its decoding
 scripts/          check.sh, device-tests.sh, unit-tests.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
 ```
 
-[docs/architecture.md](docs/architecture.md), section 3, has the full
-layout as it will grow.
+[docs/architecture.md](docs/architecture.md), section 3, describes
+the same layout in a few more words.
+
+## Related projects
+
+| Project | What it is |
+|---|---|
+| [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cloud-demo) | A small cloud for this client's devices, with a web page to operate them. For demonstration only |
+| [lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) | A reference server in place of a broker: an MQTT gateway in Rust, with PostgreSQL behind it. Early, and not for production |
+| [tls-handshake-lab](https://github.com/mmikki/tls-handshake-lab) | Learn TLS by running real handshakes and seeing inside them |
+| [tiny-test-harness](https://github.com/mmikki/tiny-test-harness) | The tests' harness: it plays a device's network peers and records everything in one timeline |
 
 ## Licence
 

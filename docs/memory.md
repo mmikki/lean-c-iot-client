@@ -64,7 +64,7 @@ These are build settings. Each gives something up.
 | No flash store, on a device that keeps nothing or has a store of its own | About 3.4 KB of RAM (calculated), and LittleFS's flash | The reconciled configuration needs a store |
 | Smaller `IOTC_MQTT_BUFFER` (1,024 B) | The difference, in RAM | The largest packet the device can receive |
 | Smaller `IOTC_TX_QUEUE` (2,048 B) | The difference, in RAM | The largest packet it can send |
-| Link-time optimisation (`IOTC_LTO`), with GCC. The client and coreMQTT only, not Mbed TLS | 3,512 B of flash (measured) | About 200 B of the client task's stack (2,920 B used, not 2,712), and easy debugging. Test the whole product with it: it can bring out faults that a build without it hides |
+| Link-time optimisation (`IOTC_LTO`), with GCC. The client and coreMQTT only, not Mbed TLS | 3,512 B of flash (measured) | About 220 B of the client task's stack (measured: 3,020 B used, not 2,800), and easy debugging. Test the whole product with it: it can bring out faults that a build without it hides |
 | Lower `IOTC_LOG_LEVEL` | Flash (not measured) | Detail when looking for faults |
 | Smaller task stacks. The reference firmware's client task uses 2,800 of 6,144 B, and its telemetry task 600 of 4,096 B | Up to several KB of the device's RAM. MEM-1 doesn't show it, as it counts only what is used | Safety margin. Measure with the product's own callbacks and its updates first |
 | One trusted root, and short certificate chains | About 1.2 KB of the pool for each certificate less (calculated) | A spare root eases a change of root: weigh this one carefully |
