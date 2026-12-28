@@ -15,12 +15,12 @@ static const uint8_t mac[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
 #define NVIC_IPR ((volatile uint8_t *)0xE000E400UL)
 
 static SemaphoreHandle_t up;
+static NetworkInterface_t interface;
 
 NetworkInterface_t *pxMPS2_FillInterfaceDescriptor(BaseType_t xEMACIndex, NetworkInterface_t *pxInterface);
 
 bool board_net_start(const board_net_t *net)
 {
-    static NetworkInterface_t interface;
     static NetworkEndPoint_t endpoint;
 
     up = xSemaphoreCreateBinary();
@@ -42,6 +42,11 @@ bool board_net_wait_up(uint32_t timeout_ms)
     }
     (void)xSemaphoreGive(up);   /* up stays up: the next caller sees it too */
     return true;
+}
+
+bool board_net_up(void)
+{
+    return interface.pfGetPhyLinkStatus(&interface) != pdFALSE;
 }
 
 /* Plus-TCP's hook, from the IP task. */

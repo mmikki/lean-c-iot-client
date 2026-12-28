@@ -44,6 +44,10 @@ the public API.
   `pal/freertos/segments.h` to your `FreeRTOSIPConfig.h`, or the segments
   stay unknown. With it the FreeRTOS platform layer takes 0.2 KB more flash
   ([docs/health-report.md](docs/health-report.md), sections 3 and 5).
+- **The health report in the reference firmware,** off by default:
+  `TAG_HEALTH` turns it on. It shows the work, a sensor that fails, the
+  Ethernet cable and the least memory that was free
+  ([docs/api-design.md](docs/api-design.md), section 50).
 - **For modules of your own:** `iotc_module_may_tell()`,
   `iotc_module_traffic()`, `iotc_module_give_up()` and `iotc_module_name_ok()`,
   and lists and signed numbers in the JSON writer (`iotc_json_arr()`,
@@ -97,6 +101,12 @@ the public API.
 
 ### Changed
 
+- **The reference board's TCP keep-alive is off.** MQTT's alone finds a dead
+  connection, so on an idle device that takes up to 305 s with the default
+  300 s, in place of about 87 s, and the device sends about 9 MB a month
+  less. If you copied `boards/mps2-an386/FreeRTOSIPConfig.h`, look at your
+  own: on a mobile connection the 20 s cost more than all of MQTT's pings. If
+  you set MQTT's keep-alive to 0, leave TCP's on.
 - **The reference applications' keep-alive is 300 s, not 60 s,** which saves
   80 % of the pings' data on a mobile connection. A dead connection is found
   after up to 5 minutes. A broker that allows less refuses the connection with

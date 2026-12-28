@@ -1,5 +1,5 @@
 # The rules of MISRA C:2012 that scripts/misra/check.py leaves out, and where
-# (docs/api-design.md, section 50). Every other rule that cppcheck checks is
+# (docs/api-design.md, section 51). Every other rule that cppcheck checks is
 # on, so a new one in a later cppcheck is on too.
 #
 #   RULE  PLACE  reason
@@ -34,7 +34,7 @@
 21.14  *   takes bytes compared with a known length for strings
 22.10  *   doesn't know that POSIX's calls set errno
 
-# --- Not for this code (section 50.5) ---
+# --- Not for this code (section 51.5) ---
 2.3    *   an enum's type name that only its values need
 5.6    *   a type name used again in another file, which sees only its own
 5.9    *   a static function's name used again in another file: the same

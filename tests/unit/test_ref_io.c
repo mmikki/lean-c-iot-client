@@ -44,9 +44,11 @@ void tearDown(void)
 {
 }
 
+static bool failed;
+
 static const char *telemetry(const ref_io_t *from, uint32_t seq)
 {
-    size_t len = ref_telemetry(from, seq, out, sizeof(out));
+    size_t len = ref_telemetry(from, seq, out, sizeof(out), &failed);
 
     TEST_ASSERT_EQUAL_size_t(strlen(out), len);
     return out;
@@ -56,6 +58,7 @@ static void test_without_sensors_the_telemetry_is_its_sequence_number(void)
 {
     TEST_ASSERT_EQUAL_STRING("{\"seq\":0}", telemetry(NULL, 0));
     TEST_ASSERT_EQUAL_STRING("{\"seq\":4294967295}", telemetry(&io, UINT32_MAX));
+    TEST_ASSERT_FALSE(failed);   /* a sensor the device hasn't */
 }
 
 static void test_a_reading_below_zero(void)
@@ -73,6 +76,10 @@ static void test_a_failed_reading_is_null(void)
     value = 21000;
     works = false;
     TEST_ASSERT_EQUAL_STRING("{\"seq\":2,\"temp_mc\":null,\"supply_mv\":null}", telemetry(&io, 2));
+    TEST_ASSERT_TRUE(failed);
+    works = true;
+    (void)telemetry(&io, 3);
+    TEST_ASSERT_FALSE(failed);
 }
 
 static void test_the_longest_telemetry_fits_and_one_that_does_not_is_none(void)
@@ -85,9 +92,9 @@ static void test_the_longest_telemetry_fits_and_one_that_does_not_is_none(void)
     len = strlen(telemetry(&io, UINT32_MAX));
     TEST_ASSERT_EQUAL_STRING("{\"seq\":4294967295,\"temp_mc\":-2147483648,\"supply_mv\":-2147483648}", out);
     for (size_t cap = 1; cap <= len; cap++) {
-        TEST_ASSERT_EQUAL_size_t(0, ref_telemetry(&io, UINT32_MAX, out, cap));
+        TEST_ASSERT_EQUAL_size_t(0, ref_telemetry(&io, UINT32_MAX, out, cap, &failed));
     }
-    TEST_ASSERT_EQUAL_size_t(len, ref_telemetry(&io, UINT32_MAX, out, len + 1U));
+    TEST_ASSERT_EQUAL_size_t(len, ref_telemetry(&io, UINT32_MAX, out, len + 1U, &failed));
 }
 
 static bool look(bool pressed, bool enabled, uint32_t now_ms)

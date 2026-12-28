@@ -32,4 +32,11 @@ bool board_net_start(const board_net_t *net);
  * true if it is. */
 bool board_net_wait_up(uint32_t timeout_ms);
 
+/* From a task, once it has been up: whether the cable is connected now, as
+ * the Ethernet controller's PHY sees it. One task at a time. It must be
+ * asked, as this board's driver never tells Plus-TCP that the cable went:
+ * eNetworkDown doesn't come. With a driver that does, such as the STM32's,
+ * vApplicationIPNetworkEventHook_Multi() can say it as it happens. */
+bool board_net_up(void);
+
 #endif /* BOARD_NET_H */

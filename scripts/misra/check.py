@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MISRA C:2012 where it is practical (CODE-2; docs/api-design.md, section 50):
+"""MISRA C:2012 where it is practical (CODE-2; docs/api-design.md, section 51):
 cppcheck's MISRA checks on src/, pal/ and include/, less exceptions.txt.
 
     scripts/podman.sh python3 scripts/misra/check.py build/gcc build/fw

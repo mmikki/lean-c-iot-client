@@ -11,9 +11,10 @@ import pytest
 from system_conftest import BACKOFF_BASE_MS, BACKOFF_MAX_MS, COMMAND, EVENT, REFUSED_MS, REPLY, SERIAL, TELEMETRY, ping, pong
 
 # How long the device may take to notice that this host closed its
-# connection. About 1 close in 100, QEMU's user network loses it, and the
-# device finds out only by Plus-TCP's keep-alive, 20 s later
-# (boards/mps2-an386/FreeRTOSIPConfig.h, ipconfigTCP_KEEP_ALIVE_INTERVAL).
+# connection. QEMU's user network has lost about 1 close in 100, and an idle
+# device finds out only by its next ping: the tests that wait for it set a
+# short keep-alive, whose ping has 5 s for its answer.
+KEEP_ALIVE_S = 10
 CLOSE_NOTICED_S = 30
 
 
@@ -149,7 +150,7 @@ def test_a_publish_from_another_task_wakes_the_loop_at_once(device, link, broker
 
 def test_reconnects_and_resends_what_wasnt_acknowledged(device, link, mqtt_proxy, cloud):
     rule = mqtt_proxy.intercept("PUBACK", sender="server")
-    device.start(publish_every=60000)  # one message, at once
+    device.start(publish_every=60000, keep_alive=KEEP_ALIVE_S)  # one message, at once
 
     lost = rule.wait(timeout=20)
     packet_id = lost.fields["packet_id"]
@@ -167,7 +168,7 @@ def test_reconnects_and_resends_what_wasnt_acknowledged(device, link, mqtt_proxy
 
 
 def test_backs_off_while_the_broker_is_gone_and_reconnects(device, link, broker):
-    device.start()
+    device.start(keep_alive=KEEP_ALIVE_S)
     device.wait_connected()
 
     # Attempts that failed before it connected count too: the delay starts

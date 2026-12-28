@@ -617,13 +617,11 @@ static bool look_at_check(uint32_t now, uint32_t *next)
 }
 
 /* A telemetry message was due: the health report's work and problem. */
-static void tell_health(const char *telemetry, size_t len)
+static void tell_health(size_t len, bool failed)
 {
-    const bool read = strstr(telemetry, ":null") == NULL;   /* every reading (ref_io.h) */
-
     if (health != NULL) {
-        iotc_health_work(health, 1, len != 0U && read ? 1U : 0U);
-        (void)iotc_health_problem(health, "sensor_read", !read);
+        iotc_health_work(health, 1, len != 0U && !failed ? 1U : 0U);
+        (void)iotc_health_problem(health, "sensor_read", failed);
     }
 }
 
@@ -1134,12 +1132,13 @@ int main(int argc, char **argv)
         }
         if (ref_due(&telemetry, now, every, !stopping && every != 0U && iotc_state(&client) == IOTC_CONNECTED)) {
             char body[REF_TELEMETRY_MAX] = "";
-            size_t len = ref_telemetry(io, seq++, body, sizeof(body));
+            bool failed;
+            size_t len = ref_telemetry(io, seq++, body, sizeof(body), &failed);
 
             if (len != 0U) {
                 publish(telemetry_topic, (const uint8_t *)body, len, qos);
             }
-            tell_health(body, len);
+            tell_health(len, failed);
         }
         if (!stopping) {
             look_at_button(now);

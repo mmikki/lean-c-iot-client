@@ -21,4 +21,6 @@ plain_lines = true
 # exit: the firmware's exit code reaches the test, through semihosting.
 # host-flash: the firmware's flash can be a file on this host, which it
 # opens through semihosting (flash_file.h).
-capabilities = ["ethernet", "exit", "host-flash"]
+# cable: a test can pull the network cable and see the packets
+# (tests/firmware/lan.py).
+capabilities = ["ethernet", "exit", "host-flash", "cable"]

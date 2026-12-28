@@ -40,6 +40,11 @@
  *   long each time, up to TAG_MONITOR_LONGEST. The count is in the store, and in
  *   the next registration, "monitor". The client's loop decides it: a loop
  *   that doesn't run is the watchdog's to cure (api-design.md, section 39);
+ * - with TAG_HEALTH, tells the cloud how it is (docs/health-report.md), as
+ *   iotc-ref --health: its work is the telemetry, its problem a sensor that
+ *   fails, its connection the board's Ethernet. With TAG_REGISTER the cloud
+ *   sets how often, in the domain `health`. Off by default, as the cloud
+ *   must allow the topic first (api-design.md, section 50);
  * - runs the board's watchdog, always, which the client's task feeds after
  *   a step, if the telemetry task runs too;
  * - on a byte on UART0 (qemu_run.py sends one on SIGTERM), disconnects
@@ -81,6 +86,8 @@
 #include "flash_file.h"
 #include "fw_update.h"
 #include "iotc/iotc.h"
+#include "iotc/iotc_health.h"
+#include "iotc/iotc_health_recon.h"
 #include "iotc/iotc_module.h"
 #include "iotc/iotc_recon.h"
 #include "iotc/iotc_reg.h"
@@ -128,7 +135,8 @@ enum {
     TAG_MONITOR_LONGEST,        /* u32, s; default 14 days */
     TAG_TRIAL,                  /* u32, s; default 15 minutes: how long a new version has */
     TAG_CHIP_CUT,               /* u32: TEST ONLY, cut the power at that operation on the chip's flash */
-    TAG_FETCH_LIMIT             /* u32, s: TEST ONLY; default an hour: how long an update's download may take */
+    TAG_FETCH_LIMIT,            /* u32, s: TEST ONLY; default an hour: how long an update's download may take */
+    TAG_HEALTH                  /* u32: 1 for the health report */
 };
 
 #define MAX_ANCHORS 4
@@ -144,6 +152,7 @@ enum {
 #define TELEMETRY_STACK_WORDS 1024U
 #define CONSOLE_STACK_WORDS 256U
 #define CONSOLE_POLL_MS 20U
+#define CABLE_POLL_MS 1000U
 
 static iotc_pal_t pal;
 static flash_file_t flash;
@@ -180,6 +189,8 @@ static volatile bool telemetry_runs;
 static uint32_t hang;               /* TEST ONLY: TAG_HANG, on the first start */
 static bool registering;
 static iotc_recon_t recon;
+static bool reports_health;         /* TAG_HEALTH */
+static iotc_health_t health;
 
 /* A message's buffers, the application's until its IOTC_EV_PUBLISHED. The
  * telemetry task takes a slot and the client's task gives it back. */
@@ -287,12 +298,13 @@ static void log_memory(const char *when)
     app_log("info", "memory",
             "\"when\":\"%s\",\"connects\":%u,\"pool_size\":%u,\"pool_peak\":%u,\"pool_peak_blocks\":%u,"
             "\"pool_used\":%u,\"pool_blocks\":%u,\"client_size\":%u,\"pal_size\":%u,\"reg_size\":%u,"
-            "\"stack\":%u,\"stack_size\":%u,\"telemetry_stack\":%u,\"heap_size\":%u,\"heap_used\":%u,"
-            "\"heap_peak\":%u,\"ip_stack\":%u,\"ip_stack_size\":%u,\"emac_stack_free\":%u,\"buffers\":%u,"
+            "\"health_size\":%u,\"stack\":%u,\"stack_size\":%u,\"telemetry_stack\":%u,\"heap_size\":%u,"
+            "\"heap_used\":%u,\"heap_peak\":%u,\"ip_stack\":%u,\"ip_stack_size\":%u,\"emac_stack_free\":%u,\"buffers\":%u,"
             "\"buffers_min_free\":%u",
             when, (unsigned int)st.connects, (unsigned int)IOTC_TLS_POOL, (unsigned int)peak,
             (unsigned int)peak_blocks, (unsigned int)used, (unsigned int)blocks, (unsigned int)sizeof(client),
-            (unsigned int)sizeof(pal), (unsigned int)sizeof(reg), stack_used(client_task_handle, CLIENT_STACK_WORDS),
+            (unsigned int)sizeof(pal), (unsigned int)sizeof(reg), (unsigned int)sizeof(health),
+            stack_used(client_task_handle, CLIENT_STACK_WORDS),
             (unsigned int)(CLIENT_STACK_WORDS * sizeof(StackType_t)),
             stack_used(telemetry_task_handle, TELEMETRY_STACK_WORDS), (unsigned int)configTOTAL_HEAP_SIZE,
             (unsigned int)(configTOTAL_HEAP_SIZE - xPortGetFreeHeapSize()),
@@ -511,13 +523,44 @@ static void look_at_button(uint32_t now)
     }
 }
 
+/* The health report's connection. The driver must be asked (board_net.h),
+ * so a loss shorter than CABLE_POLL_MS may go unseen. The telemetry task
+ * only. */
+static void look_at_cable(uint32_t now)
+{
+    static uint32_t looked;
+
+    if (reports_health && now - looked >= CABLE_POLL_MS) {
+        looked = now;
+        iotc_health_link(&health, IOTC_HEALTH_LINK_ETHERNET, board_net_up());
+    }
+}
+
+/* A telemetry message was due: the health report's work and problem. The
+ * task that does the work counts it, so if it hung, neither number would
+ * move. Here the watchdog ends that long before the next report. A product
+ * without one counts the expected work from a timer (docs/health-report.md,
+ * section 3). */
+static void tell_health(size_t len, bool failed)
+{
+    if (reports_health) {
+        iotc_health_work(&health, 1, len != 0U && !failed ? 1U : 0U);
+        (void)iotc_health_problem(&health, "sensor_read", failed);
+    }
+}
+
 /* Wait ms, or less when the telemetry domain changes the interval, and look
- * at the button meanwhile. */
+ * at the button and the cable meanwhile. */
 static void wait_for_next(uint32_t ms)
 {
     while (ms != 0U) {
         uint32_t most = io != NULL ? REF_BUTTON_POLL_MS : wake_ms;
-        uint32_t part = ms > most ? most : ms;
+        uint32_t part;
+
+        if (reports_health && most > CABLE_POLL_MS) {
+            most = CABLE_POLL_MS;
+        }
+        part = ms > most ? most : ms;
 
         if (hang == HANG_TELEMETRY && gate_open) {
             vTaskSuspend(NULL);
@@ -526,6 +569,7 @@ static void wait_for_next(uint32_t ms)
 
         if (running && !stopping) {
             look_at_button(pal_now_ms(&pal));
+            look_at_cable(pal_now_ms(&pal));
         }
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(part)) != 0U) {
             return;
@@ -549,11 +593,13 @@ static void telemetry_task(void *arg)
 
         if (ref_due(&next, now, ms, on)) {
             char body[REF_TELEMETRY_MAX] = "";
-            size_t len = ref_telemetry(io, seq++, body, sizeof(body));
+            bool failed;
+            size_t len = ref_telemetry(io, seq++, body, sizeof(body), &failed);
 
             if (len != 0U) {
                 publish(telemetry_topic, (const uint8_t *)body, len, qos);
             }
+            tell_health(len, failed);
         }
         /* Until the next one, or sooner when the telemetry domain changes
          * the interval; while not connected, look again soon. */
@@ -677,9 +723,18 @@ static void recon_telemetry_apply(void *ctx, const uint8_t *content, size_t len)
     app_log("info", "recon_applied", "\"domain\":\"telemetry\",\"every_ms\":%u", (unsigned int)ms);
 }
 
+/* After iotc_init(), and before the reconciliation, which takes its domain. */
+static iotc_status_t start_health(void)
+{
+    iotc_health_config_t hc;
+
+    memset(&hc, 0, sizeof(hc));   /* hourly, and no sections of its own */
+    return iotc_health_init(&health, &client, &hc);
+}
+
 static iotc_status_t start_reconciliation(void)
 {
-    static const iotc_recon_domain_t domains[] = {
+    static iotc_recon_domain_t domains[2] = {
         { "telemetry", 1, recon_telemetry_valid, recon_telemetry_apply, NULL, NULL, 0, NULL },
     };
     iotc_recon_config_t rc;
@@ -687,6 +742,9 @@ static iotc_status_t start_reconciliation(void)
     memset(&rc, 0, sizeof(rc));
     rc.domains = domains;
     rc.n_domains = 1;
+    if (reports_health) {
+        domains[rc.n_domains++] = iotc_health_recon_domain(&health);
+    }
     return iotc_recon_init(&recon, &client, &rc);   /* no verifier: no local edits */
 }
 
@@ -883,6 +941,9 @@ static void client_task(void *arg)
     }
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
     memset(pin, 0, sizeof(pin));               /* the token has it now */
+    if (status == IOTC_OK && reports_health) {
+        status = start_health();
+    }
     if (status == IOTC_OK && registering) {
         status = start_reconciliation();   /* applies what the store has, before the first step */
     }
@@ -1080,6 +1141,7 @@ int main(void)
     if (registering && flash_path[0] == '\0') {
         config_error("register: needs flash_file, the store");
     }
+    reports_health = area_u32(&settings, TAG_HEALTH, 0) != 0U;
     reg_ack_timeout_ms = area_u32(&settings, TAG_REG_ACK_TIMEOUT, 0);
     monitor_every_s = area_u32(&settings, TAG_MONITOR_CHECK, 0);
     monitor_conf.restart_s = area_u32(&settings, TAG_MONITOR_RESTART, monitor_conf.restart_s);
