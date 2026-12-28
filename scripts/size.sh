@@ -16,8 +16,9 @@ cd "$(dirname "$0")/.."
 # portable part on a Cortex-M4 at -Os, and the Linux part on the host. The
 # coreMQTT functions its local leg calls are not counted.
 if [ "${1:-}" = fwd ]; then
-    inc="-Iinclude -Ipal/include -Ipal/linux -Isrc/fwd -Isrc/coremqtt
-         -Ithird_party/coremqtt/source/include -Ithird_party/coremqtt/source/interface"
+    inc="-Iinclude -Iinclude/iotc/recon -Ipal/include -Ipal/linux -Isrc/fwd -Isrc/coremqtt
+         -Ithird_party/coremqtt/source/include -Ithird_party/coremqtt/source/interface
+         -Ithird_party/mbedtls/tf-psa-crypto/include -Ithird_party/mbedtls/tf-psa-crypto/drivers/builtin/include"
     mkdir -p build/fwd-size
     for f in fwd local_leg rules; do
         arm-none-eabi-gcc -std=c99 -Os -mcpu=cortex-m4 -mthumb -ffunction-sections -fdata-sections $inc \

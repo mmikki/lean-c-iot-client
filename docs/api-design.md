@@ -786,7 +786,7 @@ comes up.
 | Item | What it gives | Details |
 |---|---|---|
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
-| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48), the connection's and the modem's parts (section 49) and the report in the reference firmware (section 50) are done, and in no release yet. Next is a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
+| The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48), the connection's and the modem's parts (section 49) and the report in the reference firmware (section 50) are done, and released in 0.7.0. Next is a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
 **Waits for the boards**
 
@@ -8650,3 +8650,17 @@ All five as proposed.
 - **A name that the checker doesn't know fails it too.** `scripts/misra/posix.h` tells it those that the Linux files need.
 - **12 violations are planted** in `scripts/misra/planted.c`, and looked for in each run. Ignoring the result of `iotc_subscribe()` in the library was tried by hand: the check failed, as it should.
 - **A new exception shows in the evidence** as a weaker gate (G4), so it needs the owner's `ack`. The list as it begins here is the one agreed above.
+
+## 52. Release 0.7.0
+
+Prepared on 2026-12-28 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2. Its largest part is the health report (sections 47 to 50).
+
+- **The documents:** read against the code changed since 0.6.0. Links, sections and named files checked by a script.
+- **Fuzzing:** two readers new since 0.6.0 had no target: the example driver's, of what a modem says, and the health report's, of the interval that the cloud sets. `fuzz_health.c` covers both. It also checks that the report stays valid JSON within its size, whatever the modem said. A limit removed on purpose was found at once, and the 830 reports made from its first inputs all fit the contract's schema. Every target ran 5 minutes without a crash.
+- **Coverage:** six floors raised, none lowered.
+- **The second broker:** the tests of the health report and of its access rule are marked `emqx`.
+- **Budgets:**
+  - MEM-1: 49,274 B with the pool as built, 3,974 B within 52 KiB. The 184 B more than 0.6.0 are 84 B of new counters and 100 B of stack. After 1,000 reconnects nothing has grown.
+  - MEM-2: the core, coreMQTT and platform layer are 29,969 B, 2,172 B less than 0.6.0 and 2,799 B within 32 KiB. The whole client is 91,679 B. Connecting without `MQTT_Connect()` saved 2.7 KB (section 44); the counters and the segments' count took some of it back.
+- **Found on the way:** `scripts/size.sh fwd` no longer built, as nothing ran it. The `size` step does now.
+- **Breaking:** two structures grow, in the changelog.

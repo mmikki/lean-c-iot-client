@@ -9,6 +9,13 @@ the public API.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
+A device can now tell the cloud how it is: an optional health report says
+whether it does its work, what is wrong, and why its connection or its modem
+fails. The client counts why connections end, takes 2.2 KB less flash, and is
+checked against MISRA C.
+
 ### Breaking
 
 - **`iotc_stats_t` has new fields, `not_published` and `ended`,** at its end
@@ -61,7 +68,6 @@ the public API.
   the device out. [docs/maintenance-guide.md](docs/maintenance-guide.md),
   section 2, says how to set the TPM up in the factory. The emulated Linux
   device's tests now show it, with the key in a TPM through the kernel.
-
 - **The health report's contract:** what a device will tell of its own
   condition on `d2c/{serial}/health`, every hour and at once with a problem:
   its connection, its work, its problems and its modem
@@ -70,7 +76,6 @@ the public API.
   before a device sends it** ([docs/cloud-guide.md](docs/cloud-guide.md),
   section 2): refused, a held device's report is lost, and some servers end the
   connection too.
-
 - **Why connections end, and how long answers take** (HLT-3, LOG-5).
   `iotc_stats_t` has two new counters: `ended`, for each reason, and
   `not_published`, the messages given up. `iotc_peaks_take()` gives the
@@ -128,6 +133,31 @@ the public API.
   those without a dot, such as `broker`, and those that end in `.local`. The
   connection fails with the reason `resolve`
   ([docs/log-events.md](docs/log-events.md)).
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 52 KiB): 49,274 B with the 36 KiB
+  pool as built, 3,974 B within, and 184 B more than 0.6.0: 84 B for the new
+  counters, and 100 B of stack. At the pool's highest use, with certificates
+  as large as a cloud's, it is 45,498 B. The network stack beside it is
+  13,228 B.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 91,679 B for the whole client
+  with TLS 1.2 and the FreeRTOS platform layer, within 96 KiB, and 103,346 B
+  with TLS 1.3 too. The core, coreMQTT and platform layer are 29,969 B,
+  within their 32 KiB by 2,799 B. All are 2,172 B less than 0.6.0.
+- **The health report**, beside MEM-2: 5,224 B of flash and 1,584 B of RAM
+  with what it needs of the core, and 8,292 B and 1,820 B with the part about
+  a modem. That part has been tried with a simulated modem only.
+- **Registration and its model**, beside MEM-2 (REG-1): 20,758 B of flash
+  and 5,496 B of RAM with the reconciled model, 12,460 B and 2,920 B with
+  the simple one.
+- 0.6.0's other limits stand:
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers.
+  - The receive buffer holds a full 16 KiB TLS record, unless built with
+    `IOTC_TLS_SMALL_RECORDS`.
+  - The signed update's boot loader has run only in QEMU.
 
 ## [0.6.0] - 2026-12-25
 
@@ -1096,7 +1126,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.3.0...v0.4.0
