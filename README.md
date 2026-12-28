@@ -91,7 +91,7 @@ runs:
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected; and the log contract agrees with its numbers and its document (`scripts/check_log_contract.py`) |
 | `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
 | `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the forwarder's local leg and rules, and the reference applications' orders, updates and records |
-| `cppcheck`, `tidy` | Static analysis |
+| `cppcheck`, `tidy` | Static analysis; `cppcheck` also checks the rules of MISRA C:2012 that suit this code (`scripts/misra/`) |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
 | `memory` | Mbed TLS's pool on 64-bit Linux holds what a connection needs, with small certificates and with the largest documented, and says so when a server's are too large (`tls_memory`), over TLS 1.2 and 1.3; and the same for the build with small TLS records (`IOTC_TLS_SMALL_RECORDS`), whose server must keep to them (`scripts/memory.sh`). MQTT 5 only |
 | `tpm` | The system tests again, with the IDevID in a tpm2-pkcs11 token on a software TPM (swtpm and tpm2-abrmd; `IOTC_TOKEN=tpm`), as on the Raspberry Pi. MQTT 5 only |

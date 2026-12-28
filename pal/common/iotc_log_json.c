@@ -73,7 +73,7 @@ static void put_num(out_t *o, bool negative, uint32_t v)
 static void put_hex(out_t *o, uint32_t v, unsigned int digits)
 {
     static const char hex[] = "0123456789ABCDEF";
-    char s[8] = { '"', '0', 'x' };
+    char s[8] = { '"', '0', 'x', '\0', '\0', '\0', '\0', '\0' };
 
     for (unsigned int i = 0; i < digits; i++) {
         s[3U + i] = hex[(v >> (4U * (digits - 1U - i))) & 0xFU];

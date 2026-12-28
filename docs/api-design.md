@@ -785,7 +785,6 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| CODE-2, MISRA C:2012 where practical | The only requirement with neither work nor a plan. First step: decide which rules, checked by which tool | [requirements.md](requirements.md) |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 | The health report | What a device tells of itself, so that operations see field problems. The contract, the client's counters, the module (section 48), the connection's and the modem's parts (section 49) and the report in the reference firmware (section 50) are done, and in no release yet. Next is a pilot with real modems. Still open: whether the forwarder adds a summary of its own | [health-report.md](health-report.md), section 9; HLT-1 to HLT-9; [issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 
@@ -8555,3 +8554,99 @@ Both done.
 - **1,000 reconnects without TCP's keep-alive** left the memory as it was, and none needed a second socket. A test of its own now makes the second one (R-19), which chance had to show before.
 - **Five mistakes were put into the firmware on purpose,** and the old 20 s once: the cable always in, failed work counted as done, no problem told, no domain, and the report always on. The tests found all six.
 - **Not tested:** a real cable and a real board's driver, and a close lost by QEMU's network without TCP's keep-alive, as it didn't lose one.
+
+## 51. MISRA C, where it is practical
+
+Status: **decided** by the owner on 2026-12-28 (51.7), and built, for CODE-2; 51.9 says what changed meanwhile.
+
+### 51.1 What it is for
+
+MISRA C:2012 is a set of rules for C in systems that must not fail: 143 rules in its first edition, and some more in its amendments. Many of them close the same holes that attackers use: values cut short by a conversion, a forgotten return value, a `switch` that falls through. CODE-2 asks for the rules where they are practical, with the deviations documented.
+
+**Not a claim of compliance.** That needs an answer for every rule, also the ones that no tool can decide, and a record for each deviation. Here the rules are a check on new code, and the documents say "guided by MISRA C:2012", no more.
+
+**The rules' text isn't free** to copy. The rules are named here by number, in our own words.
+
+### 51.2 Tried before this proposal
+
+A trial on 2026-12-28, on lean's own code in `src/`, `pal/` and `include/`, about 23,000 lines, in the three builds that the `cppcheck` step reads: MQTT 5, MQTT 3.1.1 and the firmware. The checker is cppcheck's own MISRA part, which the container has already. The reference applications, the tests and the libraries weren't in it.
+
+| Question | Answer |
+|---|---|
+| How much of MISRA can the checker see? | It has checks for 120 of the 143 rules, and for 11 of the amendments' |
+| How many of those does our code follow already? | **80 of the 131 have no finding.** Among them: no recursion, no fall-through, no shift past the type's width, no variable-length array, no `atoi()` |
+| How many findings do the others have? | 2,810, by 51 rules. Two rules give 1,650 of them: one `return` in each function (15.5), and parentheses where the precedence is known (12.1) |
+| **Did it find a bug?** | **None in the findings that were read,** which are samples from the rules with many, and all from most of the small ones |
+| Is a return value ignored somewhere? | Only those of `memcpy()`, `memset()` and `memmove()`, which say nothing: 199 places |
+| Does it catch what it should? | 22 violations were planted, of a rule each. All but one were reported, six of them by cppcheck's ordinary checks and not under the rule's number. The one is a jump backwards (15.2), which was reported as a `goto` (15.1). It can miss a finding when much stands on one line |
+| What do GCC's conversion warnings add? | `-Wconversion` and `-Wsign-conversion`, which the build doesn't use, warn in only 5 places in this code. All five are harmless. They look for the same as rule 10.3, and more reliably |
+| What does it cost? | The three cppcheck runs take 26 s with the rules and 6 s without, at the same time on 8 cores. Not measured on GitHub's machines |
+
+The checker needs two things to see properly: the libraries' headers, which our build names in a way that cppcheck skips, and `--library=posix`. Without them it reported things that aren't there, and said that its check was incomplete. With them it still says so for names from the system's headers in the Linux files, such as `errno`'s values, the sockets' and c-ares's. That needs a small file of definitions.
+
+### 51.3 What our tools check already
+
+23 rules have no check in cppcheck's MISRA part. Most are covered in another way:
+
+- **The compilers' warnings,** as errors: hidden names (5.3), a missing `return` (17.4), and standard C (1.1).
+- **cppcheck and clang-tidy:** variables used before they are set (9.1), code that can't run (2.1), the order of evaluation (13.2), pointers to what is gone (18.6), arrays' limits (18.1), files left open (22.1).
+- **The sanitizers and the fuzz targets,** at run time: undefined behaviour (1.3).
+
+### 51.4 The proposal: every rule, less a written list
+
+**All rules that the checker has are on, and each that isn't is on a list with its reason.** A new rule in a later cppcheck is then on until someone decides otherwise. The list is a file that the check reads, so that the document and the check can't differ.
+
+| Group | Rules | Findings | What happens |
+|---|---|---:|---|
+| Followed already | 80 rules | 0 | On at once |
+| To fix | 9.3, 10.1, 10.3, 10.6, 11.8, 14.4 | 25 | On after small changes: 22 places, and 3 in 10.3 are pointers that the checker takes for numbers |
+| Right in a few places | 7.1, 8.11, 21.3, 21.6, 21.8, 21.10, 22.8 | 15 | On, with an exception for each file or line. `0600` as a file's mode is one; `malloc()` in the token that QEMU uses is another |
+| Return values | 17.7 | 199 | On, except for the three memory functions. **This one matters most for security:** a new call whose result is dropped fails the check, unless it says `(void)` |
+| The checker can't see enough | 2.5, 5.5, 5.8, 7.4, 8.6, 8.7, 11.1, 11.4, 12.3, 17.3, 20.7, 20.9, 21.14, 22.10 | 201 | Off. It doesn't know that a library's functions are used by the application, that one of two files is built, what POSIX sets `errno` for, or that a list of variables isn't a comma operator |
+| Not for this code | 23 rules, in 51.5 | 2,370 | Off, each with its reason |
+
+**And both conversion warnings on,** for our own library code, after the 5 places are changed. They go where the other warnings are, so every build has them.
+
+### 51.5 The rules left out, and why
+
+| Rules | About | Why not |
+|---|---|---|
+| 15.5, 15.1, 15.4 | One `return`, no `goto`, one `break` in a loop | The code checks its input and returns at once if it is wrong. One exit would nest the checks, and hide which one failed |
+| 12.1, 13.3, 13.4, 17.8, 18.4 | Parentheses, `++` within an expression, assignments used as values, changed parameters, `+` on pointers | Style. Where precedence or the order of evaluation is easily misread, `-Wall` warns already |
+| 10.4, 10.8 | Numbers of different kinds together, casts of sums | Nearly all are sizes compared with a plain number, and clocks compared on purpose so that they can wrap. GCC's sign and conversion warnings look for the harmful ones |
+| 16.4, 15.7 | A `default` in each `switch`, an `else` at each end | A `switch` over an enum has no `default` on purpose: the compiler then names a value that was forgotten. A `default` would silence it |
+| 11.3, 11.5, 19.2 | Casts between object pointers, from `void *`, and unions | How a callback gets its context, and how an event holds its data. Each cast goes back to the type it came from |
+| 5.6, 5.9, 8.9, 2.3 | Names used again in another file, where a table stands, unused type names | Names that only one file sees can't collide |
+| 14.2, 20.1, 20.5, 20.8 | The form of `for` loops and of the preprocessor's lines | Lists built by macros (the log's names) need `#undef`, and a setting can be a count and a switch in one |
+
+### 51.6 What it doesn't give
+
+- **A clean check isn't compliance** (51.1), and not proof that the code is right. The hostile-server tests, the fuzz targets and the sanitizers stay the evidence for that.
+- **The checker is young in places.** It took three-element lists of variables for comma operators, and missed a planted jump. So a rule that is on means "cppcheck finds nothing", not "nothing is there".
+- **The libraries aren't covered.** coreMQTT and coreJSON have MISRA settings of their own, for a commercial checker. Mbed TLS and littlefs weren't looked at.
+
+### 51.7 The owner's answers (2026-12-28)
+
+All five as proposed.
+
+1. **Every rule on, less a written list with reasons** (51.4)? Proposed: yes. The other way, a list of chosen rules, lets a new rule pass unseen.
+2. **The groups as in the tables,** with 23 rules left out as not for this code? Proposed: yes. The largest, one `return` in each function, would make the code harder to review, not safer.
+3. **Fix the 22 places and the 5 conversions, and turn both conversion warnings on?** Proposed: yes. They are small, and new code then can't cut a length short unseen.
+4. **Within the `cppcheck` step,** and not as a job of its own? Proposed: yes, as it adds about 20 s here.
+5. **"Guided by MISRA C:2012" in the documents,** without a claim of compliance? Proposed: yes. An integrator who needs compliance needs the standard, a commercial checker and a record for each deviation, and can start from this list.
+
+### 51.8 Sub-steps
+
+- **51a:** the 22 places, the 5 conversions, and the two warnings in the build.
+- **51b:** the list, the check in the `cppcheck` step, and a test that plants violations and sees them caught, so that a checker that stops working fails the step. CODE-2 is done then.
+
+### 51.9 What building it changed
+
+- **The conversion warnings cover everything we write,** the reference applications and the tests too, as only three more places there needed a change.
+- **7 places in the library, not 5.** The trial's GCC run left out the MQTT 3.1.1 build, where coreMQTT takes lengths of 16 bits. There a filter's length was cut without a word. It wasn't a bug, as `iotc_subscribe()` refuses a filter that is longer; now the code says so.
+- **Rule 11.8 is on, with an exception for one file.** Its two findings were the checker's mistake, not a lost `const`. So was 7.4 in one file. 17.3 is on without an exception, now that the checker is told what `inet_pton()` is; so is 20.9, whose one finding was in Mbed TLS's settings, which aren't checked.
+- **21.6 is off,** not on for a few files: seven files use `<stdio.h>`, for `snprintf()` into sized buffers and for the Linux platform layer's files.
+- **An exception that nothing needs any more fails the check,** so the list can only be as long as it must.
+- **A name that the checker doesn't know fails it too.** `scripts/misra/posix.h` tells it those that the Linux files need.
+- **12 violations are planted** in `scripts/misra/planted.c`, and looked for in each run. Ignoring the result of `iotc_subscribe()` in the library was tried by hand: the check failed, as it should.
+- **A new exception shows in the evidence** as a weaker gate (G4), so it needs the owner's `ack`. The list as it begins here is the one agreed above.

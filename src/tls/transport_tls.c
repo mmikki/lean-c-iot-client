@@ -326,7 +326,7 @@ iotc_hs_t iotc_transport_handshake_step(NetworkContext_t *n)
     if (n->failed) {
         return IOTC_HS_FAILED;
     }
-    if (mbedtls_ssl_is_handshake_over(&tls.ssl)) {
+    if (mbedtls_ssl_is_handshake_over(&tls.ssl) != 0) {
         return IOTC_HS_DONE;
     }
     tls.want_write = false;

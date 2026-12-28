@@ -66,7 +66,7 @@ static void put_string(iotc_json_writer_t *w, const char *s, size_t n)
  * array's item. */
 static void put_key(iotc_json_writer_t *w, const char *key)
 {
-    uint32_t bit = 1UL << w->depth;
+    uint32_t bit = (uint32_t)1U << w->depth;
     if ((key == NULL) != ((w->is_array & bit) != 0U)) {
         w->failed = true;
         return;
@@ -105,9 +105,9 @@ static void open_member(iotc_json_writer_t *w, const char *key, bool array)
     put_key(w, key);
     put_char(w, array ? '[' : '{');
     w->depth++;
-    w->has_member &= ~(1UL << w->depth);
-    w->is_array &= ~(1UL << w->depth);
-    w->is_array |= array ? 1UL << w->depth : 0U;
+    w->has_member &= ~((uint32_t)1U << w->depth);
+    w->is_array &= ~((uint32_t)1U << w->depth);
+    w->is_array |= array ? (uint32_t)1U << w->depth : 0U;
 }
 
 void iotc_json_obj(iotc_json_writer_t *w, const char *key)
@@ -126,7 +126,7 @@ void iotc_json_end(iotc_json_writer_t *w)
         w->failed = true;   /* nothing to close: the caller's bug */
         return;
     }
-    put_char(w, (w->is_array & (1UL << w->depth)) != 0U ? ']' : '}');
+    put_char(w, (w->is_array & ((uint32_t)1U << w->depth)) != 0U ? ']' : '}');
     w->depth--;
 }
 
@@ -186,7 +186,7 @@ iotc_status_t iotc_json_status(const iotc_json_writer_t *w)
 
 bool iotc_json_empty(const iotc_json_writer_t *w)
 {
-    return (w->has_member & (1UL << w->depth)) == 0U;
+    return (w->has_member & ((uint32_t)1U << w->depth)) == 0U;
 }
 
 iotc_status_t iotc_json_finish(iotc_json_writer_t *w, size_t *len)

@@ -53,7 +53,7 @@ static const char *name_of(iotc_cfg_simple_t *r, size_t i, bool *kept)
 
 void cfg_simple_keep(iotc_cfg_simple_t *r, size_t i, const uint8_t *msg, size_t len)
 {
-    uint8_t header[HEADER] = { 'I', 'O', 'T', 'C', 1U, 0U, 0U, 0U };
+    uint8_t header[HEADER] = { 'I', 'O', 'T', 'C', 1U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U };
     iotc_blob_t parts[2];
     bool kept;
     const char *name = name_of(r, i, &kept);

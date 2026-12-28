@@ -50,11 +50,11 @@ static bool utf8(const uint8_t *s, size_t n)
             i++;
             continue;
         } else if ((c & 0xE0) == 0xC0) {
-            more = 1, cp = c & 0x1Fu, min = 0x80;
+            more = 1, cp = (uint32_t)c & 0x1Fu, min = 0x80;
         } else if ((c & 0xF0) == 0xE0) {
-            more = 2, cp = c & 0x0Fu, min = 0x800;
+            more = 2, cp = (uint32_t)c & 0x0Fu, min = 0x800;
         } else if ((c & 0xF8) == 0xF0) {
-            more = 3, cp = c & 0x07u, min = 0x10000;
+            more = 3, cp = (uint32_t)c & 0x07u, min = 0x10000;
         } else {
             return false;
         }
@@ -311,7 +311,7 @@ void recon_w_uint(recon_writer_t *w, uint64_t n)
 
 void recon_w_bool(recon_writer_t *w, bool b)
 {
-    uint8_t v = b ? 0xF5 : 0xF4;
+    uint8_t v = (uint8_t)(b ? 0xF5U : 0xF4U);
     put(w, &v, 1);
 }
 

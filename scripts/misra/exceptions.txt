@@ -1,0 +1,61 @@
+# The rules of MISRA C:2012 that scripts/misra/check.py leaves out, and where
+# (docs/api-design.md, section 51). Every other rule that cppcheck checks is
+# on, so a new one in a later cppcheck is on too.
+#
+#   RULE  PLACE  reason
+#
+# PLACE is * for everywhere, a file, or calls:NAME,NAME for calls of these
+# functions. An exception that nothing needs any more fails the check.
+
+# --- Right in a few places ---
+7.1    pal/linux/store.c               a file's mode, 0600, is octal everywhere
+7.4    pal/linux/resolver.c            an array begun from "b", which the checker takes for a pointer to it
+8.11   pal/freertos/area.h             areas that the linker places, without a size in C
+10.3   pal/linux/iotc_pal_linux.c      a pointer moved on, which the checker takes for a number
+10.3   pal/linux/store.c               the same
+10.3   src/tls/transport_tls.c         the same
+11.8   src/cfg_simple/domains.c        an array of pointers to const, itself not const: no const is lost
+17.7   calls:memcpy,memset,memmove     they return their first argument, and never fail
+21.3   pal/freertos/token/token.c      malloc() for the areas that QEMU loads from files, on no board
+21.8   pal/freertos/token/token.c      getenv() for the same
+21.10  pal/linux/iotc_pal_linux.c      <time.h>: the PAL is where the clock is read
+22.8   src/fwd/fwd_linux.c             strtoul() of at most five digits, which can't overflow
+
+# --- The checker can't see enough ---
+2.5    *   settings and limits for the application, which it doesn't see used
+5.5    *   takes functions declared and defined for macros' names
+5.8    *   takes C_GetFunctionList's declaration in pkcs11.h for another object
+8.6    *   two transports define the same functions; a build has one of them
+8.7    *   the library's functions are used by the application
+11.1   *   takes a NULL function pointer that is ignored for a conversion
+11.4   *   sizeof a member of a NULL pointer's struct reads nothing
+12.3   *   takes "size_t a, b;" for a comma operator
+20.7   *   takes lists that macros build for expressions without parentheses
+21.14  *   takes bytes compared with a known length for strings
+22.10  *   doesn't know that POSIX's calls set errno
+
+# --- Not for this code (section 51.5) ---
+2.3    *   an enum's type name that only its values need
+5.6    *   a type name used again in another file, which sees only its own
+5.9    *   a static function's name used again in another file: the same
+8.9    *   tables stand at the top of their file, also with one user
+10.4   *   sizes compared with plain numbers; -Wextra and -Wsign-conversion find the harmful ones
+10.8   *   clocks compared so that they can wrap; -Wconversion finds the harmful ones
+11.3   *   a module's or a library's context back to the struct it is in
+11.5   *   a callback's void * back to its type
+12.1   *   parentheses beyond those that -Wparentheses asks for
+13.3   *   buf[n++] = c
+13.4   *   while ((x = next()) != NULL)
+14.2   *   loops over records of different lengths
+15.1   *   goto only forwards, to the function's end
+15.4   *   more than one break in a loop
+15.5   *   input is checked first, and a function returns at once if it is wrong
+15.7   *   an else that would be empty
+16.4   *   a switch over an enum has no default, so that the compiler names a value forgotten
+17.8   *   a parameter counted down, or given its default
+18.4   *   pointers into a buffer moved on with +
+19.2   *   an event's data is a union, with its type beside it
+20.1   *   an #include after what it needs, or within #if
+20.5   *   #undef of a macro that builds a list, after its use
+20.8   *   a setting can be a count and a switch in one
+21.6   *   snprintf() into sized buffers, and the Linux PAL's files

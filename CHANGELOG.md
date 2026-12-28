@@ -77,6 +77,9 @@ the public API.
   shortest and longest round trip of a ping, the longest wait for a PUBACK and
   the longest step since it was last called. The health report sends them.
   They take 206 B of flash and 88 B of RAM.
+- **The library is guided by MISRA C:2012** (CODE-2): the check runs on every
+  change, and `scripts/misra/exceptions.txt` says which rules are left out, and
+  why. It isn't a claim of compliance.
 
 ### Fixed
 

@@ -107,8 +107,8 @@ size_t iotc_log_compact(char *buf, size_t cap, const iotc_log_event_t *e)
     (void)put(&o, '~');
     (void)put(&o, level);
     (void)put(&o, ' ');
-    for (int shift = 12; shift >= 0; shift -= 4) {
-        (void)put(&o, hex[(e->id >> shift) & 0x0fU]);
+    for (unsigned int i = 0; i < 4U; i++) {
+        (void)put(&o, hex[(e->id >> (12U - 4U * i)) & 0x0fU]);
     }
     prev = o.len;   /* the header always leaves room for " +" */
     for (uint8_t i = 0; i < e->n_fields; i++) {

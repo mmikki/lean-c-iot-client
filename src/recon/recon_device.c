@@ -284,7 +284,7 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
             /* Damaged: none of its fields can be trusted. Lost, unless it
              * looks acknowledged; voided in place, so it counts once. */
             count_damaged(dev);
-            lost += got != (long)sizeof ev || (!ev.is_void && ev.seq > dev->counts.acked);
+            lost += (got != (long)sizeof ev || (!ev.is_void && ev.seq > dev->counts.acked)) ? 1U : 0U;
             memset(&ev, 0, sizeof ev);
             ev.format = FORMAT;
             ev.is_void = 1;
@@ -306,7 +306,7 @@ recon_result_t recon_init(recon_device_t *dev, const recon_hooks_t *hooks, const
          * stays. */
         int i = by_slot(dev, ev.domain);
         if (i < 0 || dev->domains[i].head.edit_seq < ev.seq) {
-            lost += i < 0 && ev.domain < RECON_MAX_DOMAINS && dropped[ev.domain];   /* it happened */
+            lost += (i < 0 && ev.domain < RECON_MAX_DOMAINS && dropped[ev.domain]) ? 1U : 0U;   /* it happened */
             ev.is_void = 1;
             kept = write_event(dev, &ev) && kept;
             continue;
@@ -336,7 +336,7 @@ recon_result_t recon_add_domain(recon_device_t *dev, const char *name, uint32_t 
     if (!acceptable(dev, name, schema, content, len)) {
         return RECON_E_INVALID;
     }
-    bool used[RECON_MAX_DOMAINS] = {false};
+    bool used[RECON_MAX_DOMAINS] = {0};
     for (int i = 0; i < dev->count; i++) {
         used[dev->domains[i].head.slot] = true;
     }
@@ -407,7 +407,7 @@ static void entry(recon_writer_t *w, const recon_head_t *h)
     recon_w_uint(w, h->e);
     recon_w_text(w, "n");
     recon_w_uint(w, h->n);
-    if (h->has_from) {
+    if (h->has_from != 0U) {
         recon_w_text(w, "from");
         recon_w_head(w, 5, 2);
         recon_w_text(w, "schema");
@@ -419,7 +419,7 @@ static void entry(recon_writer_t *w, const recon_head_t *h)
     recon_w_uint(w, h->schema);
     recon_w_text(w, "content");
     recon_w_bytes(w, RECON_CBOR_BSTR, h->hash, RECON_HASH_BYTES);
-    if (h->has_back) {
+    if (h->has_back != 0U) {
         recon_w_text(w, "rejected");   /* a change taken back (RCN-22) */
         recon_w_uint(w, h->back);
     }
@@ -473,11 +473,12 @@ static bool report(recon_device_t *dev, const bool *want, bool full, uint64_t re
     uint64_t seq = next_report(dev);
     int count = 0;
     for (int i = 0; i < dev->count; i++) {
-        count += full || (want != NULL && want[i]);
+        count += (full || (want != NULL && want[i])) ? 1 : 0;
     }
     recon_writer_t w;
     recon_w_init(&w, dev->buf, sizeof dev->buf);
-    recon_w_head(&w, 5, 4 + full + (rejected != NONE));   /* v, seq, full, life, domains, rejected */
+    /* v, seq, full, life, domains, rejected */
+    recon_w_head(&w, 5, 4U + (full ? 1U : 0U) + (rejected != NONE ? 1U : 0U));
     recon_w_text(&w, "v");
     recon_w_uint(&w, V);
     recon_w_text(&w, "seq");
@@ -732,7 +733,7 @@ bool recon_flush(recon_device_t *dev)
     for (int i = 0; i < dev->count; i++) {
         recon_domain_t *d = &dev->domains[i];
         if (d->has_rejected) {
-            bool want[RECON_MAX_DOMAINS] = {false};
+            bool want[RECON_MAX_DOMAINS] = {0};
             want[i] = true;
             if (!report(dev, want, false, d->rejected)) {
                 return false;
@@ -740,7 +741,7 @@ bool recon_flush(recon_device_t *dev)
             d->has_rejected = d->owed = false;
         }
     }
-    bool want[RECON_MAX_DOMAINS] = {false}, any = false;
+    bool want[RECON_MAX_DOMAINS] = {0}, any = false;
     for (int i = 0; i < dev->count; i++) {
         want[i] = dev->domains[i].owed;
         any = any || want[i];

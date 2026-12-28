@@ -151,13 +151,13 @@ bool iotc_utf8_ok(const uint8_t *s, size_t len)
         }
         if (b >= 0xC2U && b <= 0xDFU) {
             more = 1U;
-            cp = b & 0x1FU;
+            cp = (uint32_t)b & 0x1FU;
         } else if (b >= 0xE0U && b <= 0xEFU) {
             more = 2U;
-            cp = b & 0x0FU;
+            cp = (uint32_t)b & 0x0FU;
         } else if (b >= 0xF0U && b <= 0xF4U) {
             more = 3U;
-            cp = b & 0x07U;
+            cp = (uint32_t)b & 0x07U;
         } else {
             return false;
         }
