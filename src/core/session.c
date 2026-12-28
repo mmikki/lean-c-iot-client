@@ -264,14 +264,15 @@ static void gated(iotc_t *c, const MQTTPublishInfo_t *p)
 }
 
 /* To the first subscription whose filter matches (api-design.md, 4.3),
- * if the gate lets it in. */
+ * if the gate lets it in. iotc_subscribe() has checked that a filter is at
+ * most topic_max long, which fits 16 bits: coreMQTT 2.3.1 takes no more. */
 static void on_publish(iotc_t *c, const MQTTPublishInfo_t *p, const iotc_props_t *props)
 {
 
     c->stats.received++;
     for (iotc_sub_t *s = c->subs; s != NULL; s = s->next_) {
         bool match = false;
-        if (MQTT_MatchTopic(p->pTopicName, p->topicNameLength, s->filter, strlen(s->filter), &match) ==
+        if (MQTT_MatchTopic(p->pTopicName, p->topicNameLength, s->filter, (uint16_t)strlen(s->filter), &match) ==
                 MQTTSuccess &&
             match) {
             iotc_rx_msg_t m;
@@ -1047,7 +1048,7 @@ static bool do_sub(iotc_t *c, const iotc_cmd_t *cmd)
     memset(&info, 0, sizeof(info));
     info.qos = s->qos == 1U ? MQTTQoS1 : MQTTQoS0;
     info.pTopicFilter = s->filter;
-    info.topicFilterLength = strlen(s->filter);
+    info.topicFilterLength = (uint16_t)strlen(s->filter);   /* checked: on_publish() */
     iotc_mqttv_sub_retain(&info, s);
     status = iotc_mqttv_sub_size(&info, subscribe, iotc_mqttv_server_max_packet(&c->mqtt), &size);
     if (c->state != IOTC_CONNECTED || status != MQTTSuccess || size > IOTC_TX_QUEUE) {

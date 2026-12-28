@@ -281,7 +281,7 @@ static void change_to(const char *domain, uint64_t n, uint64_t en, uint64_t ee, 
     uint8_t buf[RECON_MAX_PACKET];
     recon_writer_t w;
     recon_w_init(&w, buf, sizeof(buf));
-    recon_w_head(&w, 5, 5 + (content != NULL || rebase != NULL));   /* n, v, domain, expect, schema, then */
+    recon_w_head(&w, 5, (content != NULL || rebase != NULL) ? 6U : 5U);   /* n, v, domain, expect, schema, then */
     recon_w_text(&w, "n");
     recon_w_uint(&w, n);
     recon_w_text(&w, "v");

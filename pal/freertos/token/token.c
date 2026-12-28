@@ -390,7 +390,7 @@ CK_RV iotc_tok_OpenSession(CK_SLOT_ID slot_id, CK_FLAGS flags, void *application
             memset(&sessions[i], 0, sizeof(sessions[i]));
             sessions[i].open = true;
             sessions[i].slot = (unsigned int)slot_id;
-            *session = i + 1U;
+            *session = (CK_SESSION_HANDLE)i + 1U;
             return CKR_OK;
         }
     }

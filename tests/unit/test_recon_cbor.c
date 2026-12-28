@@ -264,7 +264,7 @@ static size_t write_body(const body_t *b, uint8_t *buf, size_t cap)
 {
     recon_writer_t w;
     recon_w_init(&w, buf, cap);
-    recon_w_head(&w, 5, (b->id != NULL) + (b->device != NULL) + 1 + !b->omit_not_after);
+    recon_w_head(&w, 5, 1U + (b->id != NULL ? 1U : 0U) + (b->device != NULL ? 1U : 0U) + (b->omit_not_after ? 0U : 1U));
     if (b->id != NULL) {
         recon_w_text(&w, "id");
         recon_w_text(&w, b->id);

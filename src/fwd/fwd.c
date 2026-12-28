@@ -506,7 +506,9 @@ static uint16_t slots_used(const struct iotc_fwd_mem *m, uint16_t window)
     uint16_t n = 0;
 
     for (uint16_t i = 0; i < window; i++) {
-        n += m->slots[i].state != SLOT_FREE ? 1U : 0U;
+        if (m->slots[i].state != SLOT_FREE) {
+            n++;
+        }
     }
     return n;
 }

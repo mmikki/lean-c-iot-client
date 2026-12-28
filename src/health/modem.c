@@ -55,7 +55,7 @@ static void lower(iotc_health_modem_t *m)
     uint8_t layer = LAYER_PDP;
 
     if (!m->now.registered) {
-        layer = m->no_network ? LAYER_RADIO : LAYER_NETWORK;
+        layer = (uint8_t)(m->no_network ? LAYER_RADIO : LAYER_NETWORK);
     }
     if (m->down && !m->loss.final && layer < m->loss.layer) {
         m->loss.layer = layer;

@@ -32,7 +32,7 @@ endif()
 # CODE-1: no warnings, with GCC and Clang. Applied to our code only, never
 # to third_party/.
 set(IOTC_WARNINGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wstrict-prototypes
-    -Wmissing-prototypes -Wcast-qual -Wwrite-strings -Wundef)
+    -Wmissing-prototypes -Wcast-qual -Wwrite-strings -Wundef -Wconversion -Wsign-conversion)
 
 set(THIRD ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
@@ -295,7 +295,7 @@ if(NOT EXISTS ${THIRD}/littlefs/lfs.c)
     message(FATAL_ERROR "LittleFS is missing: run scripts/fetch.sh")
 endif()
 add_library(littlefs STATIC ${THIRD}/littlefs/lfs.c ${THIRD}/littlefs/lfs_util.c)
-target_include_directories(littlefs PUBLIC ${THIRD}/littlefs)
+target_include_directories(littlefs SYSTEM PUBLIC ${THIRD}/littlefs)
 target_compile_definitions(littlefs PUBLIC LFS_NO_MALLOC LFS_NO_DEBUG LFS_NO_WARN LFS_NO_ERROR)
 
 # The store on LittleFS over a flash (iotc_store_lfs.h): a PAL's, for a

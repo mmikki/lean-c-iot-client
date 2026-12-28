@@ -28,7 +28,7 @@ static const char *const commands[COMMANDS] = {
     "AT+CGREG?", "AT+QNWINFO", "AT+CGACT?",  "AT+CGPADDR=1", "AT+QCSQ",
 };
 
-#define BIT(c) (1UL << (c))
+#define BIT(c) ((uint32_t)1U << (c))
 #define EVERYTHING (BIT(COMMANDS) - 1UL)
 #define REGISTRATION (BIT(REGISTERED_4G) | BIT(REGISTERED_2G))
 

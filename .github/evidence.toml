@@ -149,6 +149,12 @@ id = "G4"
 paths = ["scripts/check.sh"]
 added = '--(?:suppress=|checks=(?=-))("[^"]*"|\S+)'
 
+# A rule of MISRA C left out, everywhere or in one place.
+[[gates]]
+id = "G4"
+paths = ["scripts/misra/exceptions.txt"]
+added = '^(\d+\.\d+\s+\S+)\s'
+
 [[gates]]
 id = "G5"
 paths = ["CMakeLists.txt", "CMakePresets.json", "firmware/CMakeLists.txt", "scripts/check.sh", "tests/**/CMakeLists.txt"]
