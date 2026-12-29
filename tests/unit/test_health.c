@@ -721,11 +721,14 @@ static void test_without_room_the_applications_messages_go_first(void)
     for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {
         TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
     }
+    (void)settle();
+    /* The modules' own place is taken too. */
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_publish(&client, &health.m, &msg, NULL));
     problem("a", true);
     run_s(10);
-    TEST_ASSERT_EQUAL_UINT(IOTC_QOS1_SLOTS, broker.data);
+    TEST_ASSERT_EQUAL_UINT(IOTC_QOS1_PLACES, broker.data);
     TEST_ASSERT_EQUAL_UINT(0, broker.reports);
-    TEST_ASSERT_EQUAL_UINT8(IOTC_QOS1_SLOTS, client.qos1_reserved);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_QOS1_PLACES, client.qos1_reserved);
     fake_broker_puback(&pal, 2, 0, NULL);   /* the first report's packet ID was 1 */
     run_s(2);
     TEST_ASSERT_EQUAL_UINT(1, broker.reports);
@@ -733,6 +736,23 @@ static void test_without_room_the_applications_messages_go_first(void)
     if (IOTC_LOG_ON(IOTC_LOG_DEBUG)) {
         TEST_ASSERT_EQUAL_STRING("problem", logged_why("health.sent"));
     }
+}
+
+/* The application's messages may wait for weeks while the device is held
+ * (REG-8). The report has a place of its own. */
+static void test_the_applications_messages_leave_room_for_a_report(void)
+{
+    begin_after_first();
+    run_s(600);
+    broker.silent_to_data = true;
+    msg.qos = 1;
+    for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    }
+    problem("a", true);
+    run_s(10);
+    TEST_ASSERT_EQUAL_UINT(IOTC_QOS1_SLOTS, broker.data);
+    TEST_ASSERT_EQUAL_UINT(1, broker.reports);
 }
 
 #if !IOTC_MQTT_V311   /* MQTT 5's CONNACK only */
@@ -1146,6 +1166,7 @@ int main(void)
     RUN(test_what_didnt_arrive_is_in_the_next);
     RUN(test_the_connection_breaks_as_the_report_is_sent);
     RUN(test_without_room_the_applications_messages_go_first);
+    RUN(test_the_applications_messages_leave_room_for_a_report);
 #if !IOTC_MQTT_V311
     RUN(test_a_refused_report_is_tried_ever_more_rarely);
     RUN(test_a_server_without_qos_1_gets_none);

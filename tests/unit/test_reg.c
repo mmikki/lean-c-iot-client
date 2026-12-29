@@ -870,6 +870,81 @@ static void test_without_registration_every_message_is_delivered(void)
     TEST_ASSERT_FALSE(other.held_);
 }
 
+/* --- A message from an earlier connection (REG-8; architecture, R-16) ------------ */
+
+/* Registered, and a QoS 1 message without its PUBACK when the connection
+ * ends. Returns its packet ID. */
+static uint16_t lost_with_one_unacknowledged(void)
+{
+    uint16_t packet_id;
+
+    cfg.clean_session = false;
+    registered();
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    packet_id = sent_publish().packet_id;
+    lose();
+    return packet_id;
+}
+
+/* The cloud may have held the device in between, and its broker then
+ * refuses the message, or closes the connection for it. */
+static void test_an_old_message_waits_until_the_registration_is_stored(void)
+{
+    uint16_t packet_id = lost_with_one_unacknowledged();
+    fake_publish_t p;
+
+    reconnect(true);
+    (void)registration();   /* before anything else */
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    ack(req, "hold", NULL);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT8(1, client.qos1_reserved);   /* kept, not failed */
+
+    ack(req, "stored", NULL);
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(msg.topic, p.topic);
+    TEST_ASSERT_TRUE(p.dup);
+    TEST_ASSERT_EQUAL_UINT16(packet_id, p.packet_id);
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_ACKNOWLEDGED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+}
+
+static void test_an_old_message_waits_on_a_lost_session_too(void)
+{
+    fake_publish_t p;
+
+    (void)lost_with_one_unacknowledged();
+    reconnect(false);
+    subacks();   /* the message would have gone before the SUBSCRIBE */
+    (void)registration();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    ack(req, "stored", NULL);
+    p = sent_publish();
+    TEST_ASSERT_EQUAL_STRING(msg.topic, p.topic);
+    TEST_ASSERT_FALSE(p.dup);
+}
+
+/* Held on one connection after the other: it goes once, after the release. */
+static void test_an_old_message_waits_over_several_connections(void)
+{
+    (void)lost_with_one_unacknowledged();
+    for (int i = 0; i < 3; i++) {
+        reconnect(true);
+        (void)registration();
+        ack(req, "hold", NULL);
+        TEST_ASSERT_TRUE(nothing_more_sent());
+        lose();
+    }
+    reconnect(true);
+    (void)registration();
+    ack(req, "stored", NULL);
+    TEST_ASSERT_EQUAL_STRING(msg.topic, sent_publish().topic);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
 int main(void)
 {
     after_reg_defaults = with_stub_model;
@@ -915,5 +990,8 @@ int main(void)
     RUN_TEST(test_held_only_maintenance_passes_and_refused_nothing);
     RUN_TEST(test_a_hold_ends_with_its_connection);
     RUN_TEST(test_without_registration_every_message_is_delivered);
+    RUN_TEST(test_an_old_message_waits_until_the_registration_is_stored);
+    RUN_TEST(test_an_old_message_waits_on_a_lost_session_too);
+    RUN_TEST(test_an_old_message_waits_over_several_connections);
     return UNITY_END();
 }

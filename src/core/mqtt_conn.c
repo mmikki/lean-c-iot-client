@@ -279,7 +279,7 @@ static void connection_properties(iotc_t *c)
 {
     MQTTConnectionProperties_t *p = &c->mqtt.connectionProperties;
 
-    iotc_mqttv_server_defaults(&c->mqtt, IOTC_QOS1_SLOTS);
+    iotc_mqttv_server_defaults(&c->mqtt, IOTC_QOS1_PLACES, IOTC_QOS1_SLOTS);
     p->maxPacketSize = IOTC_MQTT_BUFFER;      /* client.c's connect_properties() */
     p->requestProblemInfo = true;
     p->sessionExpiry = c->cfg.session_expiry_s;

@@ -103,8 +103,9 @@ void iotc_session_step(iotc_t *c);
 /* The queued commands, in every state: when not connected, they fail. */
 void iotc_session_commands(iotc_t *c);
 /* Publish now: false if it must wait for room, else done, its result to
- * come as IOTC_EV_PUBLISHED. The id and QoS 1 place are taken already. */
-bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd);
+ * come as IOTC_EV_PUBLISHED. The id and QoS 1 place are taken already.
+ * module: a module's own, which passes the gate, also when sent again. */
+bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd, bool module);
 /* The keep-alive's and the acknowledgements' next deadline, if any. */
 bool iotc_session_deadline(const iotc_t *c, uint32_t *deadline_ms);
 /* The connection is gone: fail what is in flight, or keep it for a
@@ -152,8 +153,9 @@ iotc_status_t iotc_publish_check(const iotc_t *c, const iotc_msg_t *m);
 bool iotc_props_ok(const iotc_props_t *p);
 /* Well-formed UTF-8 without U+0000 (MQTT 5, 1.5.4). */
 bool iotc_utf8_ok(const uint8_t *s, size_t len);
-/* Under the lock: an id, and a QoS 1 place; false if none is free. */
-bool iotc_publish_take(iotc_t *c, uint8_t qos, uint32_t *id);
+/* Under the lock: an id, and a QoS 1 place; false if none is free. The
+ * last place is a module's only (IOTC_QOS1_PLACES). */
+bool iotc_publish_take(iotc_t *c, uint8_t qos, bool module, uint32_t *id);
 /* Give back a QoS 1 place taken but not used. Takes the lock. */
 void iotc_publish_untake(iotc_t *c, uint8_t qos);
 /* The oldest command, left in the queue, or false if there is none. */

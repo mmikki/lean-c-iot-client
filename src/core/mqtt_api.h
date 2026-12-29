@@ -37,18 +37,18 @@ static inline uint16_t iotc_mqttv_server_receive_max(const MQTTContext_t *ctx)
  * coreMQTT 5.0.2 sets them once, in MQTT_Init(), and a CONNACK changes
  * only those it carries: a server's limit would outlive its connection
  * (docs/upstream-issues.md, UP-15). Not the client's own properties.
- * records: the QoS 1 records given MQTT_InitStatefulQoS(), each way. */
-static inline void iotc_mqttv_server_defaults(MQTTContext_t *ctx, size_t records)
+ * out and in: the QoS 1 records given MQTT_InitStatefulQoS(), each way. */
+static inline void iotc_mqttv_server_defaults(MQTTContext_t *ctx, size_t out, size_t in)
 {
 #if IOTC_MQTT_V311
-    (void)ctx, (void)records;
+    (void)ctx, (void)out, (void)in;
 #else
     MQTTConnectionProperties_t *p = &ctx->connectionProperties;
 
     /* CONNACK lowers coreMQTT's QoS 1 records to the server's Receive
      * Maximum, and nothing raises them again: back to the client's own. */
-    ctx->outgoingPublishRecordMaxCount = records;
-    ctx->incomingPublishRecordMaxCount = records;
+    ctx->outgoingPublishRecordMaxCount = out;
+    ctx->incomingPublishRecordMaxCount = in;
 
     p->serverReceiveMax = UINT16_MAX;
     p->serverMaxQos = 2U;

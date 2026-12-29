@@ -15,8 +15,8 @@
 #if IOTC_COMMAND_QUEUE_LEN < 1 || IOTC_COMMAND_QUEUE_LEN > 255
 #error "IOTC_COMMAND_QUEUE_LEN must be 1 to 255"
 #endif
-#if IOTC_QOS1_SLOTS < 1 || IOTC_QOS1_SLOTS > 255
-#error "IOTC_QOS1_SLOTS must be 1 to 255"
+#if IOTC_QOS1_SLOTS < 1 || IOTC_QOS1_SLOTS > 254
+#error "IOTC_QOS1_SLOTS must be 1 to 254"
 #endif
 
 /* --- MQTT's rules for topics, and the profile's (MQTT-4, MQTT-10) -------- */
@@ -208,9 +208,9 @@ iotc_status_t iotc_publish_check(const iotc_t *c, const iotc_msg_t *m)
     return c->state == IOTC_CONNECTED ? IOTC_OK : IOTC_E_STATE;
 }
 
-bool iotc_publish_take(iotc_t *c, uint8_t qos, uint32_t *id)
+bool iotc_publish_take(iotc_t *c, uint8_t qos, bool module, uint32_t *id)
 {
-    if (qos == 1U && c->qos1_reserved == IOTC_QOS1_SLOTS) {
+    if (qos == 1U && c->qos1_reserved >= (module ? IOTC_QOS1_PLACES : IOTC_QOS1_SLOTS)) {
         return false;
     }
     c->next_id = c->next_id == UINT32_MAX ? 1U : c->next_id + 1U;
@@ -250,7 +250,7 @@ iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id)
     pal_lock(c->pal);
     if (c->gated != 0U) {
         status = IOTC_E_GATED;   /* a module holds the application's publishes (REG-8) */
-    } else if (c->queue_len == IOTC_COMMAND_QUEUE_LEN || !iotc_publish_take(c, m->qos, &cmd.id)) {
+    } else if (c->queue_len == IOTC_COMMAND_QUEUE_LEN || !iotc_publish_take(c, m->qos, false, &cmd.id)) {
         status = IOTC_E_FULL;
     } else {
         push(c, &cmd);

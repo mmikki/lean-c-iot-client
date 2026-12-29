@@ -21,6 +21,7 @@ typedef struct {
     unsigned int app_events_at_first;       /* the application's events when it saw its first */
     uint32_t deadline;          /* on_step returns it; 0: now + 1 h */
     bool close_on_disconnect;
+    bool open_in_step;          /* opens the gate in its next on_step */
 } mod_t;
 
 static mod_t a;
@@ -64,6 +65,10 @@ static void on_mod_event(iotc_module_t *m, const iotc_event_t *e)
 
 static uint32_t on_step(iotc_module_t *m, uint32_t now_ms)
 {
+    if (mod(m)->open_in_step) {
+        mod(m)->open_in_step = false;
+        iotc_module_gate(&client, m, true);
+    }
     return mod(m)->deadline != 0U ? mod(m)->deadline : now_ms + 3600000U;
 }
 
@@ -257,6 +262,7 @@ static void test_a_modules_publish_without_room_fails_and_gives_its_place_back(v
     for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {
         TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
     }
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_publish(&client, &a.m, &msg, NULL));   /* the modules' own place */
     TEST_ASSERT_EQUAL_INT(IOTC_E_FULL, iotc_module_publish(&client, &a.m, &msg, NULL));   /* no QoS 1 place */
     (void)settle();
     fake_broker_puback(&pal, sent_publish().packet_id, 0, NULL);
@@ -272,8 +278,142 @@ static void test_a_modules_publish_without_room_fails_and_gives_its_place_back(v
     m.payload = big;
     m.payload_len = sizeof(big);
     TEST_ASSERT_EQUAL_INT(IOTC_E_FULL, iotc_module_publish(&client, &a.m, &m, NULL));   /* no room */
-    TEST_ASSERT_EQUAL_UINT8(IOTC_QOS1_SLOTS - 1U, client.qos1_reserved);
+    TEST_ASSERT_EQUAL_UINT8(IOTC_QOS1_PLACES - 1U, client.qos1_reserved);
 }
+
+/* --- Kept publishes and the gate (REG-8; architecture, R-16) -------------- */
+
+/* Every place of the application's has a publish without its PUBACK, the
+ * connection is lost, and on the next one module a holds the gate. */
+static void kept_and_gated(uint16_t ids[IOTC_QOS1_SLOTS])
+{
+    cfg.clean_session = false;
+    connected_with_modules();
+    a.close_on_disconnect = true;
+    msg.qos = 1;
+    for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    }
+    (void)settle();
+    for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {
+        ids[i] = sent_publish().packet_id;
+    }
+    lose();
+}
+
+static void test_a_modules_publish_goes_while_the_applications_kept_ones_wait(void)
+{
+    uint16_t ids[IOTC_QOS1_SLOTS];
+    uint32_t id = 0;
+    fake_publish_t p;
+
+    kept_and_gated(ids);
+    reconnect(true);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_publish(&client, &a.m, &msg, &id));
+    (void)settle();
+    p = sent_publish();
+    TEST_ASSERT_FALSE(p.dup);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT32(id, last_event(IOTC_EV_PUBLISHED)->u.published.id);
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_ACKNOWLEDGED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+
+    iotc_module_gate(&client, &a.m, true);
+    (void)settle();
+    for (unsigned int i = 0; i < IOTC_QOS1_SLOTS; i++) {   /* all of them, in order */
+        p = sent_publish();
+        TEST_ASSERT_TRUE(p.dup);
+        TEST_ASSERT_EQUAL_UINT16(ids[i], p.packet_id);
+        fake_broker_puback(&pal, p.packet_id, 0, NULL);
+    }
+    (void)settle();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);
+}
+
+static void test_a_modules_kept_publish_doesnt_wait_for_the_gate(void)
+{
+    uint32_t id = 0;
+    uint16_t module_packet;
+    fake_publish_t p;
+
+    cfg.clean_session = false;
+    connected_with_modules();
+    a.close_on_disconnect = true;
+    msg.qos = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));   /* the application's, before it */
+    (void)settle();
+    (void)sent_publish();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_publish(&client, &a.m, &msg, &id));
+    (void)settle();
+    module_packet = sent_publish().packet_id;
+    lose();
+    reconnect(true);
+    p = sent_publish();
+    TEST_ASSERT_TRUE(p.dup);
+    TEST_ASSERT_EQUAL_UINT16(module_packet, p.packet_id);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+/* The loop comes back at once for them, whoever opened the gate and when. */
+static void test_kept_publishes_go_at_once_when_a_step_opens_the_gate(void)
+{
+    uint16_t ids[IOTC_QOS1_SLOTS];
+
+    kept_and_gated(ids);
+    reconnect(true);
+    a.open_in_step = true;
+    TEST_ASSERT_EQUAL_UINT32(pal.now_ms, step());
+    TEST_ASSERT_TRUE(nothing_more_sent());   /* the modules' turn is after the session's */
+    (void)step();
+    TEST_ASSERT_EQUAL_UINT16(ids[0], sent_publish().packet_id);
+}
+
+#if !IOTC_MQTT_V311   /* MQTT 5 only: an expiry, and the server's limit */
+static void test_a_kept_publish_that_runs_out_behind_the_gate_is_said_and_never_goes(void)
+{
+    static const iotc_props_t props = { .expiry_s = 60 };
+
+    cfg.clean_session = false;
+    connected_with_modules();
+    a.close_on_disconnect = true;
+    msg.qos = 1;
+    msg.props = &props;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_publish(&client, &msg, NULL));
+    (void)settle();
+    (void)sent_publish();
+    lose();
+    reconnect(true);
+    pal.now_ms += 30000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(0, count_events(IOTC_EV_PUBLISHED));
+    pal.now_ms += 30000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_PUB_EXPIRED, last_event(IOTC_EV_PUBLISHED)->u.published.result);
+    TEST_ASSERT_EQUAL_UINT8(0, client.qos1_reserved);
+    iotc_module_gate(&client, &a.m, true);
+    (void)settle();
+    while (!nothing_more_sent()) {   /* the keep-alive's */
+        TEST_ASSERT_EQUAL_HEX8(0xC0, sent().type);
+    }
+}
+
+/* What coreMQTT has a record for counts towards the server's Receive
+ * Maximum: with one as small as the places taken, a module's waits too. */
+static void test_a_small_receive_maximum_makes_a_modules_publish_wait_too(void)
+{
+    static const uint8_t limits[] = { 0x21, 0x00, IOTC_QOS1_SLOTS };
+    uint16_t ids[IOTC_QOS1_SLOTS];
+
+    kept_and_gated(ids);
+    reconnect_with_limits(true, limits, sizeof(limits));
+    TEST_ASSERT_EQUAL_INT(IOTC_E_FULL, iotc_module_publish(&client, &a.m, &msg, NULL));
+    TEST_ASSERT_EQUAL_UINT8(IOTC_QOS1_SLOTS, client.qos1_reserved);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+#endif
 
 /* --- What a device tells about itself (HLT-5) ------------------------- */
 
@@ -705,6 +845,13 @@ int main(void)
     RUN_TEST(test_a_modules_publish_passes_the_gate);
     RUN_TEST(test_a_modules_publish_is_checked_as_the_applications);
     RUN_TEST(test_a_modules_publish_without_room_fails_and_gives_its_place_back);
+    RUN_TEST(test_a_modules_publish_goes_while_the_applications_kept_ones_wait);
+    RUN_TEST(test_a_modules_kept_publish_doesnt_wait_for_the_gate);
+    RUN_TEST(test_kept_publishes_go_at_once_when_a_step_opens_the_gate);
+#if !IOTC_MQTT_V311
+    RUN_TEST(test_a_kept_publish_that_runs_out_behind_the_gate_is_said_and_never_goes);
+    RUN_TEST(test_a_small_receive_maximum_makes_a_modules_publish_wait_too);
+#endif
     RUN_TEST(test_a_device_may_tell_once_the_gate_is_open_or_held);
     RUN_TEST(test_a_module_knows_when_the_next_ping_goes);
     RUN_TEST(test_names_are_the_contracts);

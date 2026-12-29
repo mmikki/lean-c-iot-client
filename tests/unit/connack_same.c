@@ -18,7 +18,7 @@ static const iotc_will_t will = { "d2c/SX100-000300/status", (const uint8_t *)"o
 
 static struct {
     MQTTContext_t mqtt;
-    MQTTPubAckInfo_t outgoing[IOTC_QOS1_SLOTS], incoming[IOTC_QOS1_SLOTS];
+    MQTTPubAckInfo_t outgoing[IOTC_QOS1_PLACES], incoming[IOTC_QOS1_SLOTS];
     uint8_t buffer[IOTC_MQTT_BUFFER];
     const uint8_t *rx;
     size_t rx_len, rx_pos;
@@ -62,7 +62,7 @@ static bool ref_heard(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDeserial
 
 static MQTTStatus_t ref_connect(const uint8_t *data, size_t len, bool *present)
 {
-    iotc_mqttv_server_defaults(&ref.mqtt, IOTC_QOS1_SLOTS);
+    iotc_mqttv_server_defaults(&ref.mqtt, IOTC_QOS1_PLACES, IOTC_QOS1_SLOTS);
     /* MQTT_Connect() keeps the last server's if our CONNECT names none. */
     ref.mqtt.connectionProperties.sessionExpiry = cfg.session_expiry_s;
     ref.rx = data;
@@ -100,7 +100,7 @@ const char *connack_same_init(bool clean_session, uint32_t session_expiry_s, boo
     t.send = ref_send;
     t.pNetworkContext = &client.net;
     if (MQTT_Init(&ref.mqtt, &t, ref_time, ref_heard, &b) != MQTTSuccess ||
-        MQTT_InitStatefulQoS(&ref.mqtt, ref.outgoing, IOTC_QOS1_SLOTS, ref.incoming, IOTC_QOS1_SLOTS, NULL, 0) !=
+        MQTT_InitStatefulQoS(&ref.mqtt, ref.outgoing, IOTC_QOS1_PLACES, ref.incoming, IOTC_QOS1_SLOTS, NULL, 0) !=
             MQTTSuccess) {
         return "MQTT_Init()";
     }
@@ -145,7 +145,7 @@ static void leave(MQTTContext_t *ctx, MQTTPubAckInfo_t *outgoing, MQTTPubAckInfo
 {
     ctx->waitingForPingResp = true;
     ctx->pingReqSendTimeMs = 5U;
-    memset(outgoing, 0, IOTC_QOS1_SLOTS * sizeof(*outgoing));
+    memset(outgoing, 0, IOTC_QOS1_PLACES * sizeof(*outgoing));
     memset(incoming, 0, IOTC_QOS1_SLOTS * sizeof(*incoming));
     outgoing[0].packetId = 7;
     outgoing[0].qos = MQTTQoS1;
@@ -203,7 +203,7 @@ const char *connack_same(const uint8_t *data, size_t len)
     if (ref.mqtt.connectStatus != MQTTNotConnected) {
         /* MQTT_Disconnect() fails, and stays "connected", for a server that
          * takes less than a DISCONNECT. */
-        iotc_mqttv_server_defaults(&ref.mqtt, IOTC_QOS1_SLOTS);
+        iotc_mqttv_server_defaults(&ref.mqtt, IOTC_QOS1_PLACES, IOTC_QOS1_SLOTS);
         (void)MQTT_Disconnect(&ref.mqtt, NULL, NULL);
     }
     if (differs == NULL && (client.mqtt.connectStatus != MQTTNotConnected || client.mqtt.index != 0U)) {
