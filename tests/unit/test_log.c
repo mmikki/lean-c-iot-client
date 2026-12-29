@@ -126,7 +126,7 @@ static void test_the_forwarders_names_are_its_enums(void)
         { IOTC_FWD_WHY_TOO_MANY, "too_many" }, { IOTC_FWD_WHY_DUPLICATE, "duplicate" },
         { IOTC_FWD_WHY_NAMESPACE, "namespace" }, { IOTC_FWD_WHY_WINDOW, "window" },
         { IOTC_FWD_WHY_MEMORY, "memory" }, { IOTC_FWD_WHY_MESSAGE_SIZE, "message_size" },
-        { IOTC_FWD_WHY_BUILD, "build" },
+        { IOTC_FWD_WHY_BUILD, "build" }, { IOTC_FWD_WHY_PUBLISH_LIMIT, "publish_limit" },
     };
     static const named_t states[] = {
         { IOTC_FWD_LOCAL_IDLE, "idle" }, { IOTC_FWD_LOCAL_CONNECTING, "connecting" },

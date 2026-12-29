@@ -403,6 +403,10 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
     bool goes;
 
     count_time(h, now);
+    if (iotc_module_over_limit(h->c) != h->over_limit &&
+        iotc_health_problem(h, "publish_limit", !h->over_limit) == IOTC_OK) {   /* else no place yet: the next step */
+        h->over_limit = !h->over_limit;
+    }
     changed = time_problems(h);
     time_connections(h);
     if (!iotc_module_may_tell(h->c)) {

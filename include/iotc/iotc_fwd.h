@@ -44,7 +44,7 @@ typedef enum {
     IOTC_FWD_STALL_SLOTS_FULL,  /* the window is full: the cloud is slow */
     IOTC_FWD_STALL_GATED,       /* registration holds the device's publishes (FWD-19) */
     IOTC_FWD_STALL_DISCONNECTED,/* the cloud connection is down */
-    IOTC_FWD_STALL_RATE,        /* the profile's publish rate (FWD-18) */
+    IOTC_FWD_STALL_RATE,        /* the profile's publish rate (FWD-18), or the device's limit (MQTT-12) */
     IOTC_FWD_STALL_QOS          /* the cloud takes no QoS 1 on this connection (its Maximum QoS) */
 } iotc_fwd_stall_t;
 #define IOTC_FWD_STALLS 5
@@ -85,7 +85,8 @@ typedef enum {
     IOTC_FWD_WHY_WINDOW,        /* the window exceeds the client's QoS 1 slots (FWD-35) */
     IOTC_FWD_WHY_MEMORY,        /* the memory given is smaller than iotc_fwd_memory() */
     IOTC_FWD_WHY_MESSAGE_SIZE,  /* max_message exceeds the client's buffers (FWD-20) */
-    IOTC_FWD_WHY_BUILD          /* the client isn't the MQTT 5 build */
+    IOTC_FWD_WHY_BUILD,         /* the client isn't the MQTT 5 build */
+    IOTC_FWD_WHY_PUBLISH_LIMIT  /* iotc_config_t's limit isn't set: no default is right for a forwarder (FWD-36) */
 } iotc_fwd_why_t;
 
 /* --- Configuration: the integrator's, set only locally (FWD-26) -------------- */
@@ -188,7 +189,8 @@ size_t iotc_fwd_memory(const iotc_fwd_config_t *cfg);
 /* After iotc_init(), before the first step. Checks the configuration
  * whole: IOTC_E_ARG, with a fwd.failed log event that says why, for one
  * that can't work, such as a window larger than the client's QoS 1 slots
- * (FWD-35). Attaches itself as a module, and subscribes to the cloud's down
+ * (FWD-35), or a client whose iotc_config_t leaves a rate of its publish
+ * limit to the default (FWD-36). Attaches itself as a module, and subscribes to the cloud's down
  * namespace. Forwards nothing until it has rules and its local socket. */
 iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *cfg,
                             void *mem, size_t mem_len);

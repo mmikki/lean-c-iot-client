@@ -140,20 +140,30 @@ struct iotc {
     uint32_t next_id;           /* the last publish id given */
     iotc_sub_t *subs;           /* subscribed or subscribing, in order */
     uint8_t gated;              /* modules holding the application's publishes (REG-8) */
+    bool over_limit;            /* a publish refused for the limit, and no quiet minute since */
+    /* What the application may still publish (MQTT-12), in thousandths: a
+     * rate a second is so many thousandths a millisecond. */
+    int64_t left_messages;
+    int64_t left_bytes;         /* below 0: what the last message took too much */
+    uint32_t left_ms;           /* as of this time */
+    uint32_t over_limit_ms;     /* the last refusal */
 
     /* The loop's. */
     uint32_t next_order;        /* the next slot's order */
+    uint32_t over_limit_told;   /* stats.over_limit, as of the last mqtt.within_limit */
     struct iotc_module *modules;    /* attached, in order */
     iotc_slot_t slots[IOTC_QOS1_PLACES];
     iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
     iotc_sub_t *resub_next;     /* the next subscription to subscribe again */
     bool resub_active;          /* subscribing again after a lost session */
+    bool limit_set;             /* the integrator gave both rates of cfg.limit */
     uint16_t resub_ok;          /* of those, granted so far */
     uint32_t resub_from_ms;     /* the CONNACK that found the session lost */
     iotc_addr_t address;
     uint32_t backoff_limit;     /* the next reconnect delay's limit (conn.c) */
     /* The module interface's settings (iotc_module.h, CFG-8). */
     int8_t log_level[IOTC_LOG_MODULE_SLOTS];   /* by log module, at run time */
+    bool over_limit_said;       /* over_limit, as the log has it */
     bool next_set;              /* settings for the next connection */
     uint16_t next_keep_alive_s;
     iotc_backoff_t next_backoff;

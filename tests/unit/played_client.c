@@ -46,6 +46,7 @@ iotc_status_t iotc_attach(iotc_t *c, iotc_module_t *m) { (void)c; (void)m; retur
 iotc_pal_t *iotc_module_pal(const iotc_t *c) { (void)c; return NULL; }
 bool iotc_module_name_ok(const char *name) { return name != NULL; }
 bool iotc_module_topic_ok(const iotc_t *c, const char *t, size_t n, bool f) { (void)c; (void)t; (void)n; (void)f; return true; }
+bool iotc_module_over_limit(const iotc_t *c) { (void)c; return false; }
 bool iotc_module_may_tell(const iotc_t *c) { (void)c; return true; }
 void iotc_module_give_up(iotc_t *c, uint32_t id) { (void)c; (void)id; }
 void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out) { (void)c; memset(out, 0, sizeof(*out)); }

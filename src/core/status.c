@@ -16,6 +16,7 @@ const char *iotc_status_name(iotc_status_t s)
     case IOTC_E_NOT_FOUND: return "IOTC_E_NOT_FOUND";
     case IOTC_E_FORMAT: return "IOTC_E_FORMAT";
     case IOTC_E_INTERNAL: return "IOTC_E_INTERNAL";
+    case IOTC_E_RATE: return "IOTC_E_RATE";
     }
     return "IOTC_E_?";
 }

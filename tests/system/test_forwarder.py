@@ -54,6 +54,7 @@ RULES = [
 ]
 MAX_MESSAGE = 16384   # the forwarder's default: topic and payload
 WINDOW = 16
+NO_LIMIT = ("--publish-limit", "0,0")   # the forwarder wants a decision (FWD-36)
 
 
 class LocalBroker(Mosquitto):
@@ -137,7 +138,7 @@ def forwarder(device, tmp_path, local_broker, cloud):
     """The device as a forwarder on the local broker's Unix socket,
     connected both ways."""
     path = local_file(tmp_path, f"unix:{local_broker.unix}")
-    device.start("--forwarder", path)
+    device.start(*NO_LIMIT, "--forwarder", path)
     wait_ready(device)
     device.forwarder_file = path
     return device
@@ -185,7 +186,7 @@ def test_forwards_by_the_templates_both_ways(forwarder, sensor, cloud):
 
 
 def test_a_loopback_tcp_broker_works_too(device, tmp_path, local_broker, sensor, cloud):
-    device.start("--forwarder", local_file(tmp_path, f"127.0.0.1:{local_broker.port}"))
+    device.start(*NO_LIMIT, "--forwarder", local_file(tmp_path, f"127.0.0.1:{local_broker.port}"))
     wait_ready(device)
     sensor.publish("cloud/out/sensors/t1/data", {"seq": 1}, qos=1)
     assert receive(cloud, UP + "telemetry/t1", 1) == [1]
@@ -225,7 +226,7 @@ def test_a_killed_forwarder_loses_no_qos1(forwarder, sensor, cloud, link):
     device.kill()
     link.drop_connections()             # what it had sent never reaches the cloud
     link.release()
-    device.start("--forwarder", device.forwarder_file)
+    device.start(*NO_LIMIT, "--forwarder", device.forwarder_file)
     got: set[int] = set()
     deadline = time.monotonic() + 30
     while len(got) < 30 and time.monotonic() < deadline:
@@ -416,7 +417,7 @@ def test_the_publish_rate_holds_the_messages_back_and_loses_none(device, tmp_pat
     """FWD-18: at publish_per_s, the rest wait in the window and the local
     broker, as a stall of cause rate."""
     path = local_file(tmp_path, f"unix:{local_broker.unix}", limits={"publish_per_s": 5})
-    device.start("--forwarder", path)
+    device.start(*NO_LIMIT, "--forwarder", path)
     wait_ready(device)
     for i in range(20):
         sensor.publish("cloud/out/sensors/s/data", {"seq": i}, qos=1)
@@ -431,7 +432,7 @@ def test_a_full_down_buffer_drops_the_oldest_and_keeps_the_newest(device, tmp_pa
     """FWD-17: while the local broker is away, the down buffer fills; QoS 0
     goes first, then the oldest QoS 1, each counted."""
     path = local_file(tmp_path, f"unix:{local_broker.unix}", memory={"window": WINDOW, "down_buffer_kib": 2})
-    device.start("--forwarder", path)
+    device.start(*NO_LIMIT, "--forwarder", path)
     wait_ready(device)
     local_broker.stop()
     device.wait_for_log("fwd.local", local_state="idle", timeout=10)
@@ -489,7 +490,7 @@ def test_messages_published_while_the_forwarder_was_away_still_go(forwarder, sen
     device.stop()
     for i in range(10):
         sensor.publish("cloud/out/sensors/w/data", {"seq": i}, qos=1)
-    device.start("--forwarder", device.forwarder_file)
+    device.start(*NO_LIMIT, "--forwarder", device.forwarder_file)
     assert receive(cloud, UP + "telemetry/w", 10) == list(range(10))
 
 
@@ -564,7 +565,7 @@ OVERLAPPING = [
 
 def test_a_local_file_with_overlapping_rules_is_refused(device, tmp_path, local_broker):
     """FWD-9, FWD-28: iotc-ref won't start on a rule set that is refused."""
-    device.start("--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", OVERLAPPING))
+    device.start(*NO_LIMIT, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", OVERLAPPING))
     event = device.wait_for_log("fwd.rules", cfg_result="refused")
     assert event.fields["fwd_why"] == "overlap" and event.fields["rule"] == "b"
     device.wait_for_exit(code=1)
@@ -574,8 +575,15 @@ def test_overlapping_local_namespaces_are_refused(device, tmp_path, local_broker
     """FWD-10: the forwarder would read back what it writes."""
     path = local_file(tmp_path, f"unix:{local_broker.unix}",
                       namespaces={"local_up": "cloud/", "local_down": "cloud/in/"})  # fmt: skip
-    device.start("--forwarder", path)
+    device.start(*NO_LIMIT, "--forwarder", path)
     assert device.wait_for_log("fwd.failed").fields["fwd_why"] == "namespace"
+    device.wait_for_exit(code=1)
+
+
+def test_a_forwarder_without_a_publish_limit_doesnt_start(device, tmp_path, local_broker):
+    """FWD-36: no default is right for a device that forwards for others."""
+    device.start("--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
+    assert device.wait_for_log("fwd.failed").fields["fwd_why"] == "publish_limit"
     device.wait_for_exit(code=1)
 
 
@@ -590,7 +598,7 @@ def test_the_cloud_changes_the_rules_and_a_bad_set_is_rejected(device, tmp_path,
     hash, as the cloud has it (FWD-30)."""
     bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path,
-                 "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
+                 *NO_LIMIT, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
     assert bridge.registered(handler)["domain_bytes"] == 16384   # the forwarder's build
     report = bridge.take("state")
     assert report["domains"]["fwd"]["content"] == h(EMPTY)
@@ -624,7 +632,7 @@ def test_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_brok
     sends anything (RCN-12, RCN-14)."""
     bridge = Bridge(cloud, SERIAL)
     options = (*RECONCILING, "--state-dir", tmp_path,
-               "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
+               *NO_LIMIT, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
     device.start(*options)
     bridge.registered(handler)
     bridge.take("state")
@@ -644,7 +652,7 @@ def test_the_clouds_rules_are_kept_across_a_restart(device, tmp_path, local_brok
 def test_rules_in_the_local_file_are_refused_with_registration(device, tmp_path, local_broker):
     """FWD-31, CFG-10: with registration the rules are the cloud's, so a
     forgotten local set can't forward behind its back."""
-    device.start(*RECONCILING, "--state-dir", tmp_path, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
+    device.start(*RECONCILING, "--state-dir", tmp_path, *NO_LIMIT, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
     device.wait_for_log("app.config_error")
     device.wait_for_exit(code=2)
 
@@ -668,7 +676,7 @@ def test_the_logs_hold_no_secrets(device, tmp_path, local_broker, sensor, cloud,
     config["local"] |= {"username": "forwarder", "password_file": str(secret_file)}
     path.write_text(json.dumps(config))
 
-    device.start("--forwarder", path)
+    device.start(*NO_LIMIT, "--forwarder", path)
     wait_ready(device)
     sensor.publish("cloud/out/sensors/t1/data", {"m": marker}, qos=1)
     cloud.wait_for_publish(UP + "telemetry/t1")

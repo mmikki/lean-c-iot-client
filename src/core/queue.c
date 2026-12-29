@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "core.h"
+#include "iotc_time.h"
 
 #if IOTC_COMMAND_QUEUE_LEN < 1 || IOTC_COMMAND_QUEUE_LEN > 255
 #error "IOTC_COMMAND_QUEUE_LEN must be 1 to 255"
@@ -230,10 +231,161 @@ void iotc_publish_untake(iotc_t *c, uint8_t qos)
     pal_unlock(c->pal);
 }
 
+/* --- What the application may publish (MQTT-12; api-design.md, section 54) --- */
+
+#if IOTC_LIMIT_MESSAGES_PER_S < 1 || IOTC_LIMIT_BYTES_PER_S < 1 || IOTC_LIMIT_RESERVE_S < 1
+#error "the publish limit's defaults are at least 1; IOTC_NO_LIMIT is none"
+#endif
+
+/* The reserve is a day's worth at most, and no more than a day is added at
+ * once: 2^32 a second for a day, in thousandths, is under 2^59. IOTC_NO_LIMIT
+ * is no special case: no device sends 2^32 messages, or bytes, a second. */
+#define DAY_S 86400U
+#define THOUSAND 1000
+
+/* It is over once this long has passed without a refusal. */
+#define LIMIT_QUIET_MS 60000U
+
+/* Under the lock: add what ms brought, up to the reserve. */
+static void refill(int64_t *left, uint32_t per_s, uint32_t reserve_s, uint32_t ms)
+{
+    int64_t most = (int64_t)per_s * reserve_s * THOUSAND;
+
+    *left += (int64_t)per_s * ms;
+    if (*left > most) {
+        *left = most;
+    }
+}
+
+/* Under the lock, as is reading the clock for now: a task that read it
+ * before another one's publish would else seem to come weeks later. A
+ * message goes if any bytes are left, and the next ones wait for what it
+ * took too much: so one larger than the whole reserve can go too. */
+static bool limit_room(iotc_t *c, uint32_t now)
+{
+    const iotc_publish_limit_t *l = &c->cfg.limit;
+    uint32_t ms = now - c->left_ms;
+
+    ms = ms < DAY_S * 1000U ? ms : DAY_S * 1000U;
+    refill(&c->left_messages, l->messages_per_s, l->reserve_s, ms);
+    refill(&c->left_bytes, l->bytes_per_s, l->reserve_s, ms);
+    c->left_ms = now;
+    return c->left_messages >= THOUSAND && c->left_bytes > 0;
+}
+
+void iotc_limit_init(iotc_t *c)
+{
+    iotc_publish_limit_t *l = &c->cfg.limit;
+    uint32_t now = pal_now_ms(c->pal);
+
+    c->limit_set = l->messages_per_s != 0U && l->bytes_per_s != 0U;
+    if (l->messages_per_s == 0U) {
+        l->messages_per_s = IOTC_LIMIT_MESSAGES_PER_S;
+    }
+    if (l->bytes_per_s == 0U) {
+        l->bytes_per_s = IOTC_LIMIT_BYTES_PER_S;
+    }
+    if (l->reserve_s == 0U) {
+        l->reserve_s = IOTC_LIMIT_RESERVE_S;
+    } else if (l->reserve_s > DAY_S) {
+        l->reserve_s = DAY_S;
+    }
+    c->left_ms = now - DAY_S * 1000U;   /* a day's worth: the reserve is full */
+    (void)limit_room(c, now);
+}
+
+/* Under the lock: a message is taken. */
+static void limit_spend(iotc_t *c, const iotc_msg_t *m)
+{
+    c->left_messages -= THOUSAND;
+    c->left_bytes -= ((int64_t)m->topic_len + (int64_t)m->payload_len) * THOUSAND;
+}
+
+/* Under the lock: a message is refused. Whether it is the first: the loop
+ * is to say so. */
+static bool limit_refuse(iotc_t *c, uint32_t now)
+{
+    bool first = !c->over_limit;
+
+    c->over_limit = true;
+    c->over_limit_ms = now;
+    c->stats.over_limit++;
+    return first;
+}
+
+bool iotc_limit_step(iotc_t *c, uint32_t *deadline_ms)
+{
+    uint32_t count;
+    bool over;
+
+    pal_lock(c->pal);
+    if (c->over_limit && iotc_time_reached(c->now_ms, c->over_limit_ms + LIMIT_QUIET_MS)) {
+        c->over_limit = false;
+    }
+    over = c->over_limit;
+    count = c->stats.over_limit;
+    *deadline_ms = c->over_limit_ms + LIMIT_QUIET_MS;
+    pal_unlock(c->pal);
+
+    if (over && !c->over_limit_said && IOTC_LOG_ON(IOTC_LOG_WARN)) {
+        const iotc_log_field_t f[2] = {
+            IOTC_F_U32(IOTC_KEY_LIMIT, c->cfg.limit.messages_per_s),
+            IOTC_F_U32(IOTC_KEY_BYTES, c->cfg.limit.bytes_per_s),
+        };
+
+        iotc_log(c, IOTC_LOG_WARN, IOTC_LOG_MQTT_OVER_LIMIT, f, 2);
+    }
+    if (!over && c->over_limit_said) {
+        if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
+            const iotc_log_field_t f[1] = {
+                IOTC_F_U32(IOTC_KEY_COUNT, count - c->over_limit_told),
+            };
+
+            iotc_log(c, IOTC_LOG_INFO, IOTC_LOG_MQTT_WITHIN_LIMIT, f, 1);
+        }
+        c->over_limit_told = count;
+    }
+    c->over_limit_said = over;
+    return over;
+}
+
+bool iotc_module_over_limit(const iotc_t *c)
+{
+    return c->over_limit_said;
+}
+
+bool iotc_module_limit_set(const iotc_t *c)
+{
+    return c->limit_set;
+}
+
+uint32_t iotc_module_limit_wait(iotc_t *c)
+{
+    const iotc_publish_limit_t *l = &c->cfg.limit;
+    int64_t wait = 0;
+    int64_t bytes_wait = 0;
+
+    pal_lock(c->pal);
+    if (!limit_room(c, pal_now_ms(c->pal))) {
+        if (c->left_messages < THOUSAND) {
+            wait = (THOUSAND - c->left_messages + l->messages_per_s - 1) / l->messages_per_s;
+        }
+        if (c->left_bytes <= 0) {
+            bytes_wait = -c->left_bytes / l->bytes_per_s + 1;
+        }
+    }
+    pal_unlock(c->pal);
+    wait = wait > bytes_wait ? wait : bytes_wait;
+    return wait < (int64_t)LIMIT_QUIET_MS ? (uint32_t)wait : LIMIT_QUIET_MS;
+}
+
+/* --- Publishing ------------------------------------------------------------------ */
+
 iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id)
 {
     iotc_cmd_t cmd;
     iotc_status_t status;
+    bool wake = true;
 
     if (c == NULL) {
         return IOTC_E_ARG;
@@ -245,18 +397,25 @@ iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id)
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = IOTC_CMD_PUBLISH;
     cmd.u.msg = *m;
-    cmd.taken_ms = pal_now_ms(c->pal);   /* the expiry counts from here (FWD-13) */
 
     pal_lock(c->pal);
+    cmd.taken_ms = pal_now_ms(c->pal);   /* the expiry counts from here (FWD-13) */
     if (c->gated != 0U) {
         status = IOTC_E_GATED;   /* a module holds the application's publishes (REG-8) */
+    } else if (!limit_room(c, cmd.taken_ms)) {
+        status = IOTC_E_RATE;
+        wake = limit_refuse(c, cmd.taken_ms);
     } else if (c->queue_len == IOTC_COMMAND_QUEUE_LEN || !iotc_publish_take(c, m->qos, false, &cmd.id)) {
         status = IOTC_E_FULL;
     } else {
         push(c, &cmd);
+        limit_spend(c, m);
     }
     pal_unlock(c->pal);
     if (status != IOTC_OK) {
+        if (status == IOTC_E_RATE && wake) {
+            pal_wake(c->pal);
+        }
         return status;
     }
     if (id != NULL) {

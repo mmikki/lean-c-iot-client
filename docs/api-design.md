@@ -134,6 +134,7 @@ may come from:
   | `IOTC_E_ARG` | an argument is wrong: a null pointer, a topic against MQTT's or the profile's rules (MQTT-10) |
   | `IOTC_E_STATE` | not possible in this state, such as publishing while not connected |
   | `IOTC_E_FULL` | the command queue or the QoS 1 slots are full (MQTT-5) |
+  | `IOTC_E_RATE` | the application publishes more than its limit (MQTT-12) |
   | `IOTC_E_TOO_LARGE` | the message doesn't fit the buffers |
   | `IOTC_E_GATED` | a module holds the application's publishes, such as before registration (REG-8) |
   | `IOTC_E_IDENTITY` | the identity can't work: the token, the key or the certificates (ID-12, section 6.3 of the architecture) |
@@ -768,6 +769,7 @@ Each step ends with its tests green, and each builds on the one before:
 36. ~~**The missing counters**~~ for the health report: done (section 47).
 37. ~~**The health report's module**~~ and its `health` domain: done (section 48).
 38. ~~**Old messages wait for the registration**~~ done (section 53).
+39. ~~**A limit on what the application publishes**~~ done (section 54).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
@@ -786,7 +788,6 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| A limit on what the device sends, in the device itself | One that goes wrong stops before a server has to hold it, on any server. First a design, with its cost in RAM and flash | The gateway's [limits.md](https://github.com/mmikki/lean-iot-gateway/blob/main/docs/limits.md), layer 1 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -825,6 +826,7 @@ comes up.
 | Item | Details |
 |---|---|
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
+| Large Linux devices that forward many topics: one publish limit for all of them needs great care from the integrator. Limits or priorities for each rule may be needed | 54.5 |
 | A held device's health report waits while as many old messages wait as the server's Receive Maximum allows | 53.3 |
 | Local edits have no licence verifier in the reference applications, which refuse every one | `app/ref_recon.c` |
 | The reconciled model's default limits | [config-reconciliation.md](config-reconciliation.md), section 4 |
@@ -8714,3 +8716,49 @@ A QoS 1 message has no PUBACK when the connection ends, and the cloud holds the 
 | Not count the refusal, so that no long wait follows | The message is still lost, and the loop stays |
 | Drop old messages when the connection ends | Loses them also when nobody held the device, the usual case |
 | Three places for the application instead of four, one for the modules | Costs no RAM, but takes a place from every product |
+
+## 54. A limit on what the application publishes
+
+Agreed with the owner, and built, on 2026-12-29 (MQTT-12, FWD-36).
+
+### 54.1 Why
+
+A fault in an application can make it publish without end. A server may slow the device down and hold it, as lean-iot-gateway does; others store everything until the disk is full. Here the device stops itself first, on any server: `iotc_publish()` refuses what is too much with `IOTC_E_RATE`.
+
+### 54.2 The limit
+
+- **Messages and bytes,** each with a rate and a reserve of so many seconds' worth. What isn't used is saved, up to the reserve, so a burst may go at once.
+- **The default:** 10 messages and 32 KB a second, and 60 s of them: 600 messages, about 2 MB. It is on in every device. `iotc_config_t`'s `limit` changes it, and `IOTC_NO_LIMIT` turns it off.
+- **Why these numbers:** the gateway slows a device down at 50 messages or 128 KB a second, and holds it after about a minute of that. A loop stops before. The gateway's alarm at 5 a second still shows the fault. They are a first guess, as the gateway's are.
+- **Bytes** are the topic and the payload. A message goes if any are left, and what it takes too much is owed: so a message larger than the whole reserve can still go.
+
+### 54.3 What counts
+
+| | Counts |
+|---|---|
+| The application's messages, once taken | Yes |
+| The forwarder's, as the server sees one device | Yes. Over the limit it waits: a stall with the cause `rate`. It doesn't start until the integrator has set both rates (FWD-36) |
+| Registration, configuration, health and maintenance | No: a crazy device must still be seen and repaired |
+| Old messages sent again | No, they counted the first time |
+| Messages refused for another reason, such as a full queue | No |
+
+A new connection brings no new reserve.
+
+### 54.4 What is said of it
+
+- **The log:** one line when it begins, `mqtt.over_limit`, and one when a minute has passed without a refusal, `mqtt.within_limit`, with the count.
+- **The health report:** the problem `publish_limit` for the same time.
+- **`iotc_stats_t`:** `over_limit` counts the refusals. They aren't in `not_published`, as they were never taken.
+
+### 54.5 What it doesn't do
+
+- **It stops faults, not attackers:** changed software can go round it. The server's limits stay necessary.
+- **It can't know which messages matter.** The application's answers to commands count too, so many commands can use up the reserve.
+- **Large Linux devices that forward many topics need great care** (the owner's note, 2026-12-29). Their traffic is complex: many machines, bursts, a few topics with most of the messages, and a backlog after each outage. One limit covers all topics, so a chatty one can hold up the important ones. The integrator must set it from measured traffic: [forwarder-guide.md](forwarder-guide.md), section 5. If that isn't enough in practice, the next step is a limit or a priority for each rule.
+- **A restart brings a new reserve,** so a device that restarts in a loop isn't stopped by it.
+- **Subscribing and reconnecting in a loop** aren't covered.
+- **It can't be changed from the cloud.** A wrong limit is repaired with a software update, which it doesn't stop.
+
+### 54.6 What it costs
+
+On a Cortex-M4: 608 B of flash and 48 B of RAM, and 63 B of flash more in the health report. 2,099 B are left of the 32 KiB for the core, coreMQTT and the platform layer. Most of the RAM is `iotc_t`'s: what is left of messages and of bytes, the times, and the setting itself.

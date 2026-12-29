@@ -7,6 +7,7 @@
 #include <string.h>
 
 uint32_t start_ms = 1000U;   /* the wrap tests move it */
+iotc_publish_limit_t start_limit;
 iotc_pal_t pal;
 iotc_t client;
 iotc_config_t cfg;
@@ -81,6 +82,7 @@ void setUp(void)
     cfg.backoff.base_ms = 1000;
     cfg.backoff.max_ms = 8000;
     cfg.on_event = on_event;
+    cfg.limit = start_limit;
     n_events = 0;
     memset(&client, 0, sizeof(client));
     publishes_counted = false;

@@ -22,6 +22,7 @@ typedef struct {
 } fixture_rx_t;
 
 extern uint32_t start_ms;           /* the clock at setUp(); the wrap tests move it */
+extern iotc_publish_limit_t start_limit;    /* cfg.limit at setUp(): the defaults, unless a program sets it */
 extern iotc_pal_t pal;
 extern iotc_t client;
 extern iotc_config_t cfg;

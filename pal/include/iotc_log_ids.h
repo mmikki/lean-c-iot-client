@@ -42,6 +42,8 @@
     X(IOTC_LOG_MQTT_RESUBSCRIBED, 0x010D, "mqtt.resubscribed") \
     X(IOTC_LOG_MQTT_GATED, 0x010E, "mqtt.gated") \
     X(IOTC_LOG_MQTT_SERVER_REFERENCE, 0x010F, "mqtt.server_reference") \
+    X(IOTC_LOG_MQTT_OVER_LIMIT, 0x0110, "mqtt.over_limit") \
+    X(IOTC_LOG_MQTT_WITHIN_LIMIT, 0x0111, "mqtt.within_limit") \
     X(IOTC_LOG_IDENTITY_OPENED, 0x0201, "identity.opened") \
     X(IOTC_LOG_IDENTITY_FAILED, 0x0202, "identity.failed") \
     X(IOTC_LOG_REG_STATE, 0x0301, "reg.state") \
@@ -170,7 +172,8 @@
     X(IOTC_KEY_QOS, 58, "qos", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_FAILURES, 59, "failures", IOTC_VOCAB_NONE) \
     X(IOTC_KEY_LAST_CAUSE, 60, "last_cause", IOTC_VOCAB_STALL_CAUSE) \
-    X(IOTC_KEY_HEALTH_WHY, 61, "health_why", IOTC_VOCAB_HEALTH_WHY)
+    X(IOTC_KEY_HEALTH_WHY, 61, "health_why", IOTC_VOCAB_HEALTH_WHY) \
+    X(IOTC_KEY_COUNT, 62, "count", IOTC_VOCAB_NONE)
 
 /* The values' names, as X(VOCABULARY, value, "name"). STATE, REASON and
  * OPERATION follow iotc_conn_state_t, iotc_reason_t and iotc_operation_t;
@@ -296,6 +299,7 @@
     X(IOTC_VOCAB_FWD_WHY, 10, "memory") \
     X(IOTC_VOCAB_FWD_WHY, 11, "message_size") \
     X(IOTC_VOCAB_FWD_WHY, 12, "build") \
+    X(IOTC_VOCAB_FWD_WHY, 13, "publish_limit") \
     X(IOTC_VOCAB_LOCAL_STATE, 0, "idle") \
     X(IOTC_VOCAB_LOCAL_STATE, 1, "connecting") \
     X(IOTC_VOCAB_LOCAL_STATE, 2, "subscribing") \

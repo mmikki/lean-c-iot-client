@@ -124,6 +124,16 @@ bool iotc_module_props_ok(const iotc_props_t *p);
  * as the forwarder, stays within it (FWD-18). */
 uint16_t iotc_module_publish_rate(const iotc_t *c);
 
+/* The application's publish limit (MQTT-12). Over it: refused, and not a
+ * minute since without a refusal, as the log has it. */
+bool iotc_module_over_limit(const iotc_t *c);
+/* Whether the integrator gave both its rates, IOTC_NO_LIMIT being one too:
+ * for a module that can't work well with the defaults, as the forwarder. */
+bool iotc_module_limit_set(const iotc_t *c);
+/* How long until iotc_publish() has room again after IOTC_E_RATE, in ms, a
+ * minute at most: 0 now. */
+uint32_t iotc_module_limit_wait(iotc_t *c);
+
 /* A log event (LOG-2), filtered by its module's level at run time (CFG-8):
  * pal/include/iotc_log_ids.h and docs/log-events.md list them. */
 void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_log_field_t *fields,
