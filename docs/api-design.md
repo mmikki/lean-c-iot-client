@@ -8762,3 +8762,16 @@ A new connection brings no new reserve.
 ### 54.6 What it costs
 
 On a Cortex-M4: 608 B of flash and 48 B of RAM, and 63 B of flash more in the health report. 2,099 B are left of the 32 KiB for the core, coreMQTT and the platform layer. Most of the RAM is `iotc_t`'s: what is left of messages and of bytes, the times, and the setting itself.
+
+## 55. Release 0.8.0
+
+Prepared on 2026-12-29 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2. It carries sections 53 and 54.
+
+- **The documents:** read against the code changed since 0.7.0. Three places were behind: `asyncapi.yaml` still said that no release sends the health report, the architecture left the publish limit out of the forwarder's stalls, and the quick start didn't name `IOTC_E_RATE`. Links, sections and named tests checked by a script.
+- **Fuzzing:** no reader of outside data is new. Every target ran 5 minutes without a crash, and 62 inputs joined the seeds.
+- **Coverage:** five floors raised, none lowered.
+- **The second broker:** the new tests about a server's behaviour are marked `emqx`, but for one whose server is played by a proxy (`test_a_server_that_closes_on_an_old_message_can_still_hold_the_device`).
+- **Budgets:**
+  - MEM-1: 49,390 B with the pool as built, 3,858 B within 52 KiB, and 116 B more than 0.7.0. After 1,000 reconnects nothing has grown.
+  - MEM-2: the core, coreMQTT and platform layer are 30,669 B, 2,099 B within 32 KiB. The whole client is 92,379 B. Both are 700 B more than 0.7.0.
+- **Breaking:** in the changelog. The forwarder must be given a limit, and `IOTC_E_RATE` is new.

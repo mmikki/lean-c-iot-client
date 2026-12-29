@@ -238,7 +238,10 @@ for (;;) {
 - **`seq` counts attempts,** not deliveries. `iotc_publish()` refuses a
   message at once while the gate is shut, for example on a reconnect
   before the new registration is stored; the application logs it
-  (`app.not_published`), and the counter moves on.
+  (`app.not_published`), and the counter moves on. It also refuses more than
+  the device's limit, 10 messages and 32 KB a second by default with a
+  minute's worth at once (`IOTC_E_RATE`): set `iotc_config_t`'s `limit` if
+  your product needs more.
 - **QoS 1:** the broker acknowledges each message, and the client then
   tells the application: `app.published` with `result=1`
   (`IOTC_PUB_ACKNOWLEDGED`). The registration and the configuration's
