@@ -141,7 +141,7 @@ for s in "$@"; do
     hostile)  step hostile sh -c '"$0" scripts/build.sh asan asan311 && for p in asan asan311; do scripts/device-tests.sh system $p IOTC_HOSTILE_SEEDS=$1 IOTC_HOSTILE_SEED_BASE=$2 -k mutated_at_random || exit 1; done' $run "$seeds" "$seed_base" ;;
     tpm)      step tpm sh -c '"$0" scripts/build.sh gcc && scripts/device-tests.sh system gcc IOTC_TOKEN=tpm' $run ;;
     firmware) step firmware sh -c '"$0" scripts/firmware.sh && scripts/device-tests.sh firmware' $run ;;
-    linux)    step linux sh -c '"$0" sh -c "scripts/build.sh gcc && scripts/linux-vm.sh" && if [ "$1" = 1 ]; then export IOTC_PARTS="${IOTC_PARTS:-6}"; fi && scripts/device-tests.sh linux_vm' $run "$grouped" ;;
+    linux)    step linux sh -c '"$0" sh -c "scripts/build.sh gcc && scripts/linux-vm.sh" && scripts/device-tests.sh linux_vm' $run ;;
     *) echo "unknown step $s" >&2; exit 2 ;;
     esac
 done
