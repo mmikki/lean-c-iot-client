@@ -827,6 +827,10 @@ comes up.
 |---|---|
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
 | Large Linux devices that forward many topics: one publish limit for all of them needs great care from the integrator. Limits or priorities for each rule may be needed | 54.5 |
+| A site behind one Linux device: a guide and a test for the relay in an outer tunnel, then the contract and a simple reference in lean-iot-cloud-demo | [site-gateway.md](site-gateway.md), section 13 |
+| Accepting more than one server name, for a hot spare and for changing a gateway | [site-gateway.md](site-gateway.md), sections 6.2 and 8.3 |
+| Signed commands in two steps, first in the reference firmware | [site-gateway.md](site-gateway.md), section 7 |
+| Several pairs of namespaces in the forwarder | [site-connectivity.md](site-connectivity.md), 4.1 |
 | A held device's health report waits while as many old messages wait as the server's Receive Maximum allows | 53.3 |
 | Local edits have no licence verifier in the reference applications, which refuse every one | `app/ref_recon.c` |
 | The reconciled model's default limits | [config-reconciliation.md](config-reconciliation.md), section 4 |
