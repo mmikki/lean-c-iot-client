@@ -66,10 +66,17 @@ typedef struct {
     } u;
 } iotc_cmd_t;
 
+/* The QoS 1 places: IOTC_QOS1_SLOTS for the application, and one more that
+ * only a module's publish may take. While the device is held, the
+ * application's kept publishes wait with their places (REG-8), and what the
+ * device tells about itself must still go. */
+#define IOTC_QOS1_PLACES (IOTC_QOS1_SLOTS + 1)
+
 /* A QoS 1 publish, from MQTT_Publish() to its PUBACK. The message stays the
  * application's (API-5); the slot keeps it to send again. */
 typedef struct {
     bool used;
+    bool module;                /* a module's own: it doesn't wait for the gate */
     bool send;                  /* to send (again) on this connection */
     bool dup;                   /* as a resend, with its packet ID (session resumed) */
     uint16_t packet_id;
@@ -137,7 +144,7 @@ struct iotc {
     /* The loop's. */
     uint32_t next_order;        /* the next slot's order */
     struct iotc_module *modules;    /* attached, in order */
-    iotc_slot_t slots[IOTC_QOS1_SLOTS];
+    iotc_slot_t slots[IOTC_QOS1_PLACES];
     iotc_sub_pending_t sub_pending[IOTC_SUB_IN_FLIGHT];
     iotc_sub_t *resub_next;     /* the next subscription to subscribe again */
     bool resub_active;          /* subscribing again after a lost session */
@@ -163,7 +170,7 @@ struct iotc {
 #endif
     iotc_mqtt_conn_t conn;
     uint8_t buffer[IOTC_MQTT_BUFFER];
-    MQTTPubAckInfo_t outgoing[IOTC_QOS1_SLOTS];
+    MQTTPubAckInfo_t outgoing[IOTC_QOS1_PLACES];
     MQTTPubAckInfo_t incoming[IOTC_QOS1_SLOTS];
 
     char serial[IOTC_SERIAL_MAX + 1];  /* the IDevID's serialNumber (ID-10) */

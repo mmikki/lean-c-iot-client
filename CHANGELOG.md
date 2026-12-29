@@ -9,6 +9,35 @@ the public API.
 
 ## [Unreleased]
 
+### Breaking
+
+- **A QoS 1 message's result can take longer** (REG-8, under Fixed): with the
+  registration module and a persistent session, one kept over a lost
+  connection now has its `IOTC_EV_PUBLISHED` only after the answer `stored`.
+  While the device is held, its place and its buffer stay taken. Code that
+  frees or reuses the buffer at the event needs no change. Give a message an
+  expiry if it is worth nothing later.
+- **`IOTC_QOS1_SLOTS` is at most 254,** not 255 (under Changed). `iotc_t`
+  grows, by 52 bytes on a Cortex-M4: rebuild code that allocates it.
+
+### Fixed
+
+- **A device that was held while it was away no longer loses its last
+  messages, or its connection** (REG-8). A QoS 1 message without its PUBACK
+  went again before the cloud had answered the new registration. If the cloud
+  had held the device in the meantime, its server refused the message, or
+  acknowledged and dropped it, or closed the connection each time. Now it
+  waits for `stored`, and then goes before anything new.
+  [api-design.md](docs/api-design.md), section 53, has the details, and the
+  [cloud guide](docs/cloud-guide.md), section 3, what to expect of older
+  devices. 92 B of flash and 52 B of RAM.
+
+### Changed
+
+- **The modules have a QoS 1 place of their own,** beside the application's
+  `IOTC_QOS1_SLOTS`. A health report no longer waits when the application has
+  used all of its own.
+
 ## [0.7.0] - 2026-12-28
 
 A device can now tell the cloud how it is: an optional health report says

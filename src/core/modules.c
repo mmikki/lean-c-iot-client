@@ -42,6 +42,7 @@ void iotc_module_gate(iotc_t *c, iotc_module_t *m, bool open)
     m->gate_closed_ = !open;
     if (open) {
         m->held_ = false;
+        c->more_work = true;   /* the application's kept publishes go now */
     }
     pal_lock(c->pal);
     if (open) {
@@ -133,13 +134,13 @@ iotc_status_t iotc_module_publish(iotc_t *c, const iotc_module_t *m, const iotc_
     cmd.u.msg = *msg;
     cmd.taken_ms = c->now_ms;
     pal_lock(c->pal);
-    taken = iotc_publish_take(c, msg->qos, &cmd.id);
+    taken = iotc_publish_take(c, msg->qos, true, &cmd.id);
     pal_unlock(c->pal);
     if (!taken) {
         return IOTC_E_FULL;
     }
     /* Not queued: it goes now, or the module tries again later. */
-    if (!iotc_session_publish(c, &cmd)) {
+    if (!iotc_session_publish(c, &cmd, true)) {
         iotc_publish_untake(c, msg->qos);
         return IOTC_E_FULL;
     }

@@ -18,7 +18,8 @@
 #define IOTC_COMMAND_QUEUE_LEN 8
 #endif
 
-/* Unacknowledged QoS 1 publishes (MQTT-5). */
+/* The application's unacknowledged QoS 1 publishes (MQTT-5), those that wait
+ * to be sent again among them. The modules' own have one place more. */
 #ifndef IOTC_QOS1_SLOTS
 #define IOTC_QOS1_SLOTS 4
 #endif

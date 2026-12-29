@@ -118,7 +118,7 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x0106 | `tcp.connected` | info | `ms` | The TCP connection is up. |
 | 0x0107 | `mqtt.connect_sent` | info | `bytes`, `clean_session` | CONNECT was handed to the transport. |
 | 0x0108 | `mqtt.connack` | info, or warn if refused | `status`; `reason_code`; `session_present`; `ms`; `bytes` | CONNACK was read in full. |
-| 0x0109 | `mqtt.session` | info | `session_present`; `resend`: QoS 1 publishes sent again with DUP and their packet IDs; `republish`: those published again as new | Connected: what the session sends again (MQTT-5). Subscriptions are made again when `session_present` is false (MQTT-6). |
+| 0x0109 | `mqtt.session` | info | `session_present`; `resend`: QoS 1 publishes sent again with DUP and their packet IDs; `republish`: those published again as new | Connected: what the session sends again (MQTT-5), the application's once the registration is answered `stored` (REG-8). Subscriptions are made again when `session_present` is false (MQTT-6). |
 | 0x010A | `mqtt.refused` | warn | `operation`; `reason_code` | The server refused an operation with a reason code of 0x80 or more (CONN-9). The reason string isn't logged: it may name the device's data. |
 | 0x010B | `mqtt.dropped` | warn | `bytes`: the packet's whole length | A packet larger than the receive buffer was dropped (MQTT-8). |
 | 0x010C | `mqtt.unmatched` | warn | `topic_len` | A message matched no subscription. The topic isn't logged: it may name the device's data. |

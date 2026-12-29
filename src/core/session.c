@@ -8,7 +8,8 @@
  * After a lost connection (MQTT-6, step 3c): with a persistent session,
  * unacknowledged QoS 1 publishes are kept, and sent again when the next
  * connection resumes the session, or published again as new ones if the
- * server lost it. With a clean session they fail. Subscriptions are made
+ * server lost it. With a clean session they fail. The application's wait
+ * for the gate, as its new ones do (REG-8). Subscriptions are made
  * again whenever the server has no session.
  */
 #include <string.h>
@@ -326,7 +327,7 @@ static void refused(iotc_t *c, iotc_operation_t op, const iotc_server_reason_t *
 
 static void on_puback(iotc_t *c, uint16_t packet_id, const iotc_server_reason_t *server)
 {
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         iotc_slot_t *s = &c->slots[i];
         if (s->used && !s->send && s->packet_id == packet_id) {
             uint32_t id = s->id;
@@ -498,7 +499,7 @@ bool iotc_session_drop_too_large(iotc_t *c)
 
 static bool acks_overdue(iotc_t *c)
 {
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         if (c->slots[i].used && !c->slots[i].send &&
             iotc_time_reached(c->now_ms, c->slots[i].sent_ms + IOTC_ACK_TIMEOUT_MS)) {
             ack_waited(c, &c->slots[i]);   /* else the worst wait would never show */
@@ -561,7 +562,7 @@ void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out)
  * is down. */
 void iotc_session_age(iotc_t *c)
 {
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         iotc_slot_t *s = &c->slots[i];
 
         if (s->used && (int32_t)(c->now_ms - s->taken_ms) >= DAY_MS && s->waited_days < UINT16_MAX) {
@@ -643,7 +644,7 @@ bool iotc_session_deadline(const iotc_t *c, uint32_t *deadline_ms)
         d = iotc_time_earlier(c->mqtt.lastPacketTxTime + ka_ms, c->mqtt.lastPacketRxTime + ka_ms);
         have = true;
     }
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         if (c->slots[i].used && !c->slots[i].send) {
             uint32_t t = c->slots[i].sent_ms + IOTC_ACK_TIMEOUT_MS;
             d = have ? iotc_time_earlier(d, t) : t;
@@ -665,7 +666,7 @@ void iotc_session_lost(iotc_t *c)
 {
     bool persistent = !c->cfg.clean_session;
 
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         iotc_slot_t *s = &c->slots[i];
         if (s->used && !persistent) {
             s->used = false;
@@ -711,7 +712,7 @@ void iotc_session_resume(iotc_t *c, bool session_present)
      * still has the records of those the server hasn't acknowledged: they
      * go as resends, DUP set, with their packet IDs. The rest, and all of
      * them on a new session, go as new publishes: at least once (MQTT-5). */
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         c->slots[i].send = c->slots[i].used;
         c->slots[i].dup = false;
     }
@@ -720,14 +721,14 @@ void iotc_session_resume(iotc_t *c, bool session_present)
         uint16_t packet_id;
 
         while ((packet_id = MQTT_PublishToResend(&c->mqtt, &cursor)) != MQTT_PACKET_ID_INVALID) {
-            for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+            for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
                 if (c->slots[i].used && c->slots[i].packet_id == packet_id) {
                     c->slots[i].dup = true;
                 }
             }
         }
     }
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         resent += c->slots[i].send && c->slots[i].dup ? 1U : 0U;
         republished += c->slots[i].send && !c->slots[i].dup ? 1U : 0U;
     }
@@ -767,7 +768,7 @@ static void drop_kept(iotc_t *c, iotc_slot_t *s, bool recorded, iotc_pub_result_
 
 void iotc_module_give_up(iotc_t *c, uint32_t id)
 {
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         iotc_slot_t *s = &c->slots[i];
 
         if (s->used && s->id == id) {
@@ -781,26 +782,45 @@ void iotc_module_give_up(iotc_t *c, uint32_t id)
 
 /* The kept publish to send next: the one first sent before the others, as
  * MQTT asks (MQTT-4.6.0-1). A slot's place says nothing of it, as a new
- * publish takes any that is free. NULL if there is none. */
+ * publish takes any that is free. While a module holds the gate, only the
+ * modules' own: the cloud may have held the device since the application's
+ * was sent, and its server would then refuse it, lose it, or close the
+ * connection for it (REG-8; architecture, R-16). NULL if there is none. */
 static iotc_slot_t *next_to_resend(iotc_t *c)
 {
     iotc_slot_t *next = NULL;
 
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         iotc_slot_t *s = &c->slots[i];
 
-        if (s->used && s->send && (next == NULL || (int32_t)(s->order - next->order) < 0)) {
+        if (s->used && s->send && (s->module || c->gated == 0U) &&
+            (next == NULL || (int32_t)(s->order - next->order) < 0)) {
             next = s;
         }
     }
     return next;
 }
 
-/* Send the kept publishes, as room allows. */
+/* Those that ran out while the connection was down, or since, waiting for
+ * the gate: said now, not after a hold that may last for weeks. */
+static void drop_expired(iotc_t *c)
+{
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
+        iotc_slot_t *s = &c->slots[i];
+        uint32_t left_s;
+
+        if (s->used && s->send && !expiry_left(c, &s->msg, s->taken_ms, s->waited_days, &left_s)) {
+            drop_kept(c, s, s->dup, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE);
+        }
+    }
+}
+
+/* Send the kept publishes that may go, as room allows. */
 static void resend(iotc_t *c)
 {
     iotc_slot_t *s;
 
+    drop_expired(c);
     while ((s = next_to_resend(c)) != NULL) {
         MQTTPublishInfo_t info;
         iotc_mqttv_props_t props;
@@ -808,11 +828,7 @@ static void resend(iotc_t *c)
         uint32_t size = 0;
         MQTTStatus_t status;
 
-        if (!expiry_left(c, &s->msg, s->taken_ms, s->waited_days, &left_s)) {
-            /* It ran out while the connection was down. */
-            drop_kept(c, s, s->dup, IOTC_PUB_EXPIRED, IOTC_FAIL_NONE);
-            continue;
-        }
+        (void)expiry_left(c, &s->msg, s->taken_ms, s->waited_days, &left_s);
         publish_info(&s->msg, &info);
         info.dup = s->dup;
         // cppcheck-suppress knownConditionTrueFalse ; always succeeds in the MQTT 3.1.1 build
@@ -952,7 +968,7 @@ static void send_failed(iotc_t *c, MQTTStatus_t status)
 static uint16_t in_flight(const iotc_t *c)
 {
     uint16_t n = 0;
-    for (size_t i = 0; i < IOTC_QOS1_SLOTS; i++) {
+    for (size_t i = 0; i < IOTC_QOS1_PLACES; i++) {
         n = (uint16_t)(n + (c->slots[i].used ? 1U : 0U));
     }
     return n;
@@ -960,7 +976,7 @@ static uint16_t in_flight(const iotc_t *c)
 
 /* Each returns false when it must wait: for room in the send queue, or for
  * an acknowledgement to free a place. */
-bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
+bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd, bool module)
 {
     const iotc_msg_t *m = &cmd->u.msg;
     MQTTPublishInfo_t info;
@@ -1000,11 +1016,13 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
             return false;
         }
         /* The server's Receive Maximum (MQTT 5) may allow fewer than the
-         * slots. A slot is always free: the reservation saw to it. */
+         * slots. Those that wait for the gate count too: they have their
+         * records in coreMQTT, which allows as many as the server. A slot
+         * is always free: the reservation saw to it. */
         if (in_flight(c) >= iotc_mqttv_server_receive_max(&c->mqtt)) {
             return false;
         }
-        for (size_t i = 0; i < IOTC_QOS1_SLOTS && slot == NULL; i++) {
+        for (size_t i = 0; i < IOTC_QOS1_PLACES && slot == NULL; i++) {
             slot = c->slots[i].used ? NULL : &c->slots[i];
         }
         if (slot == NULL) {
@@ -1023,6 +1041,7 @@ bool iotc_session_publish(iotc_t *c, const iotc_cmd_t *cmd)
     }
     if (slot != NULL) {
         slot->used = true;
+        slot->module = module;
         slot->order = c->next_order++;
         slot->packet_id = packet_id;
         slot->id = cmd->id;
@@ -1093,7 +1112,7 @@ static bool publish_or_gated(iotc_t *c, const iotc_cmd_t *cmd)
         emit_published(c, cmd->id, IOTC_PUB_FAILED, IOTC_FAIL_GATED, NULL);
         return true;
     }
-    return iotc_session_publish(c, cmd);
+    return iotc_session_publish(c, cmd, false);
 }
 
 void iotc_session_commands(iotc_t *c)

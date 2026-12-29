@@ -286,9 +286,23 @@ telemetry, no application messages, no forwarded messages
 (REG-8), and nothing it receives on those topics reaches the
 application or the forwarder (REG-15, section 7). Only its
 configuration model's messages pass, and they wait for an answer,
-`stored` or `hold`. One exception: a QoS 1 message the device published on an
-earlier connection, while registered, and that wasn't acknowledged, comes
-again as soon as the session resumes (architecture, R-16). Accept it.
+`stored` or `hold`. A QoS 1 message from an earlier connection that
+wasn't acknowledged waits as well: it comes after `stored`, before anything
+new, however long the device was held. So a message can be old when it
+arrives. Give those that must not be an expiry, or a time of their own.
+
+**Devices of release 0.7.0 and earlier** don't wait with such a message.
+They send it right after the registration, before your answer. If you have
+held the device in the meantime, what happens depends on your server:
+
+| The server | What happens | What to do |
+|---|---|---|
+| Refuses it: Mosquitto and EMQX, with MQTT 5 | The message is lost, and the device's application is told | Don't take this one refusal for an attack. Leave the connection up for a minute: a device that loses it sooner waits its long delay (section 2) |
+| Acknowledges it, and drops it: Mosquitto with MQTT 3.1.1 | The message is lost, and nobody is told | Count what is dropped, if your server can |
+| Closes the connection, as AWS IoT Core is said to do | The device sends it again on the next connection, which ends too, until the message expires or the device restarts. Nothing can be repaired in between | Update these devices before you use such a server, or build them with clean sessions: the message then fails instead |
+
+A server of your own can acknowledge it, drop it and count it, as
+[lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) does.
 
 **The handler:**
 
@@ -527,8 +541,8 @@ here. **The system isn't safe without this monitoring.** Watch for:
   10 s (architecture, R-17), so a pair still connects about twelve
   times an hour. On AWS IoT Core, the lifecycle events show
   them as disconnects for `DUPLICATE_CLIENTID`.
-- **Traffic before registration,** other than a resumed session's QoS 1
-  (section 3), and publishes the limited policy refuses: a device
+- **Traffic before registration,** other than an old QoS 1 message from a
+  device of release 0.7.0 or earlier (section 3), and publishes the limited policy refuses: a device
   that tries them is outdated, faulty, or not what it claims.
 - **Rates and sizes** beyond what the device's role explains.
 - **Repeated refusals,** of registrations or of changes (`rejected`), and

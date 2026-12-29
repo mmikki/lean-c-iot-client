@@ -230,7 +230,10 @@ typedef struct {
 
 /* Any task. Checks at once and queues; *id names the publish in its
  * IOTC_EV_PUBLISHED event (API-4). IOTC_E_GATED while a module holds the
- * application's publishes (REG-8). */
+ * application's publishes (REG-8). A QoS 1 publish without its PUBACK when
+ * the connection ends, with a persistent session, is kept and sent again,
+ * also not before the gate opens: with registration, while the device is
+ * held, its result can take as long as the hold. props->expiry_s limits it. */
 iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id);
 
 /* A received message. Valid only during the call. */

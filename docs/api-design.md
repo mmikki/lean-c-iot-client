@@ -767,13 +767,14 @@ Each step ends with its tests green, and each builds on the one before:
 35. ~~**The Linux client on arm64**~~ done (section 46).
 36. ~~**The missing counters**~~ for the health report: done (section 47).
 37. ~~**The health report's module**~~ and its `health` domain: done (section 48).
+38. ~~**Old messages wait for the registration**~~ done (section 53).
 
 Each step is planned, and recorded as built, in its own section; the
 list above is the index. A new step is added here when it is planned.
 
 ### 10.1 Open work
 
-The one list of what is left to do, last checked on 2026-12-28. Each line
+The one list of what is left to do, last checked on 2026-12-29. Each line
 says what waits, and the details stay where the last column points. The
 order within a table isn't a priority: the owner decides that.
 
@@ -785,6 +786,7 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
+| A limit on what the device sends, in the device itself | One that goes wrong stops before a server has to hold it, on any server. First a design, with its cost in RAM and flash | The gateway's [limits.md](https://github.com/mmikki/lean-iot-gateway/blob/main/docs/limits.md), layer 1 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -823,6 +825,7 @@ comes up.
 | Item | Details |
 |---|---|
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
+| A held device's health report waits while as many old messages wait as the server's Receive Maximum allows | 53.3 |
 | Local edits have no licence verifier in the reference applications, which refuse every one | `app/ref_recon.c` |
 | The reconciled model's default limits | [config-reconciliation.md](config-reconciliation.md), section 4 |
 | Whether the forwarder adds a summary of its own to the health report | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
@@ -834,7 +837,11 @@ comes up.
 **The other projects keep their own:** tiny-test-harness in its
 [roadmap](https://github.com/mmikki/tiny-test-harness/blob/main/docs/maintaining.md)
 and issues, tls-handshake-lab in the statuses of its
-[requirements](https://github.com/mmikki/tls-handshake-lab/blob/main/docs/requirements.md).
+[requirements](https://github.com/mmikki/tls-handshake-lab/blob/main/docs/requirements.md),
+lean-iot-gateway in the tables of its
+[compatibility.md](https://github.com/mmikki/lean-iot-gateway/blob/main/docs/compatibility.md),
+and lean-iot-cloud-demo in the lines "Not done" of its
+[duties.md](https://github.com/mmikki/lean-iot-cloud-demo/blob/main/docs/duties.md).
 
 ## 11. Decisions
 
@@ -1724,7 +1731,7 @@ and domains:
       resends what it holds). The gate holds only new publishes (REG-8).
       The gated-reconnect test uses QoS 0. **Decided by the owner on
       2026-12-08:** allowed, and recorded as a risk (architecture, R-16);
-      REG-8 now says so.
+      REG-8 now says so. Changed on 2026-12-29: they wait (section 53).
     - **Size,** on a Cortex-M4 at `-Os` with TLS 1.2, as in 4d
       (`scripts/size.sh tls12+reg`, which `tests/size/size_reg.c` gives
       an application section and a domain):
@@ -8665,3 +8672,45 @@ Prepared on 2026-12-28 at the owner's request, and checked against the list in [
   - MEM-2: the core, coreMQTT and platform layer are 29,969 B, 2,172 B less than 0.6.0 and 2,799 B within 32 KiB. The whole client is 91,679 B. Connecting without `MQTT_Connect()` saved 2.7 KB (section 44); the counters and the segments' count took some of it back.
 - **Found on the way:** `scripts/size.sh fwd` no longer built, as nothing ran it. The `size` step does now.
 - **Breaking:** two structures grow, in the changelog.
+
+## 53. Old messages wait for the registration
+
+Built on 2026-12-29, after the owner agreed to change the decision of 2026-12-08 (section 15; architecture, R-16).
+
+### 53.1 The fault
+
+A QoS 1 message has no PUBACK when the connection ends, and the cloud holds the device while it is away. On the next connection the client sent the message right after the registration, about a millisecond later, before the answer. The limited policy (section 32) doesn't allow it. Seen in the system tests:
+
+| Server | What happened |
+|---|---|
+| Mosquitto and EMQX, MQTT 5 | Refused (0x87), and lost. The application was told |
+| Mosquitto, MQTT 3.1.1 | Acknowledged and dropped. **The application was told that it had arrived** |
+| One that closes the connection, played by the test's proxy | Three connections in a row ended at the same message. Only its expiry or a restart would have ended this |
+
+### 53.2 What it does now
+
+- **The application's kept messages wait for the gate,** as its new ones do. Once the answer is `stored` they go in the order they were first sent, before anything new, with DUP and their packet IDs if the server kept the session.
+- **The modules' own don't wait.** They pass the gate the first time too.
+- **One that expires while it waits** is reported at the client's next step (`IOTC_PUB_EXPIRED`), and never sent.
+- **One more QoS 1 place, for modules only.** Old messages may fill all of the application's for as long as a hold lasts, and the health report matters most then. The place is always there, so a report no longer waits for a busy application either.
+- **Without the registration module nothing waits:** no module shuts the gate.
+
+**Is it still MQTT?** Yes, as we read it: a client must send its unacknowledged messages again after a reconnect, and in order. The standard sets no time for it.
+
+### 53.3 What it costs, and what it doesn't do
+
+- **92 B of flash and 52 B of RAM** on a Cortex-M4, for a slot and coreMQTT's record of it.
+- **A message can arrive late,** after a hold of weeks. The application's expiry is the limit.
+- **If nobody answers registrations, old messages wait too.** Before, a server took them even then.
+- **They are kept in RAM,** as before: a restart loses them. The forwarder's come again from its local broker.
+- **A server with a small Receive Maximum** counts those that wait, as coreMQTT's records do. If as many wait as it allows, the health report waits with them.
+- **Older devices do as before.** The cloud guide, section 3, says what a cloud should expect of them.
+
+### 53.4 What we considered instead
+
+| Way | Why not |
+|---|---|
+| Correct the cloud guide only | A broker such as EMQX or AWS IoT Core can't be told to take the message and drop it, and the closing server's loop stays |
+| Not count the refusal, so that no long wait follows | The message is still lost, and the loop stays |
+| Drop old messages when the connection ends | Loses them also when nobody held the device, the usual case |
+| Three places for the application instead of four, one for the modules | Costs no RAM, but takes a place from every product |
