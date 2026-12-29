@@ -75,7 +75,8 @@ Everything runs in a container, so the only requirement is
 [Podman](https://podman.io/docs/installation).
 
 ```sh
-scripts/check.sh                    # every check, as CI runs it
+scripts/check.sh changed            # what your change can affect the most, while you work
+scripts/check.sh                    # every default check, as CI runs them
 scripts/check.sh unit               # only the unit tests
 scripts/podman.sh cmake --preset gcc && scripts/podman.sh cmake --build --preset gcc
 ```
@@ -88,6 +89,14 @@ static analysis and the TLS pool), `system` (the system tests), `device`
 (`firmware`), `linux`, and `emqx` (`emqx` and `tpm`); `sanitizers` runs beside them, and `arm64`
 (`gcc`, `unit` and `system`) and `arm64-tpm` (`tpm`) on a 64-bit Arm machine. Each job keeps its
 step logs as the run's `<job>-logs` artifact.
+
+`changed` picks the steps from the files that differ from `origin/main`
+(`scripts/changed.sh`), and names those it leaves to CI, which runs them
+all. On a machine with at least eight processor threads, steps run at the
+same time, in groups; on a smaller one, one after another, as in CI.
+`IOTC_TOGETHER=0` or `1` chooses. If tests fail only when steps run
+together, look at the processor's speed first: a laptop that saves power
+can be several times slower under a long load.
 
 `scripts/check.sh` fetches the pinned libraries (`scripts/fetch.sh`), then
 runs:
@@ -113,7 +122,7 @@ runs:
 | `sanitizers` | Not among the default steps: the unit tests and the system tests again, on builds with the address, leak and undefined behaviour sanitizers (presets `asan`, `asan311` and `asan-fwd`); a report about the device fails the test that ran it. CI runs it as a job of its own, `sanitizers` |
 | `hostile` | Not among the default steps: the hostile server's random mutations (`tests/system/test_hostile_server.py`) on the sanitizer builds, for `IOTC_HOSTILE_SEEDS` seeds (50) from `IOTC_HOSTILE_SEED_BASE` (0), for both MQTT versions. The workflow `nightly` runs 60 from a new base each night |
 | `fwlto` | Not among the default steps: the step `firmware`'s tests on a firmware optimised at link time (`IOTC_LTO`). The workflow `nightly` runs it, and it is run before a release |
-| `firmware` | The reference firmware for QEMU's mps2-an386 with its boot loader, and its tests (`tests/firmware`): a signed update, its way back and power cuts among them. In four parts at the same time |
+| `firmware` | The reference firmware for QEMU's mps2-an386 with its boot loader, and its tests (`tests/firmware`): a signed update, its way back and power cuts among them. In eight parts at the same time |
 | `linux` | The Linux device in QEMU, and its tests (`tests/linux_vm`): a small Debian with systemd, the shipped unit and `iotc-ref`; reboots, hangs, power cuts, a full disk, a signed update and its way back, a cloud that falls silent, and the key in a TPM. In four parts at the same time. MQTT 5 only. Several times slower on a machine without KVM |
 
 The builds, the unit tests, `levels` and the static analysis run twice:
@@ -167,7 +176,7 @@ tests/linux_vm/   the Linux device's tests, in QEMU
 tests/fuzz/       fuzz targets and their seeds
 tests/size/       the code-size build (MEM-2)
 tests/log/        a compact log and its decoding
-scripts/          check.sh, device-tests.sh, unit-tests.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
+scripts/          check.sh, changed.sh, build.sh, device-tests.sh, unit-tests.sh, tour.sh, fetch.sh, podman.sh, linux-vm.sh, memory.sh, size.sh, coverage.py, log_decode.py, check_log_contract.py
 ```
 
 [docs/architecture.md](docs/architecture.md), section 3, describes

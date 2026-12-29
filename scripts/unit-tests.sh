@@ -6,8 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 for p in "$@"; do
-    cmake --preset "$p"
-    cmake --build --preset "$p"
+    scripts/build.sh "$p"
 done
 pids=
 for p in "$@"; do

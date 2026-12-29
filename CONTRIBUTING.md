@@ -15,7 +15,8 @@ Everything runs in a container; the only requirement is
 CI runs, and the README's "Building and checking" lists its steps:
 
 ```sh
-scripts/check.sh              # every default step, as CI's check job
+scripts/check.sh changed      # the steps your change can affect the most
+scripts/check.sh              # every default step
 scripts/check.sh emqx         # the system tests against EMQX, as CI's emqx job
 scripts/check.sh unit system  # any steps you name
 ```
