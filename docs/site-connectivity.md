@@ -1,6 +1,6 @@
 # A site behind one Linux device
 
-**Status:** a proposal of 2026-12-29, for the owner's decision. Nothing here is built. What was tried is in
+**Status:** a proposal of 2026-12-29. The first step, A in an outer tunnel, is done: [relay-guide.md](relay-guide.md). Of B nothing is built. What was tried is in
 section 8, and it changed the design three times. B in full, for integrators, is in [site-gateway.md](site-gateway.md).
 
 **For** the owner, and for whoever designs a site: a power plant, say, with one capable Linux device that
@@ -88,7 +88,7 @@ flowchart LR
 | Where | What |
 |---|---|
 | Client, contract, back end | Nothing |
-| Client's documents and tests | An integrator's guide with a tried configuration, and a system test with several devices behind one relay |
+| Client's documents and tests | Done: [relay-guide.md](relay-guide.md), with its files in `app/site/` and a system test |
 | Linux device's application | The relay's state in its health report. Otherwise "the site is down" looks like 30 broken devices |
 | Cloud | Should know which devices share a site, for alarms. A note in its device database is enough |
 
@@ -388,7 +388,7 @@ so it is one or the other for each device.
 
 **Suggested order:**
 
-1. **A in an outer tunnel:** a guide with a tried configuration, and a system test. It is useful at once, and names, time and firewall are the same for B.
+1. ~~**A in an outer tunnel:** a guide with a tried configuration, and a system test.~~ Done: [relay-guide.md](relay-guide.md). It is useful at once, and names, time and firewall are the same for B.
 2. **The contract for B on paper:** the topics of 4.1, the store's batches and their answer, and the pack list as a domain.
 3. **A simple reference of B** in lean-iot-cloud-demo, first without the store, then with it. [site-gateway.md](site-gateway.md), section 13, says what is in it and what isn't.
 4. **Signed commands,** then a second gateway: each by itself, when it is wanted.
@@ -413,7 +413,7 @@ so it is one or the other for each device.
 ## 8. What was tried
 
 On 2026-12-29 with release 0.8.0, in a copy of the repository: the reference firmware in QEMU, `iotc-ref` as the Linux device, Mosquitto on both sides, HAProxy 3.0 as the
-relay. The tests aren't in the repository.
+relay. These tests aren't in the repository. The relay in WireGuard has one there since (`test_relay.py`).
 
 | Tried | Result |
 |---|---|

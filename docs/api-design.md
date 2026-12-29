@@ -827,7 +827,7 @@ comes up.
 |---|---|
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
 | Large Linux devices that forward many topics: one publish limit for all of them needs great care from the integrator. Limits or priorities for each rule may be needed | 54.5 |
-| A site behind one Linux device: a guide and a test for the relay in an outer tunnel, then the contract and a simple reference in lean-iot-cloud-demo | [site-gateway.md](site-gateway.md), section 13 |
+| A site behind one Linux device: the contract and a simple reference of the gateway, in lean-iot-cloud-demo. The relay is done (section 57) | [site-gateway.md](site-gateway.md), section 13 |
 | Changing the server's names while the client runs, or from the cloud, with a trial and a way back | 56.3; [site-gateway.md](site-gateway.md), section 6.2 |
 | Signed commands in two steps, first in the reference firmware | [site-gateway.md](site-gateway.md), section 7 |
 | Several pairs of namespaces in the forwarder | [site-connectivity.md](site-connectivity.md), 4.1 |
@@ -8811,3 +8811,15 @@ Mbed TLS compares one name. The client's callback, which Mbed TLS calls for each
 Five unit tests: any of the names, the host's alone, near misses (one with a NUL inside, a wildcard, a common name), a right name with another fault, and lists that are none. The system and firmware tests connect to the second of two gateways, and refuse a certificate for the host itself. Eight faults put into the check on purpose were all found; one of them only after a certificate with a NUL in its name was added.
 
 On a Cortex-M4: 196 B of flash and 16 B of RAM. 1,903 B are left of the 32 KiB for the core, coreMQTT and the platform layer.
+
+## 57. A site's relay, in a tunnel
+
+The first step of [site-connectivity.md](site-connectivity.md), section 7, which the owner approved on 2026-12-29. [relay-guide.md](relay-guide.md) is the integrator's guide.
+
+- **The files are the reference:** `app/site/` has the relay, both ends of the tunnel, the firewall and the name server. The guide explains them, and doesn't repeat them.
+- **The test runs the same files.** It changes only the keys and the broker's name. `tests/system/site_net.py` makes three network namespaces, the site's Linux device, a device on its network, and the cloud's end, in a user namespace of their own. So the
+  container needs no more rights than before. The machine's kernel must have WireGuard and nftables.
+- **The container has five more packages:** HAProxy, WireGuard's tools, iproute2, nftables and dnsmasq. Nothing of them is part of the client.
+- **Checked by breaking it:** without the relay's limit for each address, with a firewall that lets everything through, and with an end that listens or connects outside the tunnel, a test fails.
+- **What the test can't show:** that the firewall alone stops routing, as routing is off in the test's namespaces too, and what section 9 of the guide lists.
+- **Nothing in the client changed.**

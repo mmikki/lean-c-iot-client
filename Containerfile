@@ -26,6 +26,8 @@
 # For the Linux device in QEMU: QEMU for x86-64, UEFI firmware, GRUB, RAUC,
 # and what makes its disk. That device and EMQX are for x86-64: on arm64, where
 # the client's own tests run too (docs/api-design.md, section 46), they are left out.
+# For a site behind one Linux device (app/site, docs/relay-guide.md): its relay,
+# tunnel, firewall and name server, in network namespaces of the test's own.
 # Every download tries again after a failure, and is checked: apt and pip try
 # again by themselves, and apt checks Debian's signatures; the rest is pinned
 # here, by SHA-256 or by commit. Debian's packages are the newest of its release.
@@ -45,6 +47,7 @@ RUN apt-get update \
        swtpm tpm2-tools libtpm2-pkcs11-1 libtpm2-pkcs11-tools libtss2-tcti-swtpm0t64 \
        tpm2-abrmd libtss2-tcti-tabrmd0 dbus-daemon \
        python3-intelhex python3-click python3-cbor2 \
+       haproxy wireguard-tools iproute2 nftables dnsmasq-base \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/mosquitto-test
 

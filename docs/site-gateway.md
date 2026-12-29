@@ -573,7 +573,7 @@ On 2026-12-29, with release 0.8.0: the reference firmware in QEMU and `iotc-ref`
 
 | | What | Where |
 |---|---|---|
-| **1** | The relay with an outer tunnel: a guide with a tried configuration, and a system test | lean-c-iot-client |
+| **1** | Done: the relay with an outer tunnel, [relay-guide.md](relay-guide.md) | lean-c-iot-client |
 | **2** | The contract: the site's topics, the batch and its answer, the pack list as a domain | lean-c-iot-client, `api/` |
 | **3** | The site without the store: tests 1, 4, 5 and 6 | lean-iot-cloud-demo |
 | **4** | The store: tests 2 and 3 | lean-iot-cloud-demo |
