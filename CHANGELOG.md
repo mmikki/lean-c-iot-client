@@ -9,6 +9,12 @@ the public API.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+A device that was held while it was away no longer loses its last messages, or
+its connection, and a fault that publishes without end stops at a limit in the
+device itself.
+
 ### Breaking
 
 - **A QoS 1 message's result can take longer** (REG-8, under Fixed): with the
@@ -60,6 +66,33 @@ the public API.
   server's own limits stay necessary: this stops faults, not attackers.
   [api-design.md](docs/api-design.md), section 54, has the reasons. 608 B of flash and 48 B of
   RAM, and 63 B of flash in the health report.
+
+### Known limits
+
+- **Memory** on QEMU's Cortex-M4 (MEM-1, 52 KiB): 49,390 B with the 36 KiB
+  pool as built, 3,858 B within, and 116 B more than 0.7.0: 100 B for the two
+  changes, and 16 B of stack. At the pool's highest use, with certificates as
+  large as a cloud's, it is 45,610 B. The network stack beside it is 13,228 B.
+- **Code** on a Cortex-M4 at `-Os` (MEM-2): 92,379 B for the whole client
+  with TLS 1.2 and the FreeRTOS platform layer, within 96 KiB, and 104,046 B
+  with TLS 1.3 too. The core, coreMQTT and platform layer are 30,669 B,
+  within their 32 KiB by 2,099 B. All are 700 B more than 0.7.0.
+- **The health report**, beside MEM-2: 5,287 B of flash and 1,584 B of RAM
+  with what it needs of the core, and 8,355 B and 1,820 B with the part about
+  a modem. That part has been tried with a simulated modem only.
+- **Registration and its model**, beside MEM-2 (REG-1): 20,758 B of flash
+  and 5,496 B of RAM with the reconciled model, 12,460 B and 2,920 B with
+  the simple one, as in 0.7.0.
+- **The publish limit is one for all topics** (MQTT-12). A large Linux device
+  that forwards for many machines needs great care when it is set:
+  [forwarder-guide.md](docs/forwarder-guide.md), section 5.
+- 0.7.0's other limits stand:
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers.
+  - The receive buffer holds a full 16 KiB TLS record, unless built with
+    `IOTC_TLS_SMALL_RECORDS`.
+  - The signed update's boot loader has run only in QEMU.
 
 ## [0.7.0] - 2026-12-28
 
@@ -1178,7 +1211,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.4.0...v0.5.0

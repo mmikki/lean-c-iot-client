@@ -874,8 +874,9 @@ For each message from the local broker:
 
 **The stall.** The cloud is stalled when `iotc_publish()` says the
 client's QoS 1 slots are full (`IOTC_E_FULL`), when the gate is closed
-(`IOTC_E_GATED`), when the connection is down, or when the forwarder has
-used the profile's publish rate (FWD-18). PoC-3 measured how Mosquitto
+(`IOTC_E_GATED`), when the connection is down, when the device's publish
+limit is reached (`IOTC_E_RATE`, MQTT-12), or when the forwarder has used
+the profile's publish rate (FWD-18). PoC-3 measured how Mosquitto
 behaves in each way the forwarder can stall
 ([poc/forwarding](../poc/forwarding/README.md)), and the design follows it:
 
