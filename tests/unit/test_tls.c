@@ -259,6 +259,87 @@ static void test_a_wildcard_doesnt_match_a_name_two_labels_below(void)
     assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
 }
 
+/* --- The application's own names for the server (TLS-12) -------------------------------- */
+
+static void connect_with_names(const char *cert, const char *const *names, size_t n)
+{
+    tls_server_opts_t o = opts(cert, MBEDTLS_SSL_VERSION_TLS1_3);
+
+    cfg.trust.names = names;
+    cfg.trust.n_names = n;
+    pal.rx_len = pal.rx_pos = 0;   /* nothing left of an earlier connection */
+    pal.tx_len = 0;
+    n_events = 0;
+    connect_to(&o);
+}
+
+static void test_a_server_with_any_of_the_names_is_taken(void)
+{
+    static const char *const names[] = { "gw-0001.test", "Other.TEST" };
+
+    connect_with_names("other-name", names, 2);   /* the second, in another case */
+    assert_connected();
+    TEST_ASSERT_EQUAL_STRING("broker.test", server.sni);   /* the host, as without names (TLS-5) */
+    connect_with_names("gateway", names, 2);      /* the first, after a name that isn't a DNS name */
+    assert_connected();
+}
+
+static void test_with_names_the_hosts_name_isnt_enough(void)
+{
+    static const char *const names[] = { "gw-0001.test", "gw-0002.test" };
+
+    connect_with_names("ok", names, 2);           /* a certificate for broker.test, the host */
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_only_a_whole_dns_name_counts(void)
+{
+    static const char *const near[] = { "other.tes", "other.test.", "xother.test", "*.test", "other-test" };
+    static const char *const host[] = { "broker.test" };
+    static const char *const serial[] = { "GW-0001" };
+
+    connect_with_names("other-name", near, 5);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+    connect_with_names("wildcard", host, 1);      /* *.test: any gateway's, so not one's own */
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+    connect_with_names("nul", host, 1);           /* it only begins as the name does */
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+    connect_with_names("no-san", host, 1);        /* a common name isn't a DNS name */
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+    connect_with_names("gateway", serial, 1);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+/* A right name excuses nothing else, nor does one further up the chain. */
+static void test_a_right_name_doesnt_excuse_another_fault(void)
+{
+    static const char *const host[] = { "broker.test" };
+    static const char *const other[] = { "other.test" };
+    static const char *const bad[] = { "untrusted", "expired", "impostor", "leaf-issued+other-name", "via-ca" };
+
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        connect_with_names(bad[i], host, 1);
+        assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+    }
+    connect_with_names("leaf-issued+other-name", other, 1);
+    assert_failed(IOTC_REASON_TLS_VERIFY, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+static void test_a_name_that_is_none_is_refused_at_init(void)
+{
+    static const char *const empty[] = { "broker.test", "" };
+    static const char *const null[] = { NULL };
+    tls_server_opts_t o = opts("ok", MBEDTLS_SSL_VERSION_TLS1_3);
+
+    cfg.trust.n_names = 1;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, init_with(&o));
+    cfg.trust.names = null;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, init_with(&o));
+    cfg.trust.names = empty;
+    cfg.trust.n_names = 2;
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, init_with(&o));
+}
+
 /* --- Time (TLS-8) ------------------------------------------------------------------- */
 
 static void test_with_the_time_an_expired_certificate_is_refused(void)
@@ -863,6 +944,11 @@ int main(void)
     RUN_TEST(test_a_root_with_the_trusted_ones_name_but_another_key_is_refused);
     RUN_TEST(test_a_wildcard_matches_a_name_one_label_below);
     RUN_TEST(test_a_wildcard_doesnt_match_a_name_two_labels_below);
+    RUN_TEST(test_a_server_with_any_of_the_names_is_taken);
+    RUN_TEST(test_with_names_the_hosts_name_isnt_enough);
+    RUN_TEST(test_only_a_whole_dns_name_counts);
+    RUN_TEST(test_a_right_name_doesnt_excuse_another_fault);
+    RUN_TEST(test_a_name_that_is_none_is_refused_at_init);
     RUN_TEST(test_without_the_time_an_expired_certificate_is_refused);
     RUN_TEST(test_with_the_time_an_expired_certificate_is_refused);
     RUN_TEST(test_without_the_time_a_certificate_not_valid_yet_is_taken);

@@ -214,7 +214,7 @@ act as a server too, and the devices trust the vendor's gateways. No certificate
 So it is a decision for the factory: gateways that are in the field already may have certificates for clients only.
 
 **The devices must also expect one certain gateway.** Every gateway of the vendor has a genuine certificate, and anybody can buy one. In the test, a second genuine gateway was refused,
-because the device expected the first one's name. That name in the device's settings is its list of approved gateways, with one entry.
+because the device expected the first one's name. The names in the device's settings are its list of approved gateways: one, or several (`names` in `iotc_trust_t`).
 
 **When you need a certificate of the site's own instead,** signed by your cloud and renewed (an LDevID, in the standard's words):
 
@@ -275,7 +275,7 @@ sequenceDiagram
 Otherwise a technician must change the setting in each device. A list signed by the cloud, which a device takes from anybody, solves it as well. The standard has that too, as *vouchers*.
 
 **Tried:** Mosquitto with a list. A device that wasn't on it could connect, but all its messages were refused. Once it was added and the broker had read the list again, its messages passed, and neither
-device lost its connection. To refuse the connection itself needs one of the broker's plugins. **Design:** the list as a domain, the technician's part, and more than one approved gateway in a device.
+device lost its connection. To refuse the connection itself needs one of the broker's plugins. **Design:** the list as a domain, the technician's part, and changing a device's list from the cloud. Today the application gives it to the client at the start, and a wrong one cuts the device off.
 
 ### 6.3 What the two give together, and what they don't
 
@@ -409,13 +409,13 @@ flowchart LR
 
 ### 8.3 Which name the spare shows
 
-The client expects **one** name. Two gateways with their own IDevIDs have two. Three ways out:
+Two gateways with their own IDevIDs have two names. Three ways to handle that:
 
 | Way | Cost |
 |---|---|
-| **The device's list has both names** | A change in the client: it accepts any of a few names. Small, and it is what the pack list needs anyway. **Suggested** |
-| The application tries the second name when the first fails | No change in the client. The device takes longer, and it must restart the client |
-| Both show a certificate with the site's name | No change in the client, but the certificate service of section 6.1 |
+| **The device's list has both names** | None: the client accepts any of several names (TLS-12). It is what the pack list needs anyway. **Suggested** |
+| The application tries the second name when the first fails | The device takes longer, and it must restart the client |
+| Both show a certificate with the site's name | The certificate service of section 6.1 |
 
 **Design:** in our test both gateways had a certificate with the same name.
 
@@ -577,4 +577,4 @@ On 2026-12-29, with release 0.8.0: the reference firmware in QEMU and `iotc-ref`
 | **2** | The contract: the site's topics, the batch and its answer, the pack list as a domain | lean-c-iot-client, `api/` |
 | **3** | The site without the store: tests 1, 4, 5 and 6 | lean-iot-cloud-demo |
 | **4** | The store: tests 2 and 3 | lean-iot-cloud-demo |
-| **Later, each by itself** | Signed commands in two steps, first in the reference firmware, as they are useful without a gateway too. Then more than one approved gateway in a device, and a second gateway with VRRP. A technician's approval | Both |
+| **Later, each by itself** | Signed commands in two steps, first in the reference firmware, as they are useful without a gateway too. Then a second gateway with VRRP. A technician's approval | Both |

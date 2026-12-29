@@ -6,7 +6,7 @@
  * teaching; this file is what they share.
  *
  *   iotc-ref --host NAME --port N --ca FILE.der [--ca FILE.der ...]
- *            --module LIB.so --token LABEL --key LABEL [--pin-file FILE]
+ *            [--server-name NAME ...] --module LIB.so --token LABEL --key LABEL [--pin-file FILE]
  *            [--client-id ID] [--profile generic|aws] [--keep-alive S, 300]
  *            [--clean] [--session-expiry S] [--publish-every MS] [--qos 0|1]
  *            [--backoff-base MS] [--backoff-max MS] [--backoff-refused MS]
@@ -58,6 +58,9 @@
  * with IOTC_E_GATED (REG-8), which the application logs. Without
  * --register, a product without the module. --reg-ack-timeout sets the
  * first wait for the cloud's acknowledgement (10 s by default).
+ *
+ * --server-name NAME is a name the broker's certificate may have, instead of
+ * --host's: up to 4, for gateways that share an address (TLS-12).
  *
  * --will TOPIC sets a will (MQTT-9): "offline", at QoS 1, not retained,
  * which the server publishes to TOPIC if the connection ends without a
@@ -141,6 +144,7 @@
 #endif
 
 #define MAX_ANCHORS 4
+#define MAX_NAMES 4
 #define SLOTS 8                 /* messages the client holds at once (API-5) */
 #define PAYLOAD_MAX 256
 #define STOP_MS 3000U
@@ -880,9 +884,11 @@ int main(int argc, char **argv)
         { "update-socket", required_argument, NULL, 'Y' }, { "monitor-check", required_argument, NULL, 'J' },
         { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' },
         { "modem", required_argument, NULL, 'Q' }, { "publish-limit", required_argument, NULL, 'V' },
+        { "server-name", required_argument, NULL, 'n' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
+    static const char *names[MAX_NAMES];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
     iotc_pal_linux_config_t pc;
     iotc_config_t cfg;
@@ -915,6 +921,7 @@ int main(int argc, char **argv)
     memset(&cfg, 0, sizeof(cfg));
     cfg.keep_alive_s = 300;  /* 0 turns keep-alive off (docs/health-report.md, section 7) */
     cfg.trust.anchors = anchors;
+    cfg.trust.names = names;
     cfg.on_event = on_event;
     while ((opt = getopt_long(argc, argv, "", options, NULL)) != -1) {
         switch (opt) {
@@ -932,6 +939,12 @@ int main(int argc, char **argv)
             anchors[cfg.trust.n_anchors++].len = len;
             break;
         }
+        case 'n':
+            if (cfg.trust.n_names == MAX_NAMES) {
+                return config_error("--server-name: too many");
+            }
+            names[cfg.trust.n_names++] = optarg;
+            break;
         case 'm': cfg.identity.module_path = optarg; break;
         case 't': cfg.identity.token_label = optarg; break;
         case 'k': cfg.identity.key_label = optarg; break;

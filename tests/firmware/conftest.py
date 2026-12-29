@@ -122,7 +122,7 @@ TAGS = {name: area.FIRST_OWN + n for n, name in enumerate((
     "publish_every", "qos", "backoff_base", "backoff_max", "backoff_refused", "dns_timeout", "dns_tries",
     "model", "register", "reg_ack_timeout", "unix_time", "flash_file", "flash_cut", "io",
     "io_fail_every", "watchdog", "hang", "flash_fail", "monitor_check", "monitor_restart", "monitor_longest",
-    "trial", "chip_cut", "fetch_limit", "health",
+    "trial", "chip_cut", "fetch_limit", "health", "server_name",
 ))}  # fmt: skip
 TAGS |= {"boot_worn": 13, "boot_cut": 14, "chip_file": 15}  # the boot loader's (firmware/bootloader/main.c)
 PIN = "4321"

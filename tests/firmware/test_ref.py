@@ -62,6 +62,18 @@ def test_refuses_a_server_it_doesnt_trust(device, link, broker):
     device.expect_no_log("mqtt.connect_sent", duration=0.5)
 
 
+@pytest.mark.parametrize("broker_cert", ["gw-0002", "valid"], indirect=True)
+def test_takes_either_of_two_gateways_and_no_other_server(device, link, broker, request):
+    """TLS-12, as tests/system/test_security.py has it for iotc-ref."""
+    device.start(server_name=["gw-0001.test", "gw-0002.test"])
+
+    if "gw-0002" in request.node.name:
+        device.wait_connected()
+    else:   # a certificate for the host itself, from the same CA
+        device.wait_for_log("conn.failed", reason="tls_verify", timeout=20)
+        device.expect_no_log("mqtt.connect_sent", duration=0.5)
+
+
 @pytest.mark.parametrize("broker_trusts_device", [False], indirect=True)
 def test_a_server_that_doesnt_trust_it_is_a_refusal(device, link, broker):
     # The server's alert, by its number: a refusal waits the refused delay

@@ -9,6 +9,21 @@ the public API.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`iotc_trust_t`, `iotc_config_t` and `iotc_t` grow** (TLS-12, under Added):
+  rebuild code that allocates them. Set the whole configuration to zero before
+  you fill it in, as the examples do: a `n_names` that is left to chance makes
+  `iotc_init()` read names that aren't there.
+
+### Added
+
+- **More than one name for the server** (TLS-12): `iotc_trust_t` has `names`
+  and `n_names`. With them, the server's certificate must have one of these DNS
+  names, and the host's name no longer counts. For two gateways behind one
+  address, each with its own certificate. Without them nothing changes.
+  `iotc-ref` has `--server-name`.
+
 ## [0.8.0] - 2026-12-29
 
 A device that was held while it was away no longer loses its last messages, or

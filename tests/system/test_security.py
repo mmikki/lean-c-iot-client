@@ -66,6 +66,20 @@ def test_refuses_a_server_certificate_not_for_a_tls_server(device, link, broker)
     device.expect_no_log("mqtt.connect_sent", duration=0.5)
 
 
+@pytest.mark.parametrize("broker_cert", ["gw-0002", "valid"], indirect=True)
+def test_takes_either_of_two_gateways_and_no_other_server(device, link, broker, request):
+    """TLS-12: two gateways behind one address, each with its own certificate.
+    The device looks the address up, and expects their names."""
+    device.start("--server-name", "gw-0001.test", "--server-name", "gw-0002.test")
+
+    if "gw-0002" in request.node.name:
+        device.wait_connected()
+    else:   # a certificate for the host itself, from the same CA
+        failed = device.wait_for_log("conn.failed", reason="tls_verify", timeout=10)
+        assert failed.get("state") == "tls_handshake"
+        device.expect_no_log("mqtt.connect_sent", duration=0.5)
+
+
 @pytest.mark.emqx
 def test_another_device_can_neither_answer_for_the_cloud_nor_reconcile_this_one(device, link, handler, cloud,
                                                                                   other_device, tmp_path):  # fmt: skip
