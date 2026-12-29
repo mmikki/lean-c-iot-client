@@ -278,10 +278,18 @@ static void test_an_address_resolves_at_once(void)
 static void test_a_name_resolves_through_the_loop(void)
 {
     iotc_addr_t a;
-    uint32_t start = pal_now_ms(&pal);
+    uint32_t took = UINT32_MAX;
 
-    TEST_ASSERT_EQUAL_INT(0, resolve_waiting("broker.test", &a));
-    TEST_ASSERT_TRUE(pal_now_ms(&pal) - start < 1000U);   /* woken by the answer */
+    /* Woken by the answer, not by asking again. Plus-TCP can lose an answer
+     * that comes quickly (docs/upstream-issues.md, UP-11), and the PAL then
+     * asks again: so one of three lookups must be quick, and each right. */
+    for (int i = 0; i < 3 && took >= 1000U; i++) {
+        uint32_t start = pal_now_ms(&pal);
+
+        TEST_ASSERT_EQUAL_INT(0, resolve_waiting("broker.test", &a));
+        took = pal_now_ms(&pal) - start;
+    }
+    TEST_ASSERT_TRUE(took < 1000U);
     TEST_ASSERT_EQUAL_UINT8(4, a.family);
     TEST_ASSERT_EQUAL_UINT8(192, a.addr[0]);
     TEST_ASSERT_EQUAL_UINT8(0, a.addr[1]);

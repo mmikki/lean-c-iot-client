@@ -157,6 +157,8 @@ target_include_directories(test_store_lfs_san PRIVATE ${PROJECT_SOURCE_DIR}/incl
 target_compile_definitions(test_store_lfs_san PRIVATE LFS_NO_MALLOC LFS_NO_DEBUG LFS_NO_WARN LFS_NO_ERROR ROUNDS=3)
 target_compile_options(test_store_lfs_san PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all
     -fno-omit-frame-pointer)
+set_source_files_properties(${PROJECT_SOURCE_DIR}/third_party/littlefs/lfs.c
+    ${PROJECT_SOURCE_DIR}/third_party/littlefs/lfs_util.c PROPERTIES COMPILE_OPTIONS -O1)   # most of its time
 target_link_options(test_store_lfs_san PRIVATE -fsanitize=address,undefined)
 target_link_libraries(test_store_lfs_san PRIVATE unity)
 add_test(NAME test_store_lfs_san COMMAND test_store_lfs_san)

@@ -10,8 +10,9 @@
 #   scripts/device-tests.sh system PRESET [NAME=value ...] [pytest's options]
 # The second runs PRESET's application, with these variables set.
 # IOTC_PARTS sets how many parts. By default 8 for the system tests and the
-# firmware's, whose device mostly waits, and 4 for the rest: each Linux
-# device has 512 MB and two processors, and EMQX takes much of both. IOTC_FW names the firmware's build, build/fw by default.
+# firmware's, whose device mostly waits; 6 for the Linux device, which has
+# 512 MB and two processors, or 4 without KVM, where it takes much more; and 4
+# with EMQX. IOTC_FW names the firmware's build, build/fw by default.
 set -eu
 cd "$(dirname "$0")/.."
 suite=$1
@@ -19,7 +20,10 @@ shift
 kvm=0 many=4 vars="IOTC_FW=${IOTC_FW:-build/fw}" out=build/$suite san=0
 case "$suite" in
 firmware) many=8 ;;
-linux_vm) kvm=1 ;;
+linux_vm)
+    kvm=1
+    [ ! -w /dev/kvm ] || many=6
+    ;;
 system)
     preset=$1
     shift

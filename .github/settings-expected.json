@@ -63,6 +63,7 @@
             "arm64 (app 15368)",
             "arm64-tpm (app 15368)",
             "check (app 15368)",
+            "clang (app 15368)",
             "device (app 15368)",
             "emqx (app 15368)",
             "evidence (app 15368)",

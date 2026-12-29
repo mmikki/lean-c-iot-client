@@ -1,19 +1,18 @@
 # Every check a change must pass: scripts/check.sh, in the same container
 # as on a developer's machine (README.md, "Building and checking"). Its
-# default steps are split over five jobs that run at the same time, so a
+# default steps are split over jobs that run at the same time, so a
 # change waits for the slowest, not their sum:
-# - check: the contract, the builds, unit tests, coverage, fuzzing, size
-#   and static analysis (TEST-1);
+# - check: the contract, the builds with GCC, unit tests, coverage, size and
+#   cppcheck (TEST-1);
+# - clang: what uses Clang: its builds, fuzzing and clang-tidy;
 # - system: the system tests against Mosquitto, for both MQTT versions and
-#   the forwarder (TEST-2);
+#   the forwarder (TEST-2), and all with the key in a software TPM;
 # - device: the firmware, on an emulated board in QEMU;
 # - linux: the emulated Linux device in QEMU, a whole system.
-# Beside them, the job emqx runs the system tests' two other variants, those
-# marked emqx against EMQX (docs/api-design.md, section 27), and all with the
-# key in a software TPM (the default step tpm); and the job
-# sanitizers the step sanitizers: the unit and system tests on builds with
-# the address, leak and undefined behaviour sanitizers
-# (docs/test-strategy.md, section 6). The jobs arm64 and arm64-tpm run the
+# Beside them, the job emqx runs the system tests marked emqx against EMQX
+# (docs/api-design.md, section 27), and the job sanitizers the step
+# sanitizers: the unit and system tests on builds with the address, leak and
+# undefined behaviour sanitizers (docs/test-strategy.md, section 6). The jobs arm64 and arm64-tpm run the
 # steps that depend on the processor again, on a 64-bit Arm machine, as the
 # Raspberry Pi is (docs/api-design.md, section 46). Each must pass before a
 # merge (docs/maintaining.md, section 2). None cancels another when it fails.
@@ -48,15 +47,17 @@ jobs:
       matrix:
         include:
           - name: check
-            steps: api asyncapi gcc clang unit lto coverage levels decoder size fuzz poc cppcheck tidy memory
+            steps: api asyncapi gcc unit lto coverage levels decoder size poc cppcheck memory
+          - name: clang
+            steps: clang fuzz tidy
           - name: system
-            steps: system
+            steps: system tpm
           - name: device
             steps: firmware
           - name: linux
             steps: linux
           - name: emqx
-            steps: emqx tpm
+            steps: emqx
           - name: sanitizers
             steps: sanitizers
           - name: arm64

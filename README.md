@@ -84,10 +84,11 @@ scripts/podman.sh cmake --preset gcc && scripts/podman.sh cmake --build --preset
 GitHub Actions runs `scripts/check.sh` in the same container on every push
 to main and every pull request ([.github/workflows/check.yml](.github/workflows/check.yml)).
 Its default steps are split over jobs that run at the same time:
-`check` (the contract, builds, unit tests, coverage, fuzzing, size,
-static analysis and the TLS pool), `system` (the system tests), `device`
-(`firmware`), `linux`, and `emqx` (`emqx` and `tpm`); `sanitizers` runs beside them, and `arm64`
-(`gcc`, `unit` and `system`) and `arm64-tpm` (`tpm`) on a 64-bit Arm machine. Each job keeps its
+`check` (the contract, GCC's builds, unit tests, coverage, size, cppcheck
+and the TLS pool), `clang` (its builds, fuzzing and clang-tidy), `system`
+(`system` and `tpm`), `device` (`firmware`) and `linux`; `emqx` and
+`sanitizers` run beside them, and `arm64` (`gcc`, `unit` and `system`) and
+`arm64-tpm` (`tpm`) on a 64-bit Arm machine. Each job keeps its
 step logs as the run's `<job>-logs` artifact.
 
 `changed` picks the steps from the files that differ from `origin/main`
