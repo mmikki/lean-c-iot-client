@@ -46,6 +46,7 @@ while IFS= read -r file; do
     config/*) add "$code" system ;;
     # The applications.
     app/linux/*) add "$code" system linux ;;
+    app/site/*) add system ;;
     app/freertos/*) add cppcheck tidy firmware ;;
     app/*) add "$code" system firmware fuzz ;;
     firmware/* | boards/mps2-an386/* | boards/nucleo-c5a3zg/*) add cppcheck tidy firmware ;;

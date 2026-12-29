@@ -23,6 +23,9 @@ the public API.
   names, and the host's name no longer counts. For two gateways behind one
   address, each with its own certificate. Without them nothing changes.
   `iotc-ref` has `--server-name`.
+- **A guide for a site behind one Linux device:** [docs/relay-guide.md](docs/relay-guide.md),
+  with its files in `app/site/`: a relay in a WireGuard tunnel, for devices whose
+  firmware doesn't change. A system test runs the same files.
 
 ## [0.8.0] - 2026-12-29
 
