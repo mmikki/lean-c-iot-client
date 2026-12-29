@@ -207,7 +207,7 @@ A's devices meet the cloud's certificate, as always. In B they meet the Linux de
 certificate could then serve as a gateway's.
 
 **It needs a list of who belongs together.** Every gateway of the vendor is genuine, and anybody can buy one. So each site has a *pack list* of serial numbers, set by the cloud or approved by a technician on site: the Linux device admits only these
-devices, and the devices accept only these gateways. Today a device can hold one gateway's name. The client's reconciled domains with local edits fit such a list. Good IDevIDs and this list answer who may talk to
+devices, and the devices accept only these gateways. A device can hold several gateways' names (TLS-12), given at its start. The client's reconciled domains with local edits fit such a list. Good IDevIDs and this list answer who may talk to
 whom with little to run. [site-gateway.md](site-gateway.md), sections 6.1 to 6.3, has the design and what it doesn't cover.
 
 ### 4.4 Management must pass the backlog
@@ -441,9 +441,7 @@ relay. The tests aren't in the repository.
 | What if the Linux device fails? | An integrator may want a hot spare | Two gateways that share nothing, with VRRP |
 | Is the outer tunnel worth trying? | Yes, probably first | Tried (3.4), and now the first step |
 | How does the local broker get its certificate? | The Linux device's IDevID may allow use as a server. With a list of approved serial numbers, set by the cloud or a technician, that is strong without much complexity | The suggested way (4.3), tried |
+| Shall a device accept more than one gateway's name? | Yes. A hot spare needs it, and so does changing a broken gateway without a visit to each device | Built (TLS-12; [api-design.md](api-design.md), section 56) |
 | Is B worth it? | It is complex in full. A good architecture draft helps integrators, and a simpler reference shows that it works. Its scope is about right | [site-gateway.md](site-gateway.md), section 13 |
 
-**Left to decide:**
-
-1. **Shall signed commands come sooner?** They are useful in A and B alike, and nobody can add them to devices that can't be updated.
-2. **Shall a device accept more than one gateway's name?** It is a small change in the client. A hot spare needs it, and so does changing a broken gateway without a visit to each device.
+**Left to decide:** shall signed commands come sooner? They are useful in A and B alike, and nobody can add them to devices that can't be updated.

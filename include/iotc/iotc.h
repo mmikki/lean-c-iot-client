@@ -45,6 +45,15 @@ typedef struct {
 typedef struct {
     const iotc_blob_t *anchors;
     size_t n_anchors;
+    /* The names the server may have, when `host` isn't the one in its
+     * certificate: one of two gateways behind one address, each with a
+     * certificate of its own (TLS-12). With any here, the certificate needs
+     * one of them, and `host` counts no more: it is what the device looks up
+     * and sends as SNI. DNS names in the certificate's subjectAltName,
+     * whole, in either case, without wildcards. A NULL or empty name is
+     * IOTC_E_ARG. Kept, not copied, as the anchors are. n_names 0: `host`. */
+    const char *const *names;
+    size_t n_names;
 } iotc_trust_t;
 
 /* Reconnect delays (CONN-3, CONN-9, CONN-10). After a refusal the limit

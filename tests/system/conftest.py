@@ -259,8 +259,11 @@ def broker_cert(request, server_ca, other_ca) -> trustme.LeafCert | SimpleNamesp
     """The broker's certificate: valid, or with
     @pytest.mark.parametrize("broker_cert", [...], indirect=True) one from a
     CA the device doesn't trust ("untrusted"), or one not for a TLS server
-    ("client-only", "no-signature")."""
+    ("client-only", "no-signature"), or the second of two gateways'
+    ("gw-0002")."""
     kind = getattr(request, "param", "valid")
+    if kind == "gw-0002":
+        return server_ca.issue_cert("gw-0002.test")
     if kind in ("client-only", "no-signature"):
         return misused_cert(server_ca, kind)
     return {"valid": server_ca, "untrusted": other_ca}[kind].issue_cert(*SERVER_NAMES)

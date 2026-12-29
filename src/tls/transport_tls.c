@@ -35,6 +35,8 @@ static struct {
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     mbedtls_x509_crt anchors;   /* parsed in place: the application keeps them */
+    const char *const *names;   /* the server's, instead of the host's (TLS-12) */
+    size_t n_names;
     const char *alpn[2];
     bool want_write;            /* Mbed TLS waits to write: the loop waits for the socket */
     iotc_pal_t *time_pal;       /* for Mbed TLS's time, which has no context */
@@ -64,15 +66,60 @@ static mbedtls_time_t wall_time(mbedtls_time_t *out)
     return (mbedtls_time_t)now;
 }
 
-/* Mbed TLS's check of each certificate in the server's chain. With the build
- * time, "not valid yet" can't be known: the real time may be later. */
+/* --- The server's names (TLS-12) --------------------------------------------- */
+
+static unsigned char lower(unsigned char c)
+{
+    return c >= (unsigned char)'A' && c <= (unsigned char)'Z' ? (unsigned char)(c + 32U) : c;
+}
+
+static bool same_name(const mbedtls_x509_buf *san, const char *name)
+{
+    if (san->len != strlen(name)) {
+        return false;
+    }
+    for (size_t i = 0; i < san->len; i++) {
+        if (lower(san->p[i]) != lower((unsigned char)name[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether the certificate has one of the application's names. A certificate
+ * without a subjectAltName has none: its common name doesn't count. */
+static bool has_a_name(const mbedtls_x509_crt *crt)
+{
+    for (const mbedtls_x509_sequence *san = &crt->subject_alt_names; san != NULL; san = san->next) {
+        if (((unsigned int)san->buf.tag & MBEDTLS_ASN1_TAG_VALUE_MASK) != (unsigned int)MBEDTLS_X509_SAN_DNS_NAME) {
+            continue;
+        }
+        for (size_t i = 0; i < tls.n_names; i++) {
+            if (same_name(&san->buf, tls.names[i])) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* Mbed TLS's check of each certificate in the server's chain, the server's
+ * own at depth 0. With the build time, "not valid yet" can't be known: the
+ * real time may be later. With names of the application's, they decide about
+ * the name, both ways, and not the host's; every other fault stays. */
+// cppcheck-suppress constParameterCallback ; Mbed TLS's callback type
 static int verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
     (void)ctx;
-    (void)crt;
-    (void)depth;
     if (tls.time_is_build) {
         *flags &= ~(uint32_t)MBEDTLS_X509_BADCERT_FUTURE;
+    }
+    if (depth == 0 && tls.n_names > 0U) {
+        if (has_a_name(crt)) {
+            *flags &= ~(uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH;
+        } else {
+            *flags |= (uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH;
+        }
     }
     return 0;
 }
@@ -225,6 +272,16 @@ static int setup(const iotc_config_t *cfg)
     if (cfg->trust.anchors == NULL || cfg->trust.n_anchors == 0U) {
         return -1;   /* TLS-4: no connection without them */
     }
+    if (cfg->trust.n_names > 0U && cfg->trust.names == NULL) {
+        return -1;
+    }
+    for (size_t i = 0; i < cfg->trust.n_names; i++) {
+        if (cfg->trust.names[i] == NULL || cfg->trust.names[i][0] == '\0') {
+            return -1;
+        }
+    }
+    tls.names = cfg->trust.names;
+    tls.n_names = cfg->trust.n_names;
     for (size_t i = 0; i < cfg->trust.n_anchors; i++) {
         ret = mbedtls_x509_crt_parse_der_nocopy(&tls.anchors, cfg->trust.anchors[i].data, cfg->trust.anchors[i].len);
         if (ret != 0) {

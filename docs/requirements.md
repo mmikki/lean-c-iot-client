@@ -192,7 +192,7 @@ milestone 3, or the hardware reference devices).
 | TLS-1 | M | B | Use Mbed TLS for TLS: the 4.1 LTS (architecture, D-4). | Done | `test_connection.py` |
 | TLS-2 | M | P | Support TLS 1.2. Never offer anything older. | Done | `test_security.py` |
 | TLS-3 | S | P | Support TLS 1.3. AWS IoT Core supports it through its TLS 1.3 security policies. | Done | `test_tls.c` |
-| TLS-4 | M | P | Always check the server's certificate chain against configured trust anchors, and its name against the host name. Release builds cannot turn this off. | Done | `test_tls.c`, `make_tokens.py`, `test_security.py` |
+| TLS-4 | M | P | Always check the server's certificate chain against configured trust anchors, and its name against the host name, or the application's names for it (TLS-12). Release builds cannot turn this off. | Done | `test_tls.c`, `make_tokens.py`, `test_security.py` |
 | TLS-5 | M | P | Send the server name (SNI). AWS IoT Core needs it. | Done | `test_tls.c`, `test_connection.py` |
 | TLS-6 | M | P | Offer only ECDHE key exchange with AES-GCM, and optionally ChaCha20-Poly1305. The list is set at build time. | Done | `test_security.py` |
 | TLS-7 | M | P | Hold several trust anchors, so a cloud service can change its root CA without a firmware update. AWS uses Amazon Root CA 1 (RSA) and Root CA 3 (ECC). | Done | `test_tls.c` |
@@ -200,6 +200,7 @@ milestone 3, or the hardware reference devices).
 | TLS-9 | S | P | Ask the server for smaller TLS records (record_size_limit or max_fragment_length), so the receive buffer can be smaller. Whether AWS IoT Core honours this must be tested (R-3). | Partly: a build option, `IOTC_TLS_SMALL_RECORDS`, off by default, TLS 1.2 only | `test_records.py` and `test_memory.py` on that build (`scripts/memory.sh`), with Mosquitto and EMQX. AWS IoT Core waits for milestone 3 (R-3), TLS 1.3 for UP-19 |
 | TLS-10 | C | P | Resume TLS sessions, to shorten reconnects. AWS IoT Core does not support session tickets. | Postponed | Decided by the owner on 2026-12-22: until a cloud the client targets supports resumption and the reconnect times on hardware (PERF-1) show it worth its cost. The Mbed TLS configuration has no session tickets (architecture, D-15); resumption would add code against MEM-2, and keys to protect, and TLS 1.2's resumption gives up forward secrecy. |
 | TLS-11 | C | P | Check whether the server's certificate is revoked. | Postponed | Decided by the owner on 2026-12-24: not checked, unless a customer or a regulation asks for it, or the servers must have long-lived certificates. The cloud uses short-lived ones instead (cloud-guide.md, section 2). A revocation list that has expired would keep the device from the cloud that has the new one, whoever controls the network can hold a new one back, and a list takes memory that MEM-1 doesn't have (api-design.md, 28.11). Mbed TLS has no OCSP stapling. |
+| TLS-12 | S | R | Accept a server whose certificate has one of several names that the application gives, instead of the host's: for two gateways behind one address, each with a certificate of its own. DNS names only, whole and without wildcards. Without such names, TLS-4 as it is. | Done | `test_tls.c`, `test_security.py`, `test_ref.py` |
 
 ### 4.5 Device identity and keys
 

@@ -162,7 +162,7 @@ typedef struct {
     const iotc_profile_t *profile;      /* iotc_profile_aws_iot(), iotc_profile_generic() */
     const char *client_id;              /* NULL: the IDevID's serialNumber (ID-10) */
     iotc_identity_config_t identity;    /* token library, labels, PIN source (ID-9, Q-9) */
-    iotc_trust_t trust;                 /* trust anchors, several (TLS-7) */
+    iotc_trust_t trust;                 /* trust anchors, several (TLS-7), and names for the server (TLS-12) */
     uint16_t    keep_alive_s;           /* CONN-2; the mqtt domain can change it (CFG-8) */
     bool        clean_session;          /* MQTT-7 */
     uint32_t    session_expiry_s;       /* MQTT 5 */
@@ -828,7 +828,7 @@ comes up.
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
 | Large Linux devices that forward many topics: one publish limit for all of them needs great care from the integrator. Limits or priorities for each rule may be needed | 54.5 |
 | A site behind one Linux device: a guide and a test for the relay in an outer tunnel, then the contract and a simple reference in lean-iot-cloud-demo | [site-gateway.md](site-gateway.md), section 13 |
-| Accepting more than one server name, for a hot spare and for changing a gateway | [site-gateway.md](site-gateway.md), sections 6.2 and 8.3 |
+| Changing the server's names while the client runs, or from the cloud, with a trial and a way back | 56.3; [site-gateway.md](site-gateway.md), section 6.2 |
 | Signed commands in two steps, first in the reference firmware | [site-gateway.md](site-gateway.md), section 7 |
 | Several pairs of namespaces in the forwarder | [site-connectivity.md](site-connectivity.md), 4.1 |
 | A held device's health report waits while as many old messages wait as the server's Receive Maximum allows | 53.3 |
@@ -8779,3 +8779,35 @@ Prepared on 2026-12-29 at the owner's request, and checked against the list in [
   - MEM-1: 49,390 B with the pool as built, 3,858 B within 52 KiB, and 116 B more than 0.7.0. After 1,000 reconnects nothing has grown.
   - MEM-2: the core, coreMQTT and platform layer are 30,669 B, 2,099 B within 32 KiB. The whole client is 92,379 B. Both are 700 B more than 0.7.0.
 - **Breaking:** in the changelog. The forwarder must be given a limit, and `IOTC_E_RATE` is new.
+
+## 56. More than one name for the server
+
+The owner's decision of 2026-12-29: a device should accept more than one gateway (TLS-12).
+
+### 56.1 Why
+
+A site can have two gateways behind one address: one works, the other takes the address over when it fails. Each has a certificate of its own, whose key can't leave its TPM, so the two have different names. The client compared the certificate with one name, the host's. So a device could trust one gateway, and replacing a broken one meant a visit to each device. [site-gateway.md](site-gateway.md), sections 6.2 and 8.3, has the case.
+
+### 56.2 How
+
+`iotc_trust_t` has `names` and `n_names`, beside the trust anchors, as both say whom the device trusts.
+
+- **With names, the certificate must have one of them, and the host's name counts no more.** The host is what the device looks up and sends as SNI. Otherwise a certificate for the shared address would do, whoever has it.
+- **Whole DNS names in subjectAltName, in either case.** No wildcards: `*.gw.example` would be every gateway's, not one's own. No common name either, and no serial number.
+- **Everything else is checked as before:** the chain, the dates, and that the certificate is for a server.
+- **Without names nothing changes.**
+
+Mbed TLS compares one name. The client's callback, which Mbed TLS calls for each certificate of the chain, decides again for the server's own, and sets or clears only the fault "wrong name".
+
+`iotc-ref` has `--server-name`, up to 4 times, and the reference firmware `TAG_SERVER_NAME`, up to 2 times.
+
+### 56.3 What it doesn't do
+
+- **The list can't be changed while the client runs,** nor from the cloud. The application gives it to `iotc_init()`. A product that keeps it as a setting needs a trial and a way back, as the `mqtt` domain has (RCN-22): a wrong list cuts the device off.
+- **It doesn't try the second address.** There is one host, and the network moves its address.
+
+### 56.4 How it was tested, and what it costs
+
+Five unit tests: any of the names, the host's alone, near misses (one with a NUL inside, a wildcard, a common name), a right name with another fault, and lists that are none. The system and firmware tests connect to the second of two gateways, and refuse a certificate for the host itself. Eight faults put into the check on purpose were all found; one of them only after a certificate with a NUL in its name was added.
+
+On a Cortex-M4: 196 B of flash and 16 B of RAM. 1,903 B are left of the 32 KiB for the core, coreMQTT and the platform layer.

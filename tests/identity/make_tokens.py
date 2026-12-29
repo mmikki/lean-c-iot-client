@@ -30,7 +30,11 @@ and future.der (2030 to 2040). For the chain and the name (TLS-4):
   from it;
 - leaf-issued.der, issued by other-name.der, which isn't a CA;
 - impostor.der, from a root with server-root's name but another key;
-- wildcard.der, for *.test.
+- wildcard.der, for *.test;
+- nul.der, for "broker.test", a NUL and ".other.test", as one name;
+- no-san.der, with broker.test as its common name only;
+- gateway.der, as a gateway's IDevID may be: a hardware module's name
+  first, then the DNS name gw-0001.test.
 
 The "two-serials" token's IDevID has two serialNumbers in its subject
 (REG-2).
@@ -179,16 +183,20 @@ class AreaToken:
             f.write(area.encode(area.TOKEN_MAGIC, self.items))
 
 
-def server_cert(public_key, issuer, issuer_key, dns="broker.test",
+def server_cert(public_key, issuer, issuer_key, dns="broker.test", san=None,
                 not_before=NOT_BEFORE, not_after=datetime.datetime(2036, 1, 1, tzinfo=datetime.timezone.utc)):
+    """For the DNS name dns, or with san, a list of names, for those: an empty
+    one leaves the extension out."""
+    san = [x509.DNSName(dns)] if san is None else san
     builder = (x509.CertificateBuilder().subject_name(name(dns)).issuer_name(issuer.subject)
                .public_key(public_key).serial_number(x509.random_serial_number())
                .not_valid_before(not_before).not_valid_after(not_after)
                .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-               .add_extension(x509.SubjectAlternativeName([x509.DNSName(dns)]), critical=False)
                .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()),
                               critical=False))
+    if san:
+        builder = builder.add_extension(x509.SubjectAlternativeName(san), critical=False)
     return builder.sign(issuer_key, hashes.SHA256())
 
 
@@ -237,6 +245,10 @@ def servers(out):
     impostor = ca_cert(name("Test Cloud Root"), impostor_key)
     write_der(os.path.join(d, "impostor.der"), server_cert(pub, impostor, impostor_key))
     write_der(os.path.join(d, "wildcard.der"), server_cert(pub, root, root_key, dns="*.test"))
+    write_der(os.path.join(d, "nul.der"), server_cert(pub, root, root_key, san=[x509.DNSName("broker.test\0.other.test")]))
+    write_der(os.path.join(d, "no-san.der"), server_cert(pub, root, root_key, san=[]))
+    write_der(os.path.join(d, "gateway.der"), server_cert(pub, root, root_key, dns="GW-0001", san=[
+        x509.OtherName(HARDWARE_MODULE_NAME, hardware_module_name("GW-0001")), x509.DNSName("gw-0001.test")]))
 
 
 def message_len(certs):

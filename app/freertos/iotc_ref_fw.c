@@ -136,10 +136,12 @@ enum {
     TAG_TRIAL,                  /* u32, s; default 15 minutes: how long a new version has */
     TAG_CHIP_CUT,               /* u32: TEST ONLY, cut the power at that operation on the chip's flash */
     TAG_FETCH_LIMIT,            /* u32, s: TEST ONLY; default an hour: how long an update's download may take */
-    TAG_HEALTH                  /* u32: 1 for the health report */
+    TAG_HEALTH,                 /* u32: 1 for the health report */
+    TAG_SERVER_NAME             /* a name the broker's certificate may have, instead of TAG_HOST's; repeated */
 };
 
 #define MAX_ANCHORS 4
+#define MAX_NAMES 2
 #define SLOTS 8                 /* messages the client holds at once (API-5) */
 #define PAYLOAD_MAX 256
 #define STOP_MS 3000U
@@ -171,6 +173,9 @@ static volatile bool running;       /* the PAL is up: pal_wake() may be called *
 /* The settings, NUL-terminated copies of the area's strings. */
 static char host[128], token_label[33], key_label[33], pin[64], client_id[64], model[32];
 static iotc_blob_t anchors[MAX_ANCHORS];
+static char name_text[MAX_NAMES][64];
+static const char *names[MAX_NAMES];
+static void config_error(const char *message);
 /* The device's sensors, button and LED (ref_io.h): NULL without TAG_IO. */
 static const ref_io_t *io;
 static ref_io_t sim_table;
@@ -911,10 +916,18 @@ static void client_task(void *arg)
     cfg.identity.key_label = key_label;
     cfg.identity.pin = pin[0] != '\0' ? pin : NULL;
     cfg.trust.anchors = anchors;
+    cfg.trust.names = names;
     while (area_next(settings, &at, &tag, &value, &len)) {
         if (tag == TAG_CA && cfg.trust.n_anchors < MAX_ANCHORS) {
             anchors[cfg.trust.n_anchors].data = value;   /* in place: the area stays */
             anchors[cfg.trust.n_anchors++].len = len;
+        }
+        if (tag == TAG_SERVER_NAME && (cfg.trust.n_names == MAX_NAMES || len >= sizeof(name_text[0]))) {
+            config_error("server names: at most 2, of 63 characters");
+        } else if (tag == TAG_SERVER_NAME) {
+            memcpy(name_text[cfg.trust.n_names], value, len);   /* the rest is zero */
+            names[cfg.trust.n_names] = name_text[cfg.trust.n_names];
+            cfg.trust.n_names++;
         }
     }
     cfg.keep_alive_s = (uint16_t)area_u32(settings, TAG_KEEP_ALIVE, 300);
