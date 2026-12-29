@@ -59,6 +59,8 @@ together, start with [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cl
 | [docs/test-strategy.md](docs/test-strategy.md) | How it is tested: five levels, each defined by what it proves, from the build to the hardware bench, and how a product can be tested the same way |
 | [docs/log-events.md](docs/log-events.md) | The log events: the contract the system tests read. [docs/log-events.toml](docs/log-events.toml) is the same for programs: the tests check every event against it |
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
+| [docs/site-connectivity.md](docs/site-connectivity.md) | A proposal: FreeRTOS devices that reach the cloud through one Linux device. Two designs compared, a relay and a tunnel |
+| [docs/site-gateway.md](docs/site-gateway.md) | A draft for integrators: the architecture of a site gateway, with buffering, approved devices, signed commands and a hot spare. Not built |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
 | [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons |
 | [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
