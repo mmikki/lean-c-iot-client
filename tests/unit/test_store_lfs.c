@@ -297,31 +297,52 @@ static void plan(void)
     }
 }
 
-/* Run the scenario until the power goes: the step it was in, or n_steps. */
-static int run(void)
+/* One step of the scenario: false if the power went in it. */
+static bool run(int k)
 {
     static uint8_t buf[1024];
+    const step_t *st = &steps[k];
 
-    for (int k = 0; k < n_steps; k++) {
-        const step_t *st = &steps[k];
-
-        if (st->version < 0) {
-            iotc_store_lfs_erase(&store, records[st->r].name);
-            if (flash.off) {
-                return k;
-            }
-            records[st->r].committed = -1;
-            continue;
-        }
-        content(st->r, st->version, buf);
-        iotc_status_t status = write1(records[st->r].name, buf, size_of(st->r));
+    if (st->version < 0) {
+        iotc_store_lfs_erase(&store, records[st->r].name);
         if (flash.off) {
-            return k;
+            return false;
         }
-        TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_OK, status, records[st->r].name);
-        records[st->r].committed = st->version;
+        records[st->r].committed = -1;
+        return true;
     }
-    return n_steps;
+    content(st->r, st->version, buf);
+    iotc_status_t status = write1(records[st->r].name, buf, size_of(st->r));
+    if (flash.off) {
+        return false;
+    }
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_OK, status, records[st->r].name);
+    records[st->r].committed = st->version;
+    return true;
+}
+
+/* All that a step changes: the flash, the mounted store and what is
+ * committed. A copy put back is the same state, bit for bit: the store has
+ * no memory outside its struct (LFS_NO_MALLOC), and its pointers into
+ * itself hold, as it goes back to where it was. */
+typedef struct {
+    sim_flash_t flash;
+    iotc_store_lfs_t store;
+    record_t records[RECORDS];
+} state_t;
+
+static void save(state_t *s)
+{
+    s->flash = flash;
+    s->store = store;
+    memcpy(s->records, records, sizeof(records));
+}
+
+static void restore(const state_t *s)
+{
+    flash = s->flash;
+    store = s->store;
+    memcpy(records, s->records, sizeof(records));
 }
 
 /* After the restart: every record as committed, but the one the cut was
@@ -357,52 +378,55 @@ static void check_records(int cut_step)
     }
 }
 
+/* The power goes at operation at, which is in step k; then the restart. */
+static void cut_once(sim_cut_t cut, long at, int k)
+{
+    bool formatted = false;
+    char where[64];
+    uint8_t buf[16];
+
+    (void)snprintf(where, sizeof(where), "the cut at operation %ld, step %d", at, k);
+    flash.cut_at = at;
+    flash.cut = cut;
+    TEST_ASSERT_FALSE_MESSAGE(run(k), where);
+
+    sim_flash_power_on(&flash);   /* the restart */
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_OK, iotc_store_lfs_mount(&store, &flash.flash, &formatted), where);
+    TEST_ASSERT_FALSE_MESSAGE(formatted, where);   /* nothing lost */
+    check_records(k);
+    /* It goes on: it takes a write. */
+    content(0, 99, buf);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, write1("recon_c", buf, size_of(0)));
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(0, flash.misuse, "a program or erase the chip would refuse");
+}
+
+/* The scenario, with a cut at each of its operations. Each step is run
+ * without a cut first, to count its operations, then again from the state
+ * before it for each of them, not the whole scenario from its start. */
 static void cut_everywhere(sim_cut_t cut)
 {
-    long ops;
-    int cuts = 0;
+    static state_t before, after;
+    long cuts = 0;
 
     names();
     plan();
-    /* The scenario without a cut: how many operations it makes. */
     mount();
     sim_flash_power_on(&flash);
-    TEST_ASSERT_EQUAL_INT(n_steps, run());
-    ops = flash.ops;
-    printf("the scenario: %ld operations, %ld erases\n", ops, flash.erases);
-    TEST_ASSERT_TRUE(ops > 50L * ROUNDS);
-    TEST_ASSERT_TRUE(flash.erases > ROUNDS + 5L);   /* it compacted and moved: 17 in 6 rounds, 11 in 3 */
-
-    for (long at = 1; at <= ops; at++) {
-        sim_flash_init(&flash);
-        names();
-        mount();
-        sim_flash_power_on(&flash);
-        flash.cut_at = at;
-        flash.cut = cut;
-        int k = run();
-
-        sim_flash_power_on(&flash);   /* the restart */
-        {
-            bool formatted = false;
-            char where[64];
-
-            (void)snprintf(where, sizeof(where), "the cut at operation %ld, step %d", at, k);
-            TEST_ASSERT_EQUAL_INT_MESSAGE(IOTC_OK, iotc_store_lfs_mount(&store, &flash.flash, &formatted), where);
-            TEST_ASSERT_FALSE_MESSAGE(formatted, where);   /* nothing lost */
+    for (int k = 0; k < n_steps; k++) {
+        save(&before);
+        TEST_ASSERT_TRUE(run(k));
+        save(&after);
+        for (long at = before.flash.ops + 1; at <= after.flash.ops; at++) {
+            restore(&before);
+            cut_once(cut, at, k);
+            cuts++;
         }
-        check_records(k);
-        /* It goes on: it takes a write. */
-        {
-            uint8_t buf[16];
-
-            content(0, 99, buf);
-            TEST_ASSERT_EQUAL_INT(IOTC_OK, write1("recon_c", buf, size_of(0)));
-        }
-        TEST_ASSERT_EQUAL_INT64_MESSAGE(0, flash.misuse, "a program or erase the chip would refuse");
-        cuts++;
+        restore(&after);
     }
-    TEST_ASSERT_EQUAL_INT(ops, cuts);
+    printf("the scenario: %ld operations, %ld erases\n", flash.ops, flash.erases);
+    TEST_ASSERT_TRUE(flash.ops > 50L * ROUNDS);
+    TEST_ASSERT_TRUE(flash.erases > ROUNDS + 5L);   /* it compacted and moved: 17 in 6 rounds, 11 in 3 */
+    TEST_ASSERT_EQUAL_INT64(flash.ops, cuts);
 }
 
 static void test_a_cut_before_any_operation_leaves_each_record_old_or_new(void)
