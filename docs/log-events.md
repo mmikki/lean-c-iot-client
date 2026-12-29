@@ -125,6 +125,8 @@ decoder doesn't know is shown as one: `"event":"0x01FF"`, `"k99":7`.
 | 0x010D | `mqtt.resubscribed` | info | `subs`: the subscriptions the server granted again; `ms`: the time since the CONNACK | Once a connection that found the session lost, when every subscription made again has its answer (MQTT-6). Until then a message to one of them is lost: it is when commands can reach the device again (cloud-interop.md, question 10). A refusal is said apart, as `mqtt.refused` and the application's event. |
 | 0x010E | `mqtt.gated` | warn | `topic_len`; `qos`; `retain` | A message arrived on the application's or the forwarder's subscription while the gate was shut: before the registration was answered `stored`, or while held or refused. Acknowledged and dropped (REG-15); a subscription marked `while_held` passes while held. The topic isn't logged: it may name the device's data. |
 | 0x010F | `mqtt.server_reference` | warn | `reason_code`: the CONNACK's or DISCONNECT's | The server named another server to use (MQTT 5's Server Reference). Never followed: the device reconnects to its configured host after the normal backoff. The reference's text, the server's, isn't logged (CONN-11; cloud-interop.md, question 6). Many devices told at once point at a broker being evacuated, or one that shouldn't be trusted. |
+| 0x0110 | `mqtt.over_limit` | warn | `limit`: messages a second; `bytes`: bytes a second; 4294967295 for none | The application publishes more than the device's limit (MQTT-12). `iotc_publish()` refuses the rest with `IOTC_E_RATE`. Once, not for each message. |
+| 0x0111 | `mqtt.within_limit` | info | `count`: messages refused since it began | A minute without a refusal: it is over. |
 
 `ms` is the time spent in the state the event ends.
 
@@ -283,6 +285,7 @@ doesn't see the core's level, and its events are rare.
 | 59 | `failures` | number |
 | 60 | `last_cause` | a stall cause |
 | 61 | `health_why` | a health report's reason |
+| 62 | `count` | number |
 
 ## Vocabularies
 
@@ -377,7 +380,8 @@ rules with one name; 8 `namespace`: a namespace isn't valid, or the local
 two overlap; 9 `window`: larger than the client's QoS 1 slots;
 10 `memory`: less memory than `iotc_fwd_memory()`; 11 `message_size`:
 `max_message` exceeds the client's buffers; 12 `build`: not the client's
-MQTT 5 build.
+MQTT 5 build; 13 `publish_limit`: `iotc_config_t`'s `limit` isn't set
+(FWD-36).
 
 **Local connection states**, as `iotc_fwd_local_state_t`: 0 `idle`,
 1 `connecting`, 2 `subscribing`, 3 `ready`.

@@ -174,6 +174,7 @@ iotc_status_t iotc_init(iotc_t *c, const iotc_config_t *cfg, iotc_pal_t *pal)
                                                                                         : IOTC_REFUSED_MAX_MS;
     }
     c->backoff_limit = c->cfg.backoff.base_ms;
+    iotc_limit_init(c);
     for (size_t i = 0; i < IOTC_LOG_MODULE_SLOTS; i++) {
         c->log_level[i] = (int8_t)IOTC_LOG_LEVEL;
     }
@@ -292,6 +293,9 @@ iotc_status_t iotc_step(iotc_t *c, uint32_t now_ms, uint32_t *next_ms)
     iotc_session_commands(c);
 
     *next_ms = now_ms + IOTC_IDLE_WAIT_MS;
+    if (iotc_limit_step(c, &deadline)) {   /* before the modules: the health report tells of it */
+        *next_ms = iotc_time_earlier(deadline, *next_ms);
+    }
     if (iotc_modules_step(c, &deadline)) {
         *next_ms = iotc_time_earlier(deadline, *next_ms);
     }

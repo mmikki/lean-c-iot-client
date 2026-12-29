@@ -68,6 +68,19 @@
 #define IOTC_CONNACK_TIMEOUT_MS 5000
 #endif
 
+/* What the application may publish when iotc_config_t's limit leaves it 0
+ * (MQTT-12): so much a second, and so many seconds' worth saved. A device
+ * that forwards for others needs limits of its own (forwarder-guide.md). */
+#ifndef IOTC_LIMIT_MESSAGES_PER_S
+#define IOTC_LIMIT_MESSAGES_PER_S 10
+#endif
+#ifndef IOTC_LIMIT_BYTES_PER_S
+#define IOTC_LIMIT_BYTES_PER_S 32768
+#endif
+#ifndef IOTC_LIMIT_RESERVE_S
+#define IOTC_LIMIT_RESERVE_S 60
+#endif
+
 /* Reconnect delays when iotc_config_t's backoff leaves them 0 (CONN-3). */
 #ifndef IOTC_BACKOFF_BASE_MS
 #define IOTC_BACKOFF_BASE_MS 1000

@@ -508,6 +508,31 @@ static void test_configurations_that_cant_work_are_refused_with_why(void)
                              fake_pal_log_field(&pal, fake_pal_find_log(&pal, "fwd.failed"), "limit")->v.u32);
 }
 
+/* No default is right for a device that forwards for others: a forwarder on
+ * a client with one doesn't start (FWD-36). None at all is a choice too. */
+static void test_a_forwarder_wants_the_devices_limit_set(void)
+{
+    static const struct {
+        uint32_t messages, bytes;
+        bool ok;
+    } cases[] = {
+        { 0, 0, false }, { 100, 0, false }, { 0, 100000, false }, { 100, 100000, true }, { IOTC_NO_LIMIT, IOTC_NO_LIMIT, true },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        tearDown();
+        setUp();
+        cfg.limit.messages_per_s = cases[i].messages;
+        cfg.limit.bytes_per_s = cases[i].bytes;
+        TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_init(&client, &cfg, &pal));
+        TEST_ASSERT_EQUAL_INT(cases[i].ok ? IOTC_OK : IOTC_E_ARG, iotc_fwd_init(&fwd, &client, &fcfg, mem, MEM_SIZE));
+        if (!cases[i].ok) {
+            TEST_ASSERT_EQUAL_STRING("publish_limit",
+                                     fake_pal_log_str(&pal, fake_pal_find_log(&pal, "fwd.failed"), "fwd_why"));
+        }
+    }
+}
+
 static void test_init_subscribes_to_the_down_namespace_and_says_so(void)
 {
     uint8_t options = 0;
@@ -766,6 +791,42 @@ static void test_the_publish_rate_is_a_stall(void)
     p = sent_publish();
     TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", p.topic);
     TEST_ASSERT_EQUAL_UINT32(1, stats().stalls[IOTC_FWD_STALL_RATE]);
+}
+
+/* The client's own limit (MQTT-12) counts the forwarder's messages too: a
+ * QoS 1 message waits for it, in a rate stall, and isn't lost. */
+static void test_the_clients_limit_is_a_rate_stall_too(void)
+{
+    uint32_t next;
+
+    cfg.limit.messages_per_s = 1;
+    cfg.limit.reserve_s = 1;
+    both_up();
+    broker_publish(1, 1, "cloud/out/sensors/t1", "1", false);
+    broker_publish(1, 2, "cloud/out/sensors/t1", "2", false);
+    pump();
+    (void)sent_publish();
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    next = settle();        /* it sleeps until there is room, and no longer */
+    TEST_ASSERT_TRUE(next - pal.now_ms >= 1U && next - pal.now_ms <= 1000U);
+    pal.now_ms += 1000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", sent_publish().topic);
+    TEST_ASSERT_EQUAL_UINT32(1, stats().stalls[IOTC_FWD_STALL_RATE]);
+    TEST_ASSERT_EQUAL_UINT32(0, stats().stalls[IOTC_FWD_STALL_SLOTS_FULL]);
+}
+
+static void test_qos0_up_over_the_clients_limit_is_dropped_and_counted(void)
+{
+    cfg.limit.messages_per_s = 1;
+    cfg.limit.reserve_s = 1;
+    both_up();
+    broker_publish(0, 0, "cloud/out/sensors/t1", "1", false);
+    broker_publish(0, 0, "cloud/out/sensors/t1", "2", false);
+    pump();
+    TEST_ASSERT_EQUAL_STRING(CLOUD_UP "telemetry/t1", sent_publish().topic);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT32(1, stats().up.dropped[IOTC_FWD_DROP_QOS0_STALL]);
 }
 
 static void test_the_rate_is_the_profiles_unless_set(void)
@@ -1878,7 +1939,10 @@ int main(void)
 {
     UNITY_BEGIN();
 #define RUN(t) do { fwd_setup(); RUN_TEST(t); } while (0)
+    start_limit.messages_per_s = IOTC_NO_LIMIT;   /* the forwarder wants both set (FWD-36) */
+    start_limit.bytes_per_s = IOTC_NO_LIMIT;
     RUN(test_configurations_that_cant_work_are_refused_with_why);
+    RUN(test_a_forwarder_wants_the_devices_limit_set);
     RUN(test_init_subscribes_to_the_down_namespace_and_says_so);
     RUN(test_the_local_connection_subscribes_with_a_new_session);
     RUN(test_a_lost_local_broker_is_tried_again_after_a_backoff);
@@ -1897,6 +1961,8 @@ int main(void)
     RUN(test_a_window_full_a_month_ago_holds_no_qos0);
     RUN(test_the_registration_gate_is_a_stall);
     RUN(test_the_publish_rate_is_a_stall);
+    RUN(test_the_clients_limit_is_a_rate_stall_too);
+    RUN(test_qos0_up_over_the_clients_limit_is_dropped_and_counted);
     RUN(test_the_rate_is_the_profiles_unless_set);
     RUN(test_messages_larger_than_a_side_takes_are_dropped);
     RUN(test_a_message_sent_again_after_a_kept_session_is_not_forwarded_twice);

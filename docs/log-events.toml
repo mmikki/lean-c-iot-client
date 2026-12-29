@@ -80,6 +80,7 @@ refusals = "integer"
 fallback = "recon_fallback"
 rejected = "integer"
 qos = "integer"
+count = "integer"
 failures = "integer"
 last_cause = "stall_cause"
 health_why = "health_why"
@@ -123,6 +124,7 @@ cfg_result = ["applied", "applied_next_connection", "refused"]
 fwd_why = [
     "invalid", "filter", "template", "placeholder", "overlap", "too_long", "too_many",
     "duplicate", "namespace", "window", "memory", "message_size", "build",
+    "publish_limit",
 ]
 local_state = ["idle", "connecting", "subscribing", "ready"]
 local_why = [
@@ -240,6 +242,18 @@ id = 0x010F
 doc = "The server named another server to use, which is never followed."
 level = "warn"
 fields = ["reason_code"]
+
+[events."mqtt.over_limit"]
+id = 0x0110
+doc = "The application publishes more than its limit: iotc_publish() refuses the rest."
+level = "warn"
+fields = ["limit", "bytes"]
+
+[events."mqtt.within_limit"]
+id = 0x0111
+doc = "A minute without a refusal for the publish limit."
+level = "info"
+fields = ["count"]
 
 [events."identity.opened"]
 id = 0x0201

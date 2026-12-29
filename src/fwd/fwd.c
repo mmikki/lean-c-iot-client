@@ -133,6 +133,7 @@ struct iotc_fwd_mem {
     uint32_t stall_ms[IOTC_FWD_STALLS];   /* this stall's time, by cause */
     uint32_t rate_since;
     uint16_t rate_count;
+    uint32_t rate_again;        /* a rate stall: when there is room again */
     bool subscribe;             /* the down subscription to make, when the queue has room */
     bool queued;                /* a publish queued in this step: the client has work now */
 
@@ -640,6 +641,7 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause,
     }
     if (!cloud_rate_ok(f)) {
         *cause = IOTC_FWD_STALL_RATE;
+        f->mem->rate_again = f->mem->rate_since + 1000U;
         return IOTC_E_FULL;
     }
     memset(&msg, 0, sizeof(msg));
@@ -658,12 +660,16 @@ static iotc_status_t publish_up(iotc_fwd_t *f, up_t *s, iotc_fwd_stall_t *cause,
         f->mem->rate_count++;
         f->mem->queued = true;
     }
+    if (st == IOTC_E_RATE) {   /* the device's own limit (MQTT-12) */
+        f->mem->rate_again = f->mem->now + iotc_module_limit_wait(f->c);
+    }
     *limit = 0;
     if (st == IOTC_E_TOO_LARGE) {
         (void)iotc_module_over_server(f->c, &msg, limit);
     }
     *cause = st == IOTC_E_GATED ? IOTC_FWD_STALL_GATED
              : st == IOTC_E_STATE ? IOTC_FWD_STALL_DISCONNECTED
+             : st == IOTC_E_RATE  ? IOTC_FWD_STALL_RATE
                                   : IOTC_FWD_STALL_SLOTS_FULL;
     return st;
 }
@@ -1535,8 +1541,7 @@ static uint32_t on_step(iotc_module_t *mod, uint32_t now_ms)
     publish_waiting(f);
     window_watch(f);
     if (m->stalled && m->stall_cause == IOTC_FWD_STALL_RATE) {
-        uint32_t again = m->rate_since + 1000U;
-        next = (int32_t)(again - next) < 0 ? again : next;
+        next = (int32_t)(m->rate_again - next) < 0 ? m->rate_again : next;
     }
     sync_stats(f);
     return m->queued ? now_ms : next;
@@ -1701,6 +1706,10 @@ iotc_status_t iotc_fwd_init(iotc_fwd_t *f, iotc_t *c, const iotc_fwd_config_t *c
     }
     if (!check_config(&f->cfg, &why, &limit)) {
         log_failed(c, why, limit);
+        return IOTC_E_ARG;
+    }
+    if (!iotc_module_limit_set(c)) {
+        log_failed(c, IOTC_FWD_WHY_PUBLISH_LIMIT, 0);
         return IOTC_E_ARG;
     }
     plan(&f->cfg, &l);

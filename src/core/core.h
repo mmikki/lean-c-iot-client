@@ -156,6 +156,12 @@ bool iotc_utf8_ok(const uint8_t *s, size_t len);
 /* Under the lock: an id, and a QoS 1 place; false if none is free. The
  * last place is a module's only (IOTC_QOS1_PLACES). */
 bool iotc_publish_take(iotc_t *c, uint8_t qos, bool module, uint32_t *id);
+/* What the application may publish (MQTT-12): cfg.limit's defaults, and the
+ * whole reserve. */
+void iotc_limit_init(iotc_t *c);
+/* Each step: say when the application goes over it, and when that is over.
+ * True while it is, with the time to look again. */
+bool iotc_limit_step(iotc_t *c, uint32_t *deadline_ms);
 /* Give back a QoS 1 place taken but not used. Takes the lock. */
 void iotc_publish_untake(iotc_t *c, uint8_t qos);
 /* The oldest command, left in the queue, or false if there is none. */

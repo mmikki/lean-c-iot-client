@@ -19,7 +19,7 @@
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
  *            [--io sim] [--io-fail-every N] [--update-socket PATH]
  *            [--monitor-check S] [--monitor-record PATH] [--health]
- *            [--modem DEVICE]
+ *            [--modem DEVICE] [--publish-limit MESSAGES[,BYTES]]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
@@ -828,6 +828,17 @@ static uint32_t number(const char *s)
     return (uint32_t)strtoul(s, NULL, 10);
 }
 
+/* --publish-limit MESSAGES[,BYTES], a second: 0 is none. */
+static void publish_limit(const char *s, iotc_publish_limit_t *limit)
+{
+    const char *bytes = strchr(s, ',');
+
+    limit->messages_per_s = number(s) != 0U ? number(s) : IOTC_NO_LIMIT;
+    if (bytes != NULL) {
+        limit->bytes_per_s = number(bytes + 1) != 0U ? number(bytes + 1) : IOTC_NO_LIMIT;
+    }
+}
+
 /* A secret's file: its first line, without its line ending. */
 static bool read_secret(const char *path, char *buf, size_t cap)
 {
@@ -868,7 +879,8 @@ int main(int argc, char **argv)
         { "storage-retry-ms", required_argument, NULL, 'G' },
         { "update-socket", required_argument, NULL, 'Y' }, { "monitor-check", required_argument, NULL, 'J' },
         { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' },
-        { "modem", required_argument, NULL, 'Q' }, { NULL, 0, NULL, 0 },
+        { "modem", required_argument, NULL, 'Q' }, { "publish-limit", required_argument, NULL, 'V' },
+        { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
     static iotc_will_t will = { NULL, (const uint8_t *)"offline", 7, 1, false };
@@ -908,6 +920,7 @@ int main(int argc, char **argv)
         switch (opt) {
         case 'h': cfg.host = optarg; break;
         case 'p': cfg.port = (uint16_t)number(optarg); break;
+        case 'V': publish_limit(optarg, &cfg.limit); break;
         case 'a': {
             uint8_t *der;
             size_t len = 0;

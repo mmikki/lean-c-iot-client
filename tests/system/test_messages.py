@@ -4,6 +4,8 @@ CONN-2, CONN-6, CONN-9, API-5)."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from conftest import BROKER, COMMAND, REPLY, TELEMETRY, V311, ping, pong
@@ -176,3 +178,28 @@ def test_a_full_tls_record_too_large_for_the_buffer_is_dropped_on_the_same_conne
     cloud.publish(COMMAND, ping(3), qos=1)
     pong(cloud.wait_for_publish(REPLY), 3)
     assert not device.log_events("conn.failed")
+
+
+@pytest.mark.emqx
+def test_an_application_that_publishes_without_end_is_stopped_by_the_client(device, link, broker, cloud):
+    """The limit (MQTT-12): 60 messages at once and then one a second, of 50 a
+    second. The connection stays up, and what the cloud sends still arrives."""
+    device.start("--publish-every", 20, "--qos", 0, "--publish-limit", 1)
+    device.wait_for_log("app.subscribed", filter=COMMAND)
+    device.wait_for_log("app.not_published", topic=TELEMETRY, why="IOTC_E_RATE", timeout=10)
+    device.wait_for_log("mqtt.over_limit")
+    began = time.monotonic()
+    cloud.publish(COMMAND, ping(1), qos=1)
+    device.wait_for_log("app.command", topic=COMMAND, command="ping")
+    device.expect_no_log("mqtt.over_limit", duration=5)   # once, not for each message
+    device.expect_no_log("conn.failed", duration=0.1)
+
+    arrived = [cloud.wait_for_publish(TELEMETRY).json()["seq"] for _ in range(60)]
+    assert arrived == list(range(60))
+    cloud.wait_for_publish(TELEMETRY)                     # it goes on, slowly
+    while time.monotonic() - began < 8:
+        try:
+            arrived.append(cloud.wait_for_publish(TELEMETRY, timeout=0.5).json()["seq"])
+        except AssertionError:
+            continue
+    assert len(arrived) <= 60 + 12

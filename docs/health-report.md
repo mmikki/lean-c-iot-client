@@ -77,7 +77,8 @@ client's own messages too.
 **`problems` says what is wrong now.** A counter may show a stall only
 once it has ended ([cloud-interop.md](cloud-interop.md), question 5; issue
 #14), and it may last for hours. Each problem has a short, fixed code, such
-as the client's own `fwd_stall`. One that ended before anyone was told stays
+as the client's own `publish_limit`: the application publishes more than its
+limit (MQTT-12). One that ended before anyone was told stays
 in the list, with `ended_s`, how long ago it ended, until a report with it has
 arrived. So a fault that comes and goes shows too.
 

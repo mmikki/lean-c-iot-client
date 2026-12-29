@@ -544,7 +544,12 @@ here. **The system isn't safe without this monitoring.** Watch for:
 - **Traffic before registration,** other than an old QoS 1 message from a
   device of release 0.7.0 or earlier (section 3), and publishes the limited policy refuses: a device
   that tries them is outdated, faulty, or not what it claims.
-- **Rates and sizes** beyond what the device's role explains.
+- **Rates and sizes** beyond what the device's role explains. Since release
+  0.8.0 a device limits what its application publishes, by default to 10
+  messages and 32 KB a second, and reports the problem `publish_limit`. That
+  stops a fault, not an attacker, and not an older device: keep limits of your
+  own, above the devices' (a device that forwards for others may have a much
+  higher one).
 - **Repeated refusals,** of registrations or of changes (`rejected`), and
   devices that reconnect again and again.
 - **Drift and conflicts:** domains with local edits, and how long they

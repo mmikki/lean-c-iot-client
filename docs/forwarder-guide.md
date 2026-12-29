@@ -85,6 +85,10 @@ iotc_fwd_config_t cfg;
 iotc_json_t rules;
 iotc_fwd_why_t why;
 
+/* before iotc_init(), in its iotc_config_t: no default is right (section 5) */
+config.limit.messages_per_s = 50;
+config.limit.bytes_per_s = 200000;
+
 iotc_fwd_linux_load("/etc/iotc/forwarder.json", file, sizeof(file), &cfg, &rules, &why);
 size_t need = iotc_fwd_memory(&cfg);
 void *mem = malloc(need);              /* or a static block: the library never allocates */
@@ -109,7 +113,7 @@ Without the module, a product with no cloud configuration, the local
 file's rules are the only ones, and `iotc_fwd_set_rules()` installs them.
 
 The reference program does all of this with
-`iotc-ref --forwarder /etc/iotc/forwarder.json`.
+`iotc-ref --publish-limit 50,200000 --forwarder /etc/iotc/forwarder.json`.
 
 ## 3. The local file
 
@@ -261,6 +265,43 @@ A larger window costs memory, and more duplicates after a crash, but no
 losses. `window_full_ms` in the counters says how long the window was
 full. If it grows steadily, the window, or the cloud, is too small for the
 rate.
+
+**The device's publish limit takes the greatest care of all.** The client
+limits what the device publishes (MQTT-12), and the forwarder's messages
+count. The default, 10 messages and 32 KB a second with a minute's worth
+saved, is meant for a device that speaks for itself. A Linux device that
+forwards for many machines probably needs another one, and no default can be
+right for it. So the forwarder refuses to start (`fwd.failed`,
+`publish_limit`) until you have set both rates in `iotc_config_t`'s `limit`
+(FWD-36). `IOTC_NO_LIMIT` is accepted, as your decision. Choose them from what
+you measured:
+
+- **Measure the real traffic first,** for each topic, over a time that has
+  everything in it: a shift, a week, a start of all machines at once, a
+  fault that makes many of them speak together. Averages hide the bursts.
+- **Look at the topics one by one.** They share one limit. A chatty topic can
+  use all of it, and then every rule waits, the important ones too
+  (section 8). Find the few that make most of the traffic. Reduce those at
+  their source, or leave them out of the rules, before you raise the limit
+  for all.
+- **Leave room to catch up after an outage.** The local broker keeps the
+  QoS 1 messages meanwhile. With r messages a second and a limit of L, an
+  outage of T takes r × T ÷ (L − r) to catch up. With 8 a second and a limit of
+  10, one hour takes four. The broker's queue must last until then
+  (section 4).
+- **Count bytes as well as messages.** A few large messages meet the limit on
+  bytes long before the one on messages.
+- **Know what is lost.** Over the limit, QoS 1 messages wait in the local
+  broker, until its queue is full or they expire. QoS 0 messages are dropped
+  and counted.
+- **Leave the application its share:** `publish_per_s` below the device's
+  limit.
+- **Stay below the server's own limits.** A server may slow a device down, or
+  hold it, for what the device's limit allows. Tell its operators what this
+  kind of device sends.
+- **Watch it in the field.** Stalls with the cause `rate`, and the problem
+  `publish_limit` in the health report, say that the limit is too low, or
+  that a machine has gone wrong. Look before you raise it.
 
 **The down buffer** holds messages from the cloud until the local broker
 has them. When it is full, the forwarder drops the oldest unsent QoS 0

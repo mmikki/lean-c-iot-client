@@ -9,8 +9,8 @@ void tearDown(void) {}
 
 static void test_every_status_has_its_own_name(void)
 {
-    const char *seen[IOTC_E_INTERNAL + 1];
-    for (int s = IOTC_OK; s <= IOTC_E_INTERNAL; s++) {
+    const char *seen[IOTC_E_RATE + 1];
+    for (int s = IOTC_OK; s <= IOTC_E_RATE; s++) {
         seen[s] = iotc_status_name((iotc_status_t)s);
         TEST_ASSERT_EQUAL_STRING_LEN("IOTC_", seen[s], 5);
         TEST_ASSERT_NOT_EQUAL(0, strcmp(seen[s], "IOTC_E_?"));

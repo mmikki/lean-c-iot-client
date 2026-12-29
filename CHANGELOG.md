@@ -18,7 +18,18 @@ the public API.
   frees or reuses the buffer at the event needs no change. Give a message an
   expiry if it is worth nothing later.
 - **`IOTC_QOS1_SLOTS` is at most 254,** not 255 (under Changed). `iotc_t`
-  grows, by 52 bytes on a Cortex-M4: rebuild code that allocates it.
+  grows: rebuild code that allocates it.
+- **What the application may publish has a limit** (MQTT-12, under Added), on by
+  default: 10 messages and 32 KB a second, and a minute's worth at once. An
+  application that sends more gets `IOTC_E_RATE` from `iotc_publish()`. Set
+  `iotc_config_t`'s new `limit`, or `IOTC_NO_LIMIT` in it, if yours needs more.
+- **The forwarder doesn't start without a limit** (FWD-36): set both rates of
+  `limit`, as no default is right for a device that forwards for others.
+  [forwarder-guide.md](docs/forwarder-guide.md), section 5, says how to choose
+  them.
+- **`iotc_config_t`, `iotc_stats_t` and `iotc_health_t` have new fields,** at the
+  end of the first two: `limit` and `over_limit`. Rebuild code that uses them.
+  Code that sets `iotc_config_t` to zero first gets the defaults.
 
 ### Fixed
 
@@ -37,6 +48,18 @@ the public API.
 - **The modules have a QoS 1 place of their own,** beside the application's
   `IOTC_QOS1_SLOTS`. A health report no longer waits when the application has
   used all of its own.
+
+### Added
+
+- **A limit on what the application publishes** (MQTT-12): a fault that
+  publishes without end no longer fills the connection, or a server's
+  storage. Registration, configuration, health and maintenance aren't limited,
+  so such a device can still be seen and repaired. The log says when it begins
+  and ends (`mqtt.over_limit`, `mqtt.within_limit`), the health report has the
+  problem `publish_limit`, and `iotc_stats_t`'s `over_limit` counts. The
+  server's own limits stay necessary: this stops faults, not attackers.
+  [api-design.md](docs/api-design.md), section 54, has the reasons. 608 B of flash and 48 B of
+  RAM, and 63 B of flash in the health report.
 
 ## [0.7.0] - 2026-12-28
 

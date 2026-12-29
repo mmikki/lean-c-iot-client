@@ -18,11 +18,11 @@ gets smaller if its highest moment does.
 | Part | Bytes | Share |
 |---|---|---|
 | Mbed TLS's pool, as built | 36,864 | 75% |
-| `iotc_t`: MQTT buffer, queues, state | 4,544 | 9% |
+| `iotc_t`: MQTT buffer, queues, state | 4,592 | 9% |
 | Platform layer, 3,072 of it the flash store's three buffers | 3,512 | 7% |
 | The client task's stack, the part used | 2,800 | 6% |
 | The client's static data | 1,606 | 3% |
-| **The client** | **49,326** | 3,922 B left |
+| **The client** | **49,374** | 3,874 B left |
 
 The largest single block is inside the pool: the 16 KiB buffer for one
 incoming TLS record.
@@ -38,20 +38,20 @@ registration with the reconciled configuration 948 B, the health report
 | Mbed TLS: cryptography | 42,285 |
 | coreMQTT, MQTT 5 | 12,484 |
 | Mbed TLS: TLS | 11,577 |
-| Core | 10,531 |
+| Core | 11,139 |
 | Mbed TLS: certificates | 7,139 |
 | The rest of the client, with the platform layer | about 7,800 |
-| **The client** | **91,771** |
+| **The client** | **92,379** |
 
-TLS 1.3 brings it to 103,438 B. The C library, 10,670 B, isn't counted.
+TLS 1.3 brings it to 104,046 B. The C library, 10,670 B, isn't counted.
 
 **The core, coreMQTT and the platform layer** have a budget of their own
-in MEM-2, 32 KiB (32,768 B). They take 30,061 B, so 2,707 B are left. With
+in MEM-2, 32 KiB (32,768 B). They take 30,669 B, so 2,099 B are left. With
 the registration module, which MEM-2 doesn't count, a product uses more of
-the core: 30,835 B.
+the core: 31,443 B.
 
-**The health report** is counted apart, as it is optional: 5,224 B of flash,
-and 8,292 B with the part about a modem.
+**The health report** is counted apart, as it is optional: 5,287 B of flash,
+and 8,355 B with the part about a modem.
 
 ## 2. What an integrator can choose today
 
@@ -181,7 +181,7 @@ By the owner on 2026-12-24, and done after 0.5.0:
   36 KiB, so the saving is margin for larger certificates.
 
 Recommended next: nothing urgent. The core, coreMQTT and the platform layer
-have 2,707 B left, where 0.6.0 had 627.
+have 2,099 B left, where 0.6.0 had 627.
 
 ## 5. Keeping this current
 

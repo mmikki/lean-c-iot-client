@@ -80,6 +80,20 @@ typedef struct {
     bool retain;
 } iotc_will_t;
 
+/* How much the application may publish (MQTT-12; api-design.md, section 54):
+ * a fault that publishes without end gets IOTC_E_RATE from iotc_publish(),
+ * instead of a connection, and a server, full of its messages. The forwarder
+ * counts too; the modules' own messages don't. What isn't used is saved, for
+ * reserve_s seconds at most, so a burst may go at once. 0: the default, from
+ * iotc_config.h. IOTC_NO_LIMIT: none. */
+#define IOTC_NO_LIMIT UINT32_MAX
+
+typedef struct {
+    uint32_t messages_per_s;
+    uint32_t bytes_per_s;       /* topics and payloads */
+    uint32_t reserve_s;
+} iotc_publish_limit_t;
+
 typedef struct iotc_event iotc_event_t;
 typedef void (*iotc_event_fn)(void *ctx, const iotc_event_t *e);
 
@@ -97,6 +111,7 @@ typedef struct {
     const iotc_will_t *will;            /* or NULL */
     iotc_event_fn on_event;             /* section 4.4 */
     void *event_ctx;
+    iotc_publish_limit_t limit;         /* what the application may publish (MQTT-12) */
 } iotc_config_t;
 
 /* --- Lifecycle ---------------------------------------------------------------- */
@@ -185,6 +200,8 @@ typedef struct {
     /* Attempts and connections ended, by iotc_reason_t. Together they are
      * connects, less one while there is an attempt or a connection. */
     uint32_t ended[IOTC_REASONS];
+    uint32_t over_limit;            /* refused with IOTC_E_RATE (MQTT-12): never taken, so in neither of
+                                     * published and not_published */
 } iotc_stats_t;
 
 /* The longest and the shortest since the last iotc_peaks_take(). 0: not
@@ -230,8 +247,9 @@ typedef struct {
 
 /* Any task. Checks at once and queues; *id names the publish in its
  * IOTC_EV_PUBLISHED event (API-4). IOTC_E_GATED while a module holds the
- * application's publishes (REG-8). A QoS 1 publish without its PUBACK when
- * the connection ends, with a persistent session, is kept and sent again,
+ * application's publishes (REG-8). IOTC_E_RATE over iotc_config_t's limit
+ * (MQTT-12): the message isn't taken; try later, or do without it.
+ * A QoS 1 publish without its PUBACK when the connection ends, with a persistent session, is kept and sent again,
  * also not before the gate opens: with registration, while the device is
  * held, its result can take as long as the hold. props->expiry_s limits it. */
 iotc_status_t iotc_publish(iotc_t *c, const iotc_msg_t *m, uint32_t *id);

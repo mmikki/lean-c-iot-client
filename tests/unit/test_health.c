@@ -1126,6 +1126,52 @@ static void test_the_configuration_is_checked(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_STATE, iotc_health_init(&health, &client, &hcfg));   /* attached already */
 }
 
+/* An application that publishes without end (MQTT-12): the report says so,
+ * and goes though nothing is left of the application's limit. It is over a
+ * minute after the last refusal. */
+static void test_an_application_over_its_limit_is_a_problem(void)
+{
+    cfg.limit.messages_per_s = 1;
+    cfg.limit.reserve_s = 5;
+    begin_after_first();
+    run_s(600);
+    for (unsigned int i = 0; i < 50U; i++) {
+        (void)iotc_publish(&client, &msg, NULL);
+        (void)settle_with_broker();
+    }
+    TEST_ASSERT_EQUAL_UINT(5, broker.data);
+    run_s(1);
+    TEST_ASSERT_EQUAL_UINT(1, broker.reports);
+    assert_says("\"problems\":[{\"code\":\"publish_limit\",");
+    assert_doesnt_say("ended_s");
+    run_s(600);
+    TEST_ASSERT_EQUAL_UINT(2, broker.reports);
+    assert_says("\"code\":\"publish_limit\",");
+    assert_says("ended_s");
+}
+
+/* With eight problems there already, it is told as soon as one has a place
+ * to give. */
+static void test_it_waits_for_a_place_among_the_problems(void)
+{
+    static const char *const codes[] = { "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8" };
+
+    cfg.limit.messages_per_s = 1;
+    cfg.limit.reserve_s = 1;
+    begin_after_first();
+    for (size_t i = 0; i < 8U; i++) {
+        problem(codes[i], true);
+    }
+    for (unsigned int i = 0; i < 5U; i++) {
+        (void)iotc_publish(&client, &msg, NULL);
+        (void)settle_with_broker();
+    }
+    problem("p3", false);
+    run_s(300);
+    assert_says("\"code\":\"publish_limit\"");
+    assert_doesnt_say("\"code\":\"p3\"");
+}
+
 /* The fixture's setUp() doesn't know the module's configuration. */
 #define RUN(test) \
     do { \
@@ -1180,6 +1226,8 @@ int main(void)
     RUN(test_a_part_that_doesnt_fit_is_left_out_whole);
     RUN(test_with_everything_at_its_longest_a_report_still_goes);
     RUN(test_problems_up_to_the_last_byte);
+    RUN(test_an_application_over_its_limit_is_a_problem);
+    RUN(test_it_waits_for_a_place_among_the_problems);
     RUN(test_the_configuration_is_checked);
     result = UNITY_END();
     return fclose(reports_file) == 0 ? result : 1;
