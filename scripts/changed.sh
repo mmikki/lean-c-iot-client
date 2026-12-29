@@ -27,8 +27,9 @@ while IFS= read -r file; do
     # Said, not run.
     docs/log-events.*) add decoder ;;
     *.md | LICENSE | docs/* | .gitignore | .github/* | scripts/tour.sh) ;;
-    # The contract: the PoC's cloud and the system tests read the schemas.
-    api/*) add api asyncapi poc system ;;
+    # The contract: the unit tests' examples are made from it, and the PoC's
+    # cloud and the system tests read the schemas.
+    api/*) add api asyncapi unit poc system ;;
     poc/config-reconciliation/*) add poc system ;;
     poc/*) ;;
     # The client. The parsers have fuzz targets. The firmware's tests run
@@ -70,6 +71,8 @@ while IFS= read -r file; do
 done <<EOF
 $files
 EOF
+# clang-tidy reads a header that the build makes.
+case " $want " in *" tidy "*) add clang ;; esac
 for s in $default emqx; do
     case " $want " in *" $s "*) printf '%s ' "$s" ;; esac
 done
