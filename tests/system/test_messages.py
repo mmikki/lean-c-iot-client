@@ -86,7 +86,8 @@ def test_commands_arrive_again_after_the_server_restarts(device, link, broker, c
     commands arrive."""
     device.start()
     device.wait_for_log("app.subscribed", ok=True)
-    restarted = broker.restart().seq
+    stopped = broker.stop().seq
+    broker.start()
     session = device.wait_for_log("mqtt.session", timeout=10)
     if BROKER == "emqx":
         assert session.get("session_present") is False
@@ -94,7 +95,7 @@ def test_commands_arrive_again_after_the_server_restarts(device, link, broker, c
     else:
         assert session.get("session_present") is True
         device.expect_no_log("mqtt.resubscribed", duration=0.1)
-    assert journal.wait(lambda r: r.channel == "cloud" and r.type == "mqtt.subscribed", after=restarted, timeout=10)
+    assert journal.wait(lambda r: r.channel == "cloud" and r.type == "mqtt.subscribed", after=stopped, timeout=10)
     cloud.publish(COMMAND, ping(2), qos=1)
     pong(cloud.wait_for_publish(REPLY), 2)
 

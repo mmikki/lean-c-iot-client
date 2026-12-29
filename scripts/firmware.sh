@@ -9,6 +9,11 @@ set -eu
 cd "$(dirname "$0")/.."
 fw=build/fw lto=OFF
 [ "${IOTC_LTO:-0}" != 1 ] || { fw=build/fw-lto; lto=ON; }
+# As scripts/build.sh does: one at a time, and the day as the build time.
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(($(date +%s) / 86400 * 86400))}"
+mkdir -p build
+exec 9>"build/.lock-${fw#build/}"
+flock 9
 cmake -S firmware -B "$fw" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DIOTC_LTO=$lto \
     -DCMAKE_TOOLCHAIN_FILE="$PWD/boards/mps2-an386/arm-none-eabi.cmake" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
 [ "${1:-}" = --configure ] || cmake --build "$fw"
