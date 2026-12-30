@@ -33,8 +33,8 @@ Everything the device reads is below `c2d/{serial}/`:
 | `cfg/fetch` | The client | Answered again | Answered with the current state | **No limit yet** (CMD-4): each answer costs data | No |
 | `cfg/state/ack`, `cfg/audit/ack` | The client | Changes nothing | Ignored | Harmless: each counts only for what the device sent | The audit's, once |
 | `fwd/...` | The local broker's programs | Passed on again | Passed on | The forwarder's buffer is bounded, and drops what is over (FWD-17) | Not by the client |
-| **`cmd`** | **Your application** | **Yours.** The reference applications do it again (CMD-2) | Yours, beside its expiry and the gate | **Yours.** The reference applications have no limit (CMD-3) | Yours |
-| **`maint`** | **Your application** | **Yours.** The reference applications don't, if it was the last one done | Yours, beside its expiry and the gate | **Yours.** The reference applications have no limit (CMD-3) | The ID of each order done |
+| **`cmd`** | **Your application** | **Yours.** The reference applications send the same reply (CMD-2) | Yours, beside its expiry and the gate | **Yours.** The reference applications refuse them (CMD-3) | Yours. Theirs: no |
+| **`maint`** | **Your application** | **Yours.** The reference applications ignore it, if it is one of the last four | Yours, beside its expiry and the gate | **Yours.** The reference applications refuse them (CMD-3) | The ID of each order done, and how many |
 | `fw/...` | The reference firmware's update | Dropped: only the piece it waits for is taken | Dropped | Dropped: the device asks for each | The new software |
 | `check/ack` | The reference applications' monitor | Ignored | Ignored: it names another question | Ignored | No |
 
@@ -75,7 +75,10 @@ the device is held. Never rely on a second command to end the first.
 
 - **Refuse a command without an ID.**
 - **Keep the last IDs, each with its reply.** When one comes again, send the same
-  reply, and do nothing. The cloud repeats a command because it didn't get the reply.
+  reply, and do nothing. The cloud repeats a command because it didn't get the reply. The
+  reply says what was done then. What is so now, your telemetry says.
+- **Keep only commands that change something.** A question, such as a ping, can be answered
+  anew. If you kept it too, a flood of them would push out the IDs that you need.
 - **Keep at least as many** as the cloud can have open at once. When there is
   no more room, the oldest goes.
 - **The same ID with another content is a fault.** Refuse it, and do neither.
@@ -96,11 +99,13 @@ the device is held. Never rely on a second command to end the first.
 | A reply | every command, a ping too | a few a second. Replies and telemetry share the client's publish limit (MQTT-12), so a flood of pings can crowd out your telemetry |
 
 - **The way to the safe state is always obeyed:** `off`, `close` or `stop`, whichever is safe on your
-  machine. No limit and no full memory may stand in its way. Otherwise somebody uses up the limit, and
-  nobody can stop the motor.
+  machine. No limit, no full memory and no ID seen before may stand in its way. Otherwise somebody uses up
+  the limit, and nobody can stop the motor. Doing it twice does no harm.
 - **Each kind has its own limit.** With one for all, a flood of pings keeps out the command that matters.
 - **Refuse at once, and say so,** such as with `"error":"too_often"`. Don't keep it for later: it
   would be done when nobody expects it.
+- **But not each time.** A refusal is a reply, and costs as much as one. In a flood say it
+  once, and count the others. The same goes for the log.
 - **No message lifts a limit.** It is fixed in the software. If it can be configured, the
   software has a highest value that no configuration gets past.
 - **Keep the count in storage if a restart would be the way round it.** Whoever may
@@ -138,17 +143,21 @@ be enough, at the wrong moment. So:
 - Restart the device in the middle of it: does the limit hold?
 - Hold the device, and cut its connection, while an action runs: does it end by itself?
 
-## 5. What is missing today
+## 5. An example, and what is missing
 
-**Read this before you copy the reference applications.** Their commands are only a ping and an LED,
-where these gaps do little harm: at worst, a late "on" switches the LED on after an "off". In a product
-they would:
+The reference applications follow these rules ([api-design.md](api-design.md), section 61):
 
-| Missing | Where | What can happen |
-|---|---|---|
-| **A repeated command is done again** (CMD-2) | `app/ref_commands.c` | With "5 ml more", each lost reply is another dose |
-| **Commands have no limit** (CMD-3) | the same | Whoever may send commands can crowd out the telemetry, or wear out a part |
-| **Orders have no limit,** and only the last ID is known (CMD-3) | `app/ref_maint.c` | Whoever may send maintenance can keep the device restarting |
-| **Changes of the configuration have no limit** (CMD-4) | the client, `src/recon/` | A back end that sends one after the other wears out the flash |
+| Rule | Where |
+|---|---|
+| Each command done once, a repeat answered the same, and the safe state always obeyed (3.2, 3.3) | `app/ref_commands.h` |
+| A limit for each kind, and what was refused in the log and the health report (3.3) | `app/ref_limit.h` |
+| Orders to restart and to update, limited across restarts (3.3) | `app/ref_maint.h` |
 
-They are in the open work ([api-design.md](api-design.md), section 10.1).
+**Change these when you copy them:**
+
+- **The limits.** Theirs suit a simulated LED: 10 times at once, then once each 6 seconds.
+- **The IDs of the commands are in RAM only.** After a restart, a repeat is done again. The LED is off then,
+  so it does no harm. "5 ml more" would: store its ID first (3.2).
+
+**Missing: changes of the configuration have no limit** (CMD-4), in the client itself. A back end that sends
+one after the other wears out the flash. It is in the open work (api-design.md, sections 10.1 and 62).

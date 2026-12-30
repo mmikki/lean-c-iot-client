@@ -46,7 +46,7 @@ def test_an_order_resets_the_board_once_and_the_registration_says_so(
     first = registered(device, handler, mark, journal, "hold" if held else "stored")
     assert first["app"] == {"version": "1.0.0"} and why(first) == "power_on"
     if not held:
-        cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+        cloud.publish(COMMAND, {"do": "led", "id": "on", "on": True}, qos=1)
         device.wait_for_log("app.led", on=True)
 
     mark = journal.last_seq
@@ -63,6 +63,27 @@ def test_an_order_resets_the_board_once_and_the_registration_says_so(
     cloud.publish(MAINT, order("r-18"), qos=1)
     third = registered(device, handler, mark, journal)
     assert third["app"]["last_order"] == "r-18" and why(third) == "reset"
+    assert device.stop(timeout=10).code == 0
+
+
+def test_orders_with_new_ids_do_not_keep_the_board_restarting(device, link, handler, cloud, journal, tmp_path):
+    """Three at once, then one an hour. What was used is in the flash, so a
+    restart doesn't clear it (CMD-3)."""
+    device.expected_restarts = 3
+    mark = journal.last_seq
+    begin(device, tmp_path)
+    registered(device, handler, mark, journal)
+    for n in range(3):
+        mark = journal.last_seq
+        cloud.publish(MAINT, order(f"r-{n}"), qos=1)
+        device.wait_for_log("app.restarting", order=f"r-{n}", kept=True)
+        assert registered(device, handler, mark, journal)["app"]["last_order"] == f"r-{n}"
+    mark = journal.last_seq
+    cloud.publish(MAINT, order("r-0"), qos=1)   # not only the last one is known
+    logged(journal, "app.maintenance", mark, order="done")
+    cloud.publish(MAINT, order("r-3"), qos=1)
+    logged(journal, "app.orders_refused", mark, since_start=1)
+    device.expect_no_log("app.restarting", duration=1)
     assert device.stop(timeout=10).code == 0
 
 

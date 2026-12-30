@@ -3,8 +3,9 @@
  * app/freertos/iotc_ref_fw.c): what a command on c2d/{serial}/cmd asks,
  * and the reply for d2c/{serial}/reply.
  *
- * A command is a JSON object: "do", the command's name, and "id", which
- * the reply carries back so the cloud can match it, a name or a number.
+ * A command is a JSON object: "do", the command's name, and "id", a name or a
+ * number, which every command needs: the reply carries it back so the cloud can
+ * match it, and it is how a command that comes twice is known.
  * - {"do":"ping","id":7} is answered {"do":"ping","id":7,"uptime_s":N}:
  *   the device is there, how long a round trip takes, and, by uptime_s,
  *   whether it restarted;
@@ -12,11 +13,28 @@
  *   {"do":"led","id":8,"on":true} once it is set, or with
  *   "error":"failed" if it can't be. A device without one doesn't know the
  *   command, and one without a true or false "on" is malformed;
+ * - the same command again, with its ID, isn't done again: it gets the
+ *   first one's reply. Another command with that ID is answered
+ *   "error":"id_used", and not done;
+ * - one too many is answered "error":"too_often", and not done;
  * - a command it doesn't know is answered {"do":...,"id":...,
  *   "error":"unknown"}, and one it can't read {"error":"malformed"}: a
  *   device says no, rather than echo what it was sent.
  * Names and string IDs are 1 to REF_NAME_MAX characters of
  * [A-Za-z0-9._:-], so a reply never repeats what it can't vouch for.
+ *
+ * What a product copies from here (docs/command-guide.md, section 3):
+ * - An ID is against repeats, a limit against whoever sends a new one each time.
+ * - Only commands that change something are remembered. A ping is a question,
+ *   answered anew, and a flood of them doesn't push out what must be known.
+ * - Off is the LED's safe state, so it is always obeyed: no ID, limit or
+ *   full memory stands in its way.
+ * - Replies have a limit of their own, as they share the client's publish
+ *   limit (MQTT-12) and the application's slots with the telemetry. A refusal is a
+ *   reply too: in a flood only the first is answered.
+ * - The memory is in RAM. A command that would do harm if it were done again
+ *   after a restart needs its ID in storage, before it is done.
+ *
  * A command is part of the device's work, and never reaches a device the
  * cloud holds. What is done to the device itself, such as a software
  * update, is maintenance (c2d/{serial}/maint), not a command
@@ -30,6 +48,7 @@
 #include <stdint.h>
 
 #include "ref_io.h"
+#include "ref_limit.h"
 
 #define REF_NAME_MAX 32U
 /* The longest reply: an unknown command with a name and an ID of
@@ -40,14 +59,52 @@ typedef enum {
     REF_CMD_PING,
     REF_CMD_LED,
     REF_CMD_UNKNOWN,
-    REF_CMD_MALFORMED
+    REF_CMD_MALFORMED,
+    REF_CMD_AGAIN,          /* done before: the same reply */
+    REF_CMD_ID_USED,        /* by another command */
+    REF_CMD_TOO_OFTEN,
+    REF_CMD_RETAINED        /* for whoever subscribes later: never done, no reply */
 } ref_cmd_t;
 
+/* Replies, and times the LED is switched on. A real output's limit is what its part is made
+ * for. The replies' burst leaves the telemetry some of the application's 8 slots. */
+#define REF_REPLIES { 6U, 1U }
+#define REF_SWITCHES { 10U, 6U }
+
+/* At least as many as the cloud can have waiting for a reply at once. */
+#define REF_DONE_MAX 4U
+
+/* 7 and "7" are two IDs. */
+typedef struct {
+    char name[REF_NAME_MAX + 1U];
+    bool is_number;
+    uint32_t number;
+} ref_id_t;
+
+typedef struct {
+    ref_id_t id;                  /* no name and no number: free */
+    uint32_t content;             /* a hash of the command as it came */
+    size_t reply_len;
+    char reply[REF_REPLY_MAX];
+} ref_done_t;
+
+/* What the device remembers of its commands. The client's task only. */
+typedef struct {
+    ref_done_t done[REF_DONE_MAX];
+    uint32_t next;                /* the oldest, which goes first */
+    ref_limit_t replies;
+    ref_limit_t switches;
+    bool told;                    /* a refusal, since the last reply */
+} ref_commands_t;
+
+void ref_commands_start(ref_commands_t *g, uint32_t uptime_s);
+
 /* Do the command in cmd, with the device's io, or NULL for none. Its reply
- * is in out, *out_len bytes; *out_len is 0
- * if the reply doesn't fit cap, which REF_REPLY_MAX always does. */
-ref_cmd_t ref_command(const uint8_t *cmd, size_t len, uint32_t uptime_s, const ref_io_t *io, char *out,
-                      size_t cap, size_t *out_len);
+ * is in out, *out_len bytes; *out_len is 0 if there is none: for a retained
+ * command, for want of replies left, or if it doesn't fit cap, which
+ * REF_REPLY_MAX always does. */
+ref_cmd_t ref_command(ref_commands_t *g, const uint8_t *cmd, size_t len, bool retained, uint32_t uptime_s,
+                      const ref_io_t *io, char *out, size_t cap, size_t *out_len);
 
 /* 1 to REF_NAME_MAX characters of [A-Za-z0-9._:-]: none that JSON escapes. */
 bool ref_name_ok(const char *s, size_t len);
@@ -81,7 +138,8 @@ void ref_every(ref_timer_t *t, uint32_t every_ms);
  * like one ahead. */
 bool ref_due(ref_timer_t *t, uint32_t now_ms, uint32_t every_ms, bool on);
 
-/* The command's name in the log: "ping", "led", "unknown" or "malformed". */
+/* The command's name in the log: "ping", "led", "unknown", "malformed", "again",
+ * "id_used", "too_often" or "retained". */
 const char *ref_command_name(ref_cmd_t c);
 
 #endif /* REF_COMMANDS_H */

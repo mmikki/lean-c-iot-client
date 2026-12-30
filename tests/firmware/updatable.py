@@ -40,7 +40,7 @@ class Updatable:
     def begin(self, **settings) -> None:
         self.mark = self.journal.last_seq
         self.device.start(register=1, reg_ack_timeout=30000, flash_file=str(self.tmp_path / "flash.bin"),
-                          chip_file=str(self.chip.path), **settings)  # fmt: skip
+                          chip_file=str(self.chip.path), orders_every=1, **settings)  # fmt: skip
 
     def start(self, result: str = "stored", **settings) -> dict:
         self.begin(**settings)

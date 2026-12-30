@@ -236,10 +236,10 @@ target_compile_options(iotc_json PRIVATE ${IOTC_WARNINGS})
 
 # The reference applications' commands (app/ref_commands.h) and their
 # sensors, button and LED (app/ref_io.h), and their maintenance
-# (app/ref_maint.h) and system monitor (app/ref_monitor.h), shared by the
+# (app/ref_maint.h), the limits of both (app/ref_limit.h) and system monitor (app/ref_monitor.h), shared by the
 # Linux and FreeRTOS ones, and unit-tested on their own.
-add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c app/ref_maint.c app/ref_monitor.c
-            app/ref_fetch.c app/update_rules.c)
+add_library(iotc_ref_commands STATIC app/ref_commands.c app/ref_io.c app/ref_limit.c app/ref_maint.c
+            app/ref_monitor.c app/ref_fetch.c app/update_rules.c)
 target_include_directories(iotc_ref_commands PUBLIC app pal/include)
 target_link_libraries(iotc_ref_commands PUBLIC iotc_json)
 target_compile_options(iotc_ref_commands PRIVATE ${IOTC_WARNINGS})

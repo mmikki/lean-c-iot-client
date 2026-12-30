@@ -18,7 +18,9 @@ from recon import h
 
 def registered(device, handler, journal, mark: int, result: str = "stored", timeout: float = 60) -> dict:
     """The next registration, answered, with its subscriptions in place. Not
-    one that a held device repeats while it installs an update."""
+    one that a held device repeats while it installs an update. Then it takes
+    an order again: with --orders-every 1 the program must have run a second
+    for that, if several came before, or if it has no storage to count them."""
     registration = handler.registration(timeout=timeout * SLOW)
     while registration["app"].get("update", {}).get("result") == "installing":
         handler.ack(registration["req"], result, None if result == "stored" else "withdrawn")
@@ -26,6 +28,7 @@ def registered(device, handler, journal, mark: int, result: str = "stored", time
     logged(journal, "app.subscribed", mark, timeout=10 * SLOW, filter=MAINT, ok=True)
     handler.ack(registration["req"], result, None if result == "stored" else "withdrawn")
     logged(journal, "app.registered" if result == "stored" else "app.registration_held", mark, timeout=10 * SLOW)
+    time.sleep(1.5)
     return registration
 
 

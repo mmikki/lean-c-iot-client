@@ -132,7 +132,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 **Status:** **Done** (built, and shown by the evidence), **Partial** (part
 of it is built; the evidence says what is missing), **Open** (not started:
-the remaining *should* and *could* items, and CMD-2 to CMD-4), **Postponed** (waiting on
+the remaining *should* and *could* items, and CMD-4), **Postponed** (waiting on
 something outside the project: the AWS IoT Core tests of the spike's
 milestone 3, or the hardware reference devices).
 
@@ -503,9 +503,9 @@ the rules for a product's own commands, which the client doesn't read.
 | ID | Pri | Origin | Requirement | Status | Evidence |
 |---|---|---|---|---|---|
 | CMD-1 | M | P | For each message that a device obeys, the documents say who reads it, what happens when the same one or an old one comes, how often it is obeyed, and whether it writes to storage. No message is added without that. | Done | command-guide.md, section 2 |
-| CMD-2 | M | P | The reference applications do each command once, by its ID. A repeated one gets the first one's reply, and the same ID with another content is refused. | Open | |
-| CMD-3 | M | P | The reference applications limit how often they obey a command, and an order to restart or to update, each kind by itself. The limit for restarts holds across a restart. What brings the device to its safe state is always obeyed. What is refused for the limit is answered so if the device may answer, logged, and a problem in the health report. | Open | |
-| CMD-4 | M | P | The client limits how often it applies and stores a change of the configuration, and answers a fetch, without keeping out a change that puts the device right. | Open: needs a design first | |
+| CMD-2 | M | P | The reference applications do each command that changes something once, by its ID, which every command must have. A repeated one gets the first one's reply, and the same ID with another content is refused. A retained command is never done. | Done | `test_ref_commands.c`, `test_commands.py`, `fuzz_ref.c` |
+| CMD-3 | M | P | The reference applications limit how often they obey a command, and an order to restart or to update, each kind by itself. The limits for orders hold across a restart. What brings the device to its safe state is always obeyed. In a flood, the first refusal is answered if the device may answer, the log gets at most a line a second, and it is a problem in the health report. | Done | `test_ref_limit.c`, `test_ref_commands.c`, `test_ref_maint.c`; `test_commands.py`, `test_restart.py` and `test_health.py` (system), `test_restart.py` (firmware) |
+| CMD-4 | M | P | The client limits how often it applies and stores a change of the configuration, and answers a fetch, without keeping out for long a change that puts the device right. | Open: designed (api-design.md, section 62), for the owner to decide | |
 
 ## 5. Quality requirements
 

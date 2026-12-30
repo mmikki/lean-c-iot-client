@@ -14,6 +14,7 @@ import dcbor  # noqa: E402  the PoC's deterministic CBOR
 
 ORDER, ORDER_UPDATES, COMMAND, PIECE, MONITOR, REQUEST, RECORD, TEXT, STORED = range(9)
 SITE = ord("G")
+ORDERS = ord("O")
 BOOT = "6a1c8a52-6f0e-4b8f-9d5e-0c7a4f0f9a11"
 TOPIC = "c2d/SX100-000300/fw/1.3.0/B/"
 
@@ -36,7 +37,12 @@ SEEDS = {
     "order-long-id": (ORDER, {"op": "restart", "id": "x" * 33}),
     "command-ping": (COMMAND, {"do": "ping", "id": 7}),
     "command-ping-name": (COMMAND, {"do": "ping", "id": "a-1:b_2.c"}),
-    "command-led": (COMMAND, {"do": "led", "on": True}),
+    "command-led": (COMMAND, {"do": "led", "id": 8, "on": True}),
+    "command-led-off": (COMMAND, {"do": "led", "id": "c-9", "on": False}),
+    "command-no-id": (COMMAND, {"do": "led", "on": True}),
+    "orders-none": (ORDERS, b"\x01\x00\x00"),
+    "orders-some": (ORDERS, b"\x01\x01\x02 r-17 u-42 r-16"),
+    "orders-used-up": (ORDERS, b"\x01\x03\x03 a b c d"),
     "piece-first": (PIECE, piece(0, 512)),
     "piece-last": (PIECE, piece(512, 100)),
     "piece-no-file": (PIECE, piece(0, 0)),

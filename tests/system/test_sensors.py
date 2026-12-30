@@ -9,8 +9,8 @@ from conftest import COMMAND, EVENT, RECONCILING, REPLY, SERIAL, TELEMETRY
 from recon_bridge import Bridge
 
 
-def led(on, **fields) -> dict:
-    return {"do": "led", "on": on, **fields}
+def led(on, id="c-1") -> dict:
+    return {"do": "led", "id": id, "on": on}
 
 
 @pytest.mark.emqx
@@ -65,7 +65,7 @@ def test_a_device_without_an_led_says_so(device, link, broker, cloud):
     device.start()
     device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
     cloud.publish(COMMAND, led(True), qos=1)
-    assert cloud.wait_for_publish(REPLY).json() == {"do": "led", "error": "unknown"}
+    assert cloud.wait_for_publish(REPLY).json() == {"do": "led", "id": "c-1", "error": "unknown"}
 
 
 @pytest.mark.emqx

@@ -252,7 +252,7 @@ for (;;) {
   each on `d2c/SN-0001/reply`: a ping with its ID and uptime, any other
   with a refusal. For commands of your own, read
   [command-guide.md](command-guide.md) first: each must be done once, and
-  not too often, and `iotc-ref` does neither yet.
+  not too often.
 
 A product fills the table with its own readings, and the topic with its
 own under `d2c/{serial}/`. [api-design.md](api-design.md), section 4, has

@@ -790,9 +790,7 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| Each command done once, by its ID, in the reference applications (CMD-2) | A lost reply no longer means that a command is done again. It does little harm to their ping and LED, but not in what is copied from them | [command-guide.md](command-guide.md), sections 3.2 and 5 |
-| Limits on commands, and on orders to restart and update, in the reference applications (CMD-3) | Whoever may send them can no longer keep a device restarting, or crowd out its telemetry | [command-guide.md](command-guide.md), section 3.3; [maintenance-guide.md](maintenance-guide.md), section 3 |
-| A limit on how often the client applies and stores a change of the configuration, and answers a fetch (CMD-4). A design first: it mustn't keep out the change that repairs | A back end that sends one change after the other can no longer wear out the flash | [command-guide.md](command-guide.md), section 2 |
+| A limit on how often the client applies and stores a change of the configuration, and answers a fetch (CMD-4). Designed, for the owner to decide | A back end that sends one change after the other can no longer wear out the flash | Section 62 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -6267,7 +6265,8 @@ On `c2d/{serial}/maint`, at QoS 1, in the form the contract's example has:
 | The device receives | It does |
 |---|---|
 | a `restart` with an ID it hasn't just done | restarts |
-| the same ID as the last one done | nothing, and logs that it was done already |
+| the ID of one of the last four done | nothing, and logs that it was done already |
+| more than its limit takes (section 61) | nothing, logs it, and says so in the health report |
 | no ID, a malformed one, another `op`, or not a JSON object | nothing, and logs it |
 | a retained message | nothing, and logs it: an order is for now, not for whoever subscribes later |
 
@@ -6304,10 +6303,10 @@ sequenceDiagram
   the message is acknowledged before the device restarts.
 - **The ID is stored before the restart,** not after. A power cut in between
   loses the order rather than repeating it: the device starts anyway.
-- **If the ID can't be stored, the device restarts all the same.** Full or
-  broken storage may be the very reason for the order. It can't become a
-  loop: an order that the broker sends again comes before the registration
-  is answered, and the client drops it (REG-15).
+- **If the ID can't be stored, the device restarts all the same,** once it has
+  run for 10 minutes. Full or broken storage may be the very reason for the order.
+  Sooner than that it doesn't: what can't be stored can't be counted, and new
+  orders could then restart it at each start (section 61).
 - **Messages on their way are lost,** at most the application's few slots. The
   client doesn't store unsent messages (requirements, "Out of scope").
 
@@ -6381,8 +6380,9 @@ a device that failed to carry the order out.
 ### 35.6 What it doesn't protect against
 
 - **Someone who may publish on the maintenance topic** can restart the device
-  as often as they like, with a new ID each time. A limit would also stop
-  the operator who needs a second try. The protection is who has that
+  three times, and then once an hour, with a new ID each time. At first there was no
+  limit, as it would also stop the operator who needs a second try. Section 61
+  leaves room for that. The first protection is still who has that
   right (cloud-guide.md, sections 7 and 8).
 - **A refused device takes no order** (REG-15). Its watchdog still works.
 - **A system that runs but has lost the cloud:** that is the system monitor's,
@@ -6442,7 +6442,8 @@ All four as proposed.
    program? Proposed: yes. Maintenance is about the device, and a system in
    a bad state isn't cured by restarting one program. An integrator who wants less changes
    one line of the unit.
-2. **Restart even if the ID can't be stored?** Proposed: yes (35.3).
+2. **Restart even if the ID can't be stored?** Proposed: yes (35.3). Changed on
+   2026-12-30: only once the device has run for 10 minutes (section 61).
 3. **No reply, also from a device in service,** where one would be possible?
    Proposed: yes. One way for the cloud to see it, which works in both cases,
    and it proves the restart rather than the intention.
@@ -8865,3 +8866,64 @@ Prepared on 2026-12-30 at the owner's request, and checked against the list in [
   - MEM-1: 49,414 B with the pool as built, 3,834 B within 52 KiB, and 24 B more than 0.8.0. After 1,000 reconnects nothing has grown.
   - MEM-2: the core, coreMQTT and platform layer are 30,865 B, 1,903 B within 32 KiB. The whole client is 92,575 B. Both are 196 B more than 0.8.0.
 - **Breaking:** three structures grow, for the server's names.
+
+## 61. Commands and orders: once, and not too often
+
+The second step after [command-guide.md](command-guide.md), which the owner asked for on 2026-12-30: CMD-2 and CMD-3, in the reference applications only. The client's library and its API don't change.
+
+**Commands** (`app/ref_commands.h`):
+
+- **What is remembered:** the last 4 commands that switched the LED on, each with its ID, a hash of the whole command and its reply. The hash tells a repeat from another command with the same ID. It is no protection, and needs to be none.
+- **A ping isn't remembered.** It is a question, and a flood of them would push out what must be known.
+- **`off` isn't checked at all,** neither its ID nor a limit, as it is the LED's safe state. A repeated `off` can only switch off what somebody has switched on since. The other way round would be worse: a back end whose IDs begin again from 1 could not stop the machine.
+- **Two limits:** switching on, 10 at once and then one each 6 s; and replies, 6 at once and then one a second. The replies have one because they use the client's publish limit (MQTT-12) and the application's 8 slots together with the telemetry. Six leave it two.
+- **When no reply is left, nothing is done** but `off`: nobody would hear of it. The first refusal is still said, and then nothing until there is room.
+
+**Orders** (`app/ref_maint.h`):
+
+| | At once | Then | Why |
+|---|---|---|---|
+| Restart | 3 | one an hour | An operator can try again. At worst the device still works most of the hour |
+| Update | 3 | one each 6 hours | Each writes the whole software. Flash that takes 10,000 of them lasts over 6 years of attack |
+
+- **Only running time counts,** as the device may not know the date. The number used is in storage, and written with the order, so it costs a second small write for each.
+- **The last 4 IDs are known,** not only the last one. Before, a device that had done A and then B did A again.
+- **Two records.** The last order's is as it was, so an update from an older version, or a way back to it, forgets nothing. The new one has the IDs before it and the counts. It is written first. If the power fails in between, the next start sees that the two differ: the order counts, but wasn't done, so it is done when the cloud sends it again.
+- **A damaged record counts as used up,** and an hour opens it again.
+- **An installed update's restart isn't counted,** as the update was. An update that isn't taken, as the installer is busy, isn't either.
+- **An update that the device refuses for its version is counted,** as it writes to the flash too. So three orders with a wrong version keep the right one waiting, for 6 hours at most.
+- **With storage that takes no writes** a restart waits for 10 minutes of running (35.3).
+
+**What it doesn't protect against:** somebody who keeps on sending orders to update can take each place before the operator does. So the one who misuses the right must lose it first. Then the repair waits for 6 hours at most.
+
+**The cost,** in the reference firmware: 2.0 KB of flash and 0.9 KB of RAM, most of it for the last 4 commands with their replies. The client's library doesn't grow.
+
+**The tests** set the clock in the unit tests, so they see hours pass. The system tests send a flood to the real program: before this change 7 of them failed. On the emulated board, three restarts are done and the fourth is refused, and the power fails at each flash operation that keeping an order takes. That last test found a fault in the first form of this: an order counted, but not yet noted as done, was lost, and nobody was told.
+
+## 62. A limit on changes of the configuration: a proposal
+
+For the owner to decide (CMD-4). Nothing of it is built.
+
+**The problem.** The device applies and stores each change that is made for its present state. A back end in a loop, or whoever has its right, can send one after the other without end. Each writes a domain's record, up to three records for `mqtt`, and the flash wears out. A fetch, and a change made for another state, write nothing, but each is answered, which costs data.
+
+**The proposal:**
+
+1. **Changes: 20 at once for each domain, then one each 10 minutes.** One too many is dropped without an answer, as if it had been lost. The cloud already sends a change again until the device's state shows it ([cloud-guide.md](cloud-guide.md), section 4), so it arrives a little later, by itself.
+2. **Answers are paced, never dropped.** What the device owes is a mark for each domain today, so ten fetches are answered once. The module then sends at most 20 messages at once, and one each 30 s after that. The latest state is what goes.
+3. **The cloud hears of it:** a log event, at most one a minute, and the problem `config_refused` in the health report.
+
+**Why it can't keep out a repair for long:** the change that puts the device right waits for 10 minutes at most, once whoever sent the others is stopped. A limit for each domain keeps a fault in one from delaying another.
+
+**Why silence, and not a refusal:** `rejected` in a report means that the content is wrong, and the cloud must not send it again. A new answer, "later", would change the contract, and clouds built today don't know it.
+
+**Why the count is only in RAM:** storing it would wear the flash that it protects. A restart gives the 20 back, and restarts have their own limit (section 61).
+
+**What it would cost,** estimated and not measured: 8 bytes of RAM for each domain and 8 for the answers, and 300 to 400 bytes of code. MEM-2 has 1,903 bytes left.
+
+**What it touches:** `src/recon/`, one build-time setting for each number, and the cloud guide, section 4. No message changes. Clouds and devices of today go on working together.
+
+**The questions:**
+
+1. Are 20 at once and then one each 10 minutes right? That is 144 writes a day for each domain in a lasting attack.
+2. Is dropping without an answer right, or shall the contract get a "later"?
+

@@ -26,9 +26,9 @@ def order(id: str) -> dict:
 def start(device, handler, tmp_path):
     """Start the device; its registration, once it can take an order."""
 
-    def _start() -> dict:
+    def _start(*options) -> dict:
         (tmp_path / "state").mkdir(exist_ok=True)
-        device.start(*REGISTERING, "--state-dir", tmp_path / "state", "--io", "sim")
+        device.start(*REGISTERING, "--state-dir", tmp_path / "state", "--io", "sim", *options)
         registration = handler.registration()
         device.wait_for_log("app.subscribed", filter=MAINT, ok=True)
         return registration
@@ -57,7 +57,7 @@ def test_an_order_restarts_the_device_once_and_the_registration_says_so(
     assert first["app"] == {"version": "1.0.0"} and reason(first) is None
     handler.ack(first["req"])
     device.wait_for_log("app.registered")
-    cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+    cloud.publish(COMMAND, {"do": "led", "id": "on", "on": True}, qos=1)
     device.wait_for_log("app.led", on=True)
     if held:
         handler.ack(first["req"], "hold", "software 1.0.0 withdrawn")
@@ -91,10 +91,46 @@ def test_an_order_restarts_the_device_once_and_the_registration_says_so(
     assert after_another_end["app"]["last_order"] == "r-18" and reason(after_another_end) is None
 
 
-def test_storage_that_fails_does_not_prevent_the_restart(start, device, link, handler, cloud, tmp_path):
+@pytest.mark.parametrize("held", [False, True], ids=["in service", "held"])
+def test_orders_with_new_ids_do_not_keep_the_device_restarting(held, start, device, link, handler, cloud, journal):
+    """Three at once, then one an hour: what was used is in storage, so a
+    restart doesn't clear it (CMD-3). The IDs before the last are known too."""
+    answer = ("hold", "withdrawn") if held else ()
+    for n in range(3):
+        handler.ack(start()["req"], *answer)
+        device.wait_for_log("app.registration_held" if held else "app.registered")
+        cloud.publish(MAINT, order(f"r-{n}"), qos=1)
+        device.wait_for_exit(code=RESTART)
+    handler.ack(start()["req"], *answer)
+    device.wait_for_log("app.registration_held" if held else "app.registered")
+    mark = journal.last_seq
+    cloud.publish(MAINT, order("r-0"), qos=1)
+    logged(journal, "app.maintenance", mark, order="done")
+    for n in range(3, 100):
+        cloud.publish(MAINT, order(f"r-{n}"), qos=1)
+    logged(journal, "app.orders_refused", mark, since_start=97)   # one line a second at most, or a flood fills the log
+    assert len(device.log_events("app.orders_refused")) <= 4
+    device.expect_no_log("app.restarting", duration=0.5)
+    assert device.stop().code == 0
+
+
+def test_storage_that_fails_restarts_only_a_device_that_has_run_for_a_while(start, device, link, handler, cloud, tmp_path):
+    """It may be what the restart is for. But what can't be stored can't be
+    counted, so at once after the start it would be a loop: 10 minutes, or
+    --orders-every."""
     registration = start()
     handler.ack(registration["req"])
     device.wait_for_log("app.registered")
+    shutil.rmtree(tmp_path / "state")
+    cloud.publish(MAINT, order("r-17"), qos=1)
+    device.wait_for_log("app.order_not_kept", order="r-17")
+    device.expect_no_log("app.restarting", duration=0.5)
+    assert device.stop().code == 0
+
+    registration = start("--orders-every", 1)
+    handler.ack(registration["req"])
+    device.wait_for_log("app.registered")
+    time.sleep(1)
     shutil.rmtree(tmp_path / "state")
     cloud.publish(MAINT, order("r-17"), qos=1)
     device.wait_for_log("app.restarting", order="r-17", kept=False)

@@ -10,7 +10,7 @@ import time
 
 import pytest
 from cloud import REJECTED
-from conftest import RECONCILING, SERIAL, TELEMETRY
+from conftest import COMMAND, MAINT, RECONCILING, SERIAL, TELEMETRY, ping
 from modem import Modem
 from recon_bridge import Bridge
 
@@ -62,6 +62,28 @@ def test_a_held_device_tells_too(device, link, handler, cloud, tmp_path):
     handler.ack(registration["req"], "hold", "too many reconnections")
     device.wait_for_log("app.registration_held")
     assert "app" not in report(cloud, handler)   # telemetry is off: no work was due
+
+
+def test_what_was_refused_for_its_limit_is_a_problem(device, link, handler, cloud, tmp_path):
+    """Too many orders to restart, and too many commands (CMD-3): each is a
+    fault or an attack, and its count says how many were refused."""
+    for n in range(4):
+        device.start("--register", "--reg-ack-timeout", 60000, "--state-dir", tmp_path, "--health")
+        handler.ack(handler.registration()["req"])
+        device.wait_for_log("app.registered")
+        cloud.publish(MAINT, {"op": "restart", "id": f"r-{n}"}, qos=1)
+        if n < 3:
+            device.wait_for_exit(code=3)
+    device.wait_for_log("app.orders_refused", since_start=1)
+    for n in range(50):
+        cloud.publish(COMMAND, ping(n), qos=1)
+    device.wait_for_log("app.commands_refused")
+    deadline = time.monotonic() + FIRST_S + 10
+    while time.monotonic() < deadline:   # the first report may have gone before the commands came
+        problems = {p["code"]: p.get("count", 1) for p in report(cloud, handler).get("problems", [])}
+        if "commands_refused" in problems:
+            break
+    assert problems["orders_refused"] == 1 and 40 <= problems["commands_refused"] <= 44, problems
 
 
 def test_the_cloud_sets_the_interval(device, link, handler, cloud, tmp_path):

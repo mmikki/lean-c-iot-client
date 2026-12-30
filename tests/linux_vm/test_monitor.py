@@ -78,7 +78,7 @@ def test_silence_is_met_step_by_step_and_an_answer_ends_it(device, link, handler
     assert answers(cloud, 3 * CHECK_S) >= 2
     device.sh("date -s 2036-01-01")  # the date means nothing to it
     mark = journal.last_seq
-    cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+    cloud.publish(COMMAND, {"do": "led", "id": "on", "on": True}, qos=1)
     logged(journal, "app.led", mark, timeout=10 * SLOW, on=True)
 
     mark, silent = journal.last_seq, time.monotonic()

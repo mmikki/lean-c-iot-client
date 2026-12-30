@@ -176,7 +176,8 @@ def device(dut, tmp_path, token, link, server_ca, more_options, more_settings) -
                f"--token {token.label} --key idevid --pin-file /etc/iotc-ref/pin --register --reg-ack-timeout 60000 "
                f"--backoff-base {system.BACKOFF_BASE_MS} --backoff-max {system.BACKOFF_MAX_MS} "
                f"--backoff-refused {system.REFUSED_MS} --session-expiry 3600 --io sim "
-               f"--update-socket /run/iotc-update.sock {more_options}")
+               # Some tests order more than the limit takes at once. The limit itself is tests/system's.
+               f"--update-socket /run/iotc-update.sock --orders-every 1 {more_options}")
     for name, text in more_settings.items():
         (files / name).parent.mkdir(parents=True, exist_ok=True)
         (files / name).write_text(text)
