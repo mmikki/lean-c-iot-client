@@ -830,7 +830,7 @@ comes up.
 |---|---|
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
 | Large Linux devices that forward many topics: one publish limit for all of them needs great care from the integrator. Limits or priorities for each rule may be needed | 54.5 |
-| A site behind one Linux device: a simple reference of the gateway, in lean-iot-cloud-demo. The relay is done (section 57), and the contract is drafted (section 58) | [site-gateway.md](site-gateway.md), section 13 |
+| A site behind one Linux device: a simple reference of the gateway, in lean-iot-cloud-demo. The relay is done (section 57), the contract is drafted (sections 58 and 63), and the site runs without its store | [site-gateway.md](site-gateway.md), section 13 |
 | Changing the server's names while the client runs, or from the cloud, with a trial and a way back | 56.3; [site-gateway.md](site-gateway.md), section 6.2 |
 | Signed commands in two steps, first in the reference firmware | [site-gateway.md](site-gateway.md), section 7 |
 | Several pairs of namespaces in the forwarder | [site-connectivity.md](site-connectivity.md), 4.1 |
@@ -8927,3 +8927,18 @@ For the owner to decide (CMD-4). Nothing of it is built.
 1. Are 20 at once and then one each 10 minutes right? That is 144 writes a day for each domain in a lasting attack.
 2. Is dropping without an answer right, or shall the contract get a "later"?
 
+## 63. The site contract, after the first site
+
+The reference site in lean-iot-cloud-demo now runs the contract of section 58, all but the store. Building it showed five gaps, and they are closed together, before the store is built. [site-contract.md](site-contract.md) has the text.
+
+| Found | Now |
+|---|---|
+| The architecture promised a report of the listed devices that never came, and the state had no field for it | `away`: up to 32 listed devices that aren't connected, those that never came first |
+| Nobody heard of a listed device whose messages the local broker refused | `denied`: how many, and whose the last ones were. Optional, as Mosquitto 2.0 names them only in its debug log |
+| "Refused, and its connection ended" isn't what Mosquitto 2.0 does with a device that isn't on the list: it lets it connect | It can say nothing and hear nothing. The connection ends when it is taken off the list |
+| An approved device could stay silent for ten minutes, or for hours | Its connection and subscriptions are granted before its approval, and nothing is delivered (section 5.5 there) |
+| A state sent just after a restart of the local broker was lost | It is sent again until it has a reader |
+
+- **Both fields are optional.** What a site sends today is still valid. A cloud with the older schema refuses the new fields, so the cloud is updated first, as section 7 of the contract says.
+- **Two devices with one identity got no field:** each pushes the other out and registers again, which the cloud sees.
+- **Nothing in the client changed.** The waits after a refusal (CONN-9, CONN-10) protect the cloud, and are right there. It is the site that must not refuse a device that it may soon accept.
