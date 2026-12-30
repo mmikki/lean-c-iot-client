@@ -355,6 +355,33 @@ static void test_off_is_always_obeyed(void)
     TEST_ASSERT_EQUAL_STRING("{\"do\":\"led\",\"id\":1,\"on\":false}", reply);
 }
 
+/* A slow link: the server hasn't acknowledged the last replies. What can't be answered
+ * isn't done, and uses nothing up. */
+static void test_while_too_many_replies_wait_only_off_is_obeyed(void)
+{
+    io = &with_led;
+    commands.waiting = REF_REPLIES_WAITING - 1U;
+    TEST_ASSERT_EQUAL_INT(REF_CMD_PING, run("{\"do\":\"ping\",\"id\":1}", 5));
+    commands.waiting = REF_REPLIES_WAITING;
+    for (unsigned id = 2; id < 20U; id++) {
+        TEST_ASSERT_EQUAL_INT(REF_CMD_TOO_OFTEN, send(led_command(id, true), 5));
+        TEST_ASSERT_EQUAL_size_t(0, reply_len);
+        TEST_ASSERT_EQUAL_INT(REF_CMD_TOO_OFTEN, send("x", 5));
+        TEST_ASSERT_EQUAL_size_t(0, reply_len);
+    }
+    TEST_ASSERT_EQUAL_UINT(0, led_set);
+    TEST_ASSERT_EQUAL_INT(REF_CMD_LED, send(led_command(20, false), 5));
+    TEST_ASSERT_EQUAL_size_t(0, reply_len);
+    TEST_ASSERT_EQUAL_INT(0, led_is);
+
+    commands.waiting = 0;   /* acknowledged: the same command, sent again, is done now */
+    TEST_ASSERT_EQUAL_INT(REF_CMD_LED, run(led_command(2, true), 5));
+    for (int i = 0; i < 4; i++) {   /* the last of the 6 at once */
+        TEST_ASSERT_EQUAL_INT(REF_CMD_PING, run("{\"do\":\"ping\",\"id\":1}", 5));
+    }
+    TEST_ASSERT_EQUAL_INT(REF_CMD_TOO_OFTEN, run("{\"do\":\"ping\",\"id\":1}", 5));   /* the first that is said */
+}
+
 static void test_the_names_in_the_log(void)
 {
     TEST_ASSERT_EQUAL_STRING("ping", ref_command_name(REF_CMD_PING));
@@ -463,6 +490,7 @@ int main(void)
     RUN_TEST(test_what_cannot_be_read_uses_the_replies_too);
     RUN_TEST(test_the_led_is_switched_on_only_so_often);
     RUN_TEST(test_off_is_always_obeyed);
+    RUN_TEST(test_while_too_many_replies_wait_only_off_is_obeyed);
     RUN_TEST(test_the_names_in_the_log);
     RUN_TEST(test_what_is_done_every_so_often_is_due_however_long_it_was_off);
     RUN_TEST(test_a_new_interval_counts_from_the_last_time);

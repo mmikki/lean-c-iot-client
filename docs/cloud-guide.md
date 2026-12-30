@@ -831,6 +831,9 @@ So, for the application's own messages to the device, such as commands:
   it is a fault or an attack. The reference applications say `"error":"too_often"`, but
   in a flood only once, and have the problems `commands_refused` and `orders_refused` in
   their health report. Don't send those again at once.
+- **Send the next command when the reply to the last has come,** or two at a time. The reference
+  applications have two replies under way at most, and on a slow link a third command is dropped
+  without an answer, and counted in `commands_refused`. Send it again with the same ID.
 - **Send state as configuration, not as a command** (section 4). The
   device reports its state on every connection, once its subscription
   is in place, and the cloud answers what differs. For state the device

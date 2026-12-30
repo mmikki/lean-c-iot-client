@@ -30,8 +30,11 @@
  * - Off is the LED's safe state, so it is always obeyed: no ID, limit or
  *   full memory stands in its way.
  * - Replies have a limit of their own, as they share the client's publish
- *   limit (MQTT-12) and the application's slots with the telemetry. A refusal is a
- *   reply too: in a flood only the first is answered.
+ *   limit (MQTT-12) with the telemetry. A refusal is a reply too: in a flood only
+ *   the first is answered.
+ * - And only so many replies wait for the server's acknowledgement at once. They share
+ *   the client's places for that (IOTC_QOS1_SLOTS) with the telemetry, and on a slow link a limit in
+ *   time alone would let them take every one.
  * - The memory is in RAM. A command that would do harm if it were done again
  *   after a restart needs its ID in storage, before it is done.
  *
@@ -67,9 +70,13 @@ typedef enum {
 } ref_cmd_t;
 
 /* Replies, and times the LED is switched on. A real output's limit is what its part is made
- * for. The replies' burst leaves the telemetry some of the application's 8 slots. */
+ * for. */
 #define REF_REPLIES { 6U, 1U }
 #define REF_SWITCHES { 10U, 6U }
+
+/* Replies that wait for the server's acknowledgement, at most: half of the client's
+ * places, IOTC_QOS1_SLOTS, by default. The rest is the telemetry's and the events'. */
+#define REF_REPLIES_WAITING 2U
 
 /* At least as many as the cloud can have waiting for a reply at once. */
 #define REF_DONE_MAX 4U
@@ -95,14 +102,16 @@ typedef struct {
     ref_limit_t replies;
     ref_limit_t switches;
     bool told;                    /* a refusal, since the last reply */
+    unsigned int waiting;         /* replies sent and not yet acknowledged: the application sets it before
+                                   * each ref_command() */
 } ref_commands_t;
 
 void ref_commands_start(ref_commands_t *g, uint32_t uptime_s);
 
 /* Do the command in cmd, with the device's io, or NULL for none. Its reply
  * is in out, *out_len bytes; *out_len is 0 if there is none: for a retained
- * command, for want of replies left, or if it doesn't fit cap, which
- * REF_REPLY_MAX always does. */
+ * command, for want of replies left, while REF_REPLIES_WAITING of them wait, or if it
+ * doesn't fit cap, which REF_REPLY_MAX always does. */
 ref_cmd_t ref_command(ref_commands_t *g, const uint8_t *cmd, size_t len, bool retained, uint32_t uptime_s,
                       const ref_io_t *io, char *out, size_t cap, size_t *out_len);
 

@@ -96,7 +96,7 @@ the device is held. Never rely on a second command to end the first.
 | Flash | whatever is stored | the writes a day that the flash can take for the product's whole life |
 | Data and battery | a picture, a log, a scan | bytes a day |
 | The device's work | a restart, a long measurement | few, and rarer each time ([maintenance-guide.md](maintenance-guide.md), section 3) |
-| A reply | every command, a ping too | a few a second. Replies and telemetry share the client's publish limit (MQTT-12), so a flood of pings can crowd out your telemetry |
+| A reply | every command, a ping too | a few a second. Replies and telemetry share the client's publish limit (MQTT-12), so a flood of pings can crowd out your telemetry. And only so many may wait for their acknowledgement at once, see below |
 
 - **The way to the safe state is always obeyed:** `off`, `close` or `stop`, whichever is safe on your
   machine. No limit, no full memory and no ID seen before may stand in its way. Otherwise somebody uses up
@@ -106,6 +106,10 @@ the device is held. Never rely on a second command to end the first.
   would be done when nobody expects it.
 - **But not each time.** A refusal is a reply, and costs as much as one. In a flood say it
   once, and count the others. The same goes for the log.
+- **Count the replies that wait, too.** The client holds 4 QoS 1 messages of the application's until the server has
+  acknowledged them (`IOTC_QOS1_SLOTS`). On a slow link a limit in time isn't enough: a few replies at once
+  take all 4, and a reading is refused with `IOTC_E_FULL`. Let replies have half of them. What can't be
+  answered isn't done, but for the way to the safe state, and the cloud sends it again.
 - **No message lifts a limit.** It is fixed in the software. If it can be configured, the
   software has a highest value that no configuration gets past.
 - **Keep the count in storage if a restart would be the way round it.** Whoever may
@@ -139,6 +143,7 @@ be enough, at the wrong moment. So:
 - Send the same ID with another content.
 - Send it, cut the power at each step, and send it again.
 - Send a thousand commands with a thousand IDs. Is the telemetry still sent? **Is `stop` still obeyed?**
+- Do it on a slow link too: hold back the acknowledgements. Is every reading still taken?
 - Do the same with orders to restart, and with changes of the configuration.
 - Restart the device in the middle of it: does the limit hold?
 - Hold the device, and cut its connection, while an action runs: does it end by itself?
@@ -149,7 +154,7 @@ The reference applications follow these rules ([api-design.md](api-design.md), s
 
 | Rule | Where |
 |---|---|
-| Each command done once, a repeat answered the same, and the safe state always obeyed (3.2, 3.3) | `app/ref_commands.h` |
+| Each command done once, a repeat answered the same, the safe state always obeyed, and at most 2 replies waiting (3.2, 3.3) | `app/ref_commands.h` |
 | A limit for each kind, and what was refused in the log and the health report (3.3) | `app/ref_limit.h` |
 | Orders to restart and to update, limited across restarts (3.3) | `app/ref_maint.h` |
 

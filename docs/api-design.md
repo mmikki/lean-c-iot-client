@@ -8876,7 +8876,8 @@ The second step after [command-guide.md](command-guide.md), which the owner aske
 - **What is remembered:** the last 4 commands that switched the LED on, each with its ID, a hash of the whole command and its reply. The hash tells a repeat from another command with the same ID. It is no protection, and needs to be none.
 - **A ping isn't remembered.** It is a question, and a flood of them would push out what must be known.
 - **`off` isn't checked at all,** neither its ID nor a limit, as it is the LED's safe state. A repeated `off` can only switch off what somebody has switched on since. The other way round would be worse: a back end whose IDs begin again from 1 could not stop the machine.
-- **Two limits:** switching on, 10 at once and then one each 6 s; and replies, 6 at once and then one a second. The replies have one because they use the client's publish limit (MQTT-12) and the application's 8 slots together with the telemetry. Six leave it two.
+- **Two limits:** switching on, 10 at once and then one each 6 s; and replies, 6 at once and then one a second. The replies have one because they use the client's publish limit (MQTT-12) together with the telemetry.
+- **At most two replies wait for their acknowledgement.** The client has 4 places for the application's (`IOTC_QOS1_SLOTS`), and the other two are the telemetry's and the events'. While two wait, a command is neither done nor answered, but `off`, and uses nothing up. It is counted as refused.
 - **When no reply is left, nothing is done** but `off`: nobody would hear of it. The first refusal is still said, and then nothing until there is room.
 
 **Orders** (`app/ref_maint.h`):
@@ -8899,6 +8900,16 @@ The second step after [command-guide.md](command-guide.md), which the owner aske
 **The cost,** in the reference firmware: 2.0 KB of flash and 0.9 KB of RAM, most of it for the last 4 commands with their replies. The client's library doesn't grow.
 
 **The tests** set the clock in the unit tests, so they see hours pass. The system tests send a flood to the real program: before this change 7 of them failed. On the emulated board, three restarts are done and the fourth is refused, and the power fails at each flash operation that keeping an order takes. That last test found a fault in the first form of this: an order counted, but not yet noted as done, was lost, and nobody was told.
+
+**Corrected on the same day.** The first form had only the limits in time, and counted on 8 places. `test_commands.py` failed once on a slow machine, `arm64-tpm`: four replies had taken all the places, and the fifth got `IOTC_E_FULL`. Measured then, with 90 pings and more a second for 12 s:
+
+| Round trip | Replies and readings lost, before | Now |
+|---|---|---|
+| 300 ms | 3 replies | None |
+| 600 ms | 3 replies, 1 reading | None |
+| 1.5 s | 12 replies | None |
+
+A reply lost like this was one that the device had promised by doing the command. A command dropped for want of room isn't done, so the cloud's repeat finds nothing half done. A new test holds back every acknowledgement, so it doesn't depend on the machine's speed.
 
 ## 62. A limit on changes of the configuration: a proposal
 

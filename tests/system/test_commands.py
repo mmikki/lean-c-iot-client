@@ -74,9 +74,11 @@ def test_a_flood_with_new_ids_does_not_crowd_out_the_telemetry_or_the_way_to_off
             replies.append(cloud.wait_for_publish(REPLY, timeout=0.2).json())
         except ExpectationFailed:
             break
-    # Six at once, then one a second, and at most one refusal after each.
-    assert 7 <= len(replies) <= 2 * (6 + seconds + 1), len(replies)
-    assert replies[6]["error"] == "too_often"
+    # Six at once, then one a second, and at most one refusal after each. How many of them
+    # there was room for is the link's: two wait for their acknowledgement at most.
+    assert 2 <= len(replies) <= 2 * (6 + seconds + 1), len(replies)
+    assert [r["id"] for r in replies[:2]] == [0, 1] and not any("error" in r for r in replies[:2])
+    assert all(r.get("error", "too_often") == "too_often" for r in replies)
     assert switched(ready).count(True) <= 6 + seconds + 1
     logged = [e for e in ready.log_events() if e.event in ("app.command", "app.commands_refused")]
     assert len(logged) <= 3 * (6 + seconds + 1), len(logged)
@@ -85,3 +87,27 @@ def test_a_flood_with_new_ids_does_not_crowd_out_the_telemetry_or_the_way_to_off
     time.sleep(1.1)
     cloud.publish(COMMAND, ping("after"), qos=1)
     assert cloud.wait_for_publish(REPLY, timeout=5).json()["id"] == "after"
+
+
+@pytest.mark.emqx
+def test_on_a_slow_link_the_replies_leave_the_telemetry_its_places(device, link, broker, cloud):
+    """The client has four for messages that wait for their acknowledgement. Two
+    replies take two, however fast the commands come. What can't be answered
+    isn't done, but for off, and the cloud sends it again."""
+    device.start("--io", "sim", "--publish-every", 1000)
+    device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
+    first = cloud.wait_for_publish(TELEMETRY).json()["seq"]
+    link.hold("to_server")   # what the device sends is on its way, and nothing of it acknowledged
+    for n in range(8):   # fewer than the broker sends without an acknowledgement
+        cloud.publish(COMMAND, led(n, True), qos=1)
+    cloud.publish(COMMAND, led("stop", False), qos=1)
+    device.wait_for_log("app.led", on=False)
+    assert switched(device) == [True, True, False]
+    time.sleep(1.5)   # one or two readings, for the two places left
+    assert not device.log_events("app.not_published")
+    link.release()
+
+    assert [cloud.wait_for_publish(REPLY).json() for _ in range(2)] == [led(0, True), led(1, True)]
+    assert [cloud.wait_for_publish(TELEMETRY).json()["seq"] for _ in range(3)] == [first + n for n in (1, 2, 3)]
+    cloud.publish(COMMAND, led(7, True), qos=1)
+    assert cloud.wait_for_publish(REPLY).json() == led(7, True)

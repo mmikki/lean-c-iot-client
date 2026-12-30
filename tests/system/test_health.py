@@ -83,7 +83,7 @@ def test_what_was_refused_for_its_limit_is_a_problem(device, link, handler, clou
         problems = {p["code"]: p.get("count", 1) for p in report(cloud, handler).get("problems", [])}
         if "commands_refused" in problems:
             break
-    assert problems["orders_refused"] == 1 and 40 <= problems["commands_refused"] <= 44, problems
+    assert problems["orders_refused"] == 1 and 40 <= problems["commands_refused"] <= 48, problems
 
 
 def test_the_cloud_sets_the_interval(device, link, handler, cloud, tmp_path):
