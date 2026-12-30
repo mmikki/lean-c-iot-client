@@ -250,7 +250,9 @@ for (;;) {
 - **Commands come in** through a callback the application
   registered when subscribing to `c2d/SN-0001/cmd`. `iotc-ref` answers
   each on `d2c/SN-0001/reply`: a ping with its ID and uptime, any other
-  with a refusal.
+  with a refusal. For commands of your own, read
+  [command-guide.md](command-guide.md) first: each must be done once, and
+  not too often, and `iotc-ref` does neither yet.
 
 A product fills the table with its own readings, and the topic with its
 own under `d2c/{serial}/`. [api-design.md](api-design.md), section 4, has

@@ -790,6 +790,9 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
+| Each command done once, by its ID, in the reference applications (CMD-2) | A lost reply no longer means that a command is done again. It does little harm to their ping and LED, but not in what is copied from them | [command-guide.md](command-guide.md), sections 3.2 and 5 |
+| Limits on commands, and on orders to restart and update, in the reference applications (CMD-3) | Whoever may send them can no longer keep a device restarting, or crowd out its telemetry | [command-guide.md](command-guide.md), section 3.3; [maintenance-guide.md](maintenance-guide.md), section 3 |
+| A limit on how often the client applies and stores a change of the configuration, and answers a fetch (CMD-4). A design first: it mustn't keep out the change that repairs | A back end that sends one change after the other can no longer wear out the flash | [command-guide.md](command-guide.md), section 2 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**

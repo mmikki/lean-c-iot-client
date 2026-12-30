@@ -64,7 +64,9 @@ info:
     expiry (MQTT 5's Message Expiry Interval) for while it is queued
     (cloud-guide.md, section 7). The application's own messages, which
     this document doesn't describe, come after that, on further topics
-    under `d2c/{serial}/` and `c2d/{serial}/`.
+    under `d2c/{serial}/` and `c2d/{serial}/`. The client doesn't read
+    them: the application does each command once, by its ID, and limits how
+    often it obeys (docs/command-guide.md).
 
     **Maintenance while held** (REG-15). A device held (`hold`) may need
     its software updated, or a restart, from the cloud: the application
@@ -191,7 +193,8 @@ channels:
       The application's maintenance commands, such as a software update or
       a restart, for a device the cloud holds (REG-15). The client doesn't
       read them; the application decides what each means, and checks any
-      software it is sent as it would any update. Delivered once this
+      software it is sent as it would any update. It does each order once, by
+      its ID, and limits how often (docs/command-guide.md). Delivered once this
       connection's registration is answered `hold` or `stored`; dropped
       before any answer and while refused.
     parameters:
@@ -425,11 +428,15 @@ components:
       payload:
         schemaFormat: application/schema+json;version=draft-07
         schema:
-          description: The application's. The example is the reference application's, which only logs it.
+          description: |
+            The application's. The examples are the reference applications',
+            which refuse an order without an `id`.
           type: object
       examples:
+        - name: restart
+          payload: { op: restart, id: r-17 }
         - name: update
-          payload: { op: update, version: 1.2.1 }
+          payload: { op: update, id: u-42, version: 1.2.1 }
 
   operationBindings:
     qos0:

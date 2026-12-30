@@ -73,8 +73,25 @@ Every other one is more to secure, test and keep working.
   only if the maker's signature on it is valid.
 - **Never a script or a shell command** in the message: that gives the whole
   device to whoever can publish one.
-- **Do each order once.** Give it an ID, and keep the last one done in
+- **Do each order once.** Give it an ID, and keep the last ones done in
   storage. With QoS 1 the same message can come again.
+- **Limit how often an order restarts the device,** whatever its ID. The ID
+  stops only the same order. Whoever may publish maintenance, or a fault in the
+  back end, can send a new ID each time. The device then never does its work,
+  wears out its flash and empties its battery. So:
+  - Do the first at once, as it may be the cure, and make the next ones rarer,
+    as the monitor does (section 5).
+  - Keep the count in storage, or the restart clears it. Without storage, refuse
+    an order that comes soon after a start, such as within ten minutes.
+  - Only time without such an order clears the count, never a message.
+  - Refuse what comes too early, rather than keep it for later. Say so in the
+    health report, which a held device may send too.
+  - Give updates a limit of their own. Each one downloads and writes the whole
+    software, but with one limit for both, someone could use it up with restarts
+    to keep a repair away.
+
+  [command-guide.md](command-guide.md) has the same two rules, once and not too
+  often, for your own commands.
 - **Refuse what isn't understood,** and log it.
 
 ## 4. A restart that works on a device in a very bad state
@@ -338,6 +355,8 @@ An update path that is tested only when all is well isn't tested. At least:
   back by itself?
 - update and restart while the device is held;
 - send the same order twice, and an expired one;
+- send a hundred orders to restart, each with a new ID: how often does the device
+  restart, and can it still be updated?
 - with a system monitor: stop only the cloud's answers for a simulated month,
   and count the restarts. Then hold and refuse the device: it never restarts for
   that. And break only the device's side: it comes back.
@@ -352,6 +371,9 @@ An update path that is tested only when all is well isn't tested. At least:
 | The handler left first, the outputs safe, a stop with a time limit (sections 4 and 7) | the main loops of `app/iotc_ref.c` and `app/freertos/iotc_ref_fw.c` |
 | Watchdogs, fed only by real work (section 4) | `app/linux/ref_notify.h` and `iotc-ref.service`; `boards/mps2-an386/board.h` |
 | The reason, and the order, in the next registration | the same; [api-design.md](api-design.md), section 35 |
+
+**It has no limit on how often an order restarts the device, and knows only the last order done**
+(section 3): add both when you copy it. They are open work (CMD-3).
 
 On Linux, the program that faces the network has no right to reboot: it ends
 with exit code 3, and its systemd unit reboots the system. Both are tested
