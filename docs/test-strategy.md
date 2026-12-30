@@ -131,7 +131,7 @@ Examples from this project:
 | The core within MEM-2's 32 KiB | 1 (`size`) | The size is the build's, on the device's compiler and flags |
 | The event's layout on a Cortex-M4 | 1 (`tests/abi`) | A compile-time check on the device's ABI |
 | A command's reply, a malformed command refused; the limits, over hours | 2 (`test_ref_commands.c`, `test_ref_limit.c`) | Logic alone, on a clock that the test sets |
-| 500 commands at once: the telemetry still goes, and `off` is obeyed | 3 (`test_commands.py`) | Needs the client's queue and a real broker's pace |
+| 500 commands at once, and commands on a link that holds back each acknowledgement: the telemetry still goes, and `off` is obeyed | 3 (`test_commands.py`) | Needs the client's queue and a real broker's pace |
 | A lost PINGRESP ends the connection | 3 (`test_messages.py`) | Needs a real connection, with the fault injected by the harness's proxy |
 | The IDevID in a TPM's token | 3 (`tpm`), 4 (`test_tpm.py`) | tpm2-pkcs11 on a software TPM is the same token, without the Pi. Level 4 adds the kernel's driver, the unit's user and power cuts |
 | Memory not growing across reconnects (MEM-4) | 4 (`test_memory.py`) | Needs the device's own heap and stacks |

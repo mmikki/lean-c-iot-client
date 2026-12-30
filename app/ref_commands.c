@@ -192,6 +192,7 @@ ref_cmd_t ref_command(ref_commands_t *g, const uint8_t *cmd, size_t len, bool re
 {
     static const ref_limit_rule_t replies = REF_REPLIES;
     const uint32_t content = hash(cmd, len);
+    const bool room = g->waiting < REF_REPLIES_WAITING;
     const ref_done_t *before;
     command_t c;
     ref_cmd_t kind;
@@ -202,7 +203,7 @@ ref_cmd_t ref_command(ref_commands_t *g, const uint8_t *cmd, size_t len, bool re
         return REF_CMD_RETAINED;
     }
     cap = cap < REF_REPLY_MAX ? cap : REF_REPLY_MAX;   /* so that what is sent can be remembered */
-    may_reply = ref_limit_take(&g->replies, &replies, uptime_s);
+    may_reply = room && ref_limit_take(&g->replies, &replies, uptime_s);
     kind = read_command(cmd, len, io, &c);
     kind = judge(g, kind, &c, content, uptime_s, may_reply, &before);
     if (kind == REF_CMD_AGAIN) {
@@ -218,7 +219,7 @@ ref_cmd_t ref_command(ref_commands_t *g, const uint8_t *cmd, size_t len, bool re
     }
     if (may_reply) {
         g->told = false;
-    } else if (kind == REF_CMD_TOO_OFTEN && !g->told) {
+    } else if (room && kind == REF_CMD_TOO_OFTEN && !g->told) {
         g->told = true;   /* the first refusal for want of replies is still said */
     } else {
         *out_len = 0;

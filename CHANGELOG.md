@@ -20,8 +20,9 @@ the public API.
   CMD-3). A repeated command gets the first one's reply. The way to the safe state, the LED's
   `off`, is always obeyed. Orders to restart, and to update, are taken three at once, and
   then one an hour and one each 6 hours, across restarts. What is refused is a problem in
-  the health report, `commands_refused` or `orders_refused`. `app/ref_limit.h` is new, for a product to
-  copy. `iotc-ref --orders-every` is for tests.
+  the health report, `commands_refused` or `orders_refused`. At most two replies
+  wait for their acknowledgement, so the telemetry keeps its places on a slow link too.
+  `app/ref_limit.h` is new, for a product to copy. `iotc-ref --orders-every` is for tests.
 
 - **The site's state says more** (the draft for a site's gateway, `api/schemas/site/`): `away`,
   the listed devices that aren't there, and `denied`, the messages that the local broker refused.

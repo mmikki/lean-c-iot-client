@@ -164,6 +164,10 @@
 #define APP_VERSION "1.0.0"     /* the application's own, for its section */
 #endif
 
+#if REF_REPLIES_WAITING >= IOTC_QOS1_SLOTS
+#error "the replies would leave the telemetry no place (app/ref_commands.h)"
+#endif
+
 static iotc_pal_t pal;
 iotc_t client;
 static volatile sig_atomic_t stop_asked;
@@ -171,6 +175,7 @@ static volatile sig_atomic_t stop_asked;
 /* A message's buffers, the application's until its IOTC_EV_PUBLISHED. */
 typedef struct {
     bool busy;
+    bool reply;                 /* to a command */
     uint32_t id;
     uint8_t payload[PAYLOAD_MAX];
 } slot_t;
@@ -341,6 +346,17 @@ static slot_t *free_slot(void)
     return NULL;
 }
 
+/* Replies that the server hasn't acknowledged. */
+static unsigned int replies_waiting(void)
+{
+    unsigned int n = 0;
+
+    for (int i = 0; i < SLOTS; i++) {
+        n += slots[i].busy && slots[i].reply ? 1U : 0U;
+    }
+    return n;
+}
+
 /* Publish payload on topic from a slot of its own. */
 static void publish(const char *topic, const uint8_t *payload, size_t len, uint8_t q)
 {
@@ -367,6 +383,7 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
         return;
     }
     s->busy = true;
+    s->reply = topic == reply_topic;
 }
 
 static ref_uptime_t uptime;
@@ -436,10 +453,11 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
 {
     char reply[REF_REPLY_MAX];
     size_t len = 0;
-    ref_cmd_t c = ref_command(&commands, m->payload, m->payload_len, m->retain, uptime_now(), io, reply,
-                              sizeof(reply), &len);
+    ref_cmd_t c;
 
     (void)ctx;
+    commands.waiting = replies_waiting();
+    c = ref_command(&commands, m->payload, m->payload_len, m->retain, uptime_now(), io, reply, sizeof(reply), &len);
     if (c == REF_CMD_TOO_OFTEN) {
         refused(&too_many_commands, "commands_refused");
     } else {

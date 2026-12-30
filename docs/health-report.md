@@ -85,7 +85,8 @@ arrived. So a fault that comes and goes shows too.
 The reference applications have two for what they refuse as too many:
 `commands_refused` and `orders_refused` ([command-guide.md](command-guide.md),
 section 3.3). Each `count` is what was refused, and the problem ends an hour
-after the last. Look for the sender: it is a fault or an attack.
+after the last. Look for the sender: it is a fault, an attack, or a
+back end that doesn't wait for the replies on a slow link.
 
 **Rules for the numbers:**
 
