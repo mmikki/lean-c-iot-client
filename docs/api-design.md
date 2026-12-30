@@ -526,14 +526,16 @@ all. It belongs to the registration module's own line beside MEM-2
 
 ## 7. The device–cloud interface
 
-The contract between the device and the cloud is three AsyncAPI 3.0
+The contract between the device and the cloud is four AsyncAPI 3.0
 documents: their topics, who sends what, QoS, the security scheme, and
 which message answers which.
 - [api/asyncapi.yaml](../api/asyncapi.yaml): what every device has,
   registration;
 - [api/asyncapi-recon.yaml](../api/asyncapi-recon.yaml): the reconciled
   configuration model, the default;
-- [api/asyncapi-simple.yaml](../api/asyncapi-simple.yaml): the simple one.
+- [api/asyncapi-simple.yaml](../api/asyncapi-simple.yaml): the simple one;
+- [api/asyncapi-site.yaml](../api/asyncapi-site.yaml): a site's gateway, a
+  draft ([site-contract.md](site-contract.md)).
 
 A device uses the shared document and its model's. The payloads are JSON
 Schemas in [api/schemas/](../api/schemas/), in draft-07, the newest
@@ -827,7 +829,7 @@ comes up.
 |---|---|
 | Refused `mqtt` settings can't be taken back while storage is full | 37.6 |
 | Large Linux devices that forward many topics: one publish limit for all of them needs great care from the integrator. Limits or priorities for each rule may be needed | 54.5 |
-| A site behind one Linux device: the contract and a simple reference of the gateway, in lean-iot-cloud-demo. The relay is done (section 57) | [site-gateway.md](site-gateway.md), section 13 |
+| A site behind one Linux device: a simple reference of the gateway, in lean-iot-cloud-demo. The relay is done (section 57), and the contract is drafted (section 58) | [site-gateway.md](site-gateway.md), section 13 |
 | Changing the server's names while the client runs, or from the cloud, with a trial and a way back | 56.3; [site-gateway.md](site-gateway.md), section 6.2 |
 | Signed commands in two steps, first in the reference firmware | [site-gateway.md](site-gateway.md), section 7 |
 | Several pairs of namespaces in the forwarder | [site-connectivity.md](site-connectivity.md), 4.1 |
@@ -8823,3 +8825,11 @@ The first step of [site-connectivity.md](site-connectivity.md), section 7, which
 - **Checked by breaking it:** without the relay's limit for each address, with a firewall that lets everything through, and with an end that listens or connects outside the tunnel, a test fails.
 - **What the test can't show:** that the firewall alone stops routing, as routing is off in the test's namespaces too, and what section 9 of the guide lists.
 - **Nothing in the client changed.**
+
+## 58. A site gateway's contract: a draft
+
+The second step of [site-connectivity.md](site-connectivity.md), section 7. [site-contract.md](site-contract.md) explains it, for both sides, with the reasons in its section 8. The messages are in [api/asyncapi-site.yaml](../api/asyncapi-site.yaml), and the gateway's two domains, `site` and `readings`, in `schemas/recon/domains/`.
+
+- **It is a draft,** and not part of the public API ([maintaining.md](maintaining.md), section 1), until the reference site has run it.
+- **`check_api.py` and the AsyncAPI step check it** like the others. No program here speaks it, so no system test does.
+- **Nothing in the client changed.** The reference needs one thing from `iotc-ref`: an option that hands these domains to another program.

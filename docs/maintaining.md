@@ -19,7 +19,10 @@ for these, the public API:
   what every device shares, [api/asyncapi-recon.yaml](../api/asyncapi-recon.yaml),
   the configuration, and [api/asyncapi-simple.yaml](../api/asyncapi-simple.yaml),
   the simple model kept for teaching, with their schemas in
-  `api/schemas/`, which the cloud's side is built against.
+  `api/schemas/`, which the cloud's side is built against. Not yet
+  [api/asyncapi-site.yaml](../api/asyncapi-site.yaml) and its schemas,
+  `site/`, `recon/domains/site` and `recon/domains/readings`: they are a
+  draft, and may change in any release.
 - **The log events** in [log-events.md](log-events.md) and, for
   programs, [log-events.toml](log-events.toml), and the compact log's
   numbers (`pal/include/iotc_log_ids.h`), which tests and monitoring read.

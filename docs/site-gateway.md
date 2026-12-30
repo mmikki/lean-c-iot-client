@@ -132,10 +132,11 @@ sequenceDiagram
 ### 5.2 The rules of the store
 
 - **Delete only on the cloud's own answer,** sent after its database has committed. The broker's PUBACK says only that the broker has it.
-- **Every reading has a lasting ID:** the gateway's name and a counter that never starts again. The cloud keeps each ID once, so a batch may be sent again at any time.
+- **Every reading has a lasting ID:** the gateway's name, the store's own name, and a counter that never starts again. A new disk is a new store, or its first readings would pass for old ones. The cloud keeps each ID once, so a batch may be sent again at any time.
 - **Every reading has the time it was received,** from the gateway's clock, and whether that clock was set. The devices' own readings may carry none.
 - **Carry the payload as bytes** (rule 7), such as a byte string in CBOR. Our experiment read and rewrote the JSON, which a real store mustn't.
 - **Batches fit the forwarder's largest message,** 16 KiB by default. We used 14,000 bytes.
+- **New readings go before old ones,** and the old ones never fill the modem. Otherwise nobody can watch the site live after an outage ([site-contract.md](site-contract.md), section 4.7).
 - **A few batches in flight, never the whole window.** This is what leaves room for management. We used 4 of 16.
 - **A batch that the cloud refuses** is set aside and reported. Otherwise one bad reading blocks all that follow.
 - **Messages and settings of the devices never go into the store:** registrations, configuration, health, replies, firmware requests. An old registration is worse than none.
@@ -261,6 +262,8 @@ sequenceDiagram
     G->>C: the list was edited here, by this licence
     C->>G: adopted, or taken back
 ```
+
+**Its form,** and what each side does when it changes, is in [site-contract.md](site-contract.md), section 5.
 
 **Rules that keep it strong:**
 
@@ -488,7 +491,7 @@ Update the spare, move the site to it, watch it for a day, then update the other
 
 ### 9.4 What the cloud must be told
 
-What the cloud can't see, it must be told, or it controls a site it doesn't know. The site program reports, and the cloud alarms when a report doesn't come:
+What the cloud can't see, it must be told, or it controls a site it doesn't know. The site program reports, and the cloud alarms when a report doesn't come. The first four are a message of their own ([site-contract.md](site-contract.md), section 6):
 
 - the pack list and the rules that are really in use, and who edited them on site;
 - devices that were refused or are unknown, and devices that are on the list and never came;
@@ -574,7 +577,7 @@ On 2026-12-29, with release 0.8.0: the reference firmware in QEMU and `iotc-ref`
 | | What | Where |
 |---|---|---|
 | **1** | Done: the relay with an outer tunnel, [relay-guide.md](relay-guide.md) | lean-c-iot-client |
-| **2** | The contract: the site's topics, the batch and its answer, the pack list as a domain | lean-c-iot-client, `api/` |
+| **2** | The contract: the site's topics, the batch and its answer, the pack list as a domain. **Drafted:** [site-contract.md](site-contract.md) | lean-c-iot-client, `api/` |
 | **3** | The site without the store: tests 1, 4, 5 and 6 | lean-iot-cloud-demo |
 | **4** | The store: tests 2 and 3 | lean-iot-cloud-demo |
 | **Later, each by itself** | Signed commands in two steps, first in the reference firmware, as they are useful without a gateway too. Then a second gateway with VRRP. A technician's approval | Both |

@@ -104,7 +104,7 @@ app/                   the reference application: iotc-ref (reconciled)
                        and iotc-ref-simple; app/freertos/, its firmware
 api/                   the device–cloud contract: asyncapi.yaml (shared),
                        asyncapi-recon.yaml, asyncapi-simple.yaml,
-                       schemas/, check_api.py
+                       asyncapi-site.yaml (a draft), schemas/, check_api.py
 third_party/           Unity, coreJSON, coreMQTT,
                        Mbed TLS 4.1 LTS, c-ares (Linux only): fetched and
                        pinned by commit by scripts/fetch.sh (CODE-3). Not git

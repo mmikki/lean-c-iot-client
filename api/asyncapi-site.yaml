@@ -1,0 +1,259 @@
+asyncapi: 3.0.0
+
+info:
+  title: lean-c-iot-client site gateway
+  version: 0.1.0
+  description: |
+    **A draft: nothing speaks this yet.** It may change until a reference
+    site runs it (docs/site-gateway.md, section 13).
+
+    The MQTT interface between a site's gateway, a Linux device through
+    which other devices reach the cloud, and the cloud. It is written from
+    the **gateway's** point of view: `send` is gateway to cloud, `receive`
+    is cloud to gateway. docs/site-contract.md explains it and says what
+    each side must do.
+
+    **The gateway is a device too.** It registers, takes its configuration
+    and reports its health as asyncapi.yaml and asyncapi-recon.yaml say,
+    with its own serial number, `{gateway}`. All that is here goes through
+    its forwarder, below `d2c/{gateway}/fwd/` and `c2d/{gateway}/fwd/`.
+
+    **Two kinds of messages:**
+    - the devices' own, on the topics they use anywhere, with the
+      gateway's prefix (`deviceUp`, `deviceDown`);
+    - the site's: readings in batches, their answers, and the site's state.
+      `site` stands where a device's serial number would, so no device may
+      have that name.
+
+    **Two reconciled domains** on each gateway (asyncapi-recon.yaml;
+    `schemas/recon/domains/`): `site`, the pack list, which devices belong
+    to the site; and `readings`, which readings the store takes and how
+    long each may wait.
+
+    **Payloads** of the site's own messages are deterministic CBOR, of the
+    subset RCN-3 names, and every one starts with `v`. The schemas show a
+    byte string as its bytes in lower-case hex (`api/check_api.py`,
+    `cbor_as_json`).
+
+defaultContentType: application/cbor
+
+channels:
+  batch:
+    address: 'd2c/{gateway}/fwd/site/batch'
+    title: A batch of readings
+    description: At the gateway's local broker, `d2c/site/batch`.
+    parameters:
+      gateway:
+        $ref: '#/components/parameters/gateway'
+    messages:
+      batch:
+        $ref: '#/components/messages/batch'
+
+  batchAck:
+    address: 'c2d/{gateway}/fwd/site/batch/ack'
+    title: The answer to a batch
+    description: At the gateway's local broker, `c2d/site/batch/ack`.
+    parameters:
+      gateway:
+        $ref: '#/components/parameters/gateway'
+    messages:
+      batchAck:
+        $ref: '#/components/messages/batchAck'
+
+  state:
+    address: 'd2c/{gateway}/fwd/site/state'
+    title: The site's state
+    description: At the gateway's local broker, `d2c/site/state`.
+    parameters:
+      gateway:
+        $ref: '#/components/parameters/gateway'
+    messages:
+      state:
+        $ref: '#/components/messages/state'
+
+  deviceUp:
+    address: 'd2c/{gateway}/fwd/{serial}/{path}'
+    title: A device's message to the cloud
+    description: |
+      What the device sent to `d2c/{serial}/{path}` at the local broker:
+      registrations, configuration, health, replies, firmware requests.
+      Not its readings, which a batch carries, unless the site has no store.
+    parameters:
+      gateway:
+        $ref: '#/components/parameters/gateway'
+      serial:
+        $ref: '#/components/parameters/serial'
+      path:
+        $ref: '#/components/parameters/path'
+    messages:
+      device:
+        $ref: '#/components/messages/device'
+
+  deviceDown:
+    address: 'c2d/{gateway}/fwd/{serial}/{path}'
+    title: The cloud's message to a device
+    description: The device gets it on `c2d/{serial}/{path}`.
+    parameters:
+      gateway:
+        $ref: '#/components/parameters/gateway'
+      serial:
+        $ref: '#/components/parameters/serial'
+      path:
+        $ref: '#/components/parameters/path'
+    messages:
+      device:
+        $ref: '#/components/messages/device'
+
+operations:
+  sendBatch:
+    action: send
+    channel:
+      $ref: '#/channels/batch'
+    title: Send readings
+    summary: The store's readings, kept until the cloud says that it has them.
+    description: |
+      At QoS 1, a few at a time: 4 at most, so that the forwarder's window
+      keeps room for the devices' own messages. New readings go first, and
+      older ones with what is left (docs/site-contract.md, section 4.7).
+      Sent again, with the same
+      bytes, until it is answered: after 30 s, then after twice as long
+      each time, up to 15 minutes, each with some chance in it. Each copy's
+      Message Expiry Interval is the time until the next one, so an outage
+      leaves one copy waiting and not many.
+    bindings:
+      $ref: '#/components/operationBindings/qos1'
+    messages:
+      - $ref: '#/channels/batch/messages/batch'
+    reply:
+      channel:
+        $ref: '#/channels/batchAck'
+      messages:
+        - $ref: '#/channels/batchAck/messages/batchAck'
+
+  sendState:
+    action: send
+    channel:
+      $ref: '#/channels/state'
+    title: Say how the site is
+    summary: What the cloud can't see by itself.
+    description: |
+      At QoS 1: every 15 minutes, every 10 s while the site is live, and at
+      once when `active`, `list`, `readings` or `live` changes, a device is
+      refused for the first time, or the store passes 50, 80 or 100
+      percent, but not twice within 10 s. The Message Expiry Interval is
+      the time until the next one: after an outage the cloud wants the
+      present, not the past. The cloud stores it and answers nothing.
+    bindings:
+      $ref: '#/components/operationBindings/qos1'
+    messages:
+      - $ref: '#/channels/state/messages/state'
+
+  sendDeviceUp:
+    action: send
+    channel:
+      $ref: '#/channels/deviceUp'
+    title: Carry a device's message up
+    summary: Unchanged, at its own QoS, with the content type and what is left of its expiry.
+    messages:
+      - $ref: '#/channels/deviceUp/messages/device'
+
+  receiveDeviceDown:
+    action: receive
+    channel:
+      $ref: '#/channels/deviceDown'
+    title: Carry a message down to a device
+    summary: Unchanged, at its own QoS, with the content type and what is left of its expiry.
+    description: |
+      By the way that the device's latest registration came, and each with
+      an expiry, as to any device (docs/cloud-guide.md, section 7).
+    messages:
+      - $ref: '#/channels/deviceDown/messages/device'
+
+components:
+  parameters:
+    gateway:
+      description: The gateway's serial number, from its IDevID, as any device's (asyncapi.yaml).
+      examples:
+        - GW-0001
+    serial:
+      description: |
+        The serial number of a device at the site, from the IDevID that it
+        showed the local broker. Never `site`.
+      examples:
+        - SN-0001
+    path:
+      description: The rest of the device's own topic, one or more levels.
+      examples:
+        - register
+
+  messages:
+    batch:
+      name: batch
+      title: A batch of readings
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/site/batch.schema.json'
+      examples:
+        - name: two-devices
+          summary: Two readings, one of them with a content type.
+          payload:
+            v: 1
+            store: 5b1fd20c9a7e4410
+            id: 118
+            readings:
+              - [90211, SN-0001/telemetry, 1798624800125, 7b2274223a32312e357d]
+              - [90212, SN-0042/telemetry, 1798624800371, a1617419086a, application/cbor]
+
+    batchAck:
+      name: batchAck
+      title: The answer to a batch
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/site/batch-ack.schema.json'
+      examples:
+        - name: all-stored
+          payload: { v: 1, store: 5b1fd20c9a7e4410, id: 118 }
+        - name: one-refused
+          payload: { v: 1, store: 5b1fd20c9a7e4410, id: 119, refused: [{ seq: 90230, why: too_large }] }
+
+    state:
+      name: state
+      title: The site's state
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          $ref: './schemas/site/state.schema.json'
+      examples:
+        - name: catching-up
+          summary: After an outage, with a device at the door that isn't on the list.
+          payload:
+            v: 1
+            at: 1798624800000
+            active: true
+            list: d4c939d937001a2968f88687bf88f7ff
+            readings: 8a3f0c55d1e94b7726c0be19f4a7d302
+            live: true
+            devices: { connected: 36, refused: [{ serial: SN-0042, since_s: 4100, last_s: 12 }] }
+            store: { store: 5b1fd20c9a7e4410, waiting: 51840, oldest_s: 5184, delay_ms: 640, used_pct: 3, dropped: { full: 0, expired: 0, too_large: 0 }, set_aside: 1 }
+
+    device:
+      name: device
+      title: A device's message, or one to it
+      summary: Any of asyncapi.yaml's, asyncapi-recon.yaml's or the application's, untouched.
+      contentType: application/octet-stream
+      payload:
+        schemaFormat: application/schema+json;version=draft-07
+        schema:
+          description: Any payload. The gateway never reads or changes it.
+      examples:
+        - name: registration-answered
+          payload: { v: 1, req: 9c1f2a07, result: stored, time: '2026-12-30T10:00:00Z' }
+
+  operationBindings:
+    qos1:
+      mqtt:
+        qos: 1
+        retain: false
+        bindingVersion: 0.2.0
