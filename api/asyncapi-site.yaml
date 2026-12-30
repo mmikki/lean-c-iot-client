@@ -4,8 +4,9 @@ info:
   title: lean-c-iot-client site gateway
   version: 0.1.0
   description: |
-    **A draft: nothing speaks this yet.** It may change until a reference
-    site runs it (docs/site-gateway.md, section 13).
+    **A draft.** The reference site in lean-iot-cloud-demo speaks all of it
+    but the batches, and it may change until that site has a store
+    (docs/site-gateway.md, section 13).
 
     The MQTT interface between a site's gateway, a Linux device through
     which other devices reach the cloud, and the cloud. It is written from
@@ -138,11 +139,16 @@ operations:
     summary: What the cloud can't see by itself.
     description: |
       At QoS 1: every 15 minutes, every 10 s while the site is live, and at
-      once when `active`, `list`, `readings` or `live` changes, a device is
-      refused for the first time, or the store passes 50, 80 or 100
-      percent, but not twice within 10 s. The Message Expiry Interval is
-      the time until the next one: after an outage the cloud wants the
-      present, not the past. The cloud stores it and answers nothing.
+      once when `active`, `list`, `readings` or `live` changes, a device
+      comes that isn't on the list, or has a message refused, for the first
+      time, or the store passes 50, 80 or 100 percent, but not twice within
+      10 s. The Message Expiry Interval is the time until the next one:
+      after an outage the cloud wants the present, not the past. The cloud
+      stores it and answers nothing.
+
+      Sent again, as it is by then, until the local broker has a reader for
+      it: a PUBACK with reason code 16, no matching subscribers, means that
+      the forwarder wasn't there and the message is gone.
     bindings:
       $ref: '#/components/operationBindings/qos1'
     messages:
@@ -227,7 +233,7 @@ components:
           $ref: './schemas/site/state.schema.json'
       examples:
         - name: catching-up
-          summary: After an outage, with a device at the door that isn't on the list.
+          summary: After an outage. One device isn't on the list, one on it never came, one is gone, and one tried what it may not.
           payload:
             v: 1
             at: 1798624800000
@@ -235,7 +241,7 @@ components:
             list: d4c939d937001a2968f88687bf88f7ff
             readings: 8a3f0c55d1e94b7726c0be19f4a7d302
             live: true
-            devices: { connected: 36, refused: [{ serial: SN-0042, since_s: 4100, last_s: 12 }] }
+            devices: { connected: 36, refused: [{ serial: SN-0042, since_s: 4100, last_s: 12 }], away: [{ serial: SN-0017 }, { serial: SN-0008, last_s: 7400 }], denied: { count: 3, last: [SN-0023] } }
             store: { store: 5b1fd20c9a7e4410, waiting: 51840, oldest_s: 5184, delay_ms: 640, used_pct: 3, dropped: { full: 0, expired: 0, too_large: 0 }, set_aside: 1 }
 
     device:

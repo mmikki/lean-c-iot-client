@@ -61,7 +61,7 @@ together, start with [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cl
 | [docs/forwarder-guide.md](docs/forwarder-guide.md) | The forwarder, for the integrator: build, local file, local broker, sizing, diagnostics |
 | [docs/relay-guide.md](docs/relay-guide.md) | For the integrator: a site whose devices reach the cloud through one Linux device, by a relay in a WireGuard tunnel. The files are in [app/site/](app/site/), and tested |
 | [docs/site-connectivity.md](docs/site-connectivity.md) | A proposal: FreeRTOS devices that reach the cloud through one Linux device. Two designs compared, a relay and a tunnel |
-| [docs/site-gateway.md](docs/site-gateway.md) | A draft for integrators: the architecture of a site gateway, with buffering, approved devices, signed commands and a hot spare. Not built |
+| [docs/site-gateway.md](docs/site-gateway.md) | A draft for integrators: the architecture of a site gateway, with buffering, approved devices, signed commands and a hot spare. A first part is built, in lean-iot-cloud-demo |
 | [docs/site-contract.md](docs/site-contract.md) | A draft for whoever builds a site gateway or its cloud: what the two send each other. Readings in batches, thrifty or live, the list of approved devices, the site's state. With a wind power plant as the example. Only its two domains exist, in `iotc-ref` |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
 | [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons |

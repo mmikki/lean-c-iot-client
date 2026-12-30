@@ -1,6 +1,6 @@
 # A site gateway: an architecture for integrators
 
-**Status:** a draft of 2026-12-29. No product of it exists. Each part says whether it was **tried** in an experiment (section 12) or is
+**Status:** a draft of 2026-12-29. No product of it exists, and the reference (section 13) has a part of it. Each part says whether it was **tried** in an experiment (section 12) or is
 **design** only.
 
 **For** the integrator who designs a site, such as a substation or a power plant, where one or two capable Linux devices connect many
@@ -193,7 +193,7 @@ After an outage the operator then sees the present at once, and the past fills i
 
 - **Mutual TLS with the devices' IDevIDs.** Each device may use its own topics only, as the [cloud guide](cloud-guide.md), section 2, asks of a cloud's broker.
 - **Held means held here too.** A device that isn't released may register, report and be updated, and nothing else.
-- **A device that isn't on the cloud's list is refused,** and reported.
+- **A device that isn't on the cloud's list can say nothing and hear nothing,** and is reported. Let it connect all the same: refused at the door, it may wait for hours after its approval ([site-contract.md](site-contract.md), section 5.5).
 - **Limits for each device:** rate, message size, connections. In the cloud the site is one connection with one limit, so one faulty device can use up everybody's share. **Stop it here.**
 - **A short keep-alive costs nothing on the local network.** With 30 s instead of 300 s, an idle device notices a dead gateway within a minute. Only the ones that go through the modem cost data.
 - **No listener without TLS on the site's network.** The forwarder and the store use the loopback address, and each still has its own name and rules.
@@ -253,12 +253,12 @@ sequenceDiagram
     participant T as Technician
     participant C as Cloud
     D->>G: connects, proves its IDevID
-    G->>G: genuine, but not on the list: refused, and noted
+    G->>G: genuine, but not on the list: carries nothing, and notes it
     T->>G: which devices are waiting?
     G->>T: SN-0042, with its model and since when
     T->>T: compares with the label on the device
     T->>G: approve SN-0042, with a signed licence
-    D->>G: connects again, works at the site
+    D->>G: registers again within 5 minutes, works at the site
     G->>C: the list was edited here, by this licence
     C->>G: adopted, or taken back
 ```
@@ -278,7 +278,7 @@ sequenceDiagram
 Otherwise a technician must change the setting in each device. A list signed by the cloud, which a device takes from anybody, solves it as well. The standard has that too, as *vouchers*.
 
 **Tried:** Mosquitto with a list. A device that wasn't on it could connect, but all its messages were refused. Once it was added and the broker had read the list again, its messages passed, and neither
-device lost its connection. To refuse the connection itself needs one of the broker's plugins. **Design:** the list as a domain, the technician's part, and changing a device's list from the cloud. Today the application gives it to the client at the start, and a wrong one cuts the device off.
+device lost its connection. **Built** in the reference site: the list as a domain, from the cloud to the broker. **Design:** the technician's part, and changing a device's list from the cloud. Today the application gives it to the client at the start, and a wrong one cuts the device off.
 
 ### 6.3 What the two give together, and what they don't
 
@@ -494,7 +494,7 @@ Update the spare, move the site to it, watch it for a day, then update the other
 What the cloud can't see, it must be told, or it controls a site it doesn't know. The site program reports, and the cloud alarms when a report doesn't come. The first four are a message of their own ([site-contract.md](site-contract.md), section 6):
 
 - the pack list and the rules that are really in use, and who edited them on site;
-- devices that were refused or are unknown, and devices that are on the list and never came;
+- devices that aren't on the list and came, devices that are on it and never came or are gone, and messages that the local broker refused;
 - the age of the oldest reading in the store, how full it is, and what was dropped;
 - which gateway is active, since when, and why it changed;
 - logins, and the versions of the gateway's software.
@@ -546,7 +546,7 @@ On 2026-12-29, with release 0.8.0: the reference firmware in QEMU and `iotc-ref`
 | A list of approved devices at the local broker | Section 6.2 |
 | 200,000 messages of 200 bytes waiting | Mosquitto: 544 bytes of RAM each. SQLite: 228 bytes of disk each |
 
-**Not tried:** real hardware, a mobile network, real VRRP, an outage of hours, more than ten devices, a power cut, a managed cloud, signed commands, a mirrored store, the broker's key in a TPM, a technician's approval, the site program, and any attack.
+**Not tried:** real hardware, a mobile network, real VRRP, an outage of hours, more than ten devices, a power cut, a managed cloud, signed commands, a mirrored store, the broker's key in a TPM, a technician's approval, and any attack. The site program was tried later, in the reference ([site-contract.md](site-contract.md), section 10).
 
 ## 13. A reference solution: a proposal
 
@@ -578,6 +578,6 @@ On 2026-12-29, with release 0.8.0: the reference firmware in QEMU and `iotc-ref`
 |---|---|---|
 | **1** | Done: the relay with an outer tunnel, [relay-guide.md](relay-guide.md) | lean-c-iot-client |
 | **2** | The contract: the site's topics, the batch and its answer, the pack list as a domain. **Drafted:** [site-contract.md](site-contract.md) | lean-c-iot-client, `api/` |
-| **3** | The site without the store: tests 1, 4, 5 and 6. **First part done:** `iotc-ref --site-dir` leaves the site's domains in files | lean-c-iot-client, lean-iot-cloud-demo |
+| **3** | The site without the store: tests 1, 4, 5 and 6. **Done:** `iotc-ref --site-dir` leaves the site's domains in files, and the demo's [site.md](https://github.com/mmikki/lean-iot-cloud-demo/blob/main/docs/site.md) describes the rest | lean-c-iot-client, lean-iot-cloud-demo |
 | **4** | The store: tests 2 and 3 | lean-iot-cloud-demo |
 | **Later, each by itself** | Signed commands in two steps, first in the reference firmware, as they are useful without a gateway too. Then a second gateway with VRRP. A technician's approval | Both |

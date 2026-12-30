@@ -1,6 +1,6 @@
 # A site gateway and the cloud: the contract
 
-**Status:** a draft of 2026-12-30, for the owner to read. Of all this, only the two domains exist, in `iotc-ref`, and it may change until the reference site runs it ([site-gateway.md](site-gateway.md), section 13). Section 10 says what was tried.
+**Status:** a draft of 2026-12-30. The reference site in [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cloud-demo) runs all of it but the store, and it may change until that is there too ([site-gateway.md](site-gateway.md), section 13). Section 10 says what was tried.
 
 **For** whoever builds either side: the programs on a site's gateway, or the part of the cloud that talks to them, the *site service*. You have read [site-gateway.md](site-gateway.md), which says why a site has a gateway and how its parts work. This document says what the two sides send each other, and what each must do.
 
@@ -12,7 +12,7 @@ The messages are in [asyncapi-site.yaml](../api/asyncapi-site.yaml), and their s
 - **Readings** go in batches. The gateway keeps each until the cloud answers that its database has it. A reading may come twice, and has a number, so the cloud can keep it once.
 - **It is thrifty or fast, as you ask.** Normally readings wait until a batch is worth sending. While the site is *live*, they reach the cloud within a second or so, also when an outage has left a backlog.
 - **The pack list** says which devices belong to the site. It is a configuration domain on the gateway, `site`. A new device is limited until the cloud releases it.
-- **The site's state** says what the cloud can't see: who was refused, how full the store is, which list is in use.
+- **The site's state** says what the cloud can't see: who isn't on the list, who never came, how full the store is, which list is in use.
 
 **The client doesn't change for this.** The gateway needs a store and a site program, and the cloud needs a site service.
 
@@ -28,7 +28,7 @@ With the forwarder's local namespaces set to `d2c/` and `c2d/`:
 | Its answer | `c2d/site/batch/ack` | `c2d/GW-0001/fwd/site/batch/ack` |
 | The site's state | `d2c/site/state` | `d2c/GW-0001/fwd/site/state` |
 
-**No device may be called `site`.** The list's schema refuses that name, and a device that isn't on the list isn't let in.
+**No device may be called `site`.** The list's schema refuses that name, and a device that isn't on the list can say nothing.
 
 ### 2.1 The forwarder's rules
 
@@ -57,12 +57,13 @@ The cloud gives them, as to any forwarder. For a site whose devices use the refe
 |---|---|---|
 | A **limited** device | `register`, `cfg/...`, `health`, `fw/get`, below `d2c/` and its own name | Its own `c2d/...` |
 | A **released** device | Everything below `d2c/` and its own name | The same |
+| A device that **isn't on the list** | Nothing | Nothing. But its subscriptions are granted (5.5) |
 | The **forwarder** | `c2d/#` | The topics of its rules, no more. Then the broker doesn't send it the readings at all |
 | The **store** | `d2c/site/batch` | The readings' topics, `c2d/site/batch/ack` |
 | The **site program** | `d2c/site/state` | Nothing of the devices |
 | A **program that reads another system,** such as the plant's control system | `d2c/GW-0001/plant/...`, below the gateway's own name | Nothing |
 
-A limited device is what the [cloud guide](cloud-guide.md), section 2, means by it. The site program writes the first two rows from the pack list.
+A limited device is what the [cloud guide](cloud-guide.md), section 2, means by it. The site program writes the first three rows from the pack list.
 
 **What has no certificate speaks as the gateway.** A control system's values come from the gateway's own program, so they carry the gateway's name, and the cloud knows whose word it is. Never give them a device's name.
 
@@ -191,7 +192,7 @@ The domain `site`, on each gateway ([its schema](../api/schemas/recon/domains/si
 |---|---|---|
 | New, or held | `{}` | Limited |
 | Released | `{ "released": true }` | All its own topics |
-| Shut out, or another site's | Not there | Refused, and its connection ended |
+| Shut out, another site's, or not known yet | Not there | It can say nothing and hear nothing. When it is taken off the list, its connection ends |
 
 - **Limited is what you get by saying nothing,** as in the cloud. A technician adds a device as `{}`. Only the cloud releases it.
 - **A gateway refuses a list without its own name.** So a list sent to the wrong site does nothing.
@@ -228,19 +229,37 @@ A local edit with a licence for the domain `site`. It is a whole new list, with 
 
 | It has | It does |
 |---|---|
-| The empty map, and never had a list | Lets nobody in |
+| The empty map, and never had a list | Lets no device say anything |
 | The empty map, but had a list before | **Goes on with the last one,** and names it in its state. Its storage was damaged or reset, and the cloud sends the list again as soon as it is there |
-| A list without devices | Lets nobody in. This is how the cloud empties a site on purpose |
+| A list without devices | The same. This is how the cloud empties a site on purpose |
 
 The client starts a damaged domain again from the empty map ([config-reconciliation.md](config-reconciliation.md), section 2.5). So the last list must also be kept outside the client, or a damaged record stops a site that is offline. `iotc-ref` does it: it leaves the list in a file, and an empty map doesn't touch that file. The same holds for `readings`.
 
+### 5.5 A device that isn't on the list
+
+**Let it connect, grant its subscriptions, and deliver nothing.** Then it works within 5 minutes of its approval, by itself. It is connected already, and sends its registration again and again until somebody answers, with 5 minutes at most between two.
+
+The two stricter ways look safer, but the client takes each for a refusal and waits (CONN-9, CONN-10). A technician who has just approved the device would stand beside it and see nothing happen:
+
+| At the door | After the approval, with the client's defaults |
+|---|---|
+| Its subscription is refused | It doesn't register until 10 minutes after the refusal, not even on a new connection |
+| Its connection is refused | The wait doubles each time, from 10 minutes to 6 hours |
+
+**Nothing is lost by it.** Such a device has a genuine certificate, and what it sends reaches nobody. Limit how many may be connected, as for all devices.
+
+**With Mosquitto 2.0** and its dynamic security plugin this takes a second file of rules, `acl_file`, with the one line `pattern deny #`. Mosquitto asks that file about messages only, and grants every subscription.
+
 ## 6. The site's state
 
-Every 15 minutes, every 10 s while the site is live, and at once when something in it changes that matters:
+Every 15 minutes, every 10 s while the site is live, and at once when something in it changes that matters ([asyncapi-site.yaml](../api/asyncapi-site.yaml) says what):
 
 ```text
 { "v": 1, "at": 1798624800000, "active": true, "list": h'd4c939d9…', "readings": h'8a3f0c55…', "live": true,
-  "devices": { "connected": 36, "refused": [ { "serial": "SN-0042", "since_s": 4100, "last_s": 12 } ] },
+  "devices": { "connected": 36,
+               "refused": [ { "serial": "SN-0042", "since_s": 4100, "last_s": 12 } ],
+               "away": [ { "serial": "SN-0017" }, { "serial": "SN-0008", "last_s": 7400 } ],
+               "denied": { "count": 3, "last": [ "SN-0023" ] } },
   "store": { "store": h'5b1fd20c9a7e4410', "waiting": 51840, "oldest_s": 5184, "delay_ms": 640,
              "used_pct": 3, "dropped": { "full": 0, "expired": 0, "too_large": 0 }, "set_aside": 1 } }
 ```
@@ -251,8 +270,13 @@ Every 15 minutes, every 10 s while the site is live, and at once when something 
 | `list`, `readings` | Compares them with what it sent. Different for longer than a minute: the gateway has them, but doesn't use them |
 | `live`, `delay_ms` | Knows whether live is really live. The cloud also sees it by itself: the time now, less the reading's |
 | `refused` | Shows the devices at the door, so that somebody can approve them. At most 32: anybody with a genuine device could fill it |
+| `away` | Shows the listed devices that aren't there. One without `last_s` never came: it wasn't installed, or it can't reach the gateway. At most 32, those first |
+| `denied` | Alarms when `count` rises. A listed device sent what it may not: it is faulty, or somebody else's now. `last` names up to 8 |
 | `store` | Alarms on `oldest_s`, `used_pct`, any `set_aside`, and any `dropped` that rises |
 
+- **Send it until somebody has taken it.** Just after a restart of the local broker, the forwarder may not be back yet, and the message is lost without an error. Mosquitto tells the sender in its PUBACK: reason code 16, no matching subscribers. Then send the state again a second or a few later, as it is by then. Otherwise the cloud waits up to 15 minutes for it, and with it each device that it is about to release (5.2).
+- **Leave `denied` out if you can't count.** Mosquitto 2.0 names a refused message only in its log, at the level `debug`, and not in the topics below `$SYS`. The cloud must not read a missing `denied` as none.
+- **Two devices with one identity** have no field. The cloud sees them by itself: each time one pushes the other out, that one connects and registers again, without end.
 - **No state for 40 minutes is an alarm** while the gateway is connected: the site program stands still.
 - **It isn't the gateway's health report.** That one comes from the client in the gateway, and says how the gateway itself is. This one comes from another program and says how the site is. Either may stop while the other goes on.
 - **It is a report, not a proof** ([site-gateway.md](site-gateway.md), section 9.4).
@@ -263,7 +287,7 @@ Every 15 minutes, every 10 s while the site is live, and at once when something 
 |---|---|
 | **The cloud has no site service** | Nothing is answered. The devices stay unregistered, and the store keeps everything. Safe, but it looks like a fault |
 | **The gateway isn't released** in the cloud | Its forwarder carries nothing, so the whole site waits |
-| **The site has no store** | A rule for the readings takes its place. They then go one by one, at once, but only about 50 a second at a round trip of 300 ms, and they are lost when the broker's queue is full |
+| **The site has no store** | A rule for the readings takes its place. They then go one by one, at once, but only about 50 a second at a round trip of 300 ms. In an outage they wait in the local broker, and are lost when its queue is full. The cloud sees only when they arrived, not when the gateway got them |
 | **A later version of a message** | New versions come to the cloud first, then to the gateways. A store whose batches aren't understood keeps them |
 
 ## 8. What was decided, and why
@@ -278,6 +302,7 @@ Every 15 minutes, every 10 s while the site is live, and at once when something 
 | Unknown devices' readings are kept apart | Refused | A refusal can't be undone when the technician was right |
 | `{}` means limited | Listed means released | A mistake then locks out, and doesn't let in |
 | One list for the cloud and the technician | A second one for the technician's additions | The configuration model already says who changed what, and what to do about it |
+| A device that isn't on the list may connect | Refused at the door | It works minutes after its approval, not hours (5.5) |
 | A message of its own for the site's state | A section in the health report | Two programs, and the health report's 1,200 bytes |
 
 **Left out on purpose:** recordings, such as a minute of raw vibration, which are files and need another way; compression, which can come with version 2; signed commands, which need nothing from this contract, as they are the devices' own messages; the copy between two stores; the licence's format, which is the integrator's.
@@ -333,6 +358,18 @@ On 2026-12-30, with `iotc-ref` and its forwarder from the main branch, Mosquitto
 | Both domains with `iotc-ref --site-dir`, in the system tests | A list of 680 devices arrives whole, 16 KiB. Another site's list and a filter `+/#` are refused, and the last files stay, also when the kept domains are lost |
 | The size of a reading in a batch | Section 8's figure. Calculated |
 
-**Not tried:** a real mobile network, with its losses and its changes of cell; the time that the cloud's database and web page need; programs that carry out the two domains; a real store or site service; the site's state; and anything of section 5.3. The reference site is there to try them.
+**Then the reference site was built** in lean-iot-cloud-demo, without the store: the real firmware, `iotc-ref`, Mosquitto 2.0.21 with its dynamic security plugin, a site program, and the site service in the cloud.
 
-**For the reference site,** `iotc-ref --site-dir DIR` takes both domains from the cloud, checks them, and leaves each in a file, `site.cbor` and `readings.cbor`, exactly as the cloud sent it. The hash of a file is then the one that the site's state names.
+| Tried | Result |
+|---|---|
+| A device that isn't on the list, its subscription refused | It didn't register for ten minutes, also once it was on the list, and on a new connection too |
+| The same, its subscription granted (5.5) | It hears nothing. Once it is on the list, its next registration passes |
+| A device taken off the list | Its connection ends at once. The others' go on |
+| `stored` after the list (5.2), with the site program stopped | The device stays held until the program is back |
+| No list any more, and the local broker restarted (5.4) | The site goes on with its last list |
+| The site's state, sent just after a restart of the local broker | Lost, with reason code 16. Sent again, it arrives |
+| Readings without a store, one a second, the link cut for 75 s | None of 106 was lost. The 74 from the cut came within a second after it, all with that time |
+
+**Not tried:** a real mobile network, with its losses and its changes of cell; the time that the cloud's database and web page need; a real store, so the domain `readings` and all of section 4 with one; `away` and `denied`, which the reference site doesn't send yet; and anything of section 5.3.
+
+**For a site's programs,** `iotc-ref --site-dir DIR` takes both domains from the cloud, checks them, and leaves each in a file, `site.cbor` and `readings.cbor`, exactly as the cloud sent it. The hash of a file is then the one that the site's state names.

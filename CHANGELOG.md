@@ -23,8 +23,16 @@ the public API.
   the health report, `commands_refused` or `orders_refused`. `app/ref_limit.h` is new, for a product to
   copy. `iotc-ref --orders-every` is for tests.
 
+- **The site's state says more** (the draft for a site's gateway, `api/schemas/site/`): `away`,
+  the listed devices that aren't there, and `denied`, the messages that the local broker refused.
+  Both are optional. A cloud must know them before a gateway sends them.
+
 ### Changed
 
+- **The site contract, after the first site that runs it:** a device that isn't on the list may
+  connect and subscribe, and gets nothing. Then it works within 5 minutes of its approval. The
+  site's state is sent again until somebody has taken it
+  ([docs/site-contract.md](docs/site-contract.md), sections 5.5 and 6).
 - **The reference applications refuse a command without an `id`** as malformed, never do a
   retained one, and restart without storage only once they have run for 10 minutes. The client
   doesn't change.
