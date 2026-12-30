@@ -44,7 +44,9 @@ def start(device) -> None:
 
 def replies_until_pong(cloud, ident: str, case: str = "", timeout: float = 20) -> list[dict]:
     """Ask for ping(ident), and again every 5 s, as a flood of replies may
-    fill the application's slots. What the device replied before it."""
+    fill the application's slots. What the device replied before it. Then the
+    time that gives those replies back: 6 at once, and one a second
+    (app/ref_commands.c)."""
     before = []
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -55,8 +57,12 @@ def replies_until_pong(cloud, ident: str, case: str = "", timeout: float = 20) -
                 reply = cloud.wait_for_publish(REPLY, timeout=left)
             except ExpectationFailed:
                 break
+            if reply.json() == {**ping(ident), "error": "too_often"}:  # the case used up the replies
+                time.sleep(1.1)
+                break
             if reply.json().get("id") == ident:
                 pong(reply, ident)
+                time.sleep(1.1 * min(1 + len(before), 6))
                 return before
             before.append(reply.json())
     pytest.fail(f"{case}: no answer to ping {ident} in {timeout:g} s, but {before[-3:]}")

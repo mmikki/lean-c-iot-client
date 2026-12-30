@@ -121,7 +121,7 @@ def test_sends_its_readings_a_press_and_switches_its_led(device, link, broker, c
     cloud.publish(COMMAND, {"do": "led", "id": 8, "on": True}, qos=1)
     device.wait_for_log("app.led", on=True)
     assert cloud.wait_for_publish(REPLY).json() == {"do": "led", "id": 8, "on": True}
-    cloud.publish(COMMAND, {"do": "led", "on": "off"}, qos=1)
+    cloud.publish(COMMAND, {"do": "led", "id": 9, "on": "off"}, qos=1)
     assert cloud.wait_for_publish(REPLY).json() == {"error": "malformed"}
     assert [e.get("on") for e in device.log_events("app.led")] == [True]
     assert device.stop(timeout=10).code == 0
@@ -137,13 +137,13 @@ def test_a_device_taken_out_of_service_switches_its_led_off(word, event, device,
     registration = handler.registration(timeout=20)
     handler.ack(registration["req"])
     device.wait_for_log("app.registered")
-    cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+    cloud.publish(COMMAND, {"do": "led", "id": "on", "on": True}, qos=1)
     device.wait_for_log("app.led", on=True)
 
     handler.ack(registration["req"], word, "taken out of service")
     device.wait_for_log("app.led", on=False)   # at once, before it logs why
     device.wait_for_log(event)
-    cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+    cloud.publish(COMMAND, {"do": "led", "id": "on", "on": True}, qos=1)
     device.wait_for_log("mqtt.gated")
     device.expect_no_log("app.led", duration=0.5)
 

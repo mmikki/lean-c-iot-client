@@ -88,6 +88,7 @@ def test_what_needs_no_download_asks_for_none(updatable):
     for n, version in enumerate(("0.9.0", "1.0", "01.1.0", "1.1.0-rc1", "300.0.0"), start=2):
         updatable.order(version, f"u-{n}")
         refused(updatable, version, id=f"u-{n}")
+        time.sleep(1.1)  # each counts, and with orders_every=1 a second gives one back
     assert not updatable.pieces.asked
     updatable.order("7.7.7", "u-9")  # nobody has it
     refused(updatable, "7.7.7", "failed", "u-9")

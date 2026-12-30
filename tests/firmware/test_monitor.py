@@ -30,7 +30,7 @@ def test_silence_restarts_the_board_ever_more_seldom_until_an_answer(
     assert "monitor" not in registered(device, handler, mark, journal)["app"]
     for _ in range(3):
         cloud.publish(CHECK_ACK, cloud.wait_for_publish(CHECK, 10).json(), qos=1)
-    cloud.publish(COMMAND, {"do": "led", "on": True}, qos=1)
+    cloud.publish(COMMAND, {"do": "led", "id": "on", "on": True}, qos=1)
     device.wait_for_log("app.led", on=True)
 
     mark = journal.last_seq

@@ -20,6 +20,7 @@
  *            [--io sim] [--io-fail-every N] [--update-socket PATH]
  *            [--monitor-check S] [--monitor-record PATH] [--health]
  *            [--modem DEVICE] [--publish-limit MESSAGES[,BYTES]]
+ *            [--orders-every S]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
@@ -81,6 +82,10 @@
  * Of a system on trial it tells iotc-update that it works, once the
  * registration is answered and maintenance is subscribed to: then it can be
  * updated again (docs/api-design.md, section 38).
+ *
+ * --orders-every S: after the first three, an order to restart, and one to
+ * update, is taken each S seconds, instead of each hour and each 6 hours
+ * (app/ref_maint.h). For tests. The cloud can't set it.
  *
  * --monitor-check S asks the cloud every S seconds whether it still hears
  * the device: {"id":"5f3a90c1"} on d2c/{serial}/check, answered with the same on
@@ -365,6 +370,61 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
 }
 
 static ref_uptime_t uptime;
+static ref_commands_t commands;      /* the last ones done, and their limits */
+static ref_refused_t too_many_commands;
+static ref_refused_t too_many_orders;
+
+static uint32_t uptime_now(void)
+{
+    return ref_uptime_s(&uptime, pal_now_ms(&pal));
+}
+
+/* What is refused for its limit: a problem in the health report, until none
+ * has been for an hour, and its count in the log. */
+static void log_refused(uint32_t now_s)
+{
+    if (ref_refused_log(&too_many_commands, now_s)) {
+        app_log("warn", "commands_refused", "\"since_start\":%u", too_many_commands.count);
+    }
+    if (ref_refused_log(&too_many_orders, now_s)) {
+        app_log("warn", "orders_refused", "\"since_start\":%u", too_many_orders.count);
+    }
+}
+
+/* Nothing else may wake the loop when a flood has ended: its count is still
+ * to be logged. */
+static uint32_t log_by(uint32_t now, uint32_t next)
+{
+    const bool more = too_many_commands.count != too_many_commands.logged ||
+                      too_many_orders.count != too_many_orders.logged;
+
+    return more && (int32_t)(now + 1000U - next) < 0 ? now + 1000U : next;
+}
+
+static void refused(ref_refused_t *what, const char *code)
+{
+    const uint32_t now_s = uptime_now();
+
+    if (health != NULL) {
+        (void)iotc_health_problem(health, code, true);
+    }
+    ref_refused_now(what, now_s);
+    log_refused(now_s);
+}
+
+static void look_at_refused(uint32_t now_s)
+{
+    const bool commands_over = ref_refused_over(&too_many_commands, now_s);
+    const bool orders_over = ref_refused_over(&too_many_orders, now_s);
+
+    log_refused(now_s);
+    if (commands_over && health != NULL) {
+        (void)iotc_health_problem(health, "commands_refused", false);
+    }
+    if (orders_over && health != NULL) {
+        (void)iotc_health_problem(health, "orders_refused", false);
+    }
+}
 
 static void on_led(bool on)
 {
@@ -376,13 +436,17 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
 {
     char reply[REF_REPLY_MAX];
     size_t len = 0;
-    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), io,
-                              reply, sizeof(reply), &len);
+    ref_cmd_t c = ref_command(&commands, m->payload, m->payload_len, m->retain, uptime_now(), io, reply,
+                              sizeof(reply), &len);
 
     (void)ctx;
-    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
-            escaped(m->topic, m->topic_len), m->payload_len, m->qos, m->dup ? "true" : "false",
-            ref_command_name(c));
+    if (c == REF_CMD_TOO_OFTEN) {
+        refused(&too_many_commands, "commands_refused");
+    } else {
+        app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
+                escaped(m->topic, m->topic_len), m->payload_len, m->qos, m->dup ? "true" : "false",
+                ref_command_name(c));
+    }
     if (len != 0U) {
         publish(reply_topic, (const uint8_t *)reply, len, 1);
     }
@@ -394,10 +458,18 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
  * taken. */
 static void on_maintenance(void *ctx, const iotc_rx_msg_t *m)
 {
-    const char *order = registering ? ref_order_name(ref_maint_order(&maint, m->payload, m->payload_len, m->retain))
-                                    : "unregistered";
+    const char *order = "unregistered";
 
     (void)ctx;
+    if (registering) {
+        const ref_order_t o = ref_maint_order(&maint, m->payload, m->payload_len, m->retain, uptime_now());
+
+        if (o == REF_ORDER_TOO_OFTEN) {
+            refused(&too_many_orders, "orders_refused");
+            return;
+        }
+        order = ref_order_name(o);
+    }
     app_log("info", "maintenance", "\"topic\":\"%s\",\"bytes\":%zu,\"qos\":%u,\"order\":\"%s\"",
             escaped(m->topic, m->topic_len), m->payload_len, m->qos, order);
 }
@@ -570,7 +642,7 @@ static void look_at_update(uint32_t now, uint32_t *next)
     switch (ref_update_poll(&update, now, next)) {
     case REF_UPD_TAKEN:
         app_log("info", "updating", "\"order\":\"%s\",\"version\":\"%s\",\"kept\":%s", maint.update_id, maint.version,
-                ref_maint_taken(&maint, client.pal) == IOTC_OK ? "true" : "false");
+                ref_maint_taken(&maint, client.pal, uptime_now()) == IOTC_OK ? "true" : "false");
         break;
     case REF_UPD_NOT_TAKEN:
         app_log("warn", "update_not_taken", "\"order\":\"%s\"", maint.update_id);
@@ -580,8 +652,7 @@ static void look_at_update(uint32_t now, uint32_t *next)
         app_log("info", "update", "\"order\":\"%s\",\"version\":\"%s\",\"result\":\"%s\"", update.rec.id,
                 update.rec.version, upd_state_name(update.rec.state));
         if (update.rec.state == UPD_RESTART) {
-            memcpy(maint.next, update.rec.id, sizeof(maint.next));   /* as if ordered to restart */
-            maint.asked = true;
+            ref_maint_restart(&maint, update.rec.id);
         } else if (update.rec.state != UPD_INSTALLING) {
             register_again = true;
         }
@@ -892,6 +963,7 @@ int main(int argc, char **argv)
         { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' },
         { "modem", required_argument, NULL, 'Q' }, { "publish-limit", required_argument, NULL, 'V' },
         { "server-name", required_argument, NULL, 'n' }, { "site-dir", required_argument, NULL, 'Z' },
+        { "orders-every", required_argument, NULL, 'j' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
@@ -916,6 +988,7 @@ int main(int argc, char **argv)
     const char *update_socket = NULL;
     const char *monitor_record = NULL;
     uint32_t check_every_s = 0;
+    uint32_t orders_every_s = 0;            /* 0: ref_maint.h's */
     bool asks = false;
     bool reports_health = false;
     const char *modem_port = NULL;
@@ -990,6 +1063,7 @@ int main(int argc, char **argv)
         case 'I': io_kind = optarg; break;
         case 'Y': update_socket = optarg; break;
         case 'J': check_every_s = number(optarg); asks = true; break;
+        case 'j': orders_every_s = number(optarg); break;
         case 'O': monitor_record = optarg; break;
         case 'H': reports_health = true; break;
         case 'Q': modem_port = optarg; break;
@@ -1064,6 +1138,9 @@ int main(int argc, char **argv)
     if (registering && ref_maint_start(&maint, &pal)) {
         iotc_pal_linux_set_boot_reason(&pal, "reset");   /* ordered; otherwise the program can't tell */
     }
+    if (registering && orders_every_s != 0U) {
+        ref_maint_every(&maint, orders_every_s);
+    }
     if (ref_heard_open(asks, monitor_record, &monitored)) {
         iotc_pal_linux_set_boot_reason(&pal, "reset");
     }
@@ -1130,22 +1207,26 @@ int main(int argc, char **argv)
     telemetry.at = pal_now_ms(&pal);   /* the clock may be past 2^31 ms: never compare with 0 */
     next_feed = telemetry.at;
     ref_uptime_start(&uptime, telemetry.at);
+    ref_commands_start(&commands, 0U);
     ref_check_start(&check, check_every_s, 0U);
 
     for (;;) {
         uint32_t now = pal_now_ms(&pal);
 
-        (void)ref_uptime_s(&uptime, now);   /* at least every 49 days, for its clock's wrap */
+        look_at_refused(ref_uptime_s(&uptime, now));   /* at least every 49 days, for its clock's wrap */
 
         if (maint.asked && !stopping) {
-            iotc_status_t kept;
+            bool kept;
 
-            ref_io_safe(io);
-            kept = ref_maint_done(&maint, &pal, true);   /* before the restart: never twice */
-            app_log(kept == IOTC_OK ? "info" : "warn", "restarting", "\"order\":\"%s\",\"kept\":%s", maint.next,
-                    kept == IOTC_OK ? "true" : "false");
-            restarting = true;   /* kept or not: full storage may be what the restart is for */
-            stop_asked = 1;
+            if (ref_maint_done(&maint, &pal, true, uptime_now(), &kept)) {   /* before the restart: never twice */
+                app_log(kept ? "info" : "warn", "restarting", "\"order\":\"%s\",\"kept\":%s", maint.next,
+                        kept ? "true" : "false");
+                restarting = true;   /* kept or not: full storage may be what the restart is for */
+                stop_asked = 1;      /* which switches the LED off */
+            } else {
+                refused(&too_many_orders, "orders_refused");
+                app_log("warn", "order_not_kept", "\"order\":\"%s\"", maint.next);
+            }
         }
         if (register_again && !stopping && iotc_state(&client) != IOTC_IDLE && reg_answered) {
             register_again = false;
@@ -1208,7 +1289,7 @@ int main(int argc, char **argv)
         if ((maint.asked || register_again || (reconnecting && iotc_state(&client) == IOTC_IDLE)) && !stopping) {
             next = now;   /* the step brought an order: at once */
         }
-        pal_wait(&pal, next, iotc_wait_for(&client));
+        pal_wait(&pal, log_by(now, next), iotc_wait_for(&client));
     }
     {
         iotc_stats_t st;

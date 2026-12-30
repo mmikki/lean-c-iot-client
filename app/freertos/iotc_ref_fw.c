@@ -137,7 +137,8 @@ enum {
     TAG_CHIP_CUT,               /* u32: TEST ONLY, cut the power at that operation on the chip's flash */
     TAG_FETCH_LIMIT,            /* u32, s: TEST ONLY; default an hour: how long an update's download may take */
     TAG_HEALTH,                 /* u32: 1 for the health report */
-    TAG_SERVER_NAME             /* a name the broker's certificate may have, instead of TAG_HOST's; repeated */
+    TAG_SERVER_NAME,            /* a name the broker's certificate may have, instead of TAG_HOST's; repeated */
+    TAG_ORDERS_EVERY            /* u32, s: TEST ONLY, as iotc-ref --orders-every */
 };
 
 #define MAX_ANCHORS 4
@@ -364,6 +365,61 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
 }
 
 static ref_uptime_t uptime;
+static ref_commands_t commands;      /* the last ones done, and their limits */
+static ref_refused_t too_many_commands;
+static ref_refused_t too_many_orders;
+
+static uint32_t uptime_now(void)
+{
+    return ref_uptime_s(&uptime, pal_now_ms(&pal));
+}
+
+/* What is refused for its limit: a problem in the health report, until none
+ * has been for an hour, and its count in the log. */
+static void log_refused(uint32_t now_s)
+{
+    if (ref_refused_log(&too_many_commands, now_s)) {
+        app_log("warn", "commands_refused", "\"since_start\":%u", (unsigned int)too_many_commands.count);
+    }
+    if (ref_refused_log(&too_many_orders, now_s)) {
+        app_log("warn", "orders_refused", "\"since_start\":%u", (unsigned int)too_many_orders.count);
+    }
+}
+
+/* Nothing else may wake the loop when a flood has ended: its count is still
+ * to be logged. */
+static uint32_t log_by(uint32_t now, uint32_t next)
+{
+    const bool more = too_many_commands.count != too_many_commands.logged ||
+                      too_many_orders.count != too_many_orders.logged;
+
+    return more && (int32_t)(now + 1000U - next) < 0 ? now + 1000U : next;
+}
+
+static void refused(ref_refused_t *what, const char *code)
+{
+    const uint32_t now_s = uptime_now();
+
+    if (reports_health) {
+        (void)iotc_health_problem(&health, code, true);
+    }
+    ref_refused_now(what, now_s);
+    log_refused(now_s);
+}
+
+static void look_at_refused(uint32_t now_s)
+{
+    const bool commands_over = ref_refused_over(&too_many_commands, now_s);
+    const bool orders_over = ref_refused_over(&too_many_orders, now_s);
+
+    log_refused(now_s);
+    if (commands_over && reports_health) {
+        (void)iotc_health_problem(&health, "commands_refused", false);
+    }
+    if (orders_over && reports_health) {
+        (void)iotc_health_problem(&health, "orders_refused", false);
+    }
+}
 
 static void on_led(bool on)
 {
@@ -376,13 +432,17 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
 {
     char reply[REF_REPLY_MAX];
     size_t len = 0;
-    ref_cmd_t c = ref_command(m->payload, m->payload_len, ref_uptime_s(&uptime, pal_now_ms(&pal)), io,
-                              reply, sizeof(reply), &len);
+    ref_cmd_t c = ref_command(&commands, m->payload, m->payload_len, m->retain, uptime_now(), io, reply,
+                              sizeof(reply), &len);
 
     (void)ctx;
-    app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
-            escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, m->dup ? "true" : "false",
-            ref_command_name(c));
+    if (c == REF_CMD_TOO_OFTEN) {
+        refused(&too_many_commands, "commands_refused");
+    } else {
+        app_log("info", "command", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"dup\":%s,\"command\":\"%s\"",
+                escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, m->dup ? "true" : "false",
+                ref_command_name(c));
+    }
     if (len != 0U) {
         publish(reply_topic, (const uint8_t *)reply, len, 1);
     }
@@ -392,9 +452,13 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
  * acknowledges the message when this returns, and the loop restarts. */
 static void on_maintenance(void *ctx, const iotc_rx_msg_t *m)
 {
-    ref_order_t order = ref_maint_order(&maint, m->payload, m->payload_len, m->retain);
+    ref_order_t order = ref_maint_order(&maint, m->payload, m->payload_len, m->retain, uptime_now());
 
     (void)ctx;
+    if (order == REF_ORDER_TOO_OFTEN) {
+        refused(&too_many_orders, "orders_refused");
+        return;
+    }
     app_log("info", "maintenance", "\"topic\":\"%s\",\"bytes\":%u,\"qos\":%u,\"order\":\"%s\"",
             escaped(m->topic, m->topic_len), (unsigned int)m->payload_len, m->qos, ref_order_name(order));
 }
@@ -833,7 +897,7 @@ static bool look_at_update(uint32_t now, bool *reconnecting)
         ordered = fw_update_order(maint.update_id, maint.version);
         if (ordered) {
             app_log("info", "updating", "\"order\":\"%s\",\"version\":\"%s\",\"kept\":%s", maint.update_id,
-                    maint.version, ref_maint_taken(&maint, &pal) == IOTC_OK ? "true" : "false");
+                    maint.version, ref_maint_taken(&maint, &pal, uptime_now()) == IOTC_OK ? "true" : "false");
         } else {
             app_log("warn", "update_not_taken", "\"order\":\"%s\"", maint.update_id);
             maint.update = false;
@@ -950,6 +1014,9 @@ static void client_task(void *arg)
                                                                             : "watchdog");
     if (registering) {
         (void)ref_maint_start(&maint, &pal);
+        if (area_u32(settings, TAG_ORDERS_EVERY, 0) != 0U) {
+            ref_maint_every(&maint, area_u32(settings, TAG_ORDERS_EVERY, 0));
+        }
         monitor_start();
     }
     status = iotc_init(&client, &cfg, &pal);   /* opens and checks the identity (ID-12) */
@@ -993,25 +1060,29 @@ static void client_task(void *arg)
             (unsigned int)sizeof(client), (unsigned int)flash.ops);
     running = true;
     ref_uptime_start(&uptime, pal_now_ms(&pal));
+    ref_commands_start(&commands, 0U);
     (void)iotc_connect(&client);   /* subscribes once connected: on_event() */
 
     for (;;) {
         uint32_t now = pal_now_ms(&pal);
 
-        (void)ref_uptime_s(&uptime, now);   /* at least every 49 days, for its clock's wrap */
+        look_at_refused(ref_uptime_s(&uptime, now));   /* at least every 49 days, for its clock's wrap */
 
         if (hang == HANG_CLIENT && gate_open) {
             vTaskSuspend(NULL);
         }
         if (maint.asked && !stopping) {
-            iotc_status_t kept;
+            bool kept;
 
-            ref_io_safe(io);
-            kept = ref_maint_done(&maint, &pal, false);   /* before the restart: never twice */
-            app_log(kept == IOTC_OK ? "info" : "warn", "restarting", "\"order\":\"%s\",\"kept\":%s", maint.next,
-                    kept == IOTC_OK ? "true" : "false");
-            restarting = true;   /* kept or not: a full store may be what the restart is for */
-            stop_asked = true;
+            if (ref_maint_done(&maint, &pal, false, uptime_now(), &kept)) {   /* before the restart: never twice */
+                app_log(kept ? "info" : "warn", "restarting", "\"order\":\"%s\",\"kept\":%s", maint.next,
+                        kept ? "true" : "false");
+                restarting = true;   /* kept or not: a full store may be what the restart is for */
+                stop_asked = true;   /* which switches the LED off */
+            } else {
+                refused(&too_many_orders, "orders_refused");
+                app_log("warn", "order_not_kept", "\"order\":\"%s\"", maint.next);
+            }
         }
         if (reconnecting && !stopping && iotc_state(&client) == IOTC_IDLE) {
             reconnecting = false;
@@ -1043,7 +1114,7 @@ static void client_task(void *arg)
         if ((maint.asked || stop_asked || reconnecting) && !stopping) {
             next = now;   /* the step brought an order: at once */
         }
-        pal_wait(&pal, next, iotc_wait_for(&client));
+        pal_wait(&pal, log_by(now, next), iotc_wait_for(&client));
     }
     /* What the closed socket still holds, DISCONNECT's close_notify, goes
      * out before the board stops. */

@@ -82,6 +82,11 @@ limit (MQTT-12). One that ended before anyone was told stays
 in the list, with `ended_s`, how long ago it ended, until a report with it has
 arrived. So a fault that comes and goes shows too.
 
+The reference applications have two for what they refuse as too many:
+`commands_refused` and `orders_refused` ([command-guide.md](command-guide.md),
+section 3.3). Each `count` is what was refused, and the problem ends an hour
+after the last. Look for the sender: it is a fault or an attack.
+
 **Rules for the numbers:**
 
 - **Counters run from the device's start.** A lost report loses nothing:

@@ -16,6 +16,18 @@ the public API.
   protects itself from a message that comes twice, late or without end.
   Requirements CMD-1 to CMD-4 are new. The [cloud guide](docs/cloud-guide.md),
   sections 1 and 7, asks the cloud to limit what each user and service can send.
+- **The reference applications do each command once, and not too often** (CMD-2,
+  CMD-3). A repeated command gets the first one's reply. The way to the safe state, the LED's
+  `off`, is always obeyed. Orders to restart, and to update, are taken three at once, and
+  then one an hour and one each 6 hours, across restarts. What is refused is a problem in
+  the health report, `commands_refused` or `orders_refused`. `app/ref_limit.h` is new, for a product to
+  copy. `iotc-ref --orders-every` is for tests.
+
+### Changed
+
+- **The reference applications refuse a command without an `id`** as malformed, never do a
+  retained one, and restart without storage only once they have run for 10 minutes. The client
+  doesn't change.
 
 ### Fixed
 
@@ -24,8 +36,6 @@ the public API.
 
 ### Known limits
 
-- **The reference applications do a repeated command again, and limit neither
-  commands nor orders to restart** (CMD-2, CMD-3). Add both when you copy them.
 - **The client applies and stores each change of the configuration,** however often
   they come (CMD-4).
 

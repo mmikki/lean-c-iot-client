@@ -2,7 +2,7 @@
  * What the reference applications read (app/) under libFuzzer (SEC-1): from
  * the network, maintenance orders, commands, the pieces of an update and the
  * answers to the monitor's checks; from storage, the records of the last
- * order, of the monitor and of an update, and the boot loader's state; and
+ * orders, of the monitor and of an update, and the boot loader's state; and
  * from tools, RAUC's settings and what it said; and a site gateway's two
  * configuration domains, as the cloud sends them. The first byte says which,
  * the rest is what is read. Seeds: seeds_ref.py.
@@ -44,10 +44,12 @@ static void order(const uint8_t *p, size_t len, bool updates)
     ref_maint_t m;
     ref_order_t o;
 
-    memset(&m, 0, sizeof m);
+    fake_pal_init(&pal);
+    (void)ref_maint_start(&m, &pal);
     memcpy(m.last, "last", 5);
+    memcpy(m.before[0], "last", 5);
     m.updates = updates;
-    o = ref_maint_order(&m, p, len, false);
+    o = ref_maint_order(&m, p, len, false, 1);
     check(m.asked == (o == REF_ORDER_RESTART) && m.update == (o == REF_ORDER_UPDATE));
     if (m.asked) {
         check(ref_name_ok(m.next, strlen(m.next)) && strcmp(m.next, "last") != 0);
@@ -56,19 +58,39 @@ static void order(const uint8_t *p, size_t len, bool updates)
         check(updates && ref_name_ok(m.update_id, strlen(m.update_id)) && ref_name_ok(m.version, strlen(m.version)));
     }
     if (m.asked || m.update) {
-        check(ref_maint_order(&m, p, len, false) == REF_ORDER_DONE);
+        check(ref_maint_order(&m, p, len, false, 2) == REF_ORDER_DONE);
     }
-    check(ref_maint_order(&m, p, len, true) == REF_ORDER_RETAINED);
+    check(ref_maint_order(&m, p, len, true, 3) == REF_ORDER_RETAINED);
 }
 
+static bool switched(void *ctx, bool on)
+{
+    (void)on;
+    ++*(unsigned *)ctx;
+    return true;
+}
+
+/* A command, and again: what changes something is done once, but for off, the
+ * safe state, and the second reply is the first one's. */
 static void command(const uint8_t *p, size_t len)
 {
-    char out[REF_REPLY_MAX];
-    size_t n = 0;
+    static ref_commands_t g;
+    unsigned times = 0;
+    const ref_io_t led = { NULL, NULL, NULL, switched, &times };
+    char out[REF_REPLY_MAX], again[REF_REPLY_MAX];
+    size_t n = 0, n2 = 0;
+    ref_cmd_t c, c2;
     iotc_json_t j;
+    bool on = false;
 
-    (void)ref_command(p, len, UINT32_MAX, NULL, out, sizeof out, &n);
-    check(n < sizeof out && (n == 0U || iotc_json_parse(&j, out, n) == IOTC_OK));
+    ref_commands_start(&g, 0);
+    c = ref_command(&g, p, len, false, UINT32_MAX, &led, out, sizeof out, &n);
+    check(n > 0U && n < sizeof out && iotc_json_parse(&j, out, n) == IOTC_OK);
+    c2 = ref_command(&g, p, len, false, UINT32_MAX, &led, again, sizeof again, &n2);
+    check(n2 == n && memcmp(out, again, n) == 0);
+    check(times == 0U || (c == REF_CMD_LED && iotc_json_get_bool(&j, "on", &on) == IOTC_OK));
+    check(c2 == (c == REF_CMD_LED && on ? REF_CMD_AGAIN : c) && times == (c != REF_CMD_LED ? 0U : on ? 1U : 2U));
+    check(ref_command(&g, p, len, true, UINT32_MAX, &led, out, sizeof out, &n) == REF_CMD_RETAINED && n == 0U);
 }
 
 /* How far the download has got (2 bytes), the piece's length (2), its topic. */
@@ -172,6 +194,31 @@ static void stored(const uint8_t *p, size_t len)
     check(m.last[0] == '\0' || ref_name_ok(m.last, strlen(m.last)));
 }
 
+/* The orders' record: what is read is within its limits, and a restart is
+ * refused or written so that the next start reads the same. */
+static void stored_orders(const uint8_t *p, size_t len)
+{
+    static const char json[] = "{\"op\":\"restart\",\"id\":\"new-one-that-nobody-has-used\"}";
+    ref_maint_t m, next;
+    bool kept = false;
+
+    fake_pal_init(&pal);
+    fake_pal_put_record(&pal, REF_ORDERS_RECORD, p, len < FAKE_PAL_RECORD ? len : FAKE_PAL_RECORD);
+    (void)ref_maint_start(&m, &pal);
+    check(m.restarts.used <= REF_MAINT_BURST && m.updated.used <= REF_MAINT_BURST);
+    for (size_t i = 0; i < REF_ORDERS_MAX; i++) {
+        check(m.before[i][0] == '\0' || ref_name_ok(m.before[i], strlen(m.before[i])));
+    }
+    if (ref_maint_order(&m, (const uint8_t *)json, sizeof json - 1U, false, 0) == REF_ORDER_RESTART) {
+        check(ref_maint_done(&m, &pal, false, 0, &kept) && kept);
+        (void)ref_maint_start(&next, &pal);
+        check(memcmp(next.before, m.before, sizeof m.before) == 0 && next.restarts.used == m.restarts.used);
+        check(next.updated.used == m.updated.used && strcmp(next.last, m.next) == 0);
+    } else {
+        check(m.restarts.used == REF_MAINT_BURST || strcmp(m.before[0], "") != 0);
+    }
+}
+
 /* The device has checked the CBOR before the domain sees it (RCN-3). */
 static void site(const uint8_t *p, size_t len)
 {
@@ -201,6 +248,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size--;
     if (data[0] == (uint8_t)'G') {   /* since the corpus grew with 9 kinds: it keeps its meaning */
         site(p, size);
+        return 0;
+    }
+    if (data[0] == (uint8_t)'O') {
+        stored_orders(p, size);
         return 0;
     }
     switch (data[0] % 9U) {

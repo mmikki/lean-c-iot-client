@@ -775,6 +775,7 @@ The registration then has what became of it:
 `installed`. **Answer the registration on trial:** without your answer the
 device takes its new software for cut off, and goes back. `went_back`, `refused` and
 `failed` say that the old version runs. After `failed`, order again, with a new ID.
+The device takes three such orders at once, and then one each 6 hours, whatever became of them.
 After the others, find out why first. Update a few devices, wait
 for `installed`, and only then the rest.
 
@@ -822,13 +823,14 @@ So, for the application's own messages to the device, such as commands:
 
 - **Expect a reply, and send again if none comes** within a timeout.
   Give each command an ID, so that the device can recognise one that
-  arrives twice and do it only once. **Send it again with the same ID,** as
+  arrives twice and do it only once. **Send it again unchanged, with the same ID,** as
   with a new one it is a second command, and never use an ID again for
-  another command. This works only if the device's application remembers the IDs:
-  the reference applications don't yet (CMD-2).
+  another command. The reply to a repeat is the first one's: it says what was done then.
 - **Limit what each user and service can send,** in commands and orders, to one device
   and to all of them. Raise an alarm when a device refuses some as too many:
-  it is a fault or an attack. Don't send those again at once.
+  it is a fault or an attack. The reference applications say `"error":"too_often"`, but
+  in a flood only once, and have the problems `commands_refused` and `orders_refused` in
+  their health report. Don't send those again at once.
 - **Send state as configuration, not as a command** (section 4). The
   device reports its state on every connection, once its subscription
   is in place, and the cloud answers what differs. For state the device

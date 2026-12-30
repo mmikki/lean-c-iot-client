@@ -79,11 +79,11 @@ Every other one is more to secure, test and keep working.
   stops only the same order. Whoever may publish maintenance, or a fault in the
   back end, can send a new ID each time. The device then never does its work,
   wears out its flash and empties its battery. So:
-  - Do the first at once, as it may be the cure, and make the next ones rarer,
-    as the monitor does (section 5).
+  - Do the first ones at once, as they may be the cure, and then few, such as
+    three and then one an hour.
   - Keep the count in storage, or the restart clears it. Without storage, refuse
     an order that comes soon after a start, such as within ten minutes.
-  - Only time without such an order clears the count, never a message.
+  - Only the time that the device runs gives one back, never a message.
   - Refuse what comes too early, rather than keep it for later. Say so in the
     health report, which a held device may send too.
   - Give updates a limit of their own. Each one downloads and writes the whole
@@ -367,13 +367,10 @@ An update path that is tested only when all is well isn't tested. At least:
 
 | What this guide asks | Where |
 |---|---|
-| An order done once, by its ID (section 3) | `app/ref_maint.h` |
+| An order done once, by its ID, and not too often (section 3) | `app/ref_maint.h` |
 | The handler left first, the outputs safe, a stop with a time limit (sections 4 and 7) | the main loops of `app/iotc_ref.c` and `app/freertos/iotc_ref_fw.c` |
 | Watchdogs, fed only by real work (section 4) | `app/linux/ref_notify.h` and `iotc-ref.service`; `boards/mps2-an386/board.h` |
 | The reason, and the order, in the next registration | the same; [api-design.md](api-design.md), section 35 |
-
-**It has no limit on how often an order restarts the device, and knows only the last order done**
-(section 3): add both when you copy it. They are open work (CMD-3).
 
 On Linux, the program that faces the network has no right to reboot: it ends
 with exit code 3, and its systemd unit reboots the system. Both are tested

@@ -6,13 +6,12 @@ two sees their lengths."""
 
 from __future__ import annotations
 
-import json
 import os
 import socket
 import threading
 
 import pytest
-from conftest import COMMAND, REPLY, ping, pong
+from conftest import COMMAND, MAINT, REPLY, ping, pong
 from tiny_test_harness.mqtt_codec import Packet
 
 pytestmark = pytest.mark.emqx
@@ -110,15 +109,12 @@ def test_a_large_message_comes_in_small_records(started, mqtt_proxy, link, cloud
 @small_records
 def test_the_broker_keeps_to_small_records(started, link, cloud):
     """EMQX, if not asked, joins small messages in one record, up to about 5 KB."""
-    for i in range(100):
-        cloud.publish(COMMAND, json.dumps({"do": "ping", "id": i, "x": "y" * 400}).encode(), qos=0)
-    # Too many to answer them all: wait until all have come.
-    cloud.publish(COMMAND, ping("end"), qos=1)
-    started.wait_for_log("app.command", qos=1)
-    started.wait_for_log("app.published")
-    cloud.publish(COMMAND, ping("last"), qos=1)
-    for _ in range(101):
-        if cloud.wait_for_publish(REPLY).json()["id"] == "last":
-            break
+    started.wait_for_log("app.subscribed", filter=MAINT, ok=True)
+    for i in range(100):   # not commands: so many would be refused, and most of them unseen
+        cloud.publish(MAINT, {"op": "nothing", "id": str(i), "x": "y" * 400}, qos=0)
+    cloud.publish(MAINT, {"op": "nothing", "id": "end"}, qos=1)
+    started.wait_for_log("app.maintenance", qos=1)   # the last, so all have come
+    assert len(started.log_events("app.maintenance")) == 101
+    answers(cloud, "last")
     assert max(link.records) <= ASKED + OVERHEAD
     assert not started.log_events("conn.failed")
