@@ -207,8 +207,8 @@ so the device needs no change.
 ### The server's own certificate
 
 **The device doesn't check whether the server's certificate is revoked**
-(TLS-11). It checks the chain to a CA it trusts, the host name and the
-dates. So whoever has the server's private key, and controls the network
+(TLS-11). It checks the chain to a CA it trusts, the dates, and the host
+name, or one of the names that the product was given instead (TLS-12). So whoever has the server's private key, and controls the network
 a device is on, can pose as your cloud until the certificate expires.
 How long that lasts is your choice:
 
@@ -248,7 +248,7 @@ registration to `d2c/{serial}/register`, with QoS 0
   "v": 1,
   "req": "9c1f2a07",
   "serial": "SX100-000300",
-  "client": { "version": "0.8.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
+  "client": { "version": "0.9.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
   "platform": { "model": "sensor-x", "fw": "1.2.0", "boot": { "count": 17, "reason": "watchdog" } },
   "app": { "version": "0.4.1" },
   "config": { "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": true,

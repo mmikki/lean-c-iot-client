@@ -6,7 +6,7 @@
 # models' raised on 2026-12-16, before 0.2.0, by their own unit tests
 # (test_recon_device.c, test_recon_cbor.c), not by suites CI runs apart;
 # all raised to their figures, rounded down, before 0.3.0, and again
-# before 0.4.0, 0.5.0, 0.6.0, 0.7.0 and 0.8.0.
+# before 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0 and 0.9.0.
 #
 # Not measured here, as they only join a program to its system and are
 # run whole: app/linux/iotc_update.c and iotc_monitor.c (their decisions
@@ -69,4 +69,4 @@ src/reg/reg.c                   96  88
 src/reg/sections.c              92  80
 src/tls/pool.c                 100 100
 src/tls/pool_watch.c           100 100
-src/tls/transport_tls.c         89  70   # a write that would block, a send that fails, an alert Mbed TLS doesn't name: the socket's, in the system tests
+src/tls/transport_tls.c         90  74   # a write that would block, a send that fails, an alert Mbed TLS doesn't name: the socket's, in the system tests

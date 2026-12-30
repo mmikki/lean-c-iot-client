@@ -4,7 +4,7 @@ A small MQTT client in C for IoT devices: MQTT over TLS with an IEEE
 802.1AR device identity behind PKCS#11, on Linux and FreeRTOS, in a strict
 event loop with no dynamic allocation.
 
-**Status:** 0.8.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
+**Status:** 0.9.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
 registration, configuration, health report and forwarding modules, on
 Linux and on FreeRTOS in QEMU. Configuration reconciliation is the configuration
 model, with the first one kept for teaching, and FreeRTOS keeps it on
@@ -62,7 +62,7 @@ together, start with [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cl
 | [docs/relay-guide.md](docs/relay-guide.md) | For the integrator: a site whose devices reach the cloud through one Linux device, by a relay in a WireGuard tunnel. The files are in [app/site/](app/site/), and tested |
 | [docs/site-connectivity.md](docs/site-connectivity.md) | A proposal: FreeRTOS devices that reach the cloud through one Linux device. Two designs compared, a relay and a tunnel |
 | [docs/site-gateway.md](docs/site-gateway.md) | A draft for integrators: the architecture of a site gateway, with buffering, approved devices, signed commands and a hot spare. Not built |
-| [docs/site-contract.md](docs/site-contract.md) | A draft for whoever builds a site gateway or its cloud: what the two send each other. Readings in batches, thrifty or live, the list of approved devices, the site's state. With a wind power plant as the example. Not built |
+| [docs/site-contract.md](docs/site-contract.md) | A draft for whoever builds a site gateway or its cloud: what the two send each other. Readings in batches, thrifty or live, the list of approved devices, the site's state. With a wind power plant as the example. Only its two domains exist, in `iotc-ref` |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
 | [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons |
 | [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
