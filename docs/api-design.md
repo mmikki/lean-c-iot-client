@@ -8849,3 +8849,16 @@ The first part of the reference site ([site-gateway.md](site-gateway.md), sectio
 **Found on the way:** the draft let the cloud ask for `+/#`, which takes `site/batch` too. A store would then have stored its own batches, without end. The rule is in [site-contract.md](site-contract.md), section 4.6, now.
 
 **Tests:** twelve unit tests, a fuzz target's new kind, and three system tests against the forwarder's build, with a list of 680 devices, a rejected list, and domains that are lost. Of 21 faults put into the checks on purpose, one wasn't found at first: a filter with a level after `#`. A case for it was added.
+
+## 60. Release 0.9.0
+
+Prepared on 2026-12-30 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2. It carries sections 56 to 59. The site in lean-iot-cloud-demo needs a release with `iotc-ref --site-dir`.
+
+- **The documents:** read against the code changed since 0.8.0. Two places were behind: the README called the site gateway's contract not built, and the cloud guide didn't name the server's names (TLS-12) where it says what the device checks. Links, sections and named tests checked by a script.
+- **Fuzzing:** the only new reader of outside data is `iotc-ref`'s, of a site's two domains, in `fuzz_ref`. Every target ran 5 minutes without a crash, and 265 inputs joined the seeds, 239 of them `fuzz_ref`'s.
+- **Coverage:** one floor raised, `transport_tls.c`'s, none lowered.
+- **The second broker:** no new test is about a server's behaviour. TLS-12's are about its certificate, and the relay's and the forwarder's have servers of their own.
+- **Budgets:**
+  - MEM-1: 49,414 B with the pool as built, 3,834 B within 52 KiB, and 24 B more than 0.8.0. After 1,000 reconnects nothing has grown.
+  - MEM-2: the core, coreMQTT and platform layer are 30,865 B, 1,903 B within 32 KiB. The whole client is 92,575 B. Both are 196 B more than 0.8.0.
+- **Breaking:** three structures grow, for the server's names.
