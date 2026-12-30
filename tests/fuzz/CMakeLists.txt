@@ -23,7 +23,7 @@ if(TARGET fake_pal)
     iotc_fuzz(fuzz_reg iotc_cfg_simple iotc_reg iotc_core iotc_transport_plain fake_identity fake_broker fake_pal
               iotc_json iotc_log_names iotc_log_compact)
     target_include_directories(fuzz_reg PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
-    iotc_fuzz(fuzz_ref iotc_ref_commands fake_pal)
+    iotc_fuzz(fuzz_ref iotc_ref_commands iotc_ref_site iotc_recon fake_pal)
     # The health report's module alone, on a client that the target plays.
     iotc_fuzz(fuzz_health iotc_ref_modem iotc_health_recon played_client)
     target_include_directories(fuzz_health PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit)

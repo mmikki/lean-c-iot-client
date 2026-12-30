@@ -15,7 +15,7 @@
  *            [--dns-server IP:PORT,...] [--dns-timeout MS] [--dns-tries N]
  *            [--model NAME] [--register] [--reg-ack-timeout MS]
  *            [--telemetry-serial SERIAL] [--command-serial SERIAL]
- *            [--forwarder FILE] [--will TOPIC]
+ *            [--forwarder FILE] [--site-dir DIR] [--will TOPIC]
  *            [--proxy HOST:PORT] [--proxy-auth-file FILE] [--state-dir DIR]
  *            [--io sim] [--io-fail-every N] [--update-socket PATH]
  *            [--monitor-check S] [--monitor-record PATH] [--health]
@@ -112,6 +112,12 @@
  * it has; rules in the file are refused (FWD-31, CFG-10). On exit it logs
  * app.fwd_stats.
  *
+ * --site-dir DIR is for the gateway of a site whose devices connect to its
+ * local broker (docs/site-contract.md, a draft), with --register and
+ * --forwarder. It adds two reconciled domains, "site" and "readings", and
+ * leaves each content that the cloud sends in DIR, as site.cbor and
+ * readings.cbor, for the programs that carry it out (app/linux/ref_site.h).
+ *
  * Trust anchors are DER files. The PIN comes from a file, never the command
  * line (LOG-4). Everything on stderr is a JSON line: the client's log events
  * (docs/log-events.md) and the application's own, "app.*", which
@@ -207,6 +213,7 @@ static iotc_json_t fwd_rules;           /* its fwd member: the rules, without th
 static void *fwd_memory;
 #endif
 static const char *forwarder;           /* --forwarder FILE */
+const char *site_dir;                   /* --site-dir DIR */
 static iotc_health_t health_module;
 iotc_health_t *health;                  /* --health; NULL without */
 static iotc_health_modem_t modem;       /* --modem */
@@ -884,7 +891,7 @@ int main(int argc, char **argv)
         { "update-socket", required_argument, NULL, 'Y' }, { "monitor-check", required_argument, NULL, 'J' },
         { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' },
         { "modem", required_argument, NULL, 'Q' }, { "publish-limit", required_argument, NULL, 'V' },
-        { "server-name", required_argument, NULL, 'n' },
+        { "server-name", required_argument, NULL, 'n' }, { "site-dir", required_argument, NULL, 'Z' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
@@ -976,6 +983,7 @@ int main(int argc, char **argv)
         case 'S': telemetry_serial = optarg; break;
         case 'C': command_serial = optarg; break;
         case 'F': forwarder = optarg; break;
+        case 'Z': site_dir = optarg; break;
         case 'X': pc.proxy = optarg; break;
         case 'U': proxy_auth_file = optarg; break;
         case 'D': pc.state_dir = optarg; break;
@@ -1017,6 +1025,9 @@ int main(int argc, char **argv)
     }
     if (registering && ref_model_options(pc.state_dir != NULL, forwarder != NULL) != NULL) {
         return config_error(ref_model_options(pc.state_dir != NULL, forwarder != NULL));
+    }
+    if (site_dir != NULL && (!registering || forwarder == NULL)) {
+        return config_error("--site-dir: with --register and --forwarder");
     }
 #ifndef IOTC_REF_FWD
     if (forwarder != NULL) {

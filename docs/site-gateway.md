@@ -578,6 +578,6 @@ On 2026-12-29, with release 0.8.0: the reference firmware in QEMU and `iotc-ref`
 |---|---|---|
 | **1** | Done: the relay with an outer tunnel, [relay-guide.md](relay-guide.md) | lean-c-iot-client |
 | **2** | The contract: the site's topics, the batch and its answer, the pack list as a domain. **Drafted:** [site-contract.md](site-contract.md) | lean-c-iot-client, `api/` |
-| **3** | The site without the store: tests 1, 4, 5 and 6 | lean-iot-cloud-demo |
+| **3** | The site without the store: tests 1, 4, 5 and 6. **First part done:** `iotc-ref --site-dir` leaves the site's domains in files | lean-c-iot-client, lean-iot-cloud-demo |
 | **4** | The store: tests 2 and 3 | lean-iot-cloud-demo |
 | **Later, each by itself** | Signed commands in two steps, first in the reference firmware, as they are useful without a gateway too. Then a second gateway with VRRP. A technician's approval | Both |

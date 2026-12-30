@@ -33,6 +33,7 @@ from tiny_test_harness import ExpectationFailed
 from tiny_test_harness.mqtt import Mosquitto, MqttClient
 from tiny_test_harness.mqtt_codec import Packet
 
+from check_api import payload_validator
 from conftest import RECONCILING, ROOT, SERIAL, V311
 from recon_bridge import Bridge
 
@@ -655,6 +656,103 @@ def test_rules_in_the_local_file_are_refused_with_registration(device, tmp_path,
     device.start(*RECONCILING, "--state-dir", tmp_path, *NO_LIMIT, "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}"))
     device.wait_for_log("app.config_error")
     device.wait_for_exit(code=2)
+
+
+# --- A site gateway's domains (docs/site-contract.md) -------------------------------------------
+
+
+def site_list(devices: dict, gateway: str = SERIAL) -> dict:
+    return {"site": "site-12", "gateways": {gateway: {}, "GW-0002": {}}, "devices": devices}
+
+
+READINGS = {"topics": {"+/telemetry": {"wait_ms": 600000, "live_ms": 250}, "+/event": {"wait_ms": 250}}}
+
+
+def valid(domain: str, content: dict) -> bytes:
+    """A content that the contract allows, in CBOR."""
+    payload_validator(f"recon/domains/{domain}.schema.json").validate(content)
+    return dcbor.encode(content)
+
+
+def test_a_sites_domains_are_left_in_files(device, tmp_path, local_broker, cloud, handler):
+    """--site-dir: each content as the cloud sent it, byte for byte, up to the
+    largest; a list without this gateway, and readings that would store the
+    store's own batches, are rejected, and the files stay."""
+    bridge, site = Bridge(cloud, SERIAL), tmp_path / "site"
+    site.mkdir()
+    device.start(*RECONCILING, "--state-dir", tmp_path, *NO_LIMIT, "--site-dir", site,
+                 "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
+    limit = bridge.registered(handler)["domain_bytes"]
+    assert {"site", "readings"} <= set(bridge.take("state")["domains"])
+    assert list(site.iterdir()) == []   # nobody has configured them
+
+    # As many devices as the contract says that fit.
+    full = site_list({f"SN-{n:09d}": {"released": True} for n in range(680)})
+    content = valid("site", full)
+    assert limit - 40 < len(content) <= limit
+    bridge.desire(full, domain="site")
+    assert bridge.take("state")["domains"]["site"]["n"] == 1
+    assert (site / "site.cbor").read_bytes() == content
+    bridge.desire(READINGS, domain="readings")
+    assert bridge.take("state")["domains"]["readings"]["n"] == 1
+    assert (site / "readings.cbor").read_bytes() == valid("readings", READINGS)
+
+    bridge.desire(site_list({}, gateway="GW-0003"), domain="site")
+    assert bridge.take("state")["rejected"] == 2
+    bridge.desire({"topics": {"+/#": {"wait_ms": 250}}}, domain="readings")
+    assert bridge.take("state")["rejected"] == 2
+    assert (site / "site.cbor").read_bytes() == content
+    assert (site / "readings.cbor").read_bytes() == valid("readings", READINGS)
+    assert sorted(f.name for f in site.iterdir()) == ["readings.cbor", "site.cbor"]
+
+
+def test_a_sites_files_outlive_a_lost_domain(device, tmp_path, local_broker, cloud, handler):
+    """The files are written again at each start. A gateway whose kept
+    domains are lost starts from the empty map, and the file stays: the site
+    goes on with its last list (site-contract.md, 5.4)."""
+    bridge, site, state = Bridge(cloud, SERIAL), tmp_path / "site", tmp_path / "state"
+    site.mkdir()
+    state.mkdir()
+    options = (*RECONCILING, "--state-dir", state, *NO_LIMIT, "--site-dir", site,
+               "--forwarder", local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True))  # fmt: skip
+    device.start(*options)
+    bridge.registered(handler)
+    bridge.take("state")
+    content = site_list({"SN-0041": {"released": True}, "SN-0042": {}})   # SERIAL is the gateway
+    bridge.desire(content, domain="site")
+    bridge.take("state")
+    device.wait_for_log("app.site_domain", domain="site", file="written")
+    assert device.stop().code == 0
+
+    (site / "site.cbor").unlink()
+    device.start(*options)
+    device.wait_for_log("app.site_domain", domain="site", file="written")
+    assert (site / "site.cbor").read_bytes() == valid("site", content)
+    device.stop()
+
+    shutil.rmtree(state)
+    state.mkdir()
+    device.start(*options)
+    device.wait_for_log("app.site_domain", domain="site", file="kept")
+    assert (site / "site.cbor").read_bytes() == valid("site", content)
+    device.stop()
+
+    # A folder that isn't there: said, and the client goes on.
+    shutil.rmtree(site)
+    device.start(*options)
+    device.wait_connected()
+    bridge.registered(handler)
+    bridge.take("state")
+    bridge.replace(content, domain="site")
+    device.wait_for_log("app.site_domain", domain="site", file="failed")
+
+
+def test_a_site_needs_registration_and_a_forwarder(device, tmp_path, local_broker):
+    path = local_file(tmp_path, f"unix:{local_broker.unix}", cloud_rules=True)
+    for options in ((*RECONCILING, "--state-dir", tmp_path), ("--forwarder", path)):
+        device.start(*options, *NO_LIMIT, "--site-dir", tmp_path)
+        device.wait_for_log("app.config_error")
+        device.wait_for_exit(code=2)
 
 
 # --- Logs ---------------------------------------------------------------------------------

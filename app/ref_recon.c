@@ -4,14 +4,18 @@
  * --state-dir, its domain "telemetry", the same settings as the simple
  * model's in deterministic CBOR, {"enabled": true, "interval_s": N}, kept
  * in --state-dir's records; with --forwarder, the forwarder's rules, fwd
- * (FWD-25); with --health, the health report's interval, health (HLT-5).
+ * (FWD-25); with --health, the health report's interval, health (HLT-5);
+ * with --site-dir, a site gateway's site and readings (linux/ref_site.h).
  * A new device starts each from the empty map: telemetry off,
- * no rules (FWD-31). Each telemetry content applied logs app.recon_applied.
+ * no rules (FWD-31). Each telemetry content applied logs app.recon_applied,
+ * and each of a site's app.site_domain.
  */
+#include <errno.h>
 #include <string.h>
 
 #include "iotc/iotc_health_recon.h"
 #include "iotc/iotc_recon.h"
+#include "linux/ref_site.h"
 #include "recon_cbor.h"
 #include "ref.h"
 
@@ -71,16 +75,57 @@ static void telemetry_apply(void *ctx, const uint8_t *content, size_t len)
     app_log("info", "recon_applied", "\"domain\":\"telemetry\",\"every_ms\":%u", every);
 }
 
+static bool site_valid(void *ctx, uint32_t schema, const uint8_t *content, size_t len)
+{
+    (void)ctx;
+    return schema == 1U && ref_site_list_ok(content, len, iotc_serial(&client));
+}
+
+static bool readings_valid(void *ctx, uint32_t schema, const uint8_t *content, size_t len)
+{
+    (void)ctx;
+    return schema == 1U && ref_site_readings_ok(content, len);
+}
+
+/* ctx: the domain's name. A file that can't be written stays as it was, and
+ * is tried again at the next start. The cloud sees it: the site's state
+ * names the content that is in use (docs/site-contract.md, section 6). */
+static void site_apply(void *ctx, const uint8_t *content, size_t len)
+{
+    const char *domain = ctx;
+
+    switch (ref_site_write(site_dir, domain, content, len)) {
+    case REF_SITE_WRITTEN:
+        app_log("info", "site_domain", "\"domain\":\"%s\",\"file\":\"written\",\"bytes\":%zu", domain, len);
+        break;
+    case REF_SITE_KEPT:
+        app_log("info", "site_domain", "\"domain\":\"%s\",\"file\":\"kept\"", domain);
+        break;
+    default:
+        app_log("error", "site_domain", "\"domain\":\"%s\",\"file\":\"failed\",\"errno\":%d", domain, errno);
+        break;
+    }
+}
+
 const char *ref_model_options(bool state_dir, bool forwarder)
 {
     (void)forwarder;
+    if (site_dir != NULL && !ref_site_dir_ok(site_dir)) {
+        return "--site-dir: its path is too long, or empty";
+    }
     return state_dir ? NULL : "--register needs --state-dir: the reconciled domains are kept (RCN-14)";
 }
 
 /* After the forwarder and the health report, whose domains it applies. */
 iotc_status_t ref_model_start(const void *fwd)
 {
-    static iotc_recon_domain_t domains[3] = {
+    static char site[] = "site";
+    static char readings[] = "readings";
+    static const iotc_recon_domain_t of_a_site[2] = {
+        { site, 1, site_valid, site_apply, NULL, NULL, 0, site },
+        { readings, 1, readings_valid, site_apply, NULL, NULL, 0, readings },
+    };
+    static iotc_recon_domain_t domains[5] = {
         { "telemetry", 1, telemetry_valid, telemetry_apply, NULL, NULL, 0, NULL },
     };
     iotc_recon_config_t rc;
@@ -95,6 +140,10 @@ iotc_status_t ref_model_start(const void *fwd)
     }
     if (health != NULL) {
         domains[rc.n_domains++] = iotc_health_recon_domain(health);
+    }
+    if (site_dir != NULL) {
+        domains[rc.n_domains++] = of_a_site[0];
+        domains[rc.n_domains++] = of_a_site[1];
     }
     return iotc_recon_init(&recon, &client, &rc);   /* no verifier: no local edits */
 }

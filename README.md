@@ -117,7 +117,7 @@ runs:
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected; and the log contract agrees with its numbers and its document (`scripts/check_log_contract.py`) |
 | `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
-| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the health report's interval and what a modem says, the forwarder's local leg and rules, and the reference applications' orders, updates and records |
+| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the health report's interval and what a modem says, the forwarder's local leg and rules, and the reference applications' orders, updates, records and a site's domains |
 | `poc` | The tests of the configuration reconciliation's proof of concept (`poc/config-reconciliation`), with its device in Python and in C |
 | `cppcheck`, `tidy` | Static analysis; `cppcheck` also checks the rules of MISRA C:2012 that suit this code (`scripts/misra/`) |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
@@ -138,7 +138,9 @@ build on coreMQTT 2.3.1 (presets `gcc311` and `clang311`; CMake's
 The forwarding module (`IOTC_FWD`, MQTT 5 and Linux only) is in the `gcc`
 and `clang` builds for its unit tests. The `fwd` preset builds `iotc-ref`
 with the client sizes the forwarder's defaults need
-(`config/iotc_fwd_config.h`), and `iotc-ref --forwarder FILE` runs it.
+(`config/iotc_fwd_config.h`), and `iotc-ref --forwarder FILE` runs it. For a
+site's gateway, a draft, `--site-dir DIR` leaves the site's domains in files
+([docs/site-contract.md](docs/site-contract.md)).
 
 The device's memory is measured apart from `check.sh`, before a release:
 `scripts/memory.sh firmware` (MEM-1, MEM-4, MEM-6, in QEMU). `scripts/size.sh` with no argument gives

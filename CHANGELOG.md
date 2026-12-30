@@ -28,7 +28,10 @@ the public API.
   firmware doesn't change. A system test runs the same files.
 - **A draft of the contract for a site gateway:** [docs/site-contract.md](docs/site-contract.md)
   and `api/asyncapi-site.yaml`: readings in batches, thrifty or
-  live, the list of approved devices, and the site's state. Nothing speaks it yet, and it may change.
+  live, the list of approved devices, and the site's state. It may change.
+- **`iotc-ref --site-dir DIR`** takes two configuration domains of that draft,
+  `site` and `readings`, checks them, and leaves them in files for the
+  gateway's other programs.
 
 ## [0.8.0] - 2026-12-29
 

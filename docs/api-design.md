@@ -8831,5 +8831,21 @@ The first step of [site-connectivity.md](site-connectivity.md), section 7, which
 The second step of [site-connectivity.md](site-connectivity.md), section 7. [site-contract.md](site-contract.md) explains it, for both sides, with the reasons in its section 8. The messages are in [api/asyncapi-site.yaml](../api/asyncapi-site.yaml), and the gateway's two domains, `site` and `readings`, in `schemas/recon/domains/`.
 
 - **It is a draft,** and not part of the public API ([maintaining.md](maintaining.md), section 1), until the reference site has run it.
-- **`check_api.py` and the AsyncAPI step check it** like the others. No program here speaks it, so no system test does.
-- **Nothing in the client changed.** The reference needs one thing from `iotc-ref`: an option that hands these domains to another program.
+- **`check_api.py` and the AsyncAPI step check it** like the others. No program here speaks the messages, so no system test does.
+- **Nothing in the client changed.** The reference needed one thing from `iotc-ref`: an option that hands these domains to another program (section 59).
+
+## 59. A site gateway's domains, in files
+
+The first part of the reference site ([site-gateway.md](site-gateway.md), section 13). A gateway's site program and store run beside `iotc-ref`, and what the cloud decides for them comes through its connection. `iotc-ref --site-dir DIR` hands it over.
+
+- **Two domains, two files:** `site` in `DIR/site.cbor`, `readings` in `DIR/readings.cbor`. Each is the content as the cloud sent it, so its hash is the cloud's (RCN-6). A file is replaced in one step, and written again at each start.
+- **Files, and not messages on the local broker.** The site program needs the list before the broker lets anybody in, and after a restart without the cloud. It also needs no code of ours to read a file.
+- **`iotc-ref` checks them whole,** so that a wrong one is refused, the cloud hears it as for any domain (RCN-8), and the last good file stays. It checks what the schemas ask, and three things that they can't: the list has this gateway's own name, no name is on both sides, and no filter takes what a store mustn't have.
+- **The empty map doesn't touch a file.** It is what a domain has before the cloud has configured it, and after its record was damaged. Then the site goes on with its last list. To empty a site, the cloud sends a list without devices.
+- **A file that can't be written is logged,** `app.site_domain` with `failed`, and tried again at the next start. The device has the content by then and reports so. The cloud sees the difference in the site's state, which names the list in use.
+- **Only with `--register` and `--forwarder`:** without them there is no cloud's domain, or no site.
+- **In the reference application only** (`app/linux/ref_site.c`). The client's library and its API don't change, and the FreeRTOS firmware has nothing of it.
+
+**Found on the way:** the draft let the cloud ask for `+/#`, which takes `site/batch` too. A store would then have stored its own batches, without end. The rule is in [site-contract.md](site-contract.md), section 4.6, now.
+
+**Tests:** twelve unit tests, a fuzz target's new kind, and three system tests against the forwarder's build, with a list of 680 devices, a rejected list, and domains that are lost. Of 21 faults put into the checks on purpose, one wasn't found at first: a filter with a level after `#`. A case for it was added.

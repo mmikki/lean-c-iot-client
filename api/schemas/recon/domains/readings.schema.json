@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://lean-c-iot-client.example/api/schemas/recon/domains/readings.schema.json",
   "title": "Reconciled domain: readings",
-  "description": "A draft: nothing applies it yet. The content of the `readings` domain, a CBOR map: which of the devices' messages a site's store takes, and how long each may wait before it is sent (docs/site-contract.md, section 4.6). The gateway also checks that no two filters can match one topic, and refuses the whole content otherwise. The empty map is the content of a domain that nobody has configured: a store that had one goes on with it, and one that never had takes nothing.",
+  "description": "A draft: only `iotc-ref --site-dir` takes it, and leaves it for a store. The content of the `readings` domain, a CBOR map: which of the devices' messages a site's store takes, and how long each may wait before it is sent (docs/site-contract.md, section 4.6). The gateway also checks what a schema can't, and refuses the whole content: no two filters can match one topic, and none can match `site/batch`, `site/state`, or any device's `register`, `cfg/...` or `health`. The empty map is the content of a domain that nobody has configured: a store that had one goes on with it, and one that never had takes nothing.",
   "type": "object",
   "properties": {
     "topics": {
