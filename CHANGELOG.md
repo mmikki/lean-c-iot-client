@@ -26,6 +26,9 @@ the public API.
 - **A guide for a site behind one Linux device:** [docs/relay-guide.md](docs/relay-guide.md),
   with its files in `app/site/`: a relay in a WireGuard tunnel, for devices whose
   firmware doesn't change. A system test runs the same files.
+- **A draft of the contract for a site gateway:** [docs/site-contract.md](docs/site-contract.md)
+  and `api/asyncapi-site.yaml`: readings in batches, thrifty or
+  live, the list of approved devices, and the site's state. Nothing speaks it yet, and it may change.
 
 ## [0.8.0] - 2026-12-29
 

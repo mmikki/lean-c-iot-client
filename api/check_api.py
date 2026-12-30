@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check the device interface's contract: the JSON Schemas in schemas/,
 asyncapi.yaml, what every device shares, asyncapi-recon.yaml, the
-reconciled configuration model, and asyncapi-simple.yaml, the simple one.
+reconciled configuration model, asyncapi-simple.yaml, the simple one, and
+asyncapi-site.yaml, the draft for a site's gateway.
 
     python3 api/check_api.py [--asyncapi-schema PATH]
 
@@ -21,8 +22,8 @@ It checks that:
   github.com/asyncapi/spec-json-schemas).
 
 The system tests use payload_validator() to check what the device sends and
-what the test's cloud handler sends back. Reconciliation's messages are
-CBOR: cbor_as_json() shows a decoded one as its schemas describe it, a
+what the test's cloud handler sends back. Reconciliation's messages, and a
+site's, are CBOR: cbor_as_json() shows a decoded one as its schemas describe it, a
 byte string as lower-case hex.
 """
 
@@ -45,7 +46,7 @@ API = Path(__file__).resolve().parent
 SCHEMAS = API / "schemas"
 LOG_CONTRACT = API.parent / "docs" / "log-events.toml"
 HEALTH_MAX = 1200  # bytes, without spaces (HLT-7)
-DOCUMENTS = (API / "asyncapi.yaml", API / "asyncapi-recon.yaml", API / "asyncapi-simple.yaml")
+DOCUMENTS = tuple(API / f"asyncapi{name}.yaml" for name in ("", "-recon", "-simple", "-site"))
 
 
 def load_schemas() -> dict[Path, dict[str, Any]]:

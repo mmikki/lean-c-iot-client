@@ -62,11 +62,12 @@ together, start with [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cl
 | [docs/relay-guide.md](docs/relay-guide.md) | For the integrator: a site whose devices reach the cloud through one Linux device, by a relay in a WireGuard tunnel. The files are in [app/site/](app/site/), and tested |
 | [docs/site-connectivity.md](docs/site-connectivity.md) | A proposal: FreeRTOS devices that reach the cloud through one Linux device. Two designs compared, a relay and a tunnel |
 | [docs/site-gateway.md](docs/site-gateway.md) | A draft for integrators: the architecture of a site gateway, with buffering, approved devices, signed commands and a hot spare. Not built |
+| [docs/site-contract.md](docs/site-contract.md) | A draft for whoever builds a site gateway or its cloud: what the two send each other. Readings in batches, thrifty or live, the list of approved devices, the site's state. With a wind power plant as the example. Not built |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
 | [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons |
 | [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
 | [docs/cloud-interop.md](docs/cloud-interop.md) | What the client does with what a server tells it, how Mosquitto and EMQX differ, and the questions it raised |
-| [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); the schemas in [api/schemas/](api/schemas/) |
+| [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); a site gateway's, a draft, in [asyncapi-site.yaml](api/asyncapi-site.yaml); the schemas in [api/schemas/](api/schemas/) |
 | [docs/upstream-issues.md](docs/upstream-issues.md) | Problems found in the libraries the client uses |
 | [docs/maintaining.md](docs/maintaining.md) | What the version number covers, how a release is made, and how a change reaches main |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running the checks, and what a pull request needs |
@@ -108,7 +109,7 @@ runs:
 | Step | What |
 |---|---|
 | `api` | `api/check_api.py`: the schemas, their examples, references, and the AsyncAPI documents against AsyncAPI's JSON Schema |
-| `asyncapi` | AsyncAPI's own CLI validates the three AsyncAPI documents |
+| `asyncapi` | AsyncAPI's own CLI validates the four AsyncAPI documents |
 | `gcc`, `clang` | Builds with both compilers, warnings as errors; and the release build, with the default Mbed TLS configuration (preset `release`) |
 | `unit` | The unit tests, with Unity and a fake platform layer; the store on LittleFS again under the address and undefined behaviour sanitizers |
 | `lto` | The unit tests again, but for the storage, on the client optimised at link time (`IOTC_LTO`), and what that saves on a Cortex-M4 (`scripts/size.sh lto`) |

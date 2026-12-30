@@ -118,7 +118,7 @@ run_steps() {
 for s in "$@"; do
     case $s in
     api)      step api $run python3 api/check_api.py --asyncapi-schema /opt/asyncapi/3.0.0-without-id.json ;;
-    asyncapi) step asyncapi sh -c 'for f in asyncapi.yaml asyncapi-recon.yaml asyncapi-simple.yaml; do podman run --rm -v "$PWD/api:/api:Z" -w /api "$1" validate "$f" || exit 1; done' sh "$asyncapi_cli" ;;
+    asyncapi) step asyncapi sh -c 'for f in asyncapi.yaml asyncapi-recon.yaml asyncapi-simple.yaml asyncapi-site.yaml; do podman run --rm -v "$PWD/api:/api:Z" -w /api "$1" validate "$f" || exit 1; done' sh "$asyncapi_cli" ;;
     gcc)      step gcc $run scripts/build.sh gcc gcc311 release measure ;;
     clang)    step clang $run scripts/build.sh clang clang311 ;;
     unit)     step unit $run scripts/unit-tests.sh gcc gcc311 ;;
