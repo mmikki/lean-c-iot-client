@@ -1,6 +1,6 @@
 # A site gateway and the cloud: the contract
 
-**Status:** a draft of 2026-12-30, for the owner to read. Nothing speaks it yet, and it may change until the reference site runs it ([site-gateway.md](site-gateway.md), section 13). Section 10 says what was tried.
+**Status:** a draft of 2026-12-30, for the owner to read. Of all this, only the two domains exist, in `iotc-ref`, and it may change until the reference site runs it ([site-gateway.md](site-gateway.md), section 13). Section 10 says what was tried.
 
 **For** whoever builds either side: the programs on a site's gateway, or the part of the cloud that talks to them, the *site service*. You have read [site-gateway.md](site-gateway.md), which says why a site has a gateway and how its parts work. This document says what the two sides send each other, and what each must do.
 
@@ -152,6 +152,7 @@ The cloud decides it for each topic, in the domain `readings` ([its schema](../a
 - **`wait_ms` is the normal wait.** Ten minutes makes full batches, and few messages.
 - **`live_ms` is the wait while the site is live.** 250 ms still puts many devices' readings in one message.
 - **`live_until` turns it on, and it ends by itself.** Somebody who forgets it pays for an hour, not for a year.
+- **Name the topics one by one.** A filter such as `+/#` would also take `site/batch`: the store would store its own batches, without end. So the gateway refuses the whole content if a filter can match `site/batch`, `site/state`, or a device's `register`, `cfg/...` or `health`, or if two filters can match one topic.
 - **An alarm has a short wait always.** It has nothing to do with live.
 - **Live makes the way fast, not the devices.** How often a device measures and sends is its own setting, in its own configuration. The cloud changes both.
 
@@ -231,7 +232,7 @@ A local edit with a licence for the domain `site`. It is a whole new list, with 
 | The empty map, but had a list before | **Goes on with the last one,** and names it in its state. Its storage was damaged or reset, and the cloud sends the list again as soon as it is there |
 | A list without devices | Lets nobody in. This is how the cloud empties a site on purpose |
 
-The client starts a damaged domain again from the empty map ([config-reconciliation.md](config-reconciliation.md), section 2.5). So the site program must keep a copy of the last list of its own, or a damaged record stops a site that is offline.
+The client starts a damaged domain again from the empty map ([config-reconciliation.md](config-reconciliation.md), section 2.5). So the last list must also be kept outside the client, or a damaged record stops a site that is offline. `iotc-ref` does it: it leaves the list in a file, and an empty map doesn't touch that file. The same holds for `readings`.
 
 ## 6. The site's state
 
@@ -329,8 +330,9 @@ On 2026-12-30, with `iotc-ref` and its forwarder from the main branch, Mosquitto
 | Readings one by one, 100 a second, 300 ms | Fell behind: 21% within 3 s. In batches every 0.25 s: all of them, 99% within 0.5 s |
 | 500 readings a second in batches, on 2 Mbit/s, with a backlog | 99% within 0.4 s |
 | Two and a half times what a start needs, 100 a second, on 150 kbit/s, more than the link carries | The oldest value on the screen: 3.3 s in the middle, 5 s at most. Without the rules of 4.7 it was 6 s after 20 s, and rising |
-| The size of a list and of a reading | The figures of 5.1, 5.2 and section 8. Calculated, not sent |
+| Both domains with `iotc-ref --site-dir`, in the system tests | A list of 680 devices arrives whole, 16 KiB. Another site's list and a filter `+/#` are refused, and the last files stay, also when the kept domains are lost |
+| The size of a reading in a batch | Section 8's figure. Calculated |
 
-**Not tried:** a real mobile network, with its losses and its changes of cell; the time that the cloud's database and web page need; the domains on a real gateway; a real store or site service; the site's state; and anything of section 5.3. The reference site is there to try them.
+**Not tried:** a real mobile network, with its losses and its changes of cell; the time that the cloud's database and web page need; programs that carry out the two domains; a real store or site service; the site's state; and anything of section 5.3. The reference site is there to try them.
 
-**What the reference needs first:** `iotc-ref` can't hand a domain to another program yet. It needs an option that writes the domains `site` and `readings` to files, and refuses a list without the gateway's own name.
+**For the reference site,** `iotc-ref --site-dir DIR` takes both domains from the cloud, checks them, and leaves each in a file, `site.cbor` and `readings.cbor`, exactly as the cloud sent it. The hash of a file is then the one that the site's state names.

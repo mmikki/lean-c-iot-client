@@ -30,6 +30,9 @@ extern uint32_t storage_retry_ms;
 /* The health report's module with --health, or NULL. The reconciled model
  * takes its domain, "health". */
 extern iotc_health_t *health;
+/* --site-dir: where a site gateway's domains, "site" and "readings", are
+ * left for its other programs, or NULL. The reconciled model's only. */
+extern const char *site_dir;
 
 /* One JSON line on stderr: {"level":...,"module":"app","event":"app.<event>", then fields. */
 void app_log(const char *level, const char *event, const char *fields, ...);

@@ -21,6 +21,7 @@ app/ref_io.c                   100  98   # their sensors, button and LED, since 
 app/ref_maint.c                100  98   # their maintenance orders, since 2026-12-23
 app/ref_modem.c                100  99   # the example driver for a modem, since 2026-12-27
 app/ref_monitor.c              100  97   # their system monitor's rules, since 2026-12-23
+app/linux/ref_site.c            98  94   # a site's domains, left in files, since 2026-12-30
 app/linux/ref_update.c          98  92   # iotc-ref's side of iotc-update's socket, since 2026-12-24
 app/linux/small_file.c          97  77   # since 2026-12-24; not reached: a call that is interrupted, or a disk that fails
 pal/common/iotc_log_compact.c   94  73   # pal/common measured since 2026-12-15

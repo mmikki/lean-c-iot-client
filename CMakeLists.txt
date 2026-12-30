@@ -343,6 +343,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(iotc-update PRIVATE iotc_update_rules)
     target_compile_definitions(iotc-update PRIVATE _GNU_SOURCE)
     target_compile_options(iotc-update PRIVATE ${IOTC_WARNINGS})
+    # A site gateway's domains (docs/site-contract.md), checked and left in
+    # files: iotc-ref --site-dir, and the unit tests.
+    add_library(iotc_ref_site STATIC app/linux/ref_site.c)
+    target_link_libraries(iotc_ref_site PUBLIC iotc_update_rules PRIVATE iotc_recon)
+    target_compile_options(iotc_ref_site PRIVATE ${IOTC_WARNINGS})
     # iotc-monitor (api-design.md, section 39): restarts a device that the
     # cloud has long been silent to.
     add_executable(iotc-monitor app/linux/iotc_monitor.c)
@@ -355,13 +360,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # iotc-ref-simple, for teaching. What they share is app/iotc_ref.c.
     set(ref_linux app/linux/ref_notify.c app/linux/ref_heard.c app/linux/ref_tty.c)
     add_executable(iotc-ref app/iotc_ref.c app/ref_recon.c ${ref_linux})
-    target_link_libraries(iotc-ref PRIVATE iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
+    target_link_libraries(iotc-ref PRIVATE iotc_ref_site iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     add_executable(iotc-ref-simple app/iotc_ref.c app/ref_simple.c ${ref_linux})
     target_link_libraries(iotc-ref-simple PRIVATE iotc_health iotc_cfg_simple iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     # TEST ONLY: the next version, which an update of the emulated Linux device
     # installs (boards/linux-vm).
     add_executable(iotc-ref-next app/iotc_ref.c app/ref_recon.c ${ref_linux})
-    target_link_libraries(iotc-ref-next PRIVATE iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
+    target_link_libraries(iotc-ref-next PRIVATE iotc_ref_site iotc_health_recon iotc_recon iotc iotc_pal_linux iotc_ref_commands iotc_update_rules)
     target_compile_definitions(iotc-ref-next PRIVATE APP_VERSION="1.1.0")
     foreach(app iotc-ref iotc-ref-simple iotc-ref-next)
         target_link_libraries(${app} PRIVATE iotc_ref_modem)

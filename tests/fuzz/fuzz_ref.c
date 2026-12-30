@@ -3,7 +3,8 @@
  * the network, maintenance orders, commands, the pieces of an update and the
  * answers to the monitor's checks; from storage, the records of the last
  * order, of the monitor and of an update, and the boot loader's state; and
- * from tools, RAUC's settings and what it said. The first byte says which,
+ * from tools, RAUC's settings and what it said; and a site gateway's two
+ * configuration domains, as the cloud sends them. The first byte says which,
  * the rest is what is read. Seeds: seeds_ref.py.
  *
  * Beyond the sanitizers, it checks what each promises: a name taken is one
@@ -18,10 +19,12 @@
 
 #include "fake_pal.h"
 #include "iotc/iotc_json.h"
+#include "recon_cbor.h"
 #include "ref_commands.h"
 #include "ref_fetch.h"
 #include "ref_maint.h"
 #include "ref_monitor.h"
+#include "ref_site.h"
 #include "update_rules.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
@@ -169,6 +172,25 @@ static void stored(const uint8_t *p, size_t len)
     check(m.last[0] == '\0' || ref_name_ok(m.last, strlen(m.last)));
 }
 
+/* The device has checked the CBOR before the domain sees it (RCN-3). */
+static void site(const uint8_t *p, size_t len)
+{
+    const recon_span_t map = { p, len };
+    recon_span_t v;
+    uint64_t n = 0;
+
+    if (!recon_cbor_check(p, len)) {
+        return;
+    }
+    if (ref_site_list_ok(p, len, "GW-0001") && len > 1U) {
+        check(recon_cbor_get(map, "gateways", &v) && recon_cbor_map(v, &n, &v) && n >= 1U && n <= 8U);
+        check(!ref_site_list_ok(p, len, "site") && !ref_site_readings_ok(p, len));
+    }
+    if (ref_site_readings_ok(p, len) && len > 1U) {
+        check(recon_cbor_get(map, "topics", &v) && recon_cbor_map(v, &n, &v) && n >= 1U && n <= 64U);
+    }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     const uint8_t *p = data + 1;
@@ -177,6 +199,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         return 0;
     }
     size--;
+    if (data[0] == (uint8_t)'G') {   /* since the corpus grew with 9 kinds: it keeps its meaning */
+        site(p, size);
+        return 0;
+    }
     switch (data[0] % 9U) {
     case 0: order(p, size, false); break;
     case 1: order(p, size, true); break;

@@ -9,7 +9,11 @@ import pathlib
 import struct
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "poc/config-reconciliation"))
+import dcbor  # noqa: E402  the PoC's deterministic CBOR
+
 ORDER, ORDER_UPDATES, COMMAND, PIECE, MONITOR, REQUEST, RECORD, TEXT, STORED = range(9)
+SITE = ord("G")
 BOOT = "6a1c8a52-6f0e-4b8f-9d5e-0c7a4f0f9a11"
 TOPIC = "c2d/SX100-000300/fw/1.3.0/B/"
 
@@ -58,6 +62,14 @@ SEEDS = {
     "stored-said": (STORED, b"\x01\x00r-17"),
     "stored-grub-a": (STORED, grub("ORDER=A B", "A_OK=1", "A_TRY=0", "B_OK=0", "B_TRY=0")),
     "stored-grub-b": (STORED, grub("ORDER=B A", "A_OK=1", "A_TRY=0", "B_OK=1", "B_TRY=1")),
+    "site-none": (SITE, dcbor.encode({})),
+    "site-list": (SITE, dcbor.encode({"site": "site-12", "gateways": {"GW-0001": {}, "GW-0002": {}},
+                                      "devices": {"SN-0001": {"released": True}, "SN-0042": {}}})),
+    "site-other": (SITE, dcbor.encode({"site": "site-13", "gateways": {"GW-0003": {}}, "devices": {}})),
+    "site-readings": (SITE, dcbor.encode({"topics": {"+/telemetry": {"wait_ms": 600000, "live_ms": 250},
+                                                     "GW-0001/plant/#": {"wait_ms": 60000}}, "live_until": 1798632000})),
+    "site-overlap": (SITE, dcbor.encode({"topics": {"+/a/+": {"wait_ms": 1}, "+/a/#": {"wait_ms": 1}}})),
+    "site-own-batch": (SITE, dcbor.encode({"topics": {"+/#": {"wait_ms": 1}}})),
 }
 
 
