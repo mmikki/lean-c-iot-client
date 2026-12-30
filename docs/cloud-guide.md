@@ -52,7 +52,8 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Give the server certificates that live for weeks, with a new key at each renewal | 2 | The device doesn't check whether a server's certificate is revoked (TLS-11): a stolen one works until it expires. |
 | Hold, release or shut out many devices in batches | 5 | A device whose stable connection ends tries again within a second. |
 | Refuse with a reason code or a TLS alert, never by just closing the connection | 2 | A silent close looks like a lost connection, and the device tries again up to every minute. |
-| Expect a reply to each command, send it again if none comes, and make commands idempotent | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. |
+| Expect a reply to each command, and send it again with the same ID if none comes | 7 | Just after a reconnect, a message to the device can be lost even at QoS 1. With a new ID it would be a second command. |
+| Limit how many commands and orders each user and service can send, to one device and to all of them | 7 | A device limits what it obeys, but a flood to the whole fleet is yours to stop. |
 | Send commands only after answering the connection's registration `stored`, each with an expiry | 7 | The device drops what arrives before, such as what the broker queued while it was away (REG-15). |
 | Send maintenance for a held device on its own topic, with more authority than a command takes | 7, 8 | Maintenance passes a hold; whoever may send it could otherwise undo what the hold stops. |
 | Never do anything remotely that can't be undone, or that ends remote access for good | 8 | An attacker who takes over the cloud's operations will use every such capability against the fleet. |
@@ -821,7 +822,13 @@ So, for the application's own messages to the device, such as commands:
 
 - **Expect a reply, and send again if none comes** within a timeout.
   Give each command an ID, so that the device can recognise one that
-  arrives twice and do it only once.
+  arrives twice and do it only once. **Send it again with the same ID,** as
+  with a new one it is a second command, and never use an ID again for
+  another command. This works only if the device's application remembers the IDs:
+  the reference applications don't yet (CMD-2).
+- **Limit what each user and service can send,** in commands and orders, to one device
+  and to all of them. Raise an alarm when a device refuses some as too many:
+  it is a fault or an attack. Don't send those again at once.
 - **Send state as configuration, not as a command** (section 4). The
   device reports its state on every connection, once its subscription
   is in place, and the cloud answers what differs. For state the device
@@ -831,6 +838,9 @@ So, for the application's own messages to the device, such as commands:
   that it connected, such as the server's lifecycle event, comes before
   its subscriptions are back.
 - **Forwarded traffic down** (section 6) is the same as commands.
+
+How the device protects itself, against repeats and against too many, is in
+[command-guide.md](command-guide.md), for whoever writes its application.
 
 **Nothing reaches the application before `stored`** (REG-15). A device
 with a kept session gets what the broker queued for it while it was

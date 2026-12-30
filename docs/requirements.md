@@ -132,7 +132,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 **Status:** **Done** (built, and shown by the evidence), **Partial** (part
 of it is built; the evidence says what is missing), **Open** (not started:
-the remaining *should* and *could* items), **Postponed** (waiting on
+the remaining *should* and *could* items, and CMD-2 to CMD-4), **Postponed** (waiting on
 something outside the project: the AWS IoT Core tests of the spike's
 milestone 3, or the hardware reference devices).
 
@@ -492,6 +492,20 @@ the reasons. The contract comes first, the module after it.
 | HLT-7 | S | P | A report is at most 1,200 bytes, so that it fits in one packet on a mobile network too. A part that doesn't fit is left out whole, but for the modem's, which gives up its last groups first. | Done | `IOTC_HEALTH_PAYLOAD_MAX`; `test_health.c`, whose every report is checked against the schema (`check_health_reports.py`) |
 | HLT-8 | S | R | A limited device may send its report: the cloud guide's limited policy allows that topic, and no other beside those it had (CLOUD-7). | Done | cloud-guide.md, section 2; `test_authorization.py` |
 | HLT-9 | S | P | The report tells nothing about people or places, and has no secrets: no cell, no address, no number of the SIM or the modem. | Done | The schema has none; `additionalProperties` refuses them in the parts it describes; `test_health_modem.c` looks for the cell in every report. A product's own sections and problem codes are its own to check |
+
+### 4.14 Messages that the device obeys
+
+Whatever tells the device to do something may come twice, late or without
+end, from a cloud that is faulty or in an attacker's hands. The device
+protects itself. [command-guide.md](command-guide.md) has the reasons, and
+the rules for a product's own commands, which the client doesn't read.
+
+| ID | Pri | Origin | Requirement | Status | Evidence |
+|---|---|---|---|---|---|
+| CMD-1 | M | P | For each message that a device obeys, the documents say who reads it, what happens when the same one or an old one comes, how often it is obeyed, and whether it writes to storage. No message is added without that. | Done | command-guide.md, section 2 |
+| CMD-2 | M | P | The reference applications do each command once, by its ID. A repeated one gets the first one's reply, and the same ID with another content is refused. | Open | |
+| CMD-3 | M | P | The reference applications limit how often they obey a command, and an order to restart or to update, each kind by itself. The limit for restarts holds across a restart. What brings the device to its safe state is always obeyed. What is refused for the limit is answered so if the device may answer, logged, and a problem in the health report. | Open | |
+| CMD-4 | M | P | The client limits how often it applies and stores a change of the configuration, and answers a fetch, without keeping out a change that puts the device right. | Open: needs a design first | |
 
 ## 5. Quality requirements
 

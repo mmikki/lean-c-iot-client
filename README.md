@@ -65,6 +65,7 @@ together, start with [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cl
 | [docs/site-contract.md](docs/site-contract.md) | A draft for whoever builds a site gateway or its cloud: what the two send each other. Readings in batches, thrifty or live, the list of approved devices, the site's state. With a wind power plant as the example. Only its two domains exist, in `iotc-ref` |
 | [docs/cloud-guide.md](docs/cloud-guide.md) | The cloud's side, for its builders: authorization, the registration handler, configuration, monitoring, holding and shutting devices out |
 | [docs/health-report.md](docs/health-report.md) | What a device tells of its own condition, with its modem: the design, its cost and the reasons |
+| [docs/command-guide.md](docs/command-guide.md) | For the integrator: what a device obeys, and how it protects itself from commands that come twice or without end |
 | [docs/maintenance-guide.md](docs/maintenance-guide.md) | For the integrator: how to update and restart a device so that it can't be locked out |
 | [docs/cloud-interop.md](docs/cloud-interop.md) | What the client does with what a server tells it, how Mosquitto and EMQX differ, and the questions it raised |
 | [api/asyncapi.yaml](api/asyncapi.yaml) | The device–cloud interface every device shares; the configuration's in [asyncapi-recon.yaml](api/asyncapi-recon.yaml) and [asyncapi-simple.yaml](api/asyncapi-simple.yaml); a site gateway's, a draft, in [asyncapi-site.yaml](api/asyncapi-site.yaml); the schemas in [api/schemas/](api/schemas/) |

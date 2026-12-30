@@ -9,6 +9,26 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- **A guide for whoever writes a device's commands:**
+  [docs/command-guide.md](docs/command-guide.md): what a device obeys, and how it
+  protects itself from a message that comes twice, late or without end.
+  Requirements CMD-1 to CMD-4 are new. The [cloud guide](docs/cloud-guide.md),
+  sections 1 and 7, asks the cloud to limit what each user and service can send.
+
+### Fixed
+
+- **The contract's example of a maintenance order had no `id`** (`api/asyncapi.yaml`).
+  The reference applications refuse such an order.
+
+### Known limits
+
+- **The reference applications do a repeated command again, and limit neither
+  commands nor orders to restart** (CMD-2, CMD-3). Add both when you copy them.
+- **The client applies and stores each change of the configuration,** however often
+  they come (CMD-4).
+
 ## [0.9.0] - 2026-12-30
 
 A device can accept either of two gateways behind one address, and the first
