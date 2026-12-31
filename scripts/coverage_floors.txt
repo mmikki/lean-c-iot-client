@@ -6,7 +6,7 @@
 # models' raised on 2026-12-16, before 0.2.0, by their own unit tests
 # (test_recon_device.c, test_recon_cbor.c), not by suites CI runs apart;
 # all raised to their figures, rounded down, before 0.3.0, and again
-# before 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0 and 0.9.0.
+# before 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0 and 0.10.0.
 #
 # Not measured here, as they only join a program to its system and are
 # run whole: app/linux/iotc_update.c and iotc_monitor.c (their decisions
@@ -15,14 +15,14 @@
 # test_restart.py and test_health.py).
 
 app/update_rules.c             100  98   # the decisions of iotc-update, since 2026-12-23
-app/ref_commands.c             100  98   # the reference applications' commands, measured since 2026-12-22
+app/ref_commands.c             100  99   # the reference applications' commands, measured since 2026-12-22
 app/ref_fetch.c                100  96   # their download over MQTT, since 2026-12-23
 app/ref_io.c                   100  98   # their sensors, button and LED, since 2026-12-23
-app/ref_limit.c                100  98   # the limits of both, since 2026-12-30
-app/ref_maint.c                100  98   # their maintenance orders, since 2026-12-23
+app/ref_limit.c                100 100   # the limits of both, since 2026-12-30
+app/ref_maint.c                100  99   # their maintenance orders, since 2026-12-23
 app/ref_modem.c                100  99   # the example driver for a modem, since 2026-12-27
 app/ref_monitor.c              100  97   # their system monitor's rules, since 2026-12-23
-app/linux/ref_site.c            98  94   # a site's domains, left in files, since 2026-12-30
+app/linux/ref_site.c            98  96   # a site's domains, left in files, since 2026-12-30
 app/linux/ref_update.c          98  92   # iotc-ref's side of iotc-update's socket, since 2026-12-24
 app/linux/small_file.c          97  77   # since 2026-12-24; not reached: a call that is interrupted, or a disk that fails
 pal/common/iotc_log_compact.c   94  73   # pal/common measured since 2026-12-15

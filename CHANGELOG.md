@@ -9,6 +9,13 @@ the public API.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-31
+
+The reference applications protect themselves from commands that come twice or
+without end, with a guide for whoever writes a product's own, and the draft
+for a site's gateway has what the first site was missing. The client itself
+doesn't change.
+
 ### Added
 
 - **A guide for whoever writes a device's commands:**
@@ -23,7 +30,6 @@ the public API.
   the health report, `commands_refused` or `orders_refused`. At most two replies
   wait for their acknowledgement, so the telemetry keeps its places on a slow link too.
   `app/ref_limit.h` is new, for a product to copy. `iotc-ref --orders-every` is for tests.
-
 - **The site's state says more** (the draft for a site's gateway, `api/schemas/site/`): `away`,
   the listed devices that aren't there, and `denied`, the messages that the local broker refused.
   Both are optional. A cloud must know them before a gateway sends them.
@@ -47,6 +53,24 @@ the public API.
 
 - **The client applies and stores each change of the configuration,** however often
   they come (CMD-4).
+- **Memory, code, the health report, and registration with its model** are as in
+  0.9.0: 49,414 B of RAM with the 36 KiB pool as built (MEM-1, 52 KiB), and
+  92,575 B of code for the whole client with TLS 1.2 (MEM-2, 96 KiB).
+- **The site gateway's contract is still a draft.** The reference site in
+  lean-iot-cloud-demo runs it without the store, so the batches of readings have
+  been tried with a test program only. No program sends `away` or `denied` yet.
+- 0.9.0's other limits stand:
+  - The server's names can't be changed while the client runs, nor from the
+    cloud (TLS-12).
+  - The relay was tested on one computer, and not at a site or on a mobile
+    network.
+  - The publish limit is one for all topics (MQTT-12).
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers.
+  - The receive buffer holds a full 16 KiB TLS record, unless built with
+    `IOTC_TLS_SMALL_RECORDS`.
+  - The signed update's boot loader has run only in QEMU.
 
 ## [0.9.0] - 2026-12-30
 
@@ -1310,7 +1334,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.6.0...v0.7.0
