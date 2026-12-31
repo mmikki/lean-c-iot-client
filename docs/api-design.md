@@ -791,7 +791,6 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| The rest of the limit on changes (CMD-4) in the demo, once it runs release 0.11.0 of this client: what `config_waits` means, on the device's page, and a test with the real device. The cloud's own limit, since when a change waits, and the alarm are done | An operator who sees that somebody else sends changes | 62.4, 62.11 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -8916,7 +8915,7 @@ A reply lost like this was one that the device had promised by doing the command
 
 ## 62. A limit on changes of the configuration
 
-Agreed with the owner on 2026-12-31 (CMD-4), and built in the client. What the cloud does (62.4, the first two lines) is in the cloud guide, and in the demo since 2026-12-31. The rest is in 62.11.
+Agreed with the owner on 2026-12-31 (CMD-4), and built in the client. What the cloud does (62.4, the first two lines) is in the cloud guide. The demo and the gateway have their parts since the same day: 62.11.
 
 ### 62.1 Why
 
@@ -9072,8 +9071,9 @@ Measured on a Cortex-M4 with `-Os`:
 ### 62.11 The other repositories
 
 1. **The demo, done on 2026-12-31** ([its data-model.md](https://github.com/mmikki/lean-iot-cloud-demo/blob/main/docs/data-model.md), sections 4 and 5): its own limit for each device and domain, since when a change waits, and the alarm. This helps with devices of today. A site's list isn't limited there, as it also takes held devices off.
-2. **The demo, with the client's release 0.11.0:** what `config_waits` means, on the device's page, and a test with the real device.
-3. **The gateway:** nothing for this. It could limit the right `configure` for each service, as it does `command` and `maintain` now. That is a question of its own.
+2. **The demo with release 0.11.0, done on 2026-12-31:** its page says what `config_waits` means, beside the problem and beside the change that waits. Tested with the real device, which somebody else sends 40 changes.
+3. **The gateway, done on 2026-12-31** ([its limits.md](https://github.com/mmikki/lean-iot-gateway/blob/main/docs/limits.md#changes-of-the-configuration)): it limits the right `configure` for each service. New changes: to one device 100 at once, then one a minute, and to all of them 1,000 at once, then 10 a second. It can't tell the domains apart, so to one device it has the numbers of a forwarder's build.
+4. **One operator and all devices, in the demo, done on 2026-12-31:** 60 changes in 10 minutes. Whoever asks for more is an alarm that names them. The cloud guide asks each cloud for such a limit now.
 
 ## 63. The site contract, after the first site
 
