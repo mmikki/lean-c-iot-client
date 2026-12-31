@@ -471,8 +471,9 @@ the model goes on once the gate is open.
 ### 5.3 Its memory
 
 All fixed by build settings: one registration buffer
-(`IOTC_REG_PAYLOAD_MAX`, 512 bytes by default), its two topics, and the
-cloud's reason for a refusal, under 1 KB in all. Each model's memory is
+(`IOTC_REG_PAYLOAD_MAX`, 768 bytes by default), its two topics, and the
+cloud's reason for a refusal, 1,204 bytes in all on a Cortex-M4. The buffer must
+hold the longest that the application's sections can ever write (section 65). Each model's memory is
 its own (its header). Registration and its model are measured as one line
 beside MEM-1 and MEM-2 (REG-1, `scripts/size.sh`): with the reconciled
 model 17,446 bytes of flash and 4,940 of RAM, with the simple one 11,709
@@ -9100,3 +9101,13 @@ Prepared on 2026-12-30 at the owner's request, and checked against the list in [
 - **Budgets:** MEM-1 and MEM-2 are as in 0.9.0, to the byte, as nothing in the client changed but its version. After 1,000 reconnects nothing has grown.
 - **Found on the way:** a test failed once on main, and it was a fault: on a slow link, a flood of commands took the telemetry's places. It was corrected before the release (section 61), and the fuzzing of `fuzz_ref`, the coverage, the memory and all checks were run again with it.
 - **Breaking:** nothing in the public API. A cloud that sends the reference applications a command without an `id` must add one.
+
+## 65. A registration that didn't fit
+
+Found on 2026-12-31, as lean-iot-cloud-demo moved to 0.10.0: an emulated board that had been updated was silent after a power cut. It connected, and never registered.
+
+- **The cause:** the reference application's registration names the last order and the last update, so it grows with the order's ID. With an ID of 32 characters it had 511 bytes after a reset, and 514 after a power cut or a restart by the watchdog, as `power_on` and `watchdog` are longer than `reset`. The buffer had 512. The log said so (`reg.failed`, `too_large`), but nobody sees that in the field. Another power cut doesn't help, and neither can the cloud: an unregistered device drops every order (REG-8).
+- **Since when:** 0.5.0, whose reference applications were the first to name an update there. The tests used short IDs.
+- **The buffer has 768 bytes now.** The longest that the two reference applications can write, taken together, is 759 bytes, and 763 with MQTT 3.1.1: each name with 32 characters, the serial number with 64, and the longest numbers. `test_reg.c` writes it, so a new member that doesn't fit fails there. `test_update.py` does it on the emulated board, with a power cut.
+- **It costs 256 bytes of RAM.** They aren't in MEM-1, which counts the client without registration.
+- **What stays:** a product whose own sections grow past the buffer after the start is silent in the same way. REG-3 checks the size at the start only, with what the sections write then. A product sets `IOTC_REG_PAYLOAD_MAX` for its longest.

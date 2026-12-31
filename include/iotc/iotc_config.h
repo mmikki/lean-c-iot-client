@@ -198,9 +198,11 @@
 #define IOTC_JSON_DEPTH_MAX 8
 #endif
 
-/* The registration module (api-design.md, section 5.3). */
+/* The registration module (api-design.md, section 5.3). The longest that your
+ * sections can ever write must fit: a registration that doesn't is never
+ * sent, and the device stays silent. */
 #ifndef IOTC_REG_PAYLOAD_MAX
-#define IOTC_REG_PAYLOAD_MAX 512
+#define IOTC_REG_PAYLOAD_MAX 768
 #endif
 /* The health report's module (api-design.md, section 48): a report's bytes,
  * at most HLT-7's 1,200. Its own part and the work always fit in 900. */

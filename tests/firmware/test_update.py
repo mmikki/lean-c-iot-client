@@ -39,6 +39,23 @@ def test_an_update_runs_on_trial_and_stays(result, updatable, request):
     updatable.update("1.10.1", result, "u-43")
 
 
+def test_an_updated_device_registers_after_a_power_cut_whatever_its_orders_are_called(updatable):
+    """Its registration names the order twice, and an ID may have 32
+    characters. One that doesn't fit is never sent: the device is connected
+    then, and silent for good."""
+    id, other, version = "a" * 32, "b" * 32, "9" * 32
+    updatable.start()
+    updatable.offer("1.10.0")
+    updatable.update("1.10.0", id=id)
+    updatable.device.power_off()
+    assert updatable.start() == {"version": "1.10.0", "last_order": id, "update": report("1.10.0", "installed", id)}
+    # The next is refused, and its version as long as one can be.
+    updatable.order(version, other)
+    refused(updatable, version, id=other)
+    updatable.device.power_off()
+    assert updatable.start()["update"] == report(version, "refused", other)
+
+
 def foreign_key(tmp_path):
     path = tmp_path / "foreign.pem"
     path.write_bytes(ec.generate_private_key(ec.SECP256R1()).private_bytes(
