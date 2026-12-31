@@ -9,6 +9,13 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- **The [cloud guide](docs/cloud-guide.md) asks for one more limit** (section 4): how
+  many changes of the configuration each user and service can make, to all devices
+  together. A device protects only itself, so a wrong change to the whole fleet is the
+  cloud's to slow down. The client doesn't change.
+
 ## [0.11.0] - 2026-12-31
 
 The device limits how often its configuration is changed, so that nobody who may send

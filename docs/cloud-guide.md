@@ -47,6 +47,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
 | Change a domain only so often, and show your operator each change that a connected device hasn't taken | 4 | The device drops one too many without an answer, to spare its flash (CMD-4). Nobody should have to guess why it doesn't comply. |
+| Limit how many changes each user and service can make, to all devices together | 4 | A device protects only itself. A wrong change to the whole fleet is yours to slow down, so that somebody has time to stop it. |
 | Allow `d2c/{serial}/health` in the limited policy before any device sends it | 2, 5 | A held device's report is what you need most. A refused one is lost, and can cost the device its connection. |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | Any device with a valid IDevID can connect, register and report its configuration. |
 | Deauthorize rather than revoke, and end the connection of a device you hold or deauthorize | 5, 8 | A revoked IDevID can never be let in again, and a changed authorization ends nothing by itself. |
@@ -495,6 +496,18 @@ have to guess why a device doesn't do what it was told:
   device and domain, then one each 10 minutes. Refuse what is over before
   you send it, and say until when. Then nobody meets the device's limit in
   normal work.
+- **Limit what each user and service changes on all devices together,** as you
+  do for commands (section 7). A wrong change to a large fleet reaches each
+  device only once, so no device's limit stops it. The
+  [demo cloud](https://github.com/mmikki/lean-iot-cloud-demo) lets a person make
+  60 changes in 10 minutes, and [lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway)
+  lets a service send 1,000 at once, then 10 a second. Take what your fleet needs.
+  - Tell somebody else when a user or service wants more: it may be a script
+    with a fault, or a stolen password.
+  - Don't count the same change sent again until the device has it. And don't
+    limit the acknowledgements to all devices together: after an outage every
+    device needs its own.
+  - Keep the way to off open. For a large fleet, change a few devices first.
 - **Show which changes aren't on the device yet, and since when.** Raise an
   alarm if a connected device hasn't taken one for 15 minutes. That helps with every
   device, as a change can also get lost, or meet storage that takes no writes.
@@ -852,10 +865,11 @@ So, for the application's own messages to the device, such as commands:
   with a new one it is a second command, and never use an ID again for
   another command. The reply to a repeat is the first one's: it says what was done then.
 - **Limit what each user and service can send,** in commands and orders, to one device
-  and to all of them. Raise an alarm when a device refuses some as too many:
-  it is a fault or an attack. The reference applications say `"error":"too_often"`, but
-  in a flood only once, and have the problems `commands_refused` and `orders_refused` in
-  their health report. Don't send those again at once.
+  and to all of them (for the configuration, see section 4). Raise an alarm when a
+  device refuses some as too many: it is a fault or an attack. The reference
+  applications say `"error":"too_often"`, but in a flood only once, and have the
+  problems `commands_refused` and `orders_refused` in their health report. Don't send
+  those again at once.
 - **Send the next command when the reply to the last has come,** or two at a time. The reference
   applications have two replies under way at most, and on a slow link a third command is dropped
   without an answer, and counted in `commands_refused`. Send it again with the same ID.
