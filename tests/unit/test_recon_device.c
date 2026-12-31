@@ -6,6 +6,7 @@
  * (poc/config-reconciliation, RECON_DEVICE=c) runs it against the cloud
  * with faults. Here, each of its paths, with the client's build settings. */
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "recon_cbor.h"
@@ -44,6 +45,12 @@ static uint8_t licence_id_byte;   /* each of the ID's bytes */
 static uint8_t life_bytes[4];
 static unsigned rejected_calls;
 static bool rejected_too_large;
+
+static bool none_left;           /* no change is left: the module's answer (CMD-4) */
+static unsigned asked;           /* changes it was asked for */
+static unsigned asked_slot;      /* the last one's */
+static char asked_domain[RECON_NAME_BYTES + 1];
+static bool asked_off;
 
 static recon_device_t dev;
 
@@ -146,8 +153,18 @@ static void rejected(void *ctx, const char *domain, uint32_t schema, size_t len,
     rejected_too_large = too_large;
 }
 
+static bool may_change(void *ctx, unsigned slot, const char *domain, bool off)
+{
+    (void)ctx;
+    asked++;
+    asked_slot = slot;
+    (void)snprintf(asked_domain, sizeof(asked_domain), "%s", domain);
+    asked_off = off;
+    return !none_left;
+}
+
 static const recon_hooks_t hooks = {
-    NULL, hash, valid, verify, send, apply, read_record, write_record, random_bytes, rejected,
+    NULL, hash, valid, verify, send, apply, read_record, write_record, random_bytes, rejected, may_change,
 };
 
 /* --- Contents and the cloud's messages ------------------------------------------------------ */
@@ -163,7 +180,8 @@ void setUp(void)
     writes = fail_from = fail_only = 0;
     n_sent = 0;
     sends_fail = invalid = false;
-    applied = rejected_calls = 0;
+    applied = rejected_calls = asked = 0;
+    none_left = asked_off = false;
     rejected_too_large = false;
     verdict = RECON_OK;
     licence_id_len = 5;
@@ -601,6 +619,95 @@ static void test_a_change_that_is_malformed_resent_or_not_stored_isn_t_applied(v
     change(2, 1, 0, NULL, 0);   /* neither content nor rebase */
     TEST_ASSERT_TRUE(recon_flush(&dev));
     TEST_ASSERT_EQUAL_UINT64(2, get_uint(msg(n_sent - 1), "rejected"));
+}
+
+/* CMD-4: how many may be taken is the module's to say (test_recon.c). */
+static void test_a_change_too_many_is_dropped_before_anything_is_written(void)
+{
+    start();
+    TEST_ASSERT_EQUAL_INT(RECON_OK, recon_trial(&dev, "alpha"));   /* one that writes a record before its own */
+    online();
+    const recon_head_t before = *head_of("alpha");
+    unsigned was = writes;
+
+    none_left = true;
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT(1, asked);
+    TEST_ASSERT_EQUAL_STRING("alpha", asked_domain);
+    TEST_ASSERT_EQUAL_UINT(before.slot, asked_slot);
+    TEST_ASSERT_FALSE(asked_off);
+    TEST_ASSERT_EQUAL_UINT(was, writes);
+    TEST_ASSERT_EQUAL_UINT(0, applied);
+    TEST_ASSERT_EQUAL_MEMORY(&before, head_of("alpha"), sizeof(before));
+    TEST_ASSERT_TRUE(recon_flush(&dev));
+    TEST_ASSERT_EQUAL_INT(0, n_sent);   /* no answer: as if it had been lost */
+
+    none_left = false;                  /* the cloud sends it again */
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT(1, applied);
+    TEST_ASSERT_TRUE(recon_flush(&dev));
+    TEST_ASSERT_EQUAL_INT(1, n_sent);
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(msg(0), "alpha"), "n"));
+}
+
+static void test_only_a_change_that_would_be_stored_is_one_of_the_limit_s(void)
+{
+    static const uint8_t other[RECON_HASH_BYTES] = { 1 };
+
+    start();
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT(1, asked);
+    change(1, 0, 0, level5, sizeof(level5));                                   /* the same once more */
+    change(2, 0, 0, level3, sizeof(level3));                                   /* for another state */
+    change_to("alpha", 2, 1, 0, 2, level3, sizeof(level3), NULL);              /* in another schema */
+    change_to("alpha", 2, 1, 0, 1, NULL, 0, other);                            /* a rebase to what it hasn't */
+    change_to("gamma", 1, 0, 0, 1, level3, sizeof(level3), NULL);              /* no such domain */
+    invalid = true;
+    change(2, 1, 0, level3, sizeof(level3));
+    invalid = false;
+    TEST_ASSERT_EQUAL_UINT(1, asked);
+    TEST_ASSERT_EQUAL_INT(RECON_OK, edit(level3, sizeof(level3), 1000));       /* a technician's */
+    TEST_ASSERT_EQUAL_UINT(1, asked);
+    change_to("alpha", 2, 1, 1, 1, NULL, 0, head_of("alpha")->hash);           /* a rebase writes the record */
+    TEST_ASSERT_EQUAL_UINT(2, asked);
+    TEST_ASSERT_EQUAL_UINT64(2, head_of("alpha")->n);
+}
+
+/* The empty map is off (RCN-21), if the domain isn't empty already. */
+static void test_a_change_that_switches_a_domain_off_is_said_to(void)
+{
+    start();
+    online();
+    change_to("beta", 1, 0, 0, 1, empty, sizeof(empty), NULL);   /* off already */
+    TEST_ASSERT_EQUAL_UINT(1, asked);
+    TEST_ASSERT_FALSE(asked_off);
+    change(1, 0, 0, empty, sizeof(empty));
+    TEST_ASSERT_EQUAL_UINT(2, asked);
+    TEST_ASSERT_TRUE(asked_off);
+    change_to("alpha", 2, 1, 0, 1, NULL, 0, head_of("alpha")->hash);   /* a rebase to the empty map it has */
+    TEST_ASSERT_EQUAL_UINT(3, asked);
+    TEST_ASSERT_FALSE(asked_off);
+
+    static const uint8_t one[] = { 0x01 };   /* a byte too, which an application may take: a number, not off */
+    change(3, 2, 0, level5, sizeof(level5));
+    change(4, 3, 0, one, sizeof(one));
+    TEST_ASSERT_EQUAL_UINT(5, asked);
+    TEST_ASSERT_FALSE(asked_off);
+    TEST_ASSERT_EQUAL_UINT64(4, head_of("alpha")->n);
+}
+
+static void test_without_the_hook_every_change_is_taken(void)
+{
+    recon_hooks_t without = hooks;
+
+    without.may_change = NULL;
+    start();
+    dev.hooks = &without;
+    online();
+    change(1, 0, 0, level5, sizeof(level5));
+    TEST_ASSERT_EQUAL_UINT(1, applied);
+    TEST_ASSERT_EQUAL_UINT(0, asked);
 }
 
 static void test_a_rebase_adopts_the_device_s_content_only_if_it_is_the_hash(void)
@@ -1122,6 +1229,10 @@ int main(void)
     RUN_TEST(test_the_resend_timer_sends_what_the_domains_have_now_and_the_audit);
     RUN_TEST(test_a_fetch_is_answered_with_the_content_or_the_state);
     RUN_TEST(test_a_change_that_is_malformed_resent_or_not_stored_isn_t_applied);
+    RUN_TEST(test_a_change_too_many_is_dropped_before_anything_is_written);
+    RUN_TEST(test_only_a_change_that_would_be_stored_is_one_of_the_limit_s);
+    RUN_TEST(test_a_change_that_switches_a_domain_off_is_said_to);
+    RUN_TEST(test_without_the_hook_every_change_is_taken);
     RUN_TEST(test_a_rebase_adopts_the_device_s_content_only_if_it_is_the_hash);
     RUN_TEST(test_messages_not_cbor_of_another_version_or_type_are_ignored);
     RUN_TEST(test_a_local_edit_is_refused_for_each_reason_and_changes_nothing);

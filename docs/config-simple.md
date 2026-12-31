@@ -175,6 +175,9 @@ can't do is why it isn't the default:
   reconciled model takes such a change back by itself (RCN-22); the
   simple model has no way to report a change taken back after it was
   acknowledged, and is left as it is (api-design.md, 30.7).
+- **No limit on how often.** Each domain that comes is applied and
+  stored, so whoever sends without end wears out the flash. The
+  reconciled model has a limit (CMD-4).
 - **Not in the limited policy.** The cloud guide keeps a device limited
   at the broker until it is released, to its registration and the
   reconciled model's `cfg` topics ([cloud-guide.md](cloud-guide.md),

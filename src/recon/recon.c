@@ -24,6 +24,9 @@
 /* A message from the cloud besides a content: a change's other members,
  * a fetch, an acknowledgement. */
 #define RECON_IN_OVERHEAD 128U
+/* Changes dropped are logged this often. */
+#define RECON_SAY_MS 60000U
+#define RECON_ANSWER_EVERY_MS (RECON_ANSWER_EVERY_S * 1000U)
 
 static const char *const out_types[] = {
     [RECON_STATE] = "state", [RECON_AUDIT] = "audit", [RECON_CONTENT] = "content",
@@ -118,6 +121,72 @@ static void log_message(iotc_recon_t *r, iotc_log_id_t id, recon_type_t type, si
     };
 
     iotc_log(r->c, IOTC_LOG_INFO, id, f, id == IOTC_LOG_RECON_SENT ? 3U : 2U);
+}
+
+/* --- How often (CMD-4; api-design.md, section 62) --------------------------------------- */
+
+/* The whole periods of every since *since, most at most; *since moves on
+ * with them. No timer of its own: it is asked when something happens. */
+static uint32_t periods(uint32_t *since, uint32_t now, uint32_t every, uint32_t most)
+{
+    uint32_t n = (now - *since) / every;
+
+    *since += n * every;
+    return n < most ? n : most;
+}
+
+/* What the time since has saved up, for each domain and for the answers.
+ * While all are full the time stands at now, so the wait for the next begins
+ * with the first that is used. The domains share one time: while one of them
+ * waits, another may get its next one early, and so 21 at once. */
+static void save_up(iotc_recon_t *r, uint32_t now)
+{
+    uint32_t n = periods(&r->change_ms, now, r->cfg.change_every_ms, RECON_CHANGES + 1U);
+    bool full = true;
+
+    for (size_t i = 0; i < RECON_MAX_DOMAINS; i++) {
+        int32_t left = r->changes[i] + (int32_t)n;
+
+        r->changes[i] = (int8_t)(left < RECON_CHANGES ? left : RECON_CHANGES);
+        full = full && left >= RECON_CHANGES;
+    }
+    if (full) {
+        r->change_ms = now;
+    }
+    n = r->answers + periods(&r->answer_ms, now, RECON_ANSWER_EVERY_MS, RECON_ANSWERS);
+    if (n >= RECON_ANSWERS) {
+        n = RECON_ANSWERS;
+        r->answer_ms = now;
+    }
+    r->answers = (uint8_t)n;
+}
+
+/* One change more of the domain in slot. With none left only the one that
+ * switches it off, in place of the next: so nobody can keep it on by using
+ * up the others. And only once, or off would be written without end where
+ * storage refuses it. */
+static bool may_change(void *ctx, unsigned slot, const char *domain, bool off)
+{
+    iotc_recon_t *r = ctx;
+    uint32_t now = iotc_module_now(r->c);
+
+    if (r->changes[slot] > (off ? -1 : 0)) {
+        r->changes[slot]--;
+        return true;
+    }
+    if (IOTC_LOG_ON(IOTC_LOG_WARN) && (!r->waits || now - r->dropped_said_ms >= RECON_SAY_MS)) {
+        const iotc_log_field_t f[2] = {
+            IOTC_F_NAME(IOTC_KEY_RECON_WHY, (uint32_t)IOTC_RECON_WHY_TOO_OFTEN),
+            IOTC_F_STR(IOTC_KEY_DOMAIN, domain),
+        };
+
+        iotc_log(r->c, IOTC_LOG_WARN, IOTC_LOG_RECON_IGNORED, f, 2);
+        r->dropped_said_ms = now;
+    }
+    r->dropped_ms = now;
+    r->waits = true;
+    iotc_module_set_config_waits(r->c, true);
+    return false;
 }
 
 /* The device's domains: the client's own (recon_own.h), then the
@@ -219,6 +288,9 @@ static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t le
     iotc_msg_t msg;
     iotc_status_t status;
 
+    if (r->answers == 0U) {
+        return false;   /* owed still: on_step() says until when */
+    }
     (void)snprintf(&r->topic[r->prefix_len], sizeof(r->topic) - r->prefix_len, "%s", out_types[type]);
     memset(&msg, 0, sizeof(msg));
     msg.topic = r->topic;
@@ -228,6 +300,9 @@ static bool send(void *ctx, recon_type_t type, const uint8_t *payload, size_t le
     status = iotc_module_publish(r->c, &r->m, &msg, NULL);
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
         log_message(r, IOTC_LOG_RECON_SENT, type, len, status == IOTC_OK);
+    }
+    if (status == IOTC_OK) {
+        r->answers--;
     }
     uint32_t limit = 0;
     if (status == IOTC_E_TOO_LARGE && iotc_module_over_server(r->c, &msg, &limit)) {
@@ -316,6 +391,7 @@ static void on_message(void *ctx, const iotc_rx_msg_t *m)
     if (IOTC_LOG_ON(IOTC_LOG_INFO)) {
         log_message(r, IOTC_LOG_RECON_RECEIVED, t, m->payload_len, true);
     }
+    save_up(r, iotc_module_now(r->c));
     recon_receive(&r->dev, t, m->payload, m->payload_len);
 }
 
@@ -625,6 +701,16 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
     iotc_recon_t *r = recon_of(m);
     uint32_t deadline = now + RECON_IDLE_MS;
 
+    save_up(r, now);
+    if (r->waits) {
+        if (now - r->dropped_ms >= r->cfg.change_every_ms) {
+            r->waits = false;   /* and a step at once, for the health report */
+            iotc_module_set_config_waits(r->c, false);
+            deadline = now;
+        } else {
+            deadline = earlier(deadline, r->dropped_ms + r->cfg.change_every_ms);
+        }
+    }
     if (r->storage_wait_ms != 0U) {
         if ((int32_t)(now - r->storage_ms) >= 0) {
             retry_storage(r, now);
@@ -664,8 +750,12 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
         r->resend_ms = now + r->cfg.resend_ms;
     }
     deadline = earlier(deadline, r->resend_ms);
-    r->owed = !recon_flush(&r->dev);
-    if (r->owed) {
+    if (r->answers != 0U) {   /* else no message is made: each takes a number */
+        r->owed = !recon_flush(&r->dev);
+    }
+    if (r->answers == 0U) {
+        deadline = earlier(deadline, r->answer_ms + RECON_ANSWER_EVERY_MS);
+    } else if (r->owed) {
         r->retry_ms = now + RECON_RETRY_MS;
         deadline = earlier(deadline, r->retry_ms);
     }
@@ -688,7 +778,7 @@ static bool config_ok(const iotc_recon_config_t *cfg)
 {
     if (cfg->n_domains > RECON_MAX_DOMAINS - RECON_OWN_DOMAINS || (cfg->n_domains != 0U && cfg->domains == NULL) ||
         cfg->resend_ms > INT32_MAX || cfg->fallback_span_ms > INT32_MAX ||
-        cfg->storage_retry_ms > IOTC_RECON_STORAGE_MAX_MS) {
+        cfg->storage_retry_ms > IOTC_RECON_STORAGE_MAX_MS || cfg->change_every_ms > RECON_CHANGE_EVERY_S * 1000U) {
         return false;
     }
     for (size_t i = 0; i < cfg->n_domains; i++) {
@@ -775,6 +865,11 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     if (r->cfg.storage_retry_ms == 0U) {
         r->cfg.storage_retry_ms = IOTC_RECON_STORAGE_MIN_MS;
     }
+    if (r->cfg.change_every_ms == 0U) {
+        r->cfg.change_every_ms = RECON_CHANGE_EVERY_S * 1000U;
+    }
+    memset(r->changes, RECON_CHANGES, sizeof(r->changes));
+    r->answers = RECON_ANSWERS;   /* full, as the changes: save_up() sets the times */
     status = sizes_ok(r);
     if (status != IOTC_OK) {
         return failed(r, IOTC_RECON_WHY_TOO_LARGE, status);
@@ -790,6 +885,7 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
     r->hooks.write = write_record;
     r->hooks.random = random_bytes;
     r->hooks.rejected = rejected;
+    r->hooks.may_change = may_change;
     status = start_from_storage(r);
     if (status == IOTC_E_ARG) {
         return failed(r, IOTC_RECON_WHY_INITIAL, status);

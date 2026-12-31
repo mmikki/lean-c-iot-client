@@ -13,7 +13,8 @@ import time
 
 import pytest
 from conftest import BROKER, COMMAND, MAINT, RECONCILING, REPLY, ROOT, SERIAL, TELEMETRY, V311, logged, ping, pong
-from recon_bridge import Bridge, check, digest
+from recon_bridge import Bridge, check, digest, flood
+from recon_bridge import raw_change as change_for
 from tiny_test_harness.journal import ExpectationFailed
 from tiny_test_harness.mqtt_codec import Packet
 
@@ -40,10 +41,7 @@ def unanswered(cloud) -> dict:
 
 
 def raw_change(cloud, fields: dict) -> None:
-    """A change the PoC's cloud wouldn't make, still within the contract."""
-    msg = {"v": 1, **fields}
-    check("change", msg)
-    cloud.publish(f"c2d/{SERIAL}/cfg/change", dcbor.encode(msg), qos=0)
+    change_for(cloud, SERIAL, fields)
 
 
 @pytest.mark.emqx
@@ -701,3 +699,86 @@ def test_a_storage_that_takes_no_writes_leaves_the_device_reachable_until_it_doe
     bridge.desire({"enabled": True, "interval_s": 2})
     device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=2000)
     assert bridge.take("state")["domains"]["telemetry"]["n"] == 2
+
+
+# --- How often (CMD-4; api-design.md, section 62) --------------------------------------------
+
+
+def on(n: int, before: int, interval_s: int) -> dict:
+    return {"domain": "telemetry", "schema": 1, "n": n, "expect": [before, 0],
+            "content": dcbor.encode({"enabled": True, "interval_s": interval_s})}  # fmt: skip
+
+
+def test_a_flood_of_changes_gets_20_and_never_the_way_to_off(device, link, handler, cloud, tmp_path):
+    """At the product's own numbers. The device stays reachable, another
+    domain isn't delayed, and what the flood switched on can be switched off
+    at once; on again waits for its turn."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    flood(cloud, SERIAL, 60)
+    for n in range(1, 21):
+        device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=(100 + n) * 1000)
+    device.wait_for_log("recon.ignored", recon_why="too_often", domain="telemetry", level="warn")
+    device.expect_no_log("recon.applied", duration=1)
+
+    raw_change(cloud, {"domain": "debug", "schema": 1, "n": 1, "expect": [0, 0],
+                       "content": dcbor.encode({"level": {"recon": "warn"}})})  # fmt: skip
+    device.wait_for_log("recon.applied", domain="debug")
+    raw_change(cloud, {"domain": "telemetry", "schema": 1, "n": 61, "expect": [20, 0], "content": EMPTY})
+    device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=0)
+    raw_change(cloud, on(62, 61, 1))
+    device.expect_no_log("recon.applied", duration=1)
+    device.expect_no_log("recon.ignored", duration=0.1)   # said once a minute
+    cloud.publish(COMMAND, ping(1), qos=1)
+    assert cloud.wait_for_publish(REPLY).json()["id"] == 1
+
+
+def test_a_change_after_a_flood_arrives_by_itself(device, link, handler, cloud, tmp_path):
+    """The operator's change waits, sent again as any without an answer, and
+    nobody has to go to the device or start it again."""
+    every_s = 4
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path, "--change-every-ms", every_s * 1000)
+    bridge.registered(handler)
+    bridge.take("state")
+    flood(cloud, SERIAL, 40)
+    device.wait_for_log("recon.ignored", recon_why="too_often", domain="telemetry")
+    started = time.monotonic()
+    applied = None
+    while applied is None:
+        assert time.monotonic() < started + every_s + 5, "not taken after its wait"
+        raw_change(cloud, on(41, 20, 1))
+        with contextlib.suppress(ExpectationFailed):
+            applied = device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=1000, timeout=0.5)
+    assert "seq" in cloud.wait_for_publish(TELEMETRY).json()
+    n = 0
+    while n != 41:   # the flood's own answers first; with them used up, the next takes 30 s
+        n = dcbor.decode(cloud.wait_for_publish(STATE, timeout=35).payload)["domains"].get("telemetry", {}).get("n")
+
+
+def test_fetches_without_end_dont_crowd_out_the_telemetry(device, link, handler, cloud, tmp_path):
+    """20 answers at once, then one each 30 s: none is lost, as what is owed
+    still goes, and the telemetry goes on."""
+    bridge = Bridge(cloud, SERIAL)
+    device.start(*RECONCILING, "--state-dir", tmp_path)
+    bridge.registered(handler)
+    bridge.take("state")
+    bridge.desire({"enabled": True, "interval_s": 1})
+    have = bridge.take("state")["domains"]["telemetry"]["content"]
+    fetch = {"v": 1, "domain": "telemetry", "hash": have}
+    check("fetch", fetch)
+    answers, content = 0, f"d2c/{SERIAL}/cfg/content"
+    asked = time.monotonic()
+    for _ in range(40):   # one at a time: a device answers those that come together once
+        cloud.publish(f"c2d/{SERIAL}/cfg/fetch", dcbor.encode(fetch), qos=0)
+        with contextlib.suppress(ExpectationFailed):
+            cloud.wait_for_publish(content, timeout=0.2)
+            answers += 1
+    assert answers == 18, "20, with the two states before"
+    assert time.monotonic() < asked + 20
+    for _ in range(3):
+        cloud.wait_for_publish(TELEMETRY, timeout=3)
+    late = cloud.wait_for_publish(content, timeout=35)   # what is still owed
+    assert dcbor.decode(dcbor.decode(late.payload)["content"]) == {"enabled": True, "interval_s": 1}

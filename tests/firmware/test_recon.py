@@ -17,7 +17,7 @@ import ssl
 import sys
 
 import pytest
-from recon_bridge import Bridge
+from recon_bridge import Bridge, flood
 from system_conftest import ROOT, SERIAL, TELEMETRY, CloudHandler
 
 from tiny_test_harness.mqtt import MqttClient
@@ -163,6 +163,23 @@ def test_a_failing_flash_leaves_the_device_reachable_with_its_configuration(devi
     assert report["domains"]["telemetry"]["n"] == 1
     assert report["seq"] > seq
     assert bridge.record.status["telemetry"] == OK
+
+
+def test_a_flood_of_changes_costs_the_flash_no_more_than_20(device, link, handler, cloud, tmp_path):
+    """What the limit is for (CMD-4): 200 changes that a device without it
+    would all store, and the flash has done as much as for the first 20."""
+    ops = {}
+    for count in (20, 200):
+        start(device, tmp_path / f"flash-{count}.bin")
+        Bridge(cloud, SERIAL).registered(handler, timeout=20)
+        device.wait_for_log("recon.state", recon_state="online", timeout=20)   # not a report: the last run left some
+        flood(cloud, SERIAL, count)
+        device.wait_for_log("app.recon_applied", domain="telemetry", every_ms=120000, timeout=20)
+        if count > 20:
+            device.wait_for_log("recon.ignored", recon_why="too_often", domain="telemetry")
+        device.expect_no_log("recon.applied", duration=1)
+        ops[count] = stop(device)["flash_ops"]
+    assert ops[20] == ops[200] > 0, ops
 
 
 def test_a_new_flash_that_takes_no_file_system_is_told_and_leaves_the_device_reachable(device, link, handler, cloud,

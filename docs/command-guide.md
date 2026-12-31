@@ -29,8 +29,8 @@ Everything the device reads is below `c2d/{serial}/`:
 | Topic | Read by | The same one again | An old one | Many new ones | Writes to storage |
 |---|---|---|---|---|---|
 | `register/ack` | The client | Changes nothing (REG-7) | Ignored: it names another connection's request | Harmless: a new word opens or shuts the gate, in RAM | Only when a configuration passes its trial |
-| `cfg/change` | The client, then your `apply` function | Answered, not applied again | Refused: it was made for another state | **No limit yet** (CMD-4) | Each change, the whole domain |
-| `cfg/fetch` | The client | Answered again | Answered with the current state | **No limit yet** (CMD-4): each answer costs data | No |
+| `cfg/change` | The client, then your `apply` function | Answered, not applied again | Refused: it was made for another state | Dropped, and sent again by the cloud: 20 at once for each domain, then one each 10 minutes. The empty map, off, is always taken (CMD-4) | Each change, the whole domain |
+| `cfg/fetch` | The client | Answered again | Answered with the current state | Answered later: 20 answers at once, then one each 30 s (CMD-4) | No |
 | `cfg/state/ack`, `cfg/audit/ack` | The client | Changes nothing | Ignored | Harmless: each counts only for what the device sent | The audit's, once |
 | `fwd/...` | The local broker's programs | Passed on again | Passed on | The forwarder's buffer is bounded, and drops what is over (FWD-17) | Not by the client |
 | **`cmd`** | **Your application** | **Yours.** The reference applications send the same reply (CMD-2) | Yours, beside its expiry and the gate | **Yours.** The reference applications refuse them (CMD-3) | Yours. Theirs: no |
@@ -148,7 +148,7 @@ be enough, at the wrong moment. So:
 - Restart the device in the middle of it: does the limit hold?
 - Hold the device, and cut its connection, while an action runs: does it end by itself?
 
-## 5. An example, and what is missing
+## 5. An example
 
 The reference applications follow these rules ([api-design.md](api-design.md), section 61):
 
@@ -164,5 +164,6 @@ The reference applications follow these rules ([api-design.md](api-design.md), s
 - **The IDs of the commands are in RAM only.** After a restart, a repeat is done again. The LED is off then,
   so it does no harm. "5 ml more" would: store its ID first (3.2).
 
-**Missing: changes of the configuration have no limit** (CMD-4), in the client itself. A back end that sends
-one after the other wears out the flash. It is in the open work (api-design.md, sections 10.1 and 62).
+**Changes of the configuration have their limit in the client itself** (CMD-4), so your application does
+nothing for them ([api-design.md](api-design.md), section 62). Your `apply` function may still be called 20
+times in a row: it must bear that. **The simple configuration model has no such limit.** It is for learning only.

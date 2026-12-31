@@ -936,6 +936,13 @@ recon_fallback_t recon_fall_back(recon_device_t *dev, const char *name, const ui
     return level;
 }
 
+/* The empty map, the only content of one byte: off, or the built-in values
+ * (RCN-21). */
+static bool is_empty(const uint8_t *content, size_t len)
+{
+    return len == 1U && content[0] == 0xa0U;
+}
+
 static void change(recon_device_t *dev, recon_span_t msg)
 {
     recon_span_t name, expect, content, rebase;
@@ -979,16 +986,24 @@ static void change(recon_device_t *dev, recon_span_t msg)
         len = (size_t)got;
     } else if (get_bytes(msg, "content", RECON_CBOR_BSTR, &content)
                && acceptable(dev, h.name, h.schema, content.p, content.len)) {
-        if (dev->domains[i].trial && !h.on_trial && !keep_before(dev, i, &h)) {
-            return;   /* not applied: the cloud resends it */
-        }
         bytes = content.p;
         len = content.len;
-        h.len = (uint16_t)len;
-        dev->hooks->hash(dev->hooks->ctx, bytes, len, h.hash);
     } else {
         report_one(dev, i, n);
         return;
+    }
+    /* From here on it is written. Too many are dropped, but never the one
+     * that switches the domain off (CMD-4). */
+    if (dev->hooks->may_change != NULL
+        && !dev->hooks->may_change(dev->hooks->ctx, h.slot, h.name, is_empty(bytes, len) && h.len != 1U)) {
+        return;   /* not applied: the cloud resends it */
+    }
+    if (!adopt) {
+        if (dev->domains[i].trial && !h.on_trial && !keep_before(dev, i, &h)) {
+            return;   /* the same */
+        }
+        h.len = (uint16_t)len;
+        dev->hooks->hash(dev->hooks->ctx, bytes, len, h.hash);
     }
     h.n = (uint32_t)n;   /* the newest change applied: the cloud knows its content */
     h.e = 0;

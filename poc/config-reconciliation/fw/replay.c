@@ -378,7 +378,7 @@ static void replay_task(void *arg)
         board_exit(1);
     }
     hooks = (recon_hooks_t){&lic, recon_psa_hash, valid, recon_psa_verify, send, apply, read_record, write_record,
-                            random_bytes, NULL};
+                            random_bytes, NULL, NULL};
     size_t len = (size_t)(recon_trace_end - recon_trace);
     if (!recon_cbor_check(recon_trace, len)) {
         say("recon replay: the trace isn't deterministic CBOR\n");

@@ -217,6 +217,16 @@ uint32_t iotc_module_now(const iotc_t *c)
     return c->now_ms;
 }
 
+void iotc_module_set_config_waits(iotc_t *c, bool waits)
+{
+    c->config_waits = waits;
+}
+
+bool iotc_module_config_waits(const iotc_t *c)
+{
+    return c->config_waits;
+}
+
 bool iotc_module_topic_ok(const iotc_t *c, const char *topic, size_t len, bool filter)
 {
     return filter ? iotc_topic_filter_ok(c->cfg.profile, topic, len) : iotc_topic_name_ok(c->cfg.profile, topic, len);

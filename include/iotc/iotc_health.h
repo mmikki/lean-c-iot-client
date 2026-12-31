@@ -94,6 +94,7 @@ typedef struct {
     uint32_t go_ms;                 /* not before, while `spread` */
     bool ever;                      /* one has gone */
     bool over_limit;                /* the problem publish_limit is there (MQTT-12) */
+    bool config_waits;              /* the problem config_waits is (CMD-4) */
     bool telling;                   /* the device may tell, as of the last step */
     bool spread;                    /* a random wait after connecting */
     bool no_qos1;                   /* the server takes none: nothing on this connection */
@@ -147,8 +148,9 @@ void iotc_health_work(iotc_health_t *h, uint32_t expected, uint32_t done);
  * fixed, lower-case name, such as "sensor_read": kept, not copied, so a
  * constant. Beginning again one that hasn't ended only counts it once more.
  * IOTC_E_ARG for a code that the contract doesn't take, and IOTC_E_FULL for
- * a ninth problem at the same time. The client has one of its own,
- * "publish_limit" (MQTT-12), while the application publishes too much. */
+ * a ninth problem at the same time. The client has two of its own:
+ * "publish_limit" (MQTT-12), while the application publishes too much, and
+ * "config_waits" (CMD-4), while the cloud changes a domain too often. */
 iotc_status_t iotc_health_problem(iotc_health_t *h, const char *code, bool active);
 
 /* Any task (HLT-6). What the device uses now, and whether it has a network

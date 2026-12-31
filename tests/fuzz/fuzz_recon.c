@@ -21,7 +21,8 @@
  *
  * Beyond the sanitizers, it checks what the device promises: each message
  * it sends is deterministic CBOR within a packet, each content it applies
- * is deterministic CBOR within a domain's size, each domain's stored
+ * is deterministic CBOR within a domain's size, a change dropped as too
+ * many leaves the device and its storage as they were, each domain's stored
  * content is the one its hash names, also after storage was damaged, and
  * the device's life is never 0 and outlives a restart, unless its counters
  * were damaged. Its verifier stands in for the integrator's: the
@@ -62,6 +63,9 @@ static bool sends_fail;
 static bool counters_damaged;   /* since the last start: a new life is allowed */
 static bool damaged;            /* since the last start: RAM and storage may differ until it */
 static recon_device_t dev;
+static unsigned asked;          /* changes that may_change() was asked for */
+static bool dropped;            /* the last of them was too many */
+static unsigned tries;          /* writes asked for, also those refused */
 
 static void hash(void *ctx, const uint8_t *d, size_t len, uint8_t *out)
 {
@@ -124,6 +128,7 @@ static bool write_record(void *ctx, uint32_t id, const uint8_t *head, size_t hea
 {
     (void)ctx;
     check(id < RECORDS && head_len + body_len <= RECORD_MAX);
+    tries++;
     if (fail_from != 0 && ++writes >= fail_from) {
         return false;
     }
@@ -142,8 +147,18 @@ static void random_bytes(void *ctx, uint8_t *out, size_t len)
     memset(out, 0x5A, len);
 }
 
+/* Every third change that would be stored is one too many. Nothing is
+ * written, applied or answered for it: look at it in receive_change(). */
+static bool may_change(void *ctx, unsigned slot, const char *domain, bool off)
+{
+    (void)ctx, (void)domain, (void)off;
+    check(slot < RECON_MAX_DOMAINS);
+    dropped = ++asked % 3 == 0;
+    return !dropped;
+}
+
 static const recon_hooks_t hooks = {NULL,         hash,         valid, verify, send, apply, read_record,
-                                    write_record, random_bytes, NULL};
+                                    write_record, random_bytes, NULL,         may_change};
 
 /* Each domain's stored content is the one its hash names. */
 static void consistent(void)
@@ -166,7 +181,7 @@ static bool start(void)
     static const uint8_t empty[] = {0xA0};
     memset(store, 0, sizeof store);
     memset(&dev, 0, sizeof dev);
-    writes = fail_from = 0;
+    writes = fail_from = asked = 0;
     sends_fail = false;
     counters_damaged = damaged = false;
     check(recon_init(&dev, &hooks, SERIAL) == RECON_OK);
@@ -175,6 +190,24 @@ static bool start(void)
     return true;
 }
 
+
+/* A change dropped as too many (CMD-4) leaves everything as it was. */
+static void receive_change(const uint8_t *p, size_t len)
+{
+    /* Every byte, padding too: nothing at all may be written but the
+     * scratch buffer. */
+    static uint8_t before[sizeof dev];
+    const uint8_t *now = (const uint8_t *)&dev;
+    const size_t buf = offsetof(recon_device_t, buf);
+    unsigned was = tries;
+    memcpy(before, now, sizeof before);
+    dropped = false;
+    recon_receive(&dev, RECON_CHANGE, p, len);
+    if (dropped) {
+        memcpy(before + buf, now + buf, sizeof dev.buf);
+        check(tries == was && memcmp(before, now, sizeof before) == 0);
+    }
+}
 
 static void local_edit(const uint8_t *p, size_t len)
 {
@@ -224,7 +257,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             recon_receive(&dev, RECON_AUDIT_ACK, p, len);
             break;
         case 2:
-            recon_receive(&dev, RECON_CHANGE, p, len);
+            receive_change(p, len);
             break;
         case 3:
             recon_receive(&dev, RECON_FETCH, p, len);

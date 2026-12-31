@@ -350,6 +350,7 @@
     X(IOTC_VOCAB_RECON_WHY, 9, "no_wildcards") \
     X(IOTC_VOCAB_RECON_WHY, 10, "server_too_small") \
     X(IOTC_VOCAB_RECON_WHY, 11, "not_allowed") \
+    X(IOTC_VOCAB_RECON_WHY, 12, "too_often") \
     X(IOTC_VOCAB_RECON_RESULT, 0, "ok") \
     X(IOTC_VOCAB_RECON_RESULT, 1, "not_allowed") \
     X(IOTC_VOCAB_RECON_RESULT, 2, "clock") \
@@ -463,7 +464,8 @@ typedef enum {
     IOTC_RECON_WHY_NO_DOMAIN,   /* a domain the firmware no longer has (RCN-13) */
     IOTC_RECON_WHY_NO_WILDCARDS,    /* the server takes no wildcard subscriptions: none on this connection */
     IOTC_RECON_WHY_SERVER_TOO_SMALL, /* the server's Maximum Packet Size is below a message: said once a connection */
-    IOTC_RECON_WHY_NOT_ALLOWED       /* the server's CONNACK doesn't allow the subscription: none on this connection */
+    IOTC_RECON_WHY_NOT_ALLOWED,      /* the server's CONNACK doesn't allow the subscription: none on this connection */
+    IOTC_RECON_WHY_TOO_OFTEN         /* more changes than a domain takes (CMD-4): the cloud sends it again */
 } iotc_recon_why_t;
 
 #endif /* IOTC_LOG_IDS_H */

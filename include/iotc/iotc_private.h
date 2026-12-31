@@ -128,6 +128,7 @@ struct iotc {
     uint32_t up_ms;             /* when the connection came up, CONNECTED entered, or was last counted */
     bool up_long;               /* counted: it has been up for over 24.8 days */
     uint8_t early_closes;       /* MQTT 3.1.1: closed soon after CONNACK, in a row (R-17) */
+    bool config_waits;          /* the configuration's module drops changes (CMD-4); it takes no room here */
     uint32_t connected_ms;      /* connected time not yet counted in stats.connected_s */
     iotc_server_reason_t server;    /* the server's reason for ending the connection */
     char server_string[IOTC_REASON_STRING_MAX];
