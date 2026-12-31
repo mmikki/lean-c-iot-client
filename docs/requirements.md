@@ -284,7 +284,7 @@ on the basis of the numbers.
 |---|---|---|---|---|---|
 | REG-1 | M | R | Registration and configuration are optional modules on top of the public API (API-1): registration, and beside it a configuration model, the reconciled one or the simple one (api-design.md, section 25). The core doesn't depend on them, and a product with its own exchange leaves them out. Their code is measured as its own line beside MEM-2, with each model. | Done | `mapsize.py`, `size_recon.c`, `size_reg.c` |
 | REG-2 | M | R | The device's topics are `d2c/{serial}/...`, which it publishes to, and `c2d/{serial}/...`, which it subscribes to, with no product prefix. `{serial}` is the IDevID's subject serialNumber, read from the certificate (ID-10), never set separately. An IDevID whose subject has more than one serialNumber is refused, as it doesn't say which names the device (decided by the owner on 2026-12-08). | Done | `make_tokens.py`, `test_security.py` |
-| REG-3 | M | R | Topics, payloads and the receive buffer are checked against each other before use: a topic over the cloud profile's limits (MQTT-10), or a registration that doesn't fit its buffer, fails at start with a clear error, not at every connection. | Done | `test_reg.c` |
+| REG-3 | M | R | Topics, payloads and the receive buffer are checked against each other before use: a topic over the cloud profile's limits (MQTT-10), or a registration that doesn't fit its buffer, fails at start with a clear error, not at every connection. The default buffer holds the longest registration that the reference applications can write. | Done | `test_reg.c`, firmware `test_update.py` |
 
 **Registration**
 

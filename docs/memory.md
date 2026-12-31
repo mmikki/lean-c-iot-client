@@ -28,7 +28,7 @@ The largest single block is inside the pool: the 16 KiB buffer for one
 incoming TLS record.
 
 Beside the client, and not in MEM-1: the network stack 13,228 B (MEM-6),
-registration with the reconciled configuration 948 B, the health report
+registration with the reconciled configuration 1,204 B, the health report
 1,584 B if it is linked in, and the unused part of each task's stack.
 
 **Flash,** with TLS 1.2 only, against MEM-2's 96 KiB (98,304 B):

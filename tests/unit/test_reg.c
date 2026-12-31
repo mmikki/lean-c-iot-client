@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "api_vectors.h"
+#include "fake_identity.h"
 #include "reg_fixture.h"
 
 /* The stub model: the contract example's config section, the reconciled
@@ -46,6 +47,58 @@ static void with_stub_model(void)
 }
 
 /* --- Starting (REG-3) ------------------------------------------------------------ */
+
+/* The longest that the reference applications can write (write_app_section() in
+ * app/iotc_ref.c and app/freertos/iotc_ref_fw.c, together), with the
+ * longest names, numbers and serial number: a registration that doesn't fit
+ * is never sent, and nobody hears of the device again. */
+#define NAME_32 "abcdefghijklmnopqrstuvwxyz012345"   /* REF_NAME_MAX, UPD_NAME_MAX */
+
+static iotc_status_t longest_platform(iotc_json_writer_t *w)
+{
+    iotc_json_str(w, "model", NAME_32);
+    iotc_json_str(w, "fw", NAME_32);
+    iotc_json_obj(w, "boot");
+    iotc_json_str(w, "reason", "watchdog");
+    iotc_json_end(w);
+    return IOTC_OK;
+}
+
+static iotc_status_t longest_app(iotc_json_writer_t *w, void *ctx)
+{
+    (void)ctx;
+    iotc_json_str(w, "version", NAME_32);
+    iotc_json_str(w, "last_order", NAME_32);
+    iotc_json_obj(w, "update");
+    iotc_json_str(w, "id", NAME_32);
+    iotc_json_str(w, "version", NAME_32);
+    iotc_json_str(w, "result", "installing");
+    iotc_json_bool(w, "old_changed", true);
+    iotc_json_end(w);
+    iotc_json_obj(w, "monitor");
+    iotc_json_u32(w, "restarts", UINT32_MAX);
+    iotc_json_u32(w, "silent_s", UINT32_MAX);
+    iotc_json_end(w);
+    return IOTC_OK;
+}
+
+static void test_the_reference_applications_longest_registration_fits(void)
+{
+    static const char tls[] = ",\"tls\":\"1.3\"";   /* known only once connected */
+    static const iotc_reg_section_t longest[1] = { { "app", longest_app, NULL } };
+    iotc_status_t status;
+
+    fake_identity_serial = NAME_32 NAME_32;
+    TEST_ASSERT_EQUAL_size_t(IOTC_SERIAL_MAX, strlen(fake_identity_serial));
+    pal.device_info = longest_platform;
+    reg_defaults();
+    rcfg.sections = longest;
+    status = iotc_init(&client, &cfg, &pal);
+    fake_identity_serial = FAKE_IDENTITY_SERIAL;
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, status);
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_reg_init(&reg, &client, &rcfg));
+    TEST_ASSERT_LESS_THAN_size_t(IOTC_REG_PAYLOAD_MAX, strlen(reg.payload) + strlen(tls));
+}
 
 static void test_init_checks_its_arguments_and_needs_the_client_started(void)
 {
@@ -950,6 +1003,7 @@ int main(void)
     after_reg_defaults = with_stub_model;
     UNITY_BEGIN();
     RUN_TEST(test_init_checks_its_arguments_and_needs_the_client_started);
+    RUN_TEST(test_the_reference_applications_longest_registration_fits);
     RUN_TEST(test_init_refuses_section_names_the_contract_wont_take);
     RUN_TEST(test_a_registration_that_cant_fit_fails_at_start_naming_its_section);
     RUN_TEST(test_topics_over_the_profiles_limits_fail_at_start);

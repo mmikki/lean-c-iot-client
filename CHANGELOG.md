@@ -17,6 +17,7 @@ the public API.
   or makes `iotc_recon_init()` refuse it.
 - **`recon_hooks_t` has a new last member, `may_change`,** for whoever uses
   `recon_device.h` without the client: NULL, for no limit.
+- **`iotc_reg_t` grows** by 256 bytes (under Fixed): rebuild code that allocates it.
 
 ### Added
 
@@ -31,6 +32,20 @@ the public API.
   `RECON_ANSWERS` and `RECON_ANSWER_EVERY_S` set it, and a
   forwarder's build takes 100 changes, then one a minute. **Whoever runs a cloud:** see the
   [cloud guide](docs/cloud-guide.md), section 4, for what operators should see.
+
+### Fixed
+
+- **An updated device could be silent after a power cut,** or after a restart by the
+  watchdog (since 0.5.0). The reference applications' registration names the last order
+  and update. With an order's ID of 32 characters it had 514 bytes then, and its buffer
+  had 512: it was never sent, and the device stayed connected without a word.
+  `IOTC_REG_PAYLOAD_MAX` is now 768 by default, which holds the longest that they can
+  write. **If you set it yourself,** or your own sections of the registration can grow,
+  make sure that your longest fits.
+  A device that is silent already takes no orders from the cloud: it needs a restart by
+  its own software, or a firmware with the fix put in on site. Until your devices have
+  the fix, give orders short IDs: the registration names the ID twice, so one of 8
+  characters saves 48 bytes.
 
 ### Known limits
 
