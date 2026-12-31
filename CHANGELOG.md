@@ -9,6 +9,32 @@ the public API.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`iotc_recon_t` and `iotc_recon_config_t` grow** (CMD-4, under Added):
+  rebuild code that allocates them. Set the whole configuration to zero before
+  you fill it in: a `change_every_ms` that is left to chance shortens the limit,
+  or makes `iotc_recon_init()` refuse it.
+- **`recon_hooks_t` has a new last member, `may_change`,** for whoever uses
+  `recon_device.h` without the client: NULL, for no limit.
+
+### Added
+
+- **A limit on changes of the configuration** (CMD-4): the device takes 20 changes of
+  a domain at once, and then one each 10 minutes, so that nobody who may send them
+  wears out its flash. One too many is dropped, and taken when the cloud sends it
+  again. The empty map, off, is always taken. The device's answers are limited too: 20 at
+  once, then one each 30 s, and none is lost. No message changes. The log has
+  `recon.ignored` with the new reason `too_often`, and the health report the problem
+  `config_waits`. It costs 40 bytes of RAM and 0.6 KB of flash. `RECON_CHANGES`,
+  `RECON_CHANGE_EVERY_S`, `RECON_ANSWERS` and `RECON_ANSWER_EVERY_S` set it, and a
+  forwarder's build takes 100 changes, then one a minute. **Whoever runs a cloud:** see the
+  [cloud guide](docs/cloud-guide.md), section 4, for what operators should see.
+
+### Known limits
+
+- **The simple configuration model has no limit on changes** (CMD-4). It is for learning only.
+
 ## [0.10.0] - 2026-12-31
 
 The reference applications protect themselves from commands that come twice or

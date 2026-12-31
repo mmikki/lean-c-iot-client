@@ -85,6 +85,7 @@ static recon_result_t verify(void *ctx, const uint8_t *licence, size_t len, cons
 }
 
 static uint32_t span_ms;   /* the next start's fallback span, once; 0: the default */
+static uint32_t change_every_ms;   /* the same for the time between two changes (CMD-4) */
 
 static void defaults(void)
 {
@@ -98,6 +99,8 @@ static void defaults(void)
     rcfg.resend_ms = RESEND_MS;
     rcfg.fallback_span_ms = span_ms;
     span_ms = 0;
+    rcfg.change_every_ms = change_every_ms;
+    change_every_ms = 0;
     cfg.keep_alive_s = 3600;   /* no PINGREQ within any test's time */
     TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_crypto_init());
 }
@@ -357,6 +360,9 @@ static void test_a_configuration_that_cant_work_is_refused(void)
     rcfg.storage_retry_ms = IOTC_RECON_STORAGE_MAX_MS + 1U;
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     rcfg.storage_retry_ms = 0;
+    rcfg.change_every_ms = RECON_CHANGE_EVERY_S * 1000U + 1U;   /* only shorter, for tests */
+    TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
+    rcfg.change_every_ms = 0;
     app[0].refuse = true;   /* the initial content isn't valid in its schema */
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_recon_init(&recon, &client, &rcfg));
     TEST_ASSERT_EQUAL_STRING("initial", fake_pal_log_str(&pal, last_log("recon.failed"), "recon_why"));
@@ -755,6 +761,286 @@ static void test_messages_of_unknown_types_and_before_the_full_report_are_ignore
     TEST_ASSERT_EQUAL_STRING("type", fake_pal_log_str(&pal, i, "recon_why"));
     i = fake_pal_find_log_from(&pal, "recon.ignored", i + 1);
     TEST_ASSERT_EQUAL_STRING("invalid", fake_pal_log_str(&pal, i, "recon_why"));
+}
+
+/* --- How often (CMD-4; api-design.md, section 62) ----------------------------------------------- */
+
+#define CHANGE_MS (RECON_CHANGE_EVERY_S * 1000U)
+#define ANSWER_MS (RECON_ANSWER_EVERY_S * 1000U)
+
+static const uint8_t off[] = { 0xa0 };
+
+/* What the client has sent since, read: how many messages. The last report
+ * is acknowledged, so it doesn't come again. */
+static unsigned int drain(void)
+{
+    unsigned int n = 0;
+    uint64_t seq = 0;
+
+    while (!nothing_more_sent()) {
+        fake_publish_t p = sent_publish();
+        recon_span_t s = { p.payload, p.payload_len };
+
+        if (strcmp(p.topic, OUT("state")) == 0) {
+            seq = get_uint(s, "seq");
+        }
+        n++;
+    }
+    if (seq != 0U) {
+        ack(IN("state/ack"), seq);
+    }
+    pal.rx_len = pal.rx_pos = 0;   /* room for more, both ways */
+    pal.tx_len = sent_pos = 0;
+    return n;
+}
+
+/* Changes n to last of display, each made for the state before it, its
+ * content another each time: how many of them were applied. */
+static unsigned int changes(uint64_t n, uint64_t last)
+{
+    unsigned int before = app[0].applied;
+
+    for (; n <= last; n++) {
+        const uint8_t *content = n % 2U != 0U ? level5 : level3;
+
+        change(n, n - 1U, 0, content, sizeof(level3));
+        (void)drain();
+    }
+    return app[0].applied - before;
+}
+
+/* The events recon.ignored with too_often. */
+static unsigned int said_too_often(const char *domain)
+{
+    unsigned int n = 0;
+
+    for (int i = fake_pal_find_log(&pal, "recon.ignored"); i >= 0;
+         i = fake_pal_find_log_from(&pal, "recon.ignored", i + 1)) {
+        if (strcmp(fake_pal_log_str(&pal, i, "recon_why"), "too_often") == 0) {
+            TEST_ASSERT_EQUAL_STRING(domain, fake_pal_log_str(&pal, i, "domain"));
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Connected, and every change of display used up. */
+static void used_up(void)
+{
+    (void)online();
+    (void)drain();
+    TEST_ASSERT_EQUAL_UINT(RECON_CHANGES, changes(1, RECON_CHANGES));
+    pal.n_log = 0;
+}
+
+static void test_20_changes_at_once_are_taken_and_then_one_each_10_minutes(void)
+{
+    const uint64_t n = RECON_CHANGES + 1U;
+    size_t len = 0;
+
+    TEST_ASSERT_EQUAL_UINT(20, RECON_CHANGES);
+    TEST_ASSERT_EQUAL_UINT32(600000, CHANGE_MS);
+    used_up();
+    unsigned int writes = pal.store.writes;
+
+    TEST_ASSERT_EQUAL_UINT(0, changes(n, n));
+    TEST_ASSERT_EQUAL_UINT(writes, pal.store.writes);
+    TEST_ASSERT_NOT_NULL(fake_pal_record(&pal, "recon_d2", &len));
+    TEST_ASSERT_EQUAL_UINT(1, said_too_often("display"));
+
+    change_of("telemetry", 1, 0, 0, level5, sizeof(level5));   /* another domain has its own */
+    TEST_ASSERT_EQUAL_UINT(2, app[1].applied);
+
+    pal.now_ms = recon.change_ms + CHANGE_MS - 1U;
+    TEST_ASSERT_EQUAL_UINT(0, changes(n, n));
+    pal.now_ms += 1U;
+    TEST_ASSERT_EQUAL_UINT(1, changes(n, n));      /* the same, sent again */
+    TEST_ASSERT_EQUAL_UINT(0, changes(n + 1U, n + 1U));
+    pal.now_ms += CHANGE_MS;
+    TEST_ASSERT_EQUAL_UINT(1, changes(n + 1U, n + 1U));
+}
+
+static void test_no_more_than_20_are_saved_up(void)
+{
+    change_every_ms = 1000;
+    used_up();
+    pal.now_ms += 100U * 1000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(RECON_CHANGES, changes(RECON_CHANGES + 1U, 2U * RECON_CHANGES + 1U));
+}
+
+/* A way to off that others can use up is none. */
+static void test_off_is_always_taken_in_place_of_the_next_change(void)
+{
+    const uint64_t n = RECON_CHANGES + 1U;
+
+    used_up();
+    change(n, n - 1U, 0, off, sizeof(off));
+    TEST_ASSERT_EQUAL_size_t(1, app[0].len);
+    (void)drain();
+    unsigned int writes = pal.store.writes;
+    change(n + 1U, n, 0, off, sizeof(off));        /* off already: nothing to hurry for */
+    TEST_ASSERT_EQUAL_UINT(0, changes(n + 1U, n + 1U));
+    pal.now_ms += CHANGE_MS;
+    TEST_ASSERT_EQUAL_UINT(0, changes(n + 1U, n + 1U));
+    TEST_ASSERT_EQUAL_UINT(writes, pal.store.writes);
+    pal.now_ms += CHANGE_MS;
+    TEST_ASSERT_EQUAL_UINT(1, changes(n + 1U, n + 1U));
+}
+
+static void test_what_isnt_stored_uses_up_no_change(void)
+{
+    (void)online();
+    (void)drain();
+    TEST_ASSERT_EQUAL_UINT(1, changes(1, 1));
+    for (unsigned int i = 0; i < 30U; i++) {
+        change(1, 0, 0, level5, sizeof(level5));   /* the same once more */
+        change(2, 0, 0, level3, sizeof(level3));   /* for another state */
+        app[0].refuse = true;
+        change(2, 1, 0, level3, sizeof(level3));
+        app[0].refuse = false;
+        (void)drain();
+    }
+    TEST_ASSERT_EQUAL_UINT(RECON_CHANGES - 1U, changes(2, RECON_CHANGES + 1U));
+}
+
+/* Each try may wear a flash that fails. */
+static void test_a_change_that_storage_refuses_uses_one_up(void)
+{
+    (void)online();
+    (void)drain();
+    TEST_ASSERT_EQUAL_UINT(RECON_CHANGES - 1U, changes(1, RECON_CHANGES - 1U));
+    pal.n_log = 0;
+    pal.store.write_fails = IOTC_E_INTERNAL;
+    TEST_ASSERT_EQUAL_UINT(0, changes(RECON_CHANGES, RECON_CHANGES));
+    pal.store.write_fails = IOTC_OK;
+    TEST_ASSERT_EQUAL_UINT(0, changes(RECON_CHANGES, RECON_CHANGES));
+    TEST_ASSERT_EQUAL_UINT(1, said_too_often("display"));
+}
+
+/* Off once more than the others, but not without end: storage that refuses
+ * it leaves the domain on, and the cloud sends it again and again. */
+static void test_off_isnt_written_without_end_where_storage_refuses_it(void)
+{
+    used_up();
+    unsigned int writes = pal.store.writes;
+
+    pal.store.write_fails = IOTC_E_INTERNAL;
+    for (unsigned int i = 0; i < 50U; i++) {
+        change(RECON_CHANGES + 1U, RECON_CHANGES, 0, off, sizeof(off));
+        (void)drain();
+    }
+    TEST_ASSERT_EQUAL_UINT(writes + 1U, pal.store.writes);
+    pal.store.write_fails = IOTC_OK;
+    pal.now_ms += CHANGE_MS;
+    change(RECON_CHANGES + 1U, RECON_CHANGES, 0, off, sizeof(off));
+    TEST_ASSERT_EQUAL_size_t(1, app[0].len);
+}
+
+/* In a flood, one line a minute; and what the health report tells ends once
+ * no change has been dropped for as long as the next one takes. */
+static void test_a_flood_is_said_once_a_minute_and_is_a_problem_until_it_is_quiet(void)
+{
+    const uint64_t n = RECON_CHANGES + 1U;
+
+    used_up();
+    TEST_ASSERT_EQUAL_INT(IOTC_OK, iotc_module_log_level(&client, 0, IOTC_LOG_WARN));   /* the log is short */
+    TEST_ASSERT_FALSE(iotc_module_config_waits(&client));
+    for (unsigned int s = 0; s < 119U; s++) {
+        TEST_ASSERT_EQUAL_UINT(0, changes(n, n));
+        TEST_ASSERT_TRUE(iotc_module_config_waits(&client));
+        TEST_ASSERT_EQUAL_UINT(1U + s / 60U, said_too_often("display"));
+        pal.now_ms += 1000U;
+    }
+    pal.now_ms += CHANGE_MS - 1001U;               /* the last was a second ago */
+    uint32_t next = settle();
+    TEST_ASSERT_TRUE(iotc_module_config_waits(&client));
+    TEST_ASSERT_EQUAL_UINT32(1, next - pal.now_ms);    /* it wakes for the end */
+    pal.now_ms += 1U;
+    (void)settle();
+    TEST_ASSERT_FALSE(iotc_module_config_waits(&client));
+}
+
+static void test_the_health_report_tells_that_changes_wait(void)
+{
+    with_health = true;
+    used_up();
+    (void)changes(RECON_CHANGES + 1U, RECON_CHANGES + 1U);
+    TEST_ASSERT_EQUAL_STRING("config_waits", health.problems[0].code);
+    TEST_ASSERT_TRUE(health.problems[0].active);
+    pal.now_ms += CHANGE_MS;
+    (void)settle();
+    TEST_ASSERT_FALSE(health.problems[0].active);
+}
+
+static void test_the_time_without_a_connection_counts(void)
+{
+    used_up();
+    lose();
+    pal.now_ms += CHANGE_MS;                       /* main() has the clock wrap in it too */
+    reconnect(false);
+    suback();
+    (void)drain();
+    TEST_ASSERT_EQUAL_UINT(1, changes(RECON_CHANGES + 1U, RECON_CHANGES + 2U));
+}
+
+/* A request for the content of display, as it is now. */
+static void fetch_display(void)
+{
+    uint8_t buf[64];
+    recon_writer_t w;
+    const recon_head_t *h = &recon.dev.domains[0].head;
+
+    for (int i = 0; strcmp(h->name, "display") != 0; i++) {
+        h = &recon.dev.domains[i].head;
+    }
+    recon_w_init(&w, buf, sizeof(buf));
+    recon_w_head(&w, 5, 3);
+    recon_w_text(&w, "v");
+    recon_w_uint(&w, 1);
+    recon_w_text(&w, "hash");
+    recon_w_bytes(&w, RECON_CBOR_BSTR, h->hash, RECON_HASH_BYTES);
+    recon_w_text(&w, "domain");
+    recon_w_text(&w, "display");
+    from_cloud(IN("fetch"), &w);
+}
+
+/* Each answer costs data: 20 at once, the full report one of them, and then
+ * one each 30 s, with what is there then. */
+static void test_requests_without_end_get_20_answers_and_then_one_each_30_s(void)
+{
+    unsigned int n = 1;                            /* the full report */
+
+    TEST_ASSERT_EQUAL_UINT(20, RECON_ANSWERS);
+    TEST_ASSERT_EQUAL_UINT32(30000, ANSWER_MS);
+    ack(IN("state/ack"), online());
+    (void)drain();
+    for (unsigned int i = 0; i < 100U; i++) {
+        fetch_display();
+        n += drain();
+    }
+    TEST_ASSERT_EQUAL_UINT(RECON_ANSWERS, n);
+
+    uint32_t numbers = recon.dev.in_block;
+    TEST_ASSERT_EQUAL_UINT(1, changes(1, 1));      /* taken at once, though its answer waits */
+    TEST_ASSERT_EQUAL_UINT32(numbers, recon.dev.in_block);   /* no report made for nothing */
+    recon.resend_ms += 3600000U;                   /* another reason to wake, every few seconds */
+    TEST_ASSERT_EQUAL_UINT32(recon.answer_ms + ANSWER_MS, step());   /* and it wakes for the answer */
+
+    pal.now_ms = recon.answer_ms + ANSWER_MS;
+    (void)settle();
+    recon_span_t report = sent_cbor(OUT("state"));      /* a report before a content */
+    TEST_ASSERT_EQUAL_UINT64(1, get_uint(entry(report, "display"), "n"));
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    ack(IN("state/ack"), get_uint(report, "seq"));
+    fetch_display();
+    pal.now_ms += ANSWER_MS;
+    (void)settle();
+    recon_span_t content = sent_cbor(OUT("content"));
+    recon_span_t bytes;
+    TEST_ASSERT_TRUE(recon_cbor_bytes(get(content, "content"), RECON_CBOR_BSTR, &bytes));
+    TEST_ASSERT_EQUAL_MEMORY(level5, bytes.p, sizeof(level5));   /* what is there now */
+    TEST_ASSERT_TRUE(nothing_more_sent());
 }
 
 /* --- The client's own domains: debug and mqtt (recon_own.c) ------------------------------------ */
@@ -1642,6 +1928,20 @@ int main(void)
     RUN_TEST(test_a_content_the_application_refuses_is_rejected);
     RUN_TEST(test_a_fetch_is_answered_with_the_content);
     RUN_TEST(test_messages_of_unknown_types_and_before_the_full_report_are_ignored);
+    RUN_TEST(test_20_changes_at_once_are_taken_and_then_one_each_10_minutes);
+    RUN_TEST(test_no_more_than_20_are_saved_up);
+    RUN_TEST(test_off_is_always_taken_in_place_of_the_next_change);
+    RUN_TEST(test_what_isnt_stored_uses_up_no_change);
+    RUN_TEST(test_a_change_that_storage_refuses_uses_one_up);
+    RUN_TEST(test_off_isnt_written_without_end_where_storage_refuses_it);
+    RUN_TEST(test_a_flood_is_said_once_a_minute_and_is_a_problem_until_it_is_quiet);
+    RUN_TEST(test_the_health_report_tells_that_changes_wait);
+    RUN_TEST(test_the_time_without_a_connection_counts);
+    start_ms = 0U - CHANGE_MS / 2U;                /* the clock wraps while it waits */
+    RUN_TEST(test_the_time_without_a_connection_counts);
+    start_ms = 0U - CHANGE_MS / 2U;
+    RUN_TEST(test_20_changes_at_once_are_taken_and_then_one_each_10_minutes);
+    RUN_TEST(test_requests_without_end_get_20_answers_and_then_one_each_30_s);
     RUN_TEST(test_the_client_s_debug_domain_sets_log_levels_now);
     RUN_TEST(test_a_debug_content_with_any_part_wrong_is_refused_whole);
     RUN_TEST(test_the_client_s_mqtt_domain_sets_the_next_connection_s_settings);

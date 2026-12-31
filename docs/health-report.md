@@ -82,6 +82,11 @@ limit (MQTT-12). One that ended before anyone was told stays
 in the list, with `ended_s`, how long ago it ended, until a report with it has
 arrived. So a fault that comes and goes shows too.
 
+The client's other one is `config_waits`: the cloud changes a domain of the
+configuration more often than the device takes, so changes are dropped until
+they come more slowly (CMD-4). It ends when none has been dropped for 10 minutes. Look
+for who sends them ([cloud-guide.md](cloud-guide.md), section 4).
+
 The reference applications have two for what they refuse as too many:
 `commands_refused` and `orders_refused` ([command-guide.md](command-guide.md),
 section 3.3). Each `count` is what was refused, and the problem ends an hour

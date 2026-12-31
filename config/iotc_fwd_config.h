@@ -27,4 +27,10 @@
  * change from the cloud carries within the MQTT buffer above (FWD-32). */
 #define RECON_DOMAIN_BYTES 16384
 
+/* More changes than on a small device (api-design.md, 62.6): the list of a
+ * site's devices is a domain, and an operator who releases them one by one
+ * changes it each time. */
+#define RECON_CHANGES 100
+#define RECON_CHANGE_EVERY_S 60
+
 #endif /* IOTC_FWD_CONFIG_H */

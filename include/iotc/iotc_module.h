@@ -134,6 +134,12 @@ bool iotc_module_limit_set(const iotc_t *c);
  * minute at most: 0 now. */
 uint32_t iotc_module_limit_wait(iotc_t *c);
 
+/* The device drops changes of its configuration, as too many come (CMD-4).
+ * The configuration's module says so, and the health report tells the
+ * cloud: config_waits. */
+void iotc_module_set_config_waits(iotc_t *c, bool waits);
+bool iotc_module_config_waits(const iotc_t *c);
+
 /* A log event (LOG-2), filtered by its module's level at run time (CFG-8):
  * pal/include/iotc_log_ids.h and docs/log-events.md list them. */
 void iotc_log(iotc_t *c, iotc_log_level_t level, iotc_log_id_t id, const iotc_log_field_t *fields,

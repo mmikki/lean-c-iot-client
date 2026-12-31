@@ -234,6 +234,12 @@ new content with `expect`: the counts `[n, e]` it believes the device has.
   change rejected for itself, whatever it had recorded since. The
   device's own content, at `n` 0 or with local edits, is never taken
   back: the factory's, or a technician's on site.
+- **There are too many:** the device takes 20 changes of a domain at
+  once, and then one each 10 minutes, as each wears its flash. It drops
+  one too many without an answer, as if it had been lost. The cloud sends
+  it again, and once there is room the device takes it. A change to the empty map is
+  always taken. The health report says so, with the problem
+  `config_waits` (CMD-4; api-design.md, section 62).
 
 **The cloud judges by the state, not by the device's answer**, which may
 be lost, as may the change itself. What the device reports decides:
@@ -397,6 +403,7 @@ a Linux controller with gigabytes of storage.
 | Audit queue | Its length in events, 0 for none |
 | Licence verifier | The integrator's function, and the licence ID's largest length |
 | Reason codes | Passed through or not; their meaning is the product's |
+| Changes at once, and the time to the next | How often each domain may be changed: 20, and 10 minutes (CMD-4). Not announced: tell the cloud if yours differ |
 
 - **The device announces its choices** in the registration's `config`
   section (REG-10), at each connection; registration is an optional

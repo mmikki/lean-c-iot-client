@@ -87,6 +87,12 @@ typedef struct {
      * it, larger than a domain may be (too_large) or not deterministic
      * CBOR, from the cloud or a local edit. */
     void (*rejected)(void *ctx, const char *domain, uint32_t schema, size_t len, bool too_large);
+    /* Or NULL: may a change from the cloud be stored now (CMD-4)? Asked
+     * once it is found valid and made for the domain's state, before
+     * anything is written. slot is the domain's place, which it keeps; off:
+     * the change empties a domain that isn't empty. false: it is dropped
+     * without an answer, and the cloud sends it again. */
+    bool (*may_change)(void *ctx, unsigned slot, const char *domain, bool off);
 } recon_hooks_t;
 
 /* A domain's record in storage, its header: what RAM keeps of it too. Its

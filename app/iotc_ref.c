@@ -20,7 +20,7 @@
  *            [--io sim] [--io-fail-every N] [--update-socket PATH]
  *            [--monitor-check S] [--monitor-record PATH] [--health]
  *            [--modem DEVICE] [--publish-limit MESSAGES[,BYTES]]
- *            [--orders-every S]
+ *            [--orders-every S] [--change-every-ms MS]
  *
  * With the IDevID's serialNumber as {serial}, it:
  * - publishes {"seq":N} to d2c/{serial}/telemetry while connected, at --qos
@@ -86,6 +86,9 @@
  * --orders-every S: after the first three, an order to restart, and one to
  * update, is taken each S seconds, instead of each hour and each 6 hours
  * (app/ref_maint.h). For tests. The cloud can't set it.
+ *
+ * --change-every-ms MS: after a domain's first 20 changes, one is taken each
+ * MS, instead of each 10 minutes (CMD-4). The same.
  *
  * --monitor-check S asks the cloud every S seconds whether it still hears
  * the device: {"id":"5f3a90c1"} on d2c/{serial}/check, answered with the same on
@@ -211,6 +214,7 @@ static uint32_t seq;
 uint32_t every;                 /* ms between telemetry publishes; 0: none */
 uint32_t fallback_span_ms;      /* 0: the reconciled model's default */
 uint32_t storage_retry_ms;      /* the same */
+uint32_t change_every_ms;       /* the same */
 static iotc_reg_t reg;
 static uint32_t reg_ack_timeout_ms;    /* 0: the module's default */
 #ifdef IOTC_REF_FWD
@@ -981,7 +985,7 @@ int main(int argc, char **argv)
         { "monitor-record", required_argument, NULL, 'O' }, { "health", no_argument, NULL, 'H' },
         { "modem", required_argument, NULL, 'Q' }, { "publish-limit", required_argument, NULL, 'V' },
         { "server-name", required_argument, NULL, 'n' }, { "site-dir", required_argument, NULL, 'Z' },
-        { "orders-every", required_argument, NULL, 'j' },
+        { "orders-every", required_argument, NULL, 'j' }, { "change-every-ms", required_argument, NULL, 'g' },
         { NULL, 0, NULL, 0 },
     };
     static iotc_blob_t anchors[MAX_ANCHORS];
@@ -1082,6 +1086,7 @@ int main(int argc, char **argv)
         case 'Y': update_socket = optarg; break;
         case 'J': check_every_s = number(optarg); asks = true; break;
         case 'j': orders_every_s = number(optarg); break;
+        case 'g': change_every_ms = number(optarg); break;
         case 'O': monitor_record = optarg; break;
         case 'H': reports_health = true; break;
         case 'Q': modem_port = optarg; break;

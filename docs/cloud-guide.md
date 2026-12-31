@@ -46,6 +46,7 @@ device ── mutual TLS, IDevID ── MQTT server ── back end ── devic
 | Acknowledge a state report only after storing it | 4 | The device stops resending on the acknowledgement. |
 | Judge a change by the device's state, never by an answer | 4 | Changes and reports are QoS 0, and may be lost or late. |
 | Keep each domain within the limits the device announces | 4 | A message too large for the device is lost, and resending it doesn't help (RCN-17). |
+| Change a domain only so often, and show your operator each change that a connected device hasn't taken | 4 | The device drops one too many without an answer, to spare its flash (CMD-4). Nobody should have to guess why it doesn't comply. |
 | Allow `d2c/{serial}/health` in the limited policy before any device sends it | 2, 5 | A held device's report is what you need most. A refused one is lost, and can cost the device its connection. |
 | Monitor for unknown or misbehaving devices, and shut them out automatically | 5 | Any device with a valid IDevID can connect, register and report its configuration. |
 | Deauthorize rather than revoke, and end the connection of a device you hold or deauthorize | 5, 8 | A revoked IDevID can never be let in again, and a changed authorization ends nothing by itself. |
@@ -482,6 +483,29 @@ content valid. Either way it answers with a report of the domain.
   with the message's `life`, once stored (RCN-16). Its `lost` counts
   the events it couldn't send: those its full queue dropped, and those
   storage damaged.
+
+**How often** (CMD-4). Each change wears the device's flash, so the device
+takes 20 changes of a domain at once, and then one each 10 minutes. It drops
+one too many **without an answer**, and takes it when you send it again on
+your timer. (This is so after release 0.10.0; a product may have other
+numbers, and a forwarder's build takes 100, then one a minute.) Your operator must never
+have to guess why a device doesn't do what it was told:
+
+- **Keep a lower limit of your own,** such as 15 changes at once for each
+  device and domain, then one each 10 minutes. Refuse what is over before
+  you send it, and say until when. Then nobody meets the device's limit in
+  normal work.
+- **Show which changes aren't on the device yet, and since when.** Raise an
+  alarm if a connected device hasn't taken one for 15 minutes. That helps with every
+  device, as a change can also get lost, or meet storage that takes no writes.
+- **The problem `config_waits` in the health report** says that the device
+  drops changes now. If your own limit works, they don't come from your
+  usual way: find out who else sends them, and take that right away. The
+  right content then arrives within 10 minutes.
+- **The empty map is always taken,** if the domain isn't empty already. So
+  you can switch off at once what somebody else switched on.
+- **Answers are limited too:** 20 messages at once, then one each 30 s. They come
+  later, and none is lost.
 
 **Limits** (RCN-17). The registration's `config` gives them: never send
 a content larger than `domain_bytes` in deterministic CBOR (512 bytes in

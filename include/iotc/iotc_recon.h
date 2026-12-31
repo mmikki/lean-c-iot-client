@@ -65,6 +65,7 @@ typedef struct {
     uint32_t resend_ms;                     /* 0: IOTC_RECON_RESEND_MS */
     uint32_t fallback_span_ms;              /* 0: IOTC_MQTT_FALLBACK_SPAN_MS. Shorter only for tests */
     uint32_t storage_retry_ms;              /* 0: IOTC_RECON_STORAGE_MIN_MS. Shorter only for tests */
+    uint32_t change_every_ms;               /* 0: RECON_CHANGE_EVERY_S. Shorter only for tests */
 } iotc_recon_config_t;
 
 /* What isn't acknowledged goes again after this long (2.3). */
@@ -134,6 +135,14 @@ typedef struct iotc_recon {
     uint32_t storage_wait_ms;           /* storage refused the start's writes: the wait now; 0: it took them */
     uint32_t storage_ms;                /* when the start is tried again */
     iotc_mqtt_settings_t builtin;       /* the client's, before the mqtt domain */
+    /* The limits (CMD-4), in RAM: storing them would wear the flash too. */
+    int8_t changes[RECON_MAX_DOMAINS];  /* that each domain may still take, by its slot; -1: one owed for off */
+    uint8_t answers;                    /* messages that may still go */
+    bool waits;                         /* changes are dropped, and no quiet time since: config_waits */
+    uint32_t change_ms;                 /* since when the next change is saved up for */
+    uint32_t answer_ms;                 /* since when the next answer is */
+    uint32_t dropped_ms;                /* the last change dropped */
+    uint32_t dropped_said_ms;           /* when the log said so */
 } iotc_recon_t;
 
 /* After iotc_init(), before the first step. Checks the configuration

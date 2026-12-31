@@ -50,6 +50,7 @@ WRITE = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_uint32, ctypes
                          ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
 RANDOM = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
 REJECTED = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_bool)
+MAY_CHANGE = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_uint, ctypes.c_char_p, ctypes.c_bool)
 
 # The devices' lives (the draft, 2.3): each new storage's its own, as a
 # random source would give, but the same in every run of a seeded test.
@@ -87,7 +88,7 @@ def fnv(data: bytes) -> int:
 class Hooks(ctypes.Structure):
     _fields_ = [("ctx", ctypes.c_void_p), ("hash", HASH), ("valid", VALID), ("verify", VERIFY),
                 ("send", SEND), ("apply", APPLY), ("read", READ), ("write", WRITE), ("random", RANDOM),
-                ("rejected", REJECTED)]
+                ("rejected", REJECTED), ("may_change", MAY_CHANGE)]
 
 
 class Storage:
@@ -205,7 +206,7 @@ class CDevice:
         self.storage = Storage(limits.domains)
         self._hooks = Hooks(None, HASH(self._hash), VALID(self._valid), VERIFY(self._verify), SEND(self._send),
                             APPLY(self._apply), READ(self._read), WRITE(self._write), RANDOM(self._random),
-                            REJECTED())
+                            REJECTED(), MAY_CHANGE())   # no limit (CMD-4): the model has none, and no clock
         self.trace: list | None = None
         self._events: list = []
         if RECORDING is not None and (verifier is None or hasattr(verifier, "point")):

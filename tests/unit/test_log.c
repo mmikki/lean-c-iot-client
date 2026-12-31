@@ -180,6 +180,7 @@ static void test_the_reconciliations_names_are_its_enums(void)
         { IOTC_RECON_WHY_INVALID, "invalid" }, { IOTC_RECON_WHY_APP, "app" },
         { IOTC_RECON_WHY_NO_DOMAIN, "no_domain" }, { IOTC_RECON_WHY_NO_WILDCARDS, "no_wildcards" },
         { IOTC_RECON_WHY_SERVER_TOO_SMALL, "server_too_small" }, { IOTC_RECON_WHY_NOT_ALLOWED, "not_allowed" },
+        { IOTC_RECON_WHY_TOO_OFTEN, "too_often" },
     };
     static const named_t results[] = {
         { RECON_OK, "ok" }, { RECON_E_NOT_ALLOWED, "not_allowed" }, { RECON_E_CLOCK, "clock" },

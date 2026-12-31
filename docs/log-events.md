@@ -192,7 +192,7 @@ itself, which the cloud keeps.
 | 0x0605 | `recon.sent` | info | `msg`; `bytes`; `queued`: false if the client couldn't take it | A message was handed to the client (RCN-11). Not queued for want of room, it stays owed and is tried again; for another reason, such as a connection that ended, it is lost, as QoS 0 allows, and the resend covers it. |
 | 0x0606 | `recon.applied` | info | `domain`; `schema`; `bytes`: the content's | The application was given a content to apply: at start, after a change, or after a local edit (RCN-8, RCN-12). |
 | 0x0607 | `recon.refused` | warn | `domain`; `schema`; `bytes`; `recon_why`: `too_large`, `invalid`, `app` or `no_domain` | A content was refused: larger than a domain may be (`too_large`, RCN-17), not deterministic CBOR (`invalid`, RCN-3), invalid for the application (`app`), or of a domain the firmware no longer has (`no_domain`, RCN-13). A change is answered as rejected, and a local edit refused. |
-| 0x0608 | `recon.ignored` | warn | `recon_why`: `not_online`, `type` or `invalid` | A message from the cloud was dropped: before the full report (`not_online`), which the cloud sends again; of a type this firmware doesn't know (`type`); or not deterministic CBOR of the subset (`invalid`, RCN-3). |
+| 0x0608 | `recon.ignored` | warn | `recon_why`: `not_online`, `type`, `invalid` or `too_often`; with `too_often`, `domain` | A message from the cloud was dropped: before the full report (`not_online`), which the cloud sends again; of a type this firmware doesn't know (`type`); not deterministic CBOR of the subset (`invalid`, RCN-3); or a change more than its domain takes (`too_often`, CMD-4), which the cloud sends again too. That one is said at most once a minute, with the domain of the change dropped then. Look for who sends them: the health report has the problem `config_waits`. |
 | 0x0609 | `recon.edit` | info, or warn if refused | `domain`; `recon_result` | A local edit was taken, or refused with its reason (RCN-15). |
 | 0x060A | `recon.fallback` | error | `domain`: `mqtt`; `fallback`: `before` or `initial`; `rejected`: the change taken back; `failures`: the attempts counted; `reason`: the last one's ending; `ms`: from the first one's end to the last's | `IOTC_MQTT_FALLBACK_TRIES` attempts got through the TLS handshake but their CONNECT wasn't accepted, spread over at least `IOTC_MQTT_FALLBACK_SPAN_MS`, so the domain's content was taken back: to the content before the change on trial (`before`), or, from the cloud's content that had passed, to the initial content at `n` 0 (`initial`). Applied at once, for the next attempt, and named as `rejected` in each report of the domain until the next change (RCN-22). The device's own content is never taken back, so nothing is logged then. A server can cause each ending counted: many devices falling back on one broker at once point at the broker (issue #8). |
 
@@ -412,7 +412,7 @@ part: 0 `state`, 1 `state_ack`, 2 `audit`, 3 `audit_ack`, 4 `change`,
 
 **Reconciliation reasons**, as `iotc_recon_why_t`: 0 `config`,
 1 `too_large`, 2 `storage`, 3 `initial`, 4 `not_online`, 5 `type`,
-6 `invalid`, 7 `app`, 8 `no_domain`, 9 `no_wildcards`, 10 `server_too_small`, 11 `not_allowed`, as `recon.failed`, `recon.ignored`
+6 `invalid`, 7 `app`, 8 `no_domain`, 9 `no_wildcards`, 10 `server_too_small`, 11 `not_allowed`, 12 `too_often`, as `recon.failed`, `recon.ignored`
 and `recon.refused` describe them.
 
 **Reconciliation results**, as `recon_result_t`: 0 `ok`, 1 `not_allowed`:

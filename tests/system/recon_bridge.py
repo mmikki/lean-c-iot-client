@@ -36,6 +36,22 @@ def check(kind: str, msg: dict) -> None:
     assert not errors, f"{name}: {errors} in {msg}"
 
 
+def raw_change(mqtt, serial: str, fields: dict) -> None:
+    """A change the PoC's cloud wouldn't make, still within the contract."""
+    msg = {"v": 1, **fields}
+    check("change", msg)
+    mqtt.publish(f"c2d/{serial}/cfg/change", dcbor.encode(msg), qos=0)
+
+
+def flood(mqtt, serial: str, count: int) -> None:
+    """Changes of telemetry without a pause, each made for the state that the
+    one before leaves, as only someone who knows the device's can: a device
+    without a limit would store them all (CMD-4)."""
+    for n in range(1, count + 1):
+        raw_change(mqtt, serial, {"domain": "telemetry", "schema": 1, "n": n, "expect": [n - 1, 0],
+                                  "content": dcbor.encode({"enabled": True, "interval_s": 100 + n})})  # fmt: skip
+
+
 class Bridge:
     """The PoC's cloud on the broker. What the device sends goes to
     Cloud.receive, one message at a time as the test takes it; what the

@@ -135,6 +135,7 @@ iotc_status_t ref_model_start(const void *fwd)
     rc.n_domains = 1;
     rc.fallback_span_ms = fallback_span_ms;
     rc.storage_retry_ms = storage_retry_ms;
+    rc.change_every_ms = change_every_ms;
     if (fwd != NULL) {
         domains[rc.n_domains++] = *(const iotc_recon_domain_t *)fwd;   /* FWD-25 */
     }

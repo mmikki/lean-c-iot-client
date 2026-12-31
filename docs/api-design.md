@@ -790,7 +790,7 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| A limit on how often the client applies and stores a change of the configuration, and answers a fetch (CMD-4). Designed, and agreed with the owner on 2026-12-31. Not built yet | A back end that sends one change after the other can no longer wear out the flash | Section 62 |
+| The cloud's part of the limit on changes (CMD-4), in the demo: its own lower limit, since when a change waits, and the alarm. The device's part is built | An operator who isn't left to guess, also with devices of today | 62.4, 62.11 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -8914,7 +8914,7 @@ A reply lost like this was one that the device had promised by doing the command
 
 ## 62. A limit on changes of the configuration
 
-Agreed with the owner on 2026-12-31 (CMD-4): the numbers, and that an operator must never be left to guess, that off is always taken, and a forwarder's own numbers. **Nothing of it is built yet.**
+Agreed with the owner on 2026-12-31 (CMD-4), and built in the client. What the cloud does (62.4, the first two lines) is in the cloud guide, but **not in the demo yet** (62.11).
 
 ### 62.1 Why
 
@@ -8926,7 +8926,7 @@ A fetch, and a change made for another state, write nothing. But each is answere
 
 - **For each domain, 20 changes at once, and then one each 10 minutes.** What isn't used is saved, up to the 20. A fault in one domain doesn't delay another.
 - **One too many is dropped,** as if it had been lost on its way. Nothing is stored or applied, and it isn't answered. The cloud sends a change again until the device's state shows it ([cloud-guide.md](cloud-guide.md), section 4), so it arrives by itself as soon as there is room. Nothing queues up meanwhile: the cloud sends only the newest content that it wants. Storage that takes no writes is handled the same way today (section 37).
-- **The way to off is always open.** A change to the empty map is taken at any time, if the domain isn't empty already. For what sends data or acts, empty means off, and for `debug` and `mqtt` the built-in values (RCN-21). It is the rule that we give for commands: nobody may use up the limit and so keep a machine running ([command-guide.md](command-guide.md), section 3.3). It uses up a change all the same, if need be the next one. So it can't be used to write more, and the change after it waits for 20 minutes at most.
+- **The way to off is always open.** A change to the empty map is taken at any time, if the domain isn't empty already. For what sends data or acts, empty means off, and for `debug` and `mqtt` the built-in values (RCN-21). It is the rule that we give for commands: nobody may use up the limit and so keep a machine running ([command-guide.md](command-guide.md), section 3.3). It uses up a change all the same, if need be the next one. So it can't be used to write more, and the change after it waits for 20 minutes at most. If storage refuses to write it, the next try waits for its turn like any other.
 
 What counts:
 
@@ -8943,7 +8943,7 @@ What counts:
 
 - **At most 20 messages at once, and then one each 30 s.** It covers what this module sends: reports, contents and the audit.
 - **An answer waits, and is never lost.** What the device owes is a mark for each domain, so ten fetches are answered once, with what is there then. A full report goes first.
-- **While it waits, no message is made.** Each report made takes a number, and each 65,536 numbers cost a write.
+- **While it waits, no message is made,** but for one as the 20 run out, which is thrown away. Each report made takes a number, and each 65,536 numbers cost a write.
 - **A healthy cloud hardly notices.** A new device with 16 domains, each changed and answered by itself, sends 17 messages: the full report and 16 answers. If there are more, the last ones come some minutes later.
 
 ### 62.4 How the operator hears of it
@@ -9041,23 +9041,30 @@ If the connection ends, or the cloud restarts, in the middle: the full report at
 - **The count in storage.** See 62.5.
 - **A limit in the simple model.** It is for learning, and not for products. Its documents will say that it has none.
 
-### 62.10 What it costs, and what changes
+### 62.10 What it costs, and what changed
 
-Estimated, and measured once it is built: 45 bytes of RAM, of which one for each domain, and 350 to 450 bytes of code in this module. The core gets one flag, some 50 bytes of code of the 1,903 that MEM-2 has left.
+Measured on a Cortex-M4 with `-Os`:
+
+| | RAM | Code |
+|---|---|---|
+| This module | 40 bytes, one for each domain among them | 508 bytes, a little more than the 450 expected |
+| The core | None: the flag fits where the structure had a gap | 6 bytes, and none in a product without this module and the health report |
+| The health report | None | 56 bytes |
 
 | Where | What |
 |---|---|
-| `src/recon/recon_device.c` | A count for each domain. It is asked for after the change has been found valid, and before anything is written |
-| `src/recon/recon.c` | The time, also while there is no connection. It is worked out when something comes, so only an answer that waits wakes the device. The limit on answers, and the log |
+| `src/recon/recon_device.c` | A new hook, `may_change`. It is asked after the change has been found valid, and before anything is written. Without it there is no limit, as in the PoC, which has no clock |
+| `src/recon/recon.c` | The counts and the time, also while there is no connection. They are worked out when something comes, so only an answer that waits, and the end of `config_waits`, wake the device. The limit on answers, and the log |
 | The core and `src/health/health.c` | The flag for `config_waits` |
 | [cloud-guide.md](cloud-guide.md), section 4 | The cloud's own limit, the alarm after 15 minutes, and what `config_waits` means |
 | [command-guide.md](command-guide.md), [config-reconciliation.md](config-reconciliation.md), 2.5 and 2.11, [health-report.md](health-report.md), [log-events.md](log-events.md) | What the device does now |
 
-**The tests,** which come first and fail without it:
+**The tests.** Each fails if its part of the limit is taken out:
 
-- **Unit:** the 21st change writes nothing and isn't answered, and the next one after 10 minutes is taken. Each domain has its own count. A copy, a wrong state and wrong content use up nothing. Off is always taken, and can't be used to write more. The clock's wrap after 49 days, and time without a connection. 100 fetches get at most 20 messages, the last with what is there then.
-- **System:** a flood sent to the real program by a broker. The operator's change arrives by itself after it, another domain isn't delayed, and `config_waits` begins and ends in the health report.
-- **Firmware:** how often the flash is written in a flood, on the emulated board. And the fuzz tests of this module, with the limit.
+- **Unit:** the 21st change writes nothing and isn't answered, and the next one after 10 minutes is taken. Each domain has its own count. A copy, a wrong state and wrong content use up nothing. Off is always taken, and can't be used to write more. The clock's wrap after 49 days, and time without a connection. Requests without end get 20 messages, and then one each 30 s. `config_waits` begins and ends in the health report.
+- **System:** a flood sent to the real program by a broker. The operator's change arrives by itself after it, off is taken at once, another domain isn't delayed, the telemetry goes on, and `config_waits` is in the health report. `iotc-ref --change-every-ms` shortens the 10 minutes, for tests.
+- **Firmware,** on the emulated board: 200 changes in a row cost the flash 77 operations, as many as 20 changes do. Without the limit it was 352.
+- **Fuzz:** a dropped change leaves everything as it was.
 
 ### 62.11 The other repositories
 

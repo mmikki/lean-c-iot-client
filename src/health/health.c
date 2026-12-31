@@ -394,6 +394,14 @@ static bool no_qos1(iotc_health_t *h)
     return true;
 }
 
+/* One that the client finds by itself: it begins or ends when is changes. */
+static void own_problem(iotc_health_t *h, const char *code, bool is, bool *was)
+{
+    if (is != *was && iotc_health_problem(h, code, is) == IOTC_OK) {   /* else no place yet: the next step */
+        *was = is;
+    }
+}
+
 static uint32_t on_step(iotc_module_t *m, uint32_t now)
 {
     iotc_health_t *h = health_of(m);
@@ -403,10 +411,8 @@ static uint32_t on_step(iotc_module_t *m, uint32_t now)
     bool goes;
 
     count_time(h, now);
-    if (iotc_module_over_limit(h->c) != h->over_limit &&
-        iotc_health_problem(h, "publish_limit", !h->over_limit) == IOTC_OK) {   /* else no place yet: the next step */
-        h->over_limit = !h->over_limit;
-    }
+    own_problem(h, "publish_limit", iotc_module_over_limit(h->c), &h->over_limit);
+    own_problem(h, "config_waits", iotc_module_config_waits(h->c), &h->config_waits);
     changed = time_problems(h);
     time_connections(h);
     if (!iotc_module_may_tell(h->c)) {

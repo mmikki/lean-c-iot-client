@@ -27,6 +27,9 @@ extern uint32_t fallback_span_ms;
 /* --storage-retry-ms: how soon a start storage refused is tried again, for
  * tests; 0: the default. The reconciled model's only. */
 extern uint32_t storage_retry_ms;
+/* --change-every-ms: how soon the next change of a domain is taken, for
+ * tests; 0: the default. The reconciled model's only. */
+extern uint32_t change_every_ms;
 /* The health report's module with --health, or NULL. The reconciled model
  * takes its domain, "health". */
 extern iotc_health_t *health;
