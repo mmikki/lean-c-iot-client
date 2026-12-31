@@ -840,6 +840,7 @@ comes up.
 | Whether the forwarder adds a summary of its own to the health report | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 | A lower bound for the Server Keep Alive a server may impose | Idea |
 | Setting the clock from the registration's answer | Idea |
+| Letting the integrator choose the protocol's name on port 443 (ALPN, CONN-7). Only the AWS profile has one. With the generic profile, a load balancer that shares the port with a website can tell the devices only by the server's name (SNI), which the client always sends | Idea, for when somebody needs it |
 | Skipping CI's long jobs for a pull request that changes only documents | Idea; it changes what the gate checks |
 | PAL-5, a third platform, and ID-8, a second identity | When there is a need: [requirements.md](requirements.md) |
 
