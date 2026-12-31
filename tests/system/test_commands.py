@@ -33,9 +33,11 @@ def test_a_command_sent_again_is_done_once_and_gets_the_same_reply(ready, cloud)
     for command in (led("c-1", True), led("c-1", True), led("c-2", False), led("c-1", True)):
         cloud.publish(COMMAND, command, qos=1)
         assert cloud.wait_for_publish(REPLY).json() == command
+        ready.wait_for_log("app.command")   # the reply can come before the log line
     assert switched(ready) == [True, False]
     cloud.publish(COMMAND, {**led("c-1", True), "for_s": 60}, qos=1)
     assert cloud.wait_for_publish(REPLY).json() == {"do": "led", "id": "c-1", "error": "id_used"}
+    ready.wait_for_log("app.command")
     assert switched(ready) == [True, False]
 
 
