@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from conftest import BROKER, COMMAND, REPLY, TELEMETRY, V311, ping, pong
+from conftest import BROKER, COMMAND, MAINT, REPLY, TELEMETRY, V311, ping, pong
 from tiny_test_harness.mqtt_codec import Packet
 
 
@@ -161,8 +161,13 @@ def test_the_will_is_published_when_the_device_is_killed(device, link, cloud):
 
 @pytest.mark.emqx
 def test_a_clean_stop_sends_no_will(device, link, cloud):
+    """The device stops when the server has answered everything. Before that,
+    Mosquitto can fail to write an answer to the closed connection, and send
+    the will, before it reads the device's DISCONNECT."""
     device.start("--will", STATUS, "--publish-every", 60000)
-    device.wait_connected()
+    device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
+    device.wait_for_log("app.subscribed", filter=MAINT, ok=True)
+    device.wait_for_log("app.published", result=1)
     device.stop()
     cloud.expect_no_publish(STATUS, duration=2)
 
