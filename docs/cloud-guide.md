@@ -524,7 +524,9 @@ have to guess why a device doesn't do what it was told:
 a content larger than `domain_bytes` in deterministic CBOR (512 bytes in
 the default build, 16 KiB in the forwarder's), never more domains than
 `domains`, and no message larger than `max_packet`. The device drops a
-message too large for it, and the cloud never hears of it.
+message too large for it, and the cloud never hears of it. **Check the
+size before you publish:** 20 to 32 messages too large, at QoS 1, can stop
+everything after them ([cloud-interop.md](cloud-interop.md), section 2).
 
 **Kept across a restart.** The device keeps every domain, its counts and
 its report numbers (RCN-14), and applies them before it connects. Its

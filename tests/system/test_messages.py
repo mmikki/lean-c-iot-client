@@ -187,6 +187,21 @@ def test_a_full_tls_record_too_large_for_the_buffer_is_dropped_on_the_same_conne
 
 
 @pytest.mark.emqx
+@pytest.mark.skipif(not V311, reason="MQTT 5's brokers discard them, and count them as under way: cloud-interop.md, 2")
+def test_commands_too_large_dont_keep_out_the_ones_after_them(device, link, broker, cloud):
+    """MQTT-8 with a real server, which keeps each message until its PUBACK,
+    and has places for only so many (Mosquitto 20, EMQX 32)."""
+    device.start("--publish-every", 60000)
+    device.wait_for_log("app.subscribed", filter=COMMAND, ok=True)
+    for _ in range(40):
+        cloud.publish(COMMAND, b"x" * 3000, qos=1)
+    cloud.publish(COMMAND, ping("after"), qos=1)
+    pong(cloud.wait_for_publish(REPLY, timeout=10), "after")
+    assert len(device.log_events("mqtt.dropped")) == 40
+    assert not device.log_events("conn.failed")
+
+
+@pytest.mark.emqx
 def test_an_application_that_publishes_without_end_is_stopped_by_the_client(device, link, broker, cloud):
     """The limit (MQTT-12): 60 messages at once and then one a second, of 50 a
     second. The connection stays up, and what the cloud sends still arrives."""

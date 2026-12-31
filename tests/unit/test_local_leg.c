@@ -776,17 +776,32 @@ static void test_keep_alive(void)
     TEST_ASSERT_EQUAL(IOTC_FWD_LOCAL_WHY_TIMEOUT, leg.why);
 }
 
-static void test_a_broker_without_keep_alive(void)
+/* As the client's connection to the cloud: the broker may ask for more
+ * pings, never for fewer. */
+static void test_a_brokers_longer_keep_alive_or_none_doesnt_delay_ours(void)
 {
-    static const uint8_t props[] = { 0x13, 0x00, 0x00 };   /* Server Keep Alive 0 */
-    uint8_t b[16];
-    size_t n;
-    uint32_t next = 0;
+    static const uint8_t longer[] = { 0x13, 0xFF, 0xFF };
+    static const uint8_t none[] = { 0x13, 0x00, 0x00 };
+    static const uint8_t *const props[] = { longer, none };
 
-    n = connack(b, true, props, sizeof(props));
-    open_with(b, n);
-    TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_tick(&leg, T0 + 3600000U, &next));
-    TEST_ASSERT_EQUAL(0, pending_tx());
+    for (int i = 0; i < 2; i++) {
+        uint8_t b[16];
+        uint8_t out[sizeof(tx)];
+        uint32_t next = 0;
+        uint32_t ours;
+        size_t n;
+
+        setUp();
+        ours = (uint32_t)leg.cfg.keep_alive_s * 1000U;
+        TEST_ASSERT_NOT_EQUAL(0, ours);
+        n = connack(b, true, props[i], 3);
+        open_with(b, n);
+        TEST_ASSERT_EQUAL(IOTC_LEG_OK, iotc_leg_tick(&leg, T0 + ours, &next));
+        TEST_ASSERT_EQUAL(2, take_tx(out, sizeof(out)));
+        TEST_ASSERT_EQUAL_HEX8(0xC0, out[0]);   /* PINGREQ */
+        TEST_ASSERT_EQUAL(IOTC_LEG_ENDED, iotc_leg_tick(&leg, T0 + 2U * ours, &next));   /* no PINGRESP */
+        TEST_ASSERT_EQUAL(IOTC_FWD_LOCAL_WHY_TIMEOUT, leg.why);
+    }
 }
 
 static void test_connack_and_suback_timeouts(void)
@@ -1014,7 +1029,7 @@ int main(void)
     RUN_TEST(test_down_properties_are_sent_as_given);
     RUN_TEST(test_down_properties_mqtt_hasnt_are_refused);
     RUN_TEST(test_keep_alive);
-    RUN_TEST(test_a_broker_without_keep_alive);
+    RUN_TEST(test_a_brokers_longer_keep_alive_or_none_doesnt_delay_ours);
     RUN_TEST(test_connack_and_suback_timeouts);
     RUN_TEST(test_server_disconnect_and_ours);
     RUN_TEST(test_close_forgets_the_unacknowledged);

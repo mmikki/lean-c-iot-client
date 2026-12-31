@@ -226,6 +226,7 @@ static void end(iotc_t *c, iotc_reason_t why, iotc_detail_t detail, MQTTStatus_t
         iotc_transport_close(&c->net);
     }
     c->net.discard = 0;
+    c->net.drop_ack = false;
     c->disconnect_sent = false;
     iotc_session_lost(c);
     if (was_connected) {

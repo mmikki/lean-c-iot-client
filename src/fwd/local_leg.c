@@ -175,7 +175,9 @@ static iotc_leg_status_t on_connack(iotc_leg_t *l, const MQTTPacketInfo_t *p, ui
     l->server.receive_max = props.serverReceiveMax;
     l->server.max_qos = props.serverMaxQos;
     l->server.retain = props.retainAvailable != 0U;
-    if (props.serverKeepAlive != UINT16_MAX) {   /* coreMQTT's "none set" */
+    /* A longer one, or 0, which is none, would find a dead connection later
+     * than ours. coreMQTT's "none set" is UINT16_MAX: never shorter. */
+    if (props.serverKeepAlive != 0U && props.serverKeepAlive < l->server.keep_alive_s) {
         l->server.keep_alive_s = props.serverKeepAlive;
     }
     if (!session_present) {

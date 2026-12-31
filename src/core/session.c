@@ -480,6 +480,11 @@ bool iotc_session_drop_too_large(iotc_t *c)
         return false;
     }
     c->net.discard = total - (uint32_t)have;
+    c->net.drop_ack = (b[0] & 0xF6U) == (MQTT_PACKET_TYPE_PUBLISH | 0x02U);   /* QoS 1, sent again or not */
+    c->net.drop_pos = 0;
+    c->net.drop_topic = 0;
+    c->net.drop_id = 0;
+    iotc_mqtt_drop_read(&c->net, &b[i + 1U], have - i - 1U);
     c->mqtt.index = 0;
     c->stats.dropped++;
 
@@ -517,7 +522,7 @@ static bool acks_overdue(iotc_t *c)
     return false;
 }
 
-/* The keep-alive in ms, as coreMQTT uses it: the server's, if it set one. */
+/* The keep-alive in ms, as coreMQTT uses it: the server's, if it set a shorter one. */
 static uint32_t keep_alive_ms(const iotc_t *c)
 {
     uint32_t ka_ms = 1000U * (uint32_t)c->mqtt.keepAliveIntervalSec;

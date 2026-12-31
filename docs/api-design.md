@@ -840,6 +840,7 @@ comes up.
 | Whether the forwarder adds a summary of its own to the health report | [Issue #14](https://github.com/mmikki/lean-c-iot-client/issues/14); [architecture.md](architecture.md), 11.8 |
 | The reconciled configuration wakes the device each 10 s while it is connected (`resend_ms`), also when nothing waits for the cloud's acknowledgement. It then sends nothing, but a device on a battery pays for it. Without that timer it is once a minute, the core's longest wait, which a watchdog needs. Measured in a unit test on 2026-12-31: 169 wake-ups in 28 minutes, and 28 without it | Idea: the timer only while something waits; `on_step()` in `src/recon/recon.c` |
 | A lower bound for the Server Keep Alive a server may impose | Idea |
+| Mosquitto and EMQX count QoS 1 messages over the device's Maximum Packet Size as under way, though they discard them, and then stop sending. To be reported to both, once it is tried without this client | [cloud-interop.md](cloud-interop.md), section 2 |
 | Setting the clock from the registration's answer | Idea |
 | Letting the integrator choose the protocol's name on port 443 (ALPN, CONN-7). Only the AWS profile has one. With the generic profile, a load balancer that shares the port with a website can tell the devices only by the server's name (SNI), which the client always sends | Idea, for when somebody needs it |
 | Skipping CI's long jobs for a pull request that changes only documents | Idea; it changes what the gate checks |
@@ -2397,7 +2398,8 @@ One commit each, every check passing:
     again, with DUP set, in the order first sent and before any new one;
     the leg refuses any other order. Without the session they are
     forgotten, and go again as new ones.
-  - **The broker's limits are kept:** its Server Keep Alive replaces ours;
+  - **The broker's limits are kept:** its Server Keep Alive replaces ours,
+    if it is shorter;
     a publish larger than its Maximum Packet Size, or retained when it has
     no retain, is refused, for the forwarder to drop; its Receive Maximum
     holds QoS 1 back. A broker whose Maximum QoS is 0 is of no use: the
@@ -4357,7 +4359,8 @@ that is over it: a function rather than a field, so that
 
 **The core** was right with each: a publish or subscription the server
 forbids fails and the connection stays; the server's keep-alive is
-used, longer, shorter or 0.
+used, longer, shorter or 0. (Since 2026-12-31 only a shorter one is:
+cloud-interop.md, section 1.)
 
 **What the tests found, and the owner's decisions (2026-12-16):**
 - **The forwarder tried a message the cloud forbids again at once,**
