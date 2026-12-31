@@ -139,7 +139,7 @@ typedef struct iotc_recon {
     int8_t changes[RECON_MAX_DOMAINS];  /* that each domain may still take, by its slot; -1: one owed for off */
     uint8_t answers;                    /* messages that may still go */
     bool waits;                         /* changes are dropped, and no quiet time since: config_waits */
-    uint32_t change_ms;                 /* since when the next change is saved up for */
+    uint32_t change_ms;                 /* since when the next change is saved up for, in every domain */
     uint32_t answer_ms;                 /* since when the next answer is */
     uint32_t dropped_ms;                /* the last change dropped */
     uint32_t dropped_said_ms;           /* when the log said so */

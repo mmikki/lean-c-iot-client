@@ -860,12 +860,77 @@ static void test_20_changes_at_once_are_taken_and_then_one_each_10_minutes(void)
     TEST_ASSERT_EQUAL_UINT(1, changes(n + 1U, n + 1U));
 }
 
+/* Changes of display for 4 s, 40 tries, from the one after *done: how many
+ * are taken. */
+static unsigned int burst_of_changes(uint64_t *done)
+{
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; i < 40U; i++) {
+        n += changes(*done + n + 1U, *done + n + 1U);
+        pal.now_ms += 100U;
+    }
+    *done += n;
+    return n;
+}
+
+/* The wait for the next begins with the first of the 20, wherever a period
+ * of the device's own clock would end: else one more could slip in. */
+static void test_a_burst_gets_20_changes_whenever_it_comes(void)
+{
+    const uint32_t every_ms = 50000;               /* so that all 20 are saved up again before a ping */
+    uint64_t done = 0;
+
+    change_every_ms = every_ms;
+    (void)online();
+    (void)drain();
+    for (uint32_t i = 0; i < 25U; i++) {
+        pal.now_ms += (RECON_CHANGES * every_ms) + (i * 2000U);
+        (void)settle();
+        TEST_ASSERT_EQUAL_UINT(RECON_CHANGES, burst_of_changes(&done));
+        pal.now_ms += every_ms - 4000U - 1U;
+        TEST_ASSERT_EQUAL_UINT(0, changes(done + 1U, done + 1U));
+        pal.now_ms += 1U;
+        TEST_ASSERT_EQUAL_UINT(1, changes(done + 1U, done + 1U));
+        done++;
+    }
+}
+
+/* All domains share one time, to spare RAM. So while another one waits, one
+ * more can slip in, and never two. */
+static void test_a_burst_gets_one_more_at_most_while_another_domain_waits(void)
+{
+    uint64_t done = 0;
+
+    (void)online();
+    (void)drain();
+    change_of("telemetry", 1, 0, 0, level5, sizeof(level5));
+    pal.now_ms += CHANGE_MS - 2000U;
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(RECON_CHANGES + 1U, burst_of_changes(&done));
+    pal.now_ms += CHANGE_MS - 2000U - 1U;
+    TEST_ASSERT_EQUAL_UINT(0, changes(done + 1U, done + 1U));
+    pal.now_ms += 1U;
+    TEST_ASSERT_EQUAL_UINT(1, changes(done + 1U, done + 1U));
+}
+
 static void test_no_more_than_20_are_saved_up(void)
 {
     change_every_ms = 1000;
     used_up();
     pal.now_ms += 100U * 1000U;
     (void)settle();
+    TEST_ASSERT_EQUAL_UINT(RECON_CHANGES, changes(RECON_CHANGES + 1U, 2U * RECON_CHANGES + 1U));
+}
+
+/* More periods than the counts could take, after weeks without a step. */
+static void test_a_very_long_time_saves_up_no_more_and_no_less(void)
+{
+    change_every_ms = 1;
+    used_up();
+    pal.now_ms += 0xC0000000U;
+    (void)settle();
+    pal.tx_len = sent_pos = 0;                     /* a ping */
     TEST_ASSERT_EQUAL_UINT(RECON_CHANGES, changes(RECON_CHANGES + 1U, 2U * RECON_CHANGES + 1U));
 }
 
@@ -1041,6 +1106,30 @@ static void test_requests_without_end_get_20_answers_and_then_one_each_30_s(void
     TEST_ASSERT_TRUE(recon_cbor_bytes(get(content, "content"), RECON_CBOR_BSTR, &bytes));
     TEST_ASSERT_EQUAL_MEMORY(level5, bytes.p, sizeof(level5));   /* what is there now */
     TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+/* As for changes: exactly 20, as there is one count for all domains. */
+static void test_a_burst_gets_20_answers_whenever_it_comes(void)
+{
+    ack(IN("state/ack"), online());
+    (void)drain();
+    for (uint32_t i = 0; i < ANSWER_MS / 1000U; i++) {
+        pal.now_ms += (RECON_ANSWERS * ANSWER_MS) + (i * 1000U);
+        (void)settle();
+        unsigned int n = drain();                  /* what was owed since the last burst */
+        for (unsigned int k = 0; k < 40U; k++) {
+            fetch_display();
+            n += drain();
+            pal.now_ms += 100U;
+        }
+        TEST_ASSERT_EQUAL_UINT(RECON_ANSWERS, n);
+        pal.now_ms += ANSWER_MS - 4000U - 1U;
+        (void)settle();
+        TEST_ASSERT_TRUE(nothing_more_sent());
+        pal.now_ms += 1U;
+        (void)settle();
+        TEST_ASSERT_EQUAL_UINT(1, drain());
+    }
 }
 
 /* --- The client's own domains: debug and mqtt (recon_own.c) ------------------------------------ */
@@ -1929,7 +2018,10 @@ int main(void)
     RUN_TEST(test_a_fetch_is_answered_with_the_content);
     RUN_TEST(test_messages_of_unknown_types_and_before_the_full_report_are_ignored);
     RUN_TEST(test_20_changes_at_once_are_taken_and_then_one_each_10_minutes);
+    RUN_TEST(test_a_burst_gets_20_changes_whenever_it_comes);
+    RUN_TEST(test_a_burst_gets_one_more_at_most_while_another_domain_waits);
     RUN_TEST(test_no_more_than_20_are_saved_up);
+    RUN_TEST(test_a_very_long_time_saves_up_no_more_and_no_less);
     RUN_TEST(test_off_is_always_taken_in_place_of_the_next_change);
     RUN_TEST(test_what_isnt_stored_uses_up_no_change);
     RUN_TEST(test_a_change_that_storage_refuses_uses_one_up);
@@ -1942,6 +2034,7 @@ int main(void)
     start_ms = 0U - CHANGE_MS / 2U;
     RUN_TEST(test_20_changes_at_once_are_taken_and_then_one_each_10_minutes);
     RUN_TEST(test_requests_without_end_get_20_answers_and_then_one_each_30_s);
+    RUN_TEST(test_a_burst_gets_20_answers_whenever_it_comes);
     RUN_TEST(test_the_client_s_debug_domain_sets_log_levels_now);
     RUN_TEST(test_a_debug_content_with_any_part_wrong_is_refused_whole);
     RUN_TEST(test_the_client_s_mqtt_domain_sets_the_next_connection_s_settings);

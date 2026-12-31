@@ -22,12 +22,13 @@ the public API.
 
 - **A limit on changes of the configuration** (CMD-4): the device takes 20 changes of
   a domain at once, and then one each 10 minutes, so that nobody who may send them
-  wears out its flash. One too many is dropped, and taken when the cloud sends it
-  again. The empty map, off, is always taken. The device's answers are limited too: 20 at
-  once, then one each 30 s, and none is lost. No message changes. The log has
-  `recon.ignored` with the new reason `too_often`, and the health report the problem
-  `config_waits`. It costs 40 bytes of RAM and 0.6 KB of flash. `RECON_CHANGES`,
-  `RECON_CHANGE_EVERY_S`, `RECON_ANSWERS` and `RECON_ANSWER_EVERY_S` set it, and a
+  wears out its flash. While another domain waits for its next change, it can be 21 at
+  once. One too many is dropped, and taken when the cloud sends it again. The empty map,
+  off, is always taken. The device's answers are limited too: 20 at once, then one each
+  30 s, and none is lost. No message changes. The log has `recon.ignored` with the new
+  reason `too_often`, and the health report the problem `config_waits`. It costs 40
+  bytes of RAM and 0.6 KB of flash. `RECON_CHANGES`, `RECON_CHANGE_EVERY_S`,
+  `RECON_ANSWERS` and `RECON_ANSWER_EVERY_S` set it, and a
   forwarder's build takes 100 changes, then one a minute. **Whoever runs a cloud:** see the
   [cloud guide](docs/cloud-guide.md), section 4, for what operators should see.
 

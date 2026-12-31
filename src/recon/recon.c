@@ -131,26 +131,34 @@ static uint32_t periods(uint32_t *since, uint32_t now, uint32_t every, uint32_t 
 {
     uint32_t n = (now - *since) / every;
 
-    if (n > most) {
-        *since = now;
-        return most;
-    }
     *since += n * every;
-    return n;
+    return n < most ? n : most;
 }
 
-/* What the time since has saved up, for each domain and for the answers. */
+/* What the time since has saved up, for each domain and for the answers.
+ * While all are full the time stands at now, so the wait for the next begins
+ * with the first that is used. The domains share one time: while one of them
+ * waits, another may get its next one early, and so 21 at once. */
 static void save_up(iotc_recon_t *r, uint32_t now)
 {
     uint32_t n = periods(&r->change_ms, now, r->cfg.change_every_ms, RECON_CHANGES + 1U);
+    bool full = true;
 
-    for (size_t i = 0; n != 0U && i < RECON_MAX_DOMAINS; i++) {
+    for (size_t i = 0; i < RECON_MAX_DOMAINS; i++) {
         int32_t left = r->changes[i] + (int32_t)n;
 
         r->changes[i] = (int8_t)(left < RECON_CHANGES ? left : RECON_CHANGES);
+        full = full && left >= RECON_CHANGES;
+    }
+    if (full) {
+        r->change_ms = now;
     }
     n = r->answers + periods(&r->answer_ms, now, RECON_ANSWER_EVERY_MS, RECON_ANSWERS);
-    r->answers = (uint8_t)(n < RECON_ANSWERS ? n : RECON_ANSWERS);
+    if (n >= RECON_ANSWERS) {
+        n = RECON_ANSWERS;
+        r->answer_ms = now;
+    }
+    r->answers = (uint8_t)n;
 }
 
 /* One change more of the domain in slot. With none left only the one that
@@ -861,7 +869,7 @@ iotc_status_t iotc_recon_init(iotc_recon_t *r, iotc_t *c, const iotc_recon_confi
         r->cfg.change_every_ms = RECON_CHANGE_EVERY_S * 1000U;
     }
     memset(r->changes, RECON_CHANGES, sizeof(r->changes));
-    r->answers = RECON_ANSWERS;   /* full: since when doesn't matter yet, for either */
+    r->answers = RECON_ANSWERS;   /* full, as the changes: save_up() sets the times */
     status = sizes_ok(r);
     if (status != IOTC_OK) {
         return failed(r, IOTC_RECON_WHY_TOO_LARGE, status);
