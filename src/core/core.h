@@ -98,6 +98,9 @@ bool iotc_session_on_packet(MQTTContext_t *ctx, MQTTPacketInfo_t *packet, MQTTDe
 /* coreMQTT's buffer holds the start of a packet too large for it: drop the
  * rest as it arrives (MQTT-8). false if the buffer holds no such start. */
 bool iotc_session_drop_too_large(iotc_t *c);
+/* The next bytes of the packet being dropped, after its length: its packet
+ * ID is somewhere in them, or in later ones. */
+void iotc_mqtt_drop_read(NetworkContext_t *n, const uint8_t *b, size_t len);
 /* The connected state's step: read and handle what arrived. */
 void iotc_session_step(iotc_t *c);
 /* The queued commands, in every state: when not connected, they fail. */

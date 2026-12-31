@@ -275,18 +275,55 @@ static void test_a_servers_shorter_keep_alive_is_kept(void)
     pings_after(10000U);
 }
 
-static void test_a_servers_longer_keep_alive_is_kept(void)
+/* A server may ask for more pings than we want, never for fewer: how soon
+ * a dead connection is found is the device's to say (CONN-2). MQTT 5 allows
+ * a PINGREQ at any time, whatever the keep-alive (3.1.2.10). */
+static void test_a_servers_longer_keep_alive_doesnt_delay_our_ping(void)
 {
     static const uint8_t keep_alive_120[] = { 0x13, 0x00, 0x78 };
 
     connected_with_limits(keep_alive_120, sizeof(keep_alive_120));
+    pings_after(60000U);   /* keep_alive_s */
+}
+
+static void test_a_servers_longest_keep_alive_doesnt_delay_our_ping(void)
+{
+    static const uint8_t keep_alive_65535[] = { 0x13, 0xFF, 0xFF };
+
+    connected_with_limits(keep_alive_65535, sizeof(keep_alive_65535));
+    pings_after(60000U);
+}
+
+static void test_a_servers_keep_alive_of_0_doesnt_turn_our_pings_off(void)
+{
+    static const uint8_t keep_alive_0[] = { 0x13, 0x00, 0x00 };
+    uint32_t next;
+
+    connected_with_limits(keep_alive_0, sizeof(keep_alive_0));
+    pings_after(60000U);
+    next = settle();   /* no PINGRESP: the connection died silently */
+    pal.now_ms = next;
+    (void)settle();
+    TEST_ASSERT_EQUAL_INT(IOTC_BACKOFF, iotc_state(&client));
+    TEST_ASSERT_EQUAL_INT(IOTC_REASON_PING_TIMEOUT, last_event(IOTC_EV_STATE)->u.state.reason);
+}
+
+/* An application that wants no pings gets the server's keep-alive, if it
+ * has one, and else none. */
+static void test_without_a_keep_alive_of_ours_the_servers_is_kept(void)
+{
+    static const uint8_t keep_alive_120[] = { 0x13, 0x00, 0x78 };
+
+    cfg.keep_alive_s = 0;
+    connected_with_limits(keep_alive_120, sizeof(keep_alive_120));
     pings_after(120000U);
 }
 
-static void test_a_servers_keep_alive_of_0_turns_pings_off(void)
+static void test_no_keep_alive_on_either_side_is_no_pings(void)
 {
     static const uint8_t keep_alive_0[] = { 0x13, 0x00, 0x00 };
 
+    cfg.keep_alive_s = 0;
     connected_with_limits(keep_alive_0, sizeof(keep_alive_0));
     for (int i = 0; i < 24; i++) {
         pal.now_ms += 3600000U / 24U;
@@ -872,6 +909,135 @@ static void test_a_message_too_large_is_dropped_when_it_arrives_in_pieces(void)
     TEST_ASSERT_EQUAL_STRING("c2d/small", rx[0].topic);
 }
 
+/* A server keeps a QoS 1 message until its PUBACK: without one, it sends the
+ * message again on each connection, and each takes one of the places it has
+ * for this device, until nothing at QoS 1 arrives any more. So a dropped one
+ * is acknowledged too: in MQTT 5 with 0x83, "not willing to accept it", in
+ * MQTT 3.1.1 with the only PUBACK there is. */
+static void acknowledged_as_dropped(uint16_t packet_id)
+{
+    fake_packet_t k = sent();
+    uint16_t id = 0;
+
+    TEST_ASSERT_TRUE(fake_broker_parse_puback(&k, &id));
+    TEST_ASSERT_EQUAL_UINT16(packet_id, id);
+#if !IOTC_MQTT_V311
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(3, k.len);
+    TEST_ASSERT_EQUAL_HEX8(0x83, k.body[2]);
+#endif
+}
+
+static uint8_t too_large[1100];   /* over IOTC_MQTT_BUFFER */
+
+static void test_a_qos1_message_too_large_is_acknowledged(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 1);
+
+    connected();
+    subscribed(&s);
+    fake_broker_publish(&pal, "c2d/big", too_large, sizeof(too_large), 1, 0x1234);
+    fake_broker_publish(&pal, "c2d/small", "{}", 2, 1, 0x1235);
+    (void)settle();
+
+    acknowledged_as_dropped(0x1234);
+    {
+        fake_packet_t k = sent();
+        uint16_t id = 0;
+        TEST_ASSERT_TRUE(fake_broker_parse_puback(&k, &id));
+        TEST_ASSERT_EQUAL_UINT16(0x1235, id);
+    }
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_UINT(1, count_events(IOTC_EV_DROPPED));
+    TEST_ASSERT_EQUAL_UINT(1, n_rx);   /* the small one only */
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+/* Wherever the packet is cut, also inside its topic and its packet ID. */
+static void test_a_qos1_message_too_large_is_acknowledged_when_it_arrives_in_pieces(void)
+{
+    static const size_t pieces[] = { 1, 2, 3, 5, 7, 11, 13, 100 };
+
+    for (size_t i = 0; i < sizeof(pieces) / sizeof(pieces[0]); i++) {
+        iotc_sub_t s = sub_on("c2d/#", 1);
+
+        setUp();
+        connected();
+        subscribed(&s);
+        pal.recv_room = pieces[i];
+        fake_broker_publish(&pal, "c2d/big", too_large, sizeof(too_large), 1, 0x1234);
+        for (int n = 0; n < 10; n++) {
+            pal.now_ms += 1U;
+            (void)settle();
+        }
+        acknowledged_as_dropped(0x1234);
+        TEST_ASSERT_TRUE(nothing_more_sent());
+        TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+    }
+}
+
+/* The packet ID comes after the topic, so it can lie past the buffer's end. */
+static void test_a_topic_larger_than_the_buffer_is_acknowledged(void)
+{
+    static char topic[1200];
+    iotc_sub_t s = sub_on("#", 1);
+
+    memset(topic, 'x', sizeof(topic) - 1U);   /* the rest is 0: a string */
+    topic[3] = '/';
+    connected();
+    subscribed(&s);
+    fake_broker_publish(&pal, topic, "{}", 2, 1, 0x1234);
+    (void)settle();
+    acknowledged_as_dropped(0x1234);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+    TEST_ASSERT_EQUAL_INT(IOTC_CONNECTED, iotc_state(&client));
+}
+
+static void test_a_qos0_message_too_large_isnt_acknowledged(void)
+{
+    iotc_sub_t s = sub_on("c2d/#", 1);
+
+    connected();
+    subscribed(&s);
+    fake_broker_publish(&pal, "c2d/big", too_large, sizeof(too_large), 0, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(1, count_events(IOTC_EV_DROPPED));
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+/* What follows the length isn't a message: no packet ID is made up from it. */
+static void test_a_topic_past_the_packets_end_isnt_acknowledged(void)
+{
+    static const uint8_t raw[1203] = { 0x32, 0xB0, 0x09, 0xFF, 0xF0 };   /* 1,200 bytes, a topic of 65,520 */
+    iotc_sub_t s = sub_on("c2d/#", 1);
+
+    connected();
+    subscribed(&s);
+    fake_pal_server_sends(&pal, raw, sizeof(raw));
+    fake_broker_publish(&pal, "c2d/small", "{}", 2, 0, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(1, count_events(IOTC_EV_DROPPED));
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
+/* The connection ends inside the packet: its ID means nothing on the next. */
+static void test_a_message_too_large_cut_by_a_lost_connection_isnt_acknowledged_on_the_next(void)
+{
+    static const uint8_t raw[] = { 0x32, 0xB0, 0x09, 0x00, 0x07, 'c', '2', 'd', '/', 'b', 'i', 'g', 0x12 };
+    iotc_sub_t s = sub_on("c2d/#", 1);
+
+    cfg.clean_session = false;
+    connected();
+    subscribed(&s);
+    fake_pal_server_sends(&pal, raw, sizeof(raw));   /* up to the first half of its packet ID */
+    (void)settle();
+    lose();
+    reconnect(true);
+    fake_broker_publish(&pal, "c2d/small", "{}", 2, 0, 0);
+    (void)settle();
+    TEST_ASSERT_EQUAL_UINT(1, n_rx);
+    TEST_ASSERT_TRUE(nothing_more_sent());
+}
+
 /* --- MQTT 5's properties (FWD-13) ------------------------------------------- */
 
 #if !IOTC_MQTT_V311
@@ -1123,8 +1289,11 @@ int main(void)
     RUN_TEST(test_a_qos1_publish_to_a_server_of_qos_0_fails_and_the_connection_stays);
     RUN_TEST(test_a_retained_publish_to_a_server_without_retain_fails_and_the_connection_stays);
     RUN_TEST(test_a_servers_shorter_keep_alive_is_kept);
-    RUN_TEST(test_a_servers_longer_keep_alive_is_kept);
-    RUN_TEST(test_a_servers_keep_alive_of_0_turns_pings_off);
+    RUN_TEST(test_a_servers_longer_keep_alive_doesnt_delay_our_ping);
+    RUN_TEST(test_a_servers_longest_keep_alive_doesnt_delay_our_ping);
+    RUN_TEST(test_a_servers_keep_alive_of_0_doesnt_turn_our_pings_off);
+    RUN_TEST(test_without_a_keep_alive_of_ours_the_servers_is_kept);
+    RUN_TEST(test_no_keep_alive_on_either_side_is_no_pings);
     RUN_TEST(test_a_wildcard_subscription_to_a_server_without_them_fails_and_the_connection_stays);
     RUN_TEST(test_a_servers_limits_end_with_its_connection);
 #endif
@@ -1156,6 +1325,12 @@ int main(void)
 #endif
     RUN_TEST(test_a_message_too_large_is_dropped_and_the_next_one_received);
     RUN_TEST(test_a_message_too_large_is_dropped_when_it_arrives_in_pieces);
+    RUN_TEST(test_a_qos1_message_too_large_is_acknowledged);
+    RUN_TEST(test_a_qos1_message_too_large_is_acknowledged_when_it_arrives_in_pieces);
+    RUN_TEST(test_a_topic_larger_than_the_buffer_is_acknowledged);
+    RUN_TEST(test_a_qos0_message_too_large_isnt_acknowledged);
+    RUN_TEST(test_a_topic_past_the_packets_end_isnt_acknowledged);
+    RUN_TEST(test_a_message_too_large_cut_by_a_lost_connection_isnt_acknowledged_on_the_next);
     RUN_TEST(test_a_step_reads_a_bounded_amount);
     RUN_TEST(test_reading_waits_while_there_is_no_room_to_answer);
     RUN_TEST(test_reads_no_more_than_the_room_to_answer_allows);

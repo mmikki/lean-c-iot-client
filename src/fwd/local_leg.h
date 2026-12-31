@@ -76,7 +76,7 @@ typedef struct {
     const char *password;       /* or NULL */
     const char *filter;         /* subscribed with QoS 1 when there is no session */
     uint32_t session_expiry_s;
-    uint16_t keep_alive_s;      /* unless the broker sets its own */
+    uint16_t keep_alive_s;      /* unless the broker sets a shorter one */
     uint16_t receive_max;       /* up: the window */
     uint16_t out_max;           /* down: QoS 1 publishes in flight at most */
     /* The caller's memory, kept as long as the leg. rx_size is the Maximum
@@ -109,7 +109,7 @@ typedef struct {
     uint32_t max_packet;        /* its Maximum Packet Size */
     uint8_t max_qos;            /* its Maximum QoS: the leg needs 1 */
     uint16_t receive_max;       /* QoS 1 publishes it takes unacknowledged */
-    uint16_t keep_alive_s;      /* its Server Keep Alive, or ours */
+    uint16_t keep_alive_s;      /* its Server Keep Alive if shorter, or ours */
     bool retain;                /* Retain Available */
 } iotc_leg_server_t;
 

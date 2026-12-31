@@ -188,6 +188,11 @@ const char *connack_same(const uint8_t *data, size_t len)
         connack_same_accepted++;
         common(&a, &client.mqtt);
         common(&b, &ref.mqtt);
+        /* The one difference that is meant: coreMQTT takes any keep-alive of
+         * the server's, and the client none that is longer than its own, or 0. */
+        if (b.keepAliveIntervalSec == 0U || b.keepAliveIntervalSec > cfg.keep_alive_s) {
+            b.keepAliveIntervalSec = cfg.keep_alive_s;
+        }
         if (ours_present != its_present) {
             differs = "the session present flag";
         } else if (!same_bytes(&a, &b, sizeof(a))) {

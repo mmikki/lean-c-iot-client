@@ -454,6 +454,29 @@ def test_a_server_that_stalls_inside_a_packet_is_timed_out(device, link, mqtt_pr
     assert device.stop().code == 0
 
 
+@pytest.mark.skipif(V311, reason="MQTT 5's Server Keep Alive")
+@pytest.mark.parametrize("seconds", [0, 65535])
+def test_a_server_cant_keep_the_device_from_finding_a_dead_connection(seconds, device, link, mqtt_proxy, cloud):
+    """A Server Keep Alive of 0, or of 18 hours, and then a network that brings
+    nothing any more: the device's own keep-alive still finds it (CONN-2). It
+    publishes nothing meanwhile, so that no missing PUBACK can. Its pings still
+    reach the broker, which would otherwise close the connection first."""
+    rule = mqtt_proxy.intercept("CONNACK", sender="server")
+    device.start("--keep-alive", KEEP_ALIVE_S, "--publish-every", 600_000)
+    held = rule.wait()
+    held.replace(Packet("CONNACK", {"reason_code": 0, "properties": {**(held.fields.get("properties") or {}),
+                                                                     "server_keep_alive": seconds}}))
+    device.wait_for_log("app.subscribed", ok=True)
+    device.wait_for_log("app.published")   # the first telemetry, at once: nothing waits for a PUBACK
+    link.hold("to_client")
+    device.wait_for_log("conn.failed", reason="ping_timeout", state="connected", timeout=4 * KEEP_ALIVE_S)
+    link.drop_connections()
+    link.release()
+    device.wait_connected(timeout=15)
+    answers_ping(cloud, "after")
+    assert device.stop().code == 0
+
+
 def test_a_server_that_stalls_in_the_tls_handshake_is_timed_out(device, link, mqtt_proxy, cloud):
     """The server takes the ClientHello and answers nothing, with the
     connection open: the device gives up when its TLS deadline ends

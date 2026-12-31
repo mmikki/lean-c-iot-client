@@ -17,12 +17,44 @@
 
 /* --- coreMQTT's transport: the replay mode, or the transport --------------- */
 
+void iotc_mqtt_drop_read(NetworkContext_t *n, const uint8_t *b, size_t len)
+{
+    /* The topic's length in two bytes, the topic, and the ID in two. */
+    for (size_t i = 0; n->drop_ack && i < len && n->drop_pos < (uint32_t)n->drop_topic + 4U; i++) {
+        if (n->drop_pos < 2U) {
+            n->drop_topic = (uint16_t)((n->drop_topic << 8) | b[i]);
+        } else if (n->drop_pos >= (uint32_t)n->drop_topic + 2U) {
+            n->drop_id = (uint16_t)((n->drop_id << 8) | b[i]);
+        }
+        n->drop_pos++;
+    }
+}
+
+/* All of the packet is dropped. The server keeps a QoS 1 message until its
+ * PUBACK, and counts it among those it may have under way, so it gets one:
+ * before any later packet's, as MQTT asks (4.6.0-2). A packet that ended
+ * before its ID, or had 0, wasn't a message. */
+static bool ack_dropped(NetworkContext_t *n)
+{
+    const uint8_t puback[] = {
+        MQTT_PACKET_TYPE_PUBACK, IOTC_MQTT_V311 ? 2U : 3U, (uint8_t)(n->drop_id >> 8), (uint8_t)n->drop_id,
+#if !IOTC_MQTT_V311
+        0x83U,   /* Implementation specific error: valid, and not accepted (3.4.2.1) */
+#endif
+    };
+    TransportOutVector_t v = { puback, sizeof(puback) };
+    bool whole = n->drop_pos == (uint32_t)n->drop_topic + 4U && n->drop_id != 0U;
+
+    n->drop_ack = false;
+    return !whole || iotc_transport_writev(n, &v, 1) == (int32_t)sizeof(puback);
+}
+
 /* Connected: drop the rest of a packet too large for the buffer (MQTT-8),
  * then read no more than the send queue can answer (core.h). */
 static int32_t recv_live(NetworkContext_t *n, uint8_t *buf, size_t len)
 {
-    size_t room = iotc_transport_tx_room(n);
-    size_t cap = room > IOTC_ACK_ROOM ? 2U * (room - IOTC_ACK_ROOM) : 0U;
+    size_t room;
+    size_t cap;
     int32_t got;
 
     while (n->discard != 0U && len != 0U) {
@@ -30,9 +62,21 @@ static int32_t recv_live(NetworkContext_t *n, uint8_t *buf, size_t len)
         if (got <= 0) {
             return got;
         }
+        iotc_mqtt_drop_read(n, buf, (size_t)got);
         n->discard -= (uint32_t)got;
         n->rx_bytes += (uint32_t)got;
     }
+    room = iotc_transport_tx_room(n);
+    if (n->discard == 0U && n->drop_ack) {
+        if (room < IOTC_ACK_ROOM) {
+            return 0;   /* once the socket has taken some of the queue */
+        }
+        if (!ack_dropped(n)) {
+            return -1;
+        }
+        room = iotc_transport_tx_room(n);
+    }
+    cap = room > IOTC_ACK_ROOM ? 2U * (room - IOTC_ACK_ROOM) : 0U;
     if (len > cap) {
         len = cap;
     }
@@ -290,6 +334,16 @@ static void connection_properties(iotc_t *c)
 #error "a CONNACK's length would take more than the one byte read below"
 #endif
 
+/* The keep-alive to use, in seconds: the server's if it is shorter than
+ * ours, never a longer one, or its 0, which is none. How soon a dead
+ * connection is found is the device's to say (CONN-2), and MQTT 5 allows a
+ * PINGREQ at any time (3.1.2.10). Ours is 0 if the application wants none:
+ * then the server's. */
+static uint16_t keep_alive(uint16_t ours, uint16_t servers)
+{
+    return ours != 0U && (servers == 0U || servers > ours) ? ours : servers;
+}
+
 MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
 {
     MQTTContext_t *ctx = &c->mqtt;
@@ -335,7 +389,7 @@ MQTTStatus_t iotc_mqtt_conn_finish(iotc_t *c, bool *session_present)
     /* A resumed session's PUBRELs would be sent again here: there are none,
      * as iotc_publish() refuses QoS 2. If it ever takes it, send them here.
      * session.c sends its publishes again. */
-    ctx->keepAliveIntervalSec = ctx->connectionProperties.serverKeepAlive;
+    ctx->keepAliveIntervalSec = keep_alive(c->connect_info.keepAliveSeconds, ctx->connectionProperties.serverKeepAlive);
     ctx->waitingForPingResp = false;
     ctx->pingReqSendTimeMs = 0U;
     ctx->lastPacketTxTime = c->now_ms;

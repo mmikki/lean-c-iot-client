@@ -16,6 +16,31 @@ the public API.
   together. A device protects only itself, so a wrong change to the whole fleet is the
   cloud's to slow down. The client doesn't change.
 
+### Changed
+
+- **A server can't lengthen the device's keep-alive any more, or turn it off** (CONN-2).
+  With MQTT 5 it could name 0 or 18 hours, and a device that sends little then found a
+  dead connection late or never. The client now pings at least as often as its own
+  keep-alive says, which MQTT 5 allows at any time. A shorter one of the server's is
+  kept as before, and so is any if the application's own is 0. The same holds between
+  the forwarder and its local broker.
+
+### Breaking
+
+- **`iotc_t` grows** by 8 bytes (under Fixed): rebuild code that allocates it.
+
+### Fixed
+
+- **Messages too large for the device no longer keep out the ones after them** (MQTT-8).
+  The client dropped them without a PUBACK, so a server kept each, sent it again on each
+  connection, and counted it among those under way. With Mosquitto and MQTT 3.1.1, 20 of
+  them stopped everything at QoS 1, also after a restart of the device. They are now
+  acknowledged: with MQTT 5 by the reason code 0x83, with MQTT 3.1.1 by its only PUBACK,
+  so there the server believes that they arrived. With MQTT 5 the server
+  discards them itself, and Mosquitto and EMQX then have the same fault, which no client
+  can help: the cloud must keep to the device's `max_packet`
+  ([docs/cloud-interop.md](docs/cloud-interop.md), section 2).
+
 ## [0.11.0] - 2026-12-31
 
 The device limits how often its configuration is changed, so that nobody who may send

@@ -80,7 +80,7 @@ uint32_t iotc_module_now(const iotc_t *c);
  * connected. */
 typedef struct {
     uint32_t last_ms;           /* when the last packet was sent or received */
-    uint32_t keep_alive_ms;     /* the server's, if it set one; 0: no pings */
+    uint32_t keep_alive_ms;     /* the server's, if it set a shorter one; 0: no pings */
     uint32_t ping_ms;           /* when the next ping goes, if nothing more is sent or received */
 } iotc_traffic_t;
 void iotc_module_traffic(const iotc_t *c, iotc_traffic_t *out);

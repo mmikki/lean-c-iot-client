@@ -25,13 +25,21 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
 | Maximum QoS 0 | A QoS 1 publish fails, the connection stays. The forwarder holds QoS 1 messages (stall cause `qos`) and lets QoS 0 pass, and logs `fwd.cloud_limits`. | `test_session.c`, `test_fwd.c` |
 | Retain Available 0 | A retained publish fails, the connection stays. The forwarder holds a retained QoS 1 message until a connection that keeps it, while later ones on other topics pass it, counted (`no_retain`); it drops a retained QoS 0 (`qos0_stall`), and logs `fwd.cloud_limits` (question 4). | `test_session.c`, `test_fwd.c` |
 | Wildcard Subscription Available 0 | A wildcard subscription fails, the connection stays. Both configuration models need one (`config/+`, `cfg/#`): they say so once (`reg.failed` or `recon.failed`, `no_wildcards`) and don't subscribe on that connection. The simple model's is a refusal registration takes as the server's (REG-6). | `test_session.c`, `test_cfg_simple.c`, `test_recon.c` |
-| Server Keep Alive | Used in place of the client's, shorter or longer; 0 turns PINGREQ off. | `test_session.c` |
+| Server Keep Alive | A shorter one is used in place of the client's. A longer one, or 0, which is none, changes nothing: the device says itself how soon it finds a dead connection, and MQTT 5 allows a ping at any time (3.1.2.10). If the application set its own to 0, the server's is used, whatever it is. The forwarder's connection to the local broker does the same. | `test_session.c`, `test_local_leg.c`, `test_hostile_server.py` |
 | Topic Alias Maximum | Not used: the client sends no aliases. | — |
 | Subscription Identifiers, Shared Subscriptions Available | Not used by the client's modules; an application's subscription that needs them fails as above. | — |
 | Assigned Client Identifier | Not used: the client always sends its ID, the serial. | — |
 | Server Reference (with 0x9C, 0x9D) | Not followed: the client connects again to its own server, after its backoff. | — |
 | Reason Strings | Logged with the refusal they come with. | `test_session.c` |
 | A property left out | MQTT's default for it, whatever an earlier server said (UP-15). | `test_session.c` |
+
+The client has a limit of its own: with MQTT 5 it announces its Maximum
+Packet Size, and a server sends nothing larger (but see section 2: too
+many of them still stop what comes after). MQTT 3.1.1 has no such
+announcement. The device drops a message too large for it (MQTT-8), and
+acknowledges it if it came at QoS 1. **With MQTT 3.1.1 the server then
+believes that it arrived,** as its PUBACK can't say otherwise. The device
+logs and counts it (`mqtt.dropped`).
 
 ## 2. What the tests have found
 
@@ -60,6 +68,19 @@ MQTT 5's CONNACK carries the server's limits (MQTT 5, 3.2.2.3). MQTT
   27a, 2026-12-16. Fixed: the core sets the server's limits back to
   MQTT's defaults before each CONNACK is read (UP-15 in
   [upstream-issues.md](upstream-issues.md), to report).
+- **A few messages too large made a device deaf for good, with MQTT
+  3.1.1.** The client dropped them without a PUBACK. Mosquitto has at most
+  20 messages under way to a client, so after 20 of them it sent the
+  device nothing more at QoS 1, and a new connection or a restart of the
+  device began with the same 20. Found on 2026-12-31. Fixed: they are
+  acknowledged.
+- **With MQTT 5 the same happens in the servers, and the client can't
+  help.** Mosquitto 2.0.21 and EMQX 6.3.3 discard a QoS 1 message over the
+  device's Maximum Packet Size, as they should, but seem to go on counting
+  it as under way. After 20 of them Mosquitto, and after 32 EMQX, sends
+  the device nothing more at QoS 1. With a kept session, Mosquitto frees
+  20 at each new connection, and EMQX freed none in three. Found on 2026-12-31, not reported yet. **So the cloud must check
+  the size before it publishes** (`max_packet`, in the registration).
 - **Against EMQX** (27c), the same system tests pass as against
   Mosquitto, on both MQTT versions. Where the servers differ, the
   client is right with both (section 3).

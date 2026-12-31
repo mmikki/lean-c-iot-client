@@ -32,6 +32,7 @@ struct NetworkContext {
     iotc_pal_t *pal;
     bool open;                  /* a socket is open */
     bool failed;                /* every call fails until the next connect */
+    bool drop_ack;              /* the packet being dropped is a QoS 1 PUBLISH: a PUBACK is owed */
     int32_t error;              /* the last error, for the log */
     bool alert;                 /* error is the number of a fatal alert from the server */
     uint8_t tx[IOTC_TX_QUEUE];  /* whole MQTT packets, waiting for the socket */
@@ -39,6 +40,10 @@ struct NetworkContext {
     /* Kept by coreMQTT's recv (src/core/session.c). */
     uint32_t rx_bytes;          /* bytes given to coreMQTT, wrapping */
     uint32_t discard;           /* bytes of a too large packet still to drop (MQTT-8) */
+    /* What its PUBACK needs, read as the bytes pass (mqtt_conn.c). */
+    uint32_t drop_pos;          /* bytes read of it after its length */
+    uint16_t drop_topic;        /* its topic's length */
+    uint16_t drop_id;           /* its packet ID */
 #if IOTC_MQTT_V311
     iotc_replay_t *replay;      /* set only while MQTT_Connect() runs */
     uint32_t skip;              /* bytes coreMQTT 2.3.1 is told it dropped, within one read (mqtt_conn.c) */
