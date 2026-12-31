@@ -9,6 +9,12 @@ the public API.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-31
+
+The device limits how often its configuration is changed, so that nobody who may send
+changes can wear out its flash. And an updated device registers again after a power cut,
+whatever its orders are called.
+
 ### Breaking
 
 - **`iotc_recon_t` and `iotc_recon_config_t` grow** (CMD-4, under Added):
@@ -50,6 +56,26 @@ the public API.
 ### Known limits
 
 - **The simple configuration model has no limit on changes** (CMD-4). It is for learning only.
+- **The device can't tell the cloud which change it dropped.** Its state shows that the
+  change isn't there, and the health report's `config_waits` that some change waits.
+- **Memory and code** are as in 0.10.0: 49,414 B of RAM with the 36 KiB pool as built
+  (MEM-1, 52 KiB), and 92,575 B of code for the whole client with TLS 1.2 (MEM-2,
+  96 KiB). The limit is in the configuration's module and the health report, which are
+  counted beside them.
+- 0.10.0's other limits stand:
+  - The site gateway's contract is still a draft, and no program sends `away` or
+    `denied` yet.
+  - The server's names can't be changed while the client runs, nor from the
+    cloud (TLS-12).
+  - The relay was tested on one computer, and not at a site or on a mobile
+    network.
+  - The publish limit is one for all topics (MQTT-12).
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers.
+  - The receive buffer holds a full 16 KiB TLS record, unless built with
+    `IOTC_TLS_SMALL_RECORDS`.
+  - The signed update's boot loader has run only in QEMU.
 
 ## [0.10.0] - 2026-12-31
 
@@ -1376,7 +1402,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.7.0...v0.8.0

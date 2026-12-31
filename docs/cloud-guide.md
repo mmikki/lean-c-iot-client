@@ -250,7 +250,7 @@ registration to `d2c/{serial}/register`, with QoS 0
   "v": 1,
   "req": "9c1f2a07",
   "serial": "SX100-000300",
-  "client": { "version": "0.10.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
+  "client": { "version": "0.11.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
   "platform": { "model": "sensor-x", "fw": "1.2.0", "boot": { "count": 17, "reason": "watchdog" } },
   "app": { "version": "0.4.1" },
   "config": { "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": true,
@@ -487,7 +487,7 @@ content valid. Either way it answers with a report of the domain.
 **How often** (CMD-4). Each change wears the device's flash, so the device
 takes 20 changes of a domain at once, and then one each 10 minutes. It drops
 one too many **without an answer**, and takes it when you send it again on
-your timer. (This is so after release 0.10.0; a product may have other
+your timer. (This is so since release 0.11.0; a product may have other
 numbers, and a forwarder's build takes 100, then one a minute.) Your operator must never
 have to guess why a device doesn't do what it was told:
 

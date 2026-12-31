@@ -6,7 +6,7 @@
 # models' raised on 2026-12-16, before 0.2.0, by their own unit tests
 # (test_recon_device.c, test_recon_cbor.c), not by suites CI runs apart;
 # all raised to their figures, rounded down, before 0.3.0, and again
-# before 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0 and 0.10.0.
+# before 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.10.0 and 0.11.0.
 #
 # Not measured here, as they only join a program to its system and are
 # run whole: app/linux/iotc_update.c and iotc_monitor.c (their decisions
@@ -61,7 +61,7 @@ src/json/reader.c               96  90
 src/json/writer.c              100 100
 src/profiles/aws_iot.c         100 100
 src/profiles/generic.c         100 100
-src/recon/recon.c               98  87
+src/recon/recon.c               98  88
 src/recon/recon_cbor.c         100  98
 src/recon/recon_device.c        99  95
 src/recon/recon_own.c           96  85   # test_recon.c; test_reconciliation.py against the PoC's cloud
