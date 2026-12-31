@@ -476,8 +476,8 @@ cloud's reason for a refusal, 1,204 bytes in all on a Cortex-M4. The buffer must
 hold the longest that the application's sections can ever write (section 65). Each model's memory is
 its own (its header). Registration and its model are measured as one line
 beside MEM-1 and MEM-2 (REG-1, `scripts/size.sh`): with the reconciled
-model 17,446 bytes of flash and 4,940 of RAM, with the simple one 11,709
-and 2,904 (Cortex-M4, `-Os`, 25.11).
+model 21,280 bytes of flash and 5,792 of RAM, with the simple one 12,462
+and 3,176 (Cortex-M4, `-Os`, with one domain, in 0.11.0).
 
 ## 6. JSON: `iotc_json.h`
 
@@ -791,7 +791,7 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| The rest of the limit on changes (CMD-4) in the demo, once it runs the next release of this client: what `config_waits` means, on the device's page, and a test with the real device. The cloud's own limit, since when a change waits, and the alarm are done | An operator who sees that somebody else sends changes | 62.4, 62.11 |
+| The rest of the limit on changes (CMD-4) in the demo, once it runs release 0.11.0 of this client: what `config_waits` means, on the device's page, and a test with the real device. The cloud's own limit, since when a change waits, and the alarm are done | An operator who sees that somebody else sends changes | 62.4, 62.11 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -9072,7 +9072,7 @@ Measured on a Cortex-M4 with `-Os`:
 ### 62.11 The other repositories
 
 1. **The demo, done on 2026-12-31** ([its data-model.md](https://github.com/mmikki/lean-iot-cloud-demo/blob/main/docs/data-model.md), sections 4 and 5): its own limit for each device and domain, since when a change waits, and the alarm. This helps with devices of today. A site's list isn't limited there, as it also takes held devices off.
-2. **The demo, with the client's next release:** what `config_waits` means, on the device's page, and a test with the real device.
+2. **The demo, with the client's release 0.11.0:** what `config_waits` means, on the device's page, and a test with the real device.
 3. **The gateway:** nothing for this. It could limit the right `configure` for each service, as it does `command` and `maintain` now. That is a question of its own.
 
 ## 63. The site contract, after the first site
@@ -9112,3 +9112,14 @@ Found on 2026-12-31, as lean-iot-cloud-demo moved to 0.10.0: an emulated board t
 - **The buffer has 768 bytes now.** The longest that the two reference applications can write, taken together, is 759 bytes, and 763 with MQTT 3.1.1: each name with 32 characters, the serial number with 64, and the longest numbers. `test_reg.c` writes it, so a new member that doesn't fit fails there. `test_update.py` does it on the emulated board, with a power cut.
 - **It costs 256 bytes of RAM.** They aren't in MEM-1, which counts the client without registration.
 - **What stays:** a product whose own sections grow past the buffer after the start is silent in the same way. REG-3 checks the size at the start only, with what the sections write then. A product sets `IOTC_REG_PAYLOAD_MAX` for its longest.
+
+## 66. Release 0.11.0
+
+Prepared on 2026-12-31 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2. It carries sections 62 and 65: the limit on changes of the configuration (CMD-4), and the registration that didn't fit. The owner decided that it waits for the second, as a release without it has a known fault, and as both make a public structure larger.
+
+- **The documents:** read against what changed since 0.10.0. The cloud guide and the open work said that the limit was still to come. [memory.md](memory.md) gave the RAM of the registration's module as that of the module and its model together, which is 5,792 bytes now. The code and RAM of the two models, here in 5.3 and in [configuration-models.md](configuration-models.md), were those of 2026-12-16. Links, sections and named tests checked by a script.
+- **Fuzzing:** no new reader of outside data. Every target ran 5 minutes without a crash, the registration's again with its larger buffer, and 8 inputs joined the seeds.
+- **Coverage:** one floor raised, `recon.c`'s, none lowered. `health.c`'s was reached by luck: one branch was taken only when the threads of `test_health_threads` met at the right moment, and the step failed once for it. `test_health.c` now has that case, two problems that have ended, so it is always taken.
+- **The second broker:** no new test is about a server's behaviour. Those of section 62 are about what the device does with a flood of changes.
+- **Budgets:** MEM-1 and MEM-2 are as in 0.10.0, to the byte. Beside them, the reconciled model's module has 520 bytes more code and 40 more of RAM, the health report 56 more of code, and the registration 256 more of RAM. After 1,000 reconnects nothing has grown.
+- **Breaking:** `iotc_recon_t`, `iotc_recon_config_t` and `iotc_reg_t` grow, and `recon_hooks_t` has a new last member. Code that allocates them must be rebuilt.

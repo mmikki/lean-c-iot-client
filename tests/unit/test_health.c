@@ -601,6 +601,23 @@ static void test_problems_have_eight_places(void)
     TEST_ASSERT_EQUAL_INT(IOTC_E_ARG, iotc_health_problem(&health, "Not a code", true));
 }
 
+static void test_of_two_ended_problems_the_first_gives_its_place(void)
+{
+    static const char *const codes[] = { "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8" };
+
+    begin_after_first();
+    for (size_t i = 0; i < 8U; i++) {
+        problem(codes[i], true);
+    }
+    problem("p3", false);
+    problem("p5", false);
+    problem("p9", true);
+    run_s(300);
+    assert_says("\"code\":\"p9\"");
+    assert_doesnt_say("\"code\":\"p3\"");
+    assert_says("\"code\":\"p5\"");        /* its end is still told */
+}
+
 static void test_a_free_place_is_taken_before_an_ended_problems(void)
 {
     begin_after_first();
@@ -1206,6 +1223,7 @@ int main(void)
     RUN(test_a_change_while_the_report_is_on_its_way_is_told_too);
     RUN(test_a_change_just_before_the_report_is_written_is_told_as_now);
     RUN(test_problems_have_eight_places);
+    RUN(test_of_two_ended_problems_the_first_gives_its_place);
     RUN(test_a_free_place_is_taken_before_an_ended_problems);
     RUN(test_a_server_that_ends_the_connection_at_each_report);
     RUN(test_and_one_that_keeps_the_session_too);

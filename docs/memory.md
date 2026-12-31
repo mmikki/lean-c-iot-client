@@ -5,7 +5,7 @@ It is for whoever fits the client into a small device, and for choosing
 what to improve next. The limits themselves are requirements MEM-1 to
 MEM-6 in [requirements.md](requirements.md).
 
-Measured on 2026-12-30 for a Cortex-M4: RAM in QEMU with
+Measured on 2026-12-31 for a Cortex-M4: RAM in QEMU with
 `scripts/memory.sh firmware`, flash with `scripts/size.sh`. Each saving
 below says whether it was **measured**, **calculated** from measured
 sizes, or **not measured**. Savings don't always add up: the pool only
@@ -28,8 +28,9 @@ The largest single block is inside the pool: the 16 KiB buffer for one
 incoming TLS record.
 
 Beside the client, and not in MEM-1: the network stack 13,228 B (MEM-6),
-registration with the reconciled configuration 1,204 B, the health report
-1,584 B if it is linked in, and the unused part of each task's stack.
+registration 1,204 B, or 5,792 B with the reconciled configuration and one
+domain, the health report 1,584 B if it is linked in, and the unused part of
+each task's stack.
 
 **Flash,** with TLS 1.2 only, against MEM-2's 96 KiB (98,304 B):
 
@@ -48,10 +49,10 @@ TLS 1.3 brings it to 104,242 B. The C library, 10,670 B, isn't counted.
 **The core, coreMQTT and the platform layer** have a budget of their own
 in MEM-2, 32 KiB (32,768 B). They take 30,865 B, so 1,903 B are left. With
 the registration module, which MEM-2 doesn't count, a product uses more of
-the core: 31,639 B.
+the core: 31,645 B with the reconciled configuration.
 
-**The health report** is counted apart, as it is optional: 5,287 B of flash,
-and 8,355 B with the part about a modem.
+**The health report** is counted apart, as it is optional: 5,343 B of flash,
+and 8,412 B with the part about a modem.
 
 ## 2. What an integrator can choose today
 
