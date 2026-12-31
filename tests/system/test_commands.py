@@ -84,7 +84,11 @@ def test_a_flood_with_new_ids_does_not_crowd_out_the_telemetry_or_the_way_to_off
     assert switched(ready).count(True) <= 6 + seconds + 1
     logged = [e for e in ready.log_events() if e.event in ("app.command", "app.commands_refused")]
     assert len(logged) <= 3 * (6 + seconds + 1), len(logged)
-    assert ready.log_events("app.commands_refused")[-1].get("since_start") > 400   # the log says how many
+    # The log says how many, in a line a second: on a slow machine the last is still to come.
+    deadline = time.monotonic() + 5
+    while (refused := ready.log_events("app.commands_refused")[-1].get("since_start")) <= 400:
+        assert time.monotonic() < deadline, refused
+        time.sleep(0.1)
     # And it still answers, once there is room.
     time.sleep(1.1)
     cloud.publish(COMMAND, ping("after"), qos=1)

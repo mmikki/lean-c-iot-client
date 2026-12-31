@@ -249,7 +249,7 @@ registration to `d2c/{serial}/register`, with QoS 0
   "v": 1,
   "req": "9c1f2a07",
   "serial": "SX100-000300",
-  "client": { "version": "0.9.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
+  "client": { "version": "0.10.0", "mqtt": "5", "tls": "1.3", "max_packet": 1024 },
   "platform": { "model": "sensor-x", "fw": "1.2.0", "boot": { "count": 17, "reason": "watchdog" } },
   "app": { "version": "0.4.1" },
   "config": { "model": "recon", "domains": 16, "domain_bytes": 512, "local_edits": true,
@@ -766,7 +766,8 @@ restart's reason. The reference applications restart on
 `{"op":"restart","id":"r-17"}`, and the next registration has
 `"last_order":"r-17"` in the application's section. So give each order an ID
 of its own, wait for the registration that names it, and tell a person if it
-doesn't come in time.
+doesn't come in time. They restart for three such orders at once, and then for one an
+hour. One too many is refused, and is the problem `orders_refused` in the health report.
 
 Both reference applications also take an update,
 `{"op":"update","id":"u-42","version":"1.3.0"}`: a version, never an address.

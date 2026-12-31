@@ -389,8 +389,8 @@ so it is one or the other for each device.
 **Suggested order:**
 
 1. ~~**A in an outer tunnel:** a guide with a tried configuration, and a system test.~~ Done: [relay-guide.md](relay-guide.md). It is useful at once, and names, time and firewall are the same for B.
-2. **The contract for B on paper:** the topics of 4.1, the store's batches and their answer, and the pack list as a domain.
-3. **A simple reference of B** in lean-iot-cloud-demo, first without the store, then with it. [site-gateway.md](site-gateway.md), section 13, says what is in it and what isn't.
+2. ~~**The contract for B on paper:** the topics of 4.1, the store's batches and their answer, and the pack list as a domain.~~ Done: [site-contract.md](site-contract.md), a draft until the store is built.
+3. **A simple reference of B** in lean-iot-cloud-demo, first without the store, which is done, then with it. [site-gateway.md](site-gateway.md), section 13, says what is in it and what isn't.
 4. **Signed commands,** then a second gateway: each by itself, when it is wanted.
 
 ### 7.1 Across the repositories

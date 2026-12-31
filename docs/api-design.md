@@ -8954,3 +8954,15 @@ The reference site in lean-iot-cloud-demo now runs the contract of section 58, a
 - **Both fields are optional.** What a site sends today is still valid. A cloud with the older schema refuses the new fields, so the cloud is updated first, as section 7 of the contract says.
 - **Two devices with one identity got no field:** each pushes the other out and registers again, which the cloud sees.
 - **Nothing in the client changed.** The waits after a refusal (CONN-9, CONN-10) protect the cloud, and are right there. It is the site that must not refuse a device that it may soon accept.
+
+## 64. Release 0.10.0
+
+Prepared on 2026-12-30 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2. It carries sections 61 and 63, and [command-guide.md](command-guide.md). The site in lean-iot-cloud-demo needs a release with the new fields of the site's state before it gets its store.
+
+- **The documents:** read against what changed since 0.9.0. Three places were behind: the README and [site-connectivity.md](site-connectivity.md) didn't say how much of the site's contract runs, and the cloud guide gave the reference applications' limit on updates, but not the one on restarts. Links, sections and named tests checked by a script.
+- **Fuzzing:** the new readers of outside data are the reference applications', of commands and of their stored orders, in `fuzz_ref`. Every target ran 5 minutes without a crash, and 244 inputs joined the seeds, 206 of them `fuzz_ref`'s.
+- **Coverage:** four floors raised, all of the reference applications' files, none lowered.
+- **The second broker:** no new test is about a server's behaviour. Those of section 61 are about what the device does.
+- **Budgets:** MEM-1 and MEM-2 are as in 0.9.0, to the byte, as nothing in the client changed but its version. After 1,000 reconnects nothing has grown.
+- **Found on the way:** a test failed once on main, and it was a fault: on a slow link, a flood of commands took the telemetry's places. It was corrected before the release (section 61), and the fuzzing of `fuzz_ref`, the coverage, the memory and all checks were run again with it.
+- **Breaking:** nothing in the public API. A cloud that sends the reference applications a command without an `id` must add one.
