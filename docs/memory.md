@@ -124,15 +124,16 @@ documented certificates:
 | Client's RAM with the pool as built | About 48 KiB | 35.9 KiB |
 | Pool's highest use, 64-bit Linux | 38,952 B | 26,352 B |
 
-Use it only with a server known to honour the request:
+Use it only with a server known to send small records:
 
-| Server | Honours it |
+| Server | Sends them |
 |---|---|
 | Mosquitto (OpenSSL) | Yes, tested |
 | EMQX (Erlang/OTP) | Yes, tested |
+| [lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) (rustls), from 2026-12-30 | Yes, tested by the gateway with client 0.8.0. It ignores the request, but sends every device records of at most 2 KiB |
 | AWS IoT Core | Not known: its documentation doesn't say. Test it first |
 
-- **If the server ignores the request,** the first record larger than the
+- **If the server sends larger ones,** the first record larger than the
   buffer ends the connection, with the reason `tls_record`. A large message
   that the server keeps for the device then ends every new connection too.
   Small messages aren't safe either: EMQX, when not asked, joins them in
@@ -141,6 +142,8 @@ Use it only with a server known to honour the request:
   has no function that tells.
 - **The server's certificates must fit in 4 KiB together,** as a handshake
   message must fit the buffer whole. AWS IoT Core's on P-256 take 1.9 KB.
+  So must the names of the CAs whose devices the server accepts, which many
+  servers send: at about 100 bytes each, there is room for 40.
 - **It is TLS 1.2 only,** because of UP-19 in
   [upstream-issues.md](upstream-issues.md).
 
