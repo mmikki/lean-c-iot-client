@@ -15,6 +15,11 @@ the public API.
   many changes of the configuration each user and service can make, to all devices
   together. A device protects only itself, so a wrong change to the whole fleet is the
   cloud's to slow down. The client doesn't change.
+- **The reference firmware can bring its CAs in its signed image** (TLS-7,
+  [docs/api-design.md](docs/api-design.md), section 67): name them with the build's option
+  `IOTC_FW_CAS`. An update can then drop a CA whose key was stolen, and the version says
+  which CAs a device trusts. CAs in the settings count no more in such a build. Without
+  the option nothing changes, and neither does the library.
 
 ### Changed
 

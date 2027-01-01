@@ -21,15 +21,17 @@ def report(version: str, result: str, id: str = "u-42") -> dict:
 class Updatable:
     """A device as it left the factory, with 1.0.0 in place A."""
 
-    def __init__(self, device, handler, cloud, journal, tmp_path, pieces, place="A"):
+    def __init__(self, device, handler, cloud, journal, tmp_path, pieces, place="A", name="iotc_ref"):
         self.device, self.handler, self.cloud, self.journal = device, handler, cloud, journal
         self.tmp_path, self.pieces, self.runs = tmp_path, pieces, place
+        self.name = name
         self.chip = Chip(tmp_path / "chip.bin")
         self.chip.put(place, self.signed("1.0.0", place, confirm=True))
         device.dut.flash(firmware("bootloader"))
 
-    def signed(self, version: str, place: str, **options) -> bytes:
-        return image(FW, self.tmp_path, "iotc_ref", place, version, **options)
+    def signed(self, version: str, place: str, name: str | None = None, **options) -> bytes:
+        """name: another build than the one it left the factory with."""
+        return image(FW, self.tmp_path, name or self.name, place, version, **options)
 
     def offer(self, version: str, **options) -> bytes:
         """The cloud has this release for the place that doesn't run."""

@@ -448,6 +448,7 @@ MCUboot as the boot loader and two places in flash:
 | On trial until it can be updated again, then back by itself (section 6) | the same. The boot loader notes the trial **before** it starts |
 | A pristine way back, retired after a security fix (section 6) | Each version runs where it was written, and nothing is ever moved; a signed counter |
 | A start that hangs at once is cured (section 4) | The boot loader starts the watchdog |
+| The CAs it trusts are signed with it, and an update changes them (section 6) | The build's option `IOTC_FW_CAS`: up to four certificates. Any in the settings are then ignored, and logged as `app.cas_ignored`. Without the option, those in the settings count, as in the tests |
 
 The tests are section 9's list too (`tests/firmware/test_update.py`, `test_update_trial.py`, `test_bootloader.py`).
 

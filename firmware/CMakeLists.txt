@@ -244,10 +244,39 @@ iotc_firmware_images(boot)
 iotc_firmware(test_pal test_pal.c)
 target_link_libraries(test_pal.axf PRIVATE iotc_pal_freertos test_entropy board_net area unity_fw)
 
-iotc_firmware(iotc_ref ${ROOT}/app/freertos/iotc_ref_fw.c ${ROOT}/app/freertos/fw_update.c)
-target_link_libraries(iotc_ref.axf PRIVATE iotc_health_recon iotc_health iotc_recon iotc_reg iotc iotc_pal_freertos
+# The reference firmware. Its image brings the CAs of the server it trusts, if
+# any are named here: certificates, PEM or DER (docs/api-design.md, section 67).
+# They are signed with the image, and its settings' CAs then count no more.
+set(IOTC_FW_CAS "" CACHE STRING "The CAs the firmware trusts, up to 4, files with absolute paths; empty: those in its settings")
+set(MAKE_CAS ${CMAKE_CURRENT_SOURCE_DIR}/make_cas.py)
+set(FW_CAS ${CMAKE_CURRENT_BINARY_DIR}/cas)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MAKE_CAS} ${IOTC_FW_CAS})
+
+add_library(iotc_ref_app OBJECT ${ROOT}/app/freertos/iotc_ref_fw.c ${ROOT}/app/freertos/fw_update.c)
+target_compile_options(iotc_ref_app PRIVATE ${IOTC_WARNINGS})
+set(REF_LIBRARIES iotc_health_recon iotc_health iotc_recon iotc_reg iotc iotc_pal_freertos
     iotc_pal_freertos_mbedtls iotc_token test_entropy board_net area flash_file iotc_ref_commands mcuboot_check running)
-iotc_firmware_images(iotc_ref)
+target_link_libraries(iotc_ref_app PRIVATE ${REF_LIBRARIES})
 if(IOTC_FW_MEASURE)
-    target_compile_definitions(iotc_ref.axf PRIVATE IOTC_REF_MEASURE)
+    target_compile_definitions(iotc_ref_app PRIVATE IOTC_REF_MEASURE)
 endif()
+
+# The reference firmware with these CAs in its image, and for each place.
+function(iotc_ref_firmware name)
+    execute_process(COMMAND ${Python3_EXECUTABLE} ${MAKE_CAS} ${FW_CAS}/${name}.c ${ARGN} COMMAND_ERROR_IS_FATAL ANY)
+    iotc_firmware(${name} $<TARGET_OBJECTS:iotc_ref_app> ${FW_CAS}/${name}.c)
+    target_include_directories(${name}.axf PRIVATE ${ROOT}/app/freertos)
+    target_link_libraries(${name}.axf PRIVATE ${REF_LIBRARIES})
+    iotc_firmware_images(${name})
+    foreach(place a b)
+        target_include_directories(${name}_${place}.axf PRIVATE ${ROOT}/app/freertos)
+    endforeach()
+endfunction()
+iotc_ref_firmware(iotc_ref ${IOTC_FW_CAS})
+
+# TEST ONLY: with CAs made here, whose keys the tests have
+# (tests/firmware/test_image_cas.py).
+execute_process(COMMAND ${Python3_EXECUTABLE} ${MAKE_CAS} --test ${FW_CAS} COMMAND_ERROR_IS_FATAL ANY)
+iotc_ref_firmware(iotc_ref_two ${FW_CAS}/first.pem ${FW_CAS}/second.pem)
+iotc_ref_firmware(iotc_ref_second ${FW_CAS}/second.pem)
+iotc_ref_firmware(iotc_ref_other ${FW_CAS}/other.pem)
