@@ -6,8 +6,10 @@
  *
  * Its settings come from the settings area (pal/freertos/area.h) in place
  * of iotc-ref's command line, with the same names and defaults:
- * TAG_HOST, TAG_PORT, TAG_CA (DER, up to MAX_ANCHORS), TAG_TOKEN,
- * TAG_KEY and TAG_PIN are needed; see the enum below for the rest. The
+ * TAG_HOST, TAG_PORT, TAG_CA (DER, up to FW_CAS_MAX), TAG_TOKEN,
+ * TAG_KEY and TAG_PIN are needed; see the enum below for the rest. A
+ * product's image brings its CAs itself, signed with it (fw_cas.h): then
+ * only those count, and a TAG_CA is ignored, and logged. The
  * token's objects come from the token area, as a factory leaves them.
  *
  * With the IDevID's serialNumber as {serial}, it:
@@ -84,6 +86,7 @@
 #include "board_net.h"
 #include "chip_flash.h"
 #include "flash_file.h"
+#include "fw_cas.h"
 #include "fw_update.h"
 #include "iotc/iotc.h"
 #include "iotc/iotc_health.h"
@@ -141,7 +144,6 @@ enum {
     TAG_ORDERS_EVERY            /* u32, s: TEST ONLY, as iotc-ref --orders-every */
 };
 
-#define MAX_ANCHORS 4
 #define MAX_NAMES 2
 #define SLOTS 8                 /* messages the client holds at once (API-5) */
 #define PAYLOAD_MAX 256
@@ -177,7 +179,7 @@ static volatile bool running;       /* the PAL is up: pal_wake() may be called *
 
 /* The settings, NUL-terminated copies of the area's strings. */
 static char host[128], token_label[33], key_label[33], pin[64], client_id[64], model[32];
-static iotc_blob_t anchors[MAX_ANCHORS];
+static iotc_blob_t anchors[FW_CAS_MAX];   /* the settings' CAs, for an image without its own */
 static char name_text[MAX_NAMES][64];
 static const char *names[MAX_NAMES];
 static void config_error(const char *message);
@@ -977,7 +979,7 @@ static void client_task(void *arg)
     iotc_status_t status;
     uint32_t next = 0, stop_by = 0;
     bool reconnecting = false;
-    size_t at = 4;
+    size_t at = 4, cas_ignored = 0;
     uint16_t tag;
     const uint8_t *value;
     size_t len;
@@ -997,10 +999,13 @@ static void client_task(void *arg)
     cfg.identity.token_label = token_label;
     cfg.identity.key_label = key_label;
     cfg.identity.pin = pin[0] != '\0' ? pin : NULL;
-    cfg.trust.anchors = anchors;
+    cfg.trust.anchors = fw_cas_count > 0U ? fw_cas : anchors;
+    cfg.trust.n_anchors = fw_cas_count;
     cfg.trust.names = names;
     while (area_next(settings, &at, &tag, &value, &len)) {
-        if (tag == TAG_CA && cfg.trust.n_anchors < MAX_ANCHORS) {
+        if (tag == TAG_CA && fw_cas_count > 0U) {
+            cas_ignored++;   /* nobody signed the settings: they add no CA to the image's */
+        } else if (tag == TAG_CA && cfg.trust.n_anchors < FW_CAS_MAX) {
             anchors[cfg.trust.n_anchors].data = value;   /* in place: the area stays */
             anchors[cfg.trust.n_anchors++].len = len;
         }
@@ -1011,6 +1016,10 @@ static void client_task(void *arg)
             names[cfg.trust.n_names] = name_text[cfg.trust.n_names];
             cfg.trust.n_names++;
         }
+    }
+    if (cas_ignored > 0U) {
+        app_log("warn", "cas_ignored", "\"ignored\":%u,\"image\":%u", (unsigned int)cas_ignored,
+                (unsigned int)fw_cas_count);
     }
     cfg.keep_alive_s = (uint16_t)area_u32(settings, TAG_KEEP_ALIVE, 300);
     cfg.clean_session = area_u32(settings, TAG_CLEAN, 0) != 0U;
@@ -1254,7 +1263,7 @@ int main(void)
         config_error("monitor: with register, and longest not under restart");
     }
     if (host[0] == '\0' || area_u32(&settings, TAG_PORT, 0) == 0U || area_u32(&settings, TAG_PORT, 0) > 65535U ||
-        !area_get(&settings, TAG_CA, &seed, &seed_len) || key_label[0] == '\0' || qos > 1U) {
+        (fw_cas_count == 0U && !area_get(&settings, TAG_CA, &seed, &seed_len)) || key_label[0] == '\0' || qos > 1U) {
         config_error("host, port, a CA and the key are needed; qos is 0 or 1");
     }
     if (!iotc_token_add(iotc_token_area, AREA_BOARD_SIZE)) {

@@ -240,6 +240,18 @@ a second CA from the start, kept apart from the first (TLS-7): the server
 moves to it, and the update reaches the devices over a connection that
 the thief can't imitate once it is installed.
 
+- **Keep the CAs inside what an update signs and replaces:** the firmware's
+  image, or the read-only system of a Linux device. Then the version that a
+  device registers with tells you which CAs it trusts, and who still trusts
+  the stolen one. CAs in a device's settings tell you nothing, and no update
+  removes them ([maintenance-guide.md](maintenance-guide.md), section 10).
+- **Move the server first, then send the update.** In the other order the new
+  version can't connect, and goes back by itself.
+- **Mark the update as a security fix,** so that the old version, which still
+  trusts the stolen CA, can't come back.
+- **Until then a device believes the thief too,** who can hold it and keep the
+  update from it. So do it soon, and look for devices that stay away.
+
 ## 3. The registration handler
 
 On every connection the device subscribes, then publishes its

@@ -210,12 +210,13 @@ def lan(tmp_path, monkeypatch) -> Lan:
 
 
 @pytest.fixture
-def pieces(broker, server_ca):
-    """The cloud's part of a download."""
+def pieces(broker, server_ca, other_ca):
+    """The cloud's part of a download. It trusts either CA, as `cloud` does."""
     from pieces import Pieces
 
     context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
     server_ca.configure_trust(context)
+    other_ca.configure_trust(context)
     context.check_hostname = False
     server_ca.issue_cert("cloud", common_name="cloud").configure_cert(context)
     with Pieces(broker.port, context) as service:

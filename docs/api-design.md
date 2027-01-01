@@ -791,6 +791,7 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
+| The CAs in the signed image, in lean-iot-cloud-demo: its releases name them, and its page shows which devices still trust a CA that was dropped. After the next release of the client | A stolen CA can be removed from afar, and one sees from whom | Section 67 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -9126,3 +9127,19 @@ Prepared on 2026-12-31 at the owner's request, and checked against the list in [
 - **The second broker:** no new test is about a server's behaviour. Those of section 62 are about what the device does with a flood of changes.
 - **Budgets:** MEM-1 and MEM-2 are as in 0.10.0, to the byte. Beside them, the reconciled model's module has 520 bytes more code and 40 more of RAM, the health report 56 more of code, and the registration 256 more of RAM. After 1,000 reconnects nothing has grown.
 - **Breaking:** `iotc_recon_t`, `iotc_recon_config_t` and `iotc_reg_t` grow, and `recon_hooks_t` has a new last member. Code that allocates them must be rebuilt.
+
+## 67. The CAs in the firmware's image
+
+Agreed with the owner on 2027-01-01. Until now the reference firmware had its CAs only in its settings, which no update changes. So a CA whose key was stolen stayed trusted for good, and the version said nothing about whom a device trusts. The cloud guide already asked for an update that drops such a CA, and no example showed one.
+
+- **The build names them:** `IOTC_FW_CAS`, up to four certificates, PEM or DER. `firmware/make_cas.py` writes them as C, as `make_keys.py` does the boot loader's keys, and they are signed with the rest. It stops the build for what is no CA's certificate, for one named twice and for a fifth.
+- **With CAs in the image, only those count.** One in the settings is ignored and logged (`app.cas_ignored`). Adding it to the image's would let whoever writes the settings choose the cloud, and would keep a stolen CA alive. Refusing to start would lock out each board whose settings had CAs before its first such update.
+- **Without the option everything is as before.**
+- **Nothing changes in the library, on the wire or in the cloud:** the registration already carries the version.
+- **The order matters, and a mistake is harmless:** a version whose CAs don't fit the cloud can't connect, so its trial ends and it goes back (section 40). A false cloud can't confirm a version that no longer trusts it.
+- **The cost, measured:** 404 and 407 bytes of flash for the tests' CAs, which is the certificate's own size, and about 490 bytes of Mbed TLS's pool for each while connected, wherever it is stored.
+- **On Linux nothing changes:** the CA file belongs in the read-only system partition, as section 38 says.
+
+**The tests,** `test_image_cas.py`: a server of either CA in the image is trusted; one in the settings isn't, not even if it is the broker's own. A board takes an update that drops the first CA, once from an image that had both and once from CAs in its settings. It believed a false cloud with the first CA before, and refuses it after. An update with a wrong CA goes back by itself. And the option gives the firmware the list that it names.
+
+**What this doesn't do:** the broker's address and the names of the server stay in the settings. Whoever writes those can cut a device off, but can't make it trust another CA. Until the update is installed, whoever has the stolen key can hold a device and keep the update from it. And it is tried on the emulated board only.
