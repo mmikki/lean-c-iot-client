@@ -9,6 +9,16 @@ the public API.
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-01
+
+A server can no longer keep a device from finding a dead connection, messages too large
+for a device no longer keep out the ones after them, and an update of the reference
+firmware can drop a CA whose key was stolen.
+
+### Breaking
+
+- **`iotc_t` grows** by 8 bytes (under Fixed): rebuild code that allocates it.
+
 ### Added
 
 - **The [cloud guide](docs/cloud-guide.md) asks for one more limit** (section 4): how
@@ -30,10 +40,6 @@ the public API.
   kept as before, and so is any if the application's own is 0. The same holds between
   the forwarder and its local broker.
 
-### Breaking
-
-- **`iotc_t` grows** by 8 bytes (under Fixed): rebuild code that allocates it.
-
 ### Fixed
 
 - **Messages too large for the device no longer keep out the ones after them** (MQTT-8).
@@ -45,6 +51,35 @@ the public API.
   discards them itself, and Mosquitto and EMQX then have the same fault, which no client
   can help: the cloud must keep to the device's `max_packet`
   ([docs/cloud-interop.md](docs/cloud-interop.md), section 2).
+
+### Known limits
+
+- **With MQTT 3.1.1 the server believes that a message too large for the device arrived,**
+  as its PUBACK can't say otherwise. The device logs and counts it (`mqtt.dropped`).
+- **With MQTT 5, 20 to 32 such messages at QoS 1 can still stop what comes after,** in
+  Mosquitto 2.0.21 and EMQX 6.3.3 themselves (under Fixed).
+- **The broker's address and the server's names stay in the reference firmware's
+  settings,** also with its CAs in the image.
+- **Memory and code:** 49,422 B of RAM with the 36 KiB pool as built (MEM-1, 52 KiB), 8 B
+  more than 0.11.0, and 92,837 B of code for the whole client with TLS 1.2 (MEM-2,
+  96 KiB), 262 B more. The core, coreMQTT and platform layer have 1,641 B left of their
+  32 KiB.
+- 0.11.0's other limits stand:
+  - The simple configuration model has no limit on changes (CMD-4).
+  - The device can't tell the cloud which change it dropped.
+  - The site gateway's contract is still a draft, and no program sends `away` or
+    `denied` yet.
+  - The server's names can't be changed while the client runs, nor from the
+    cloud (TLS-12).
+  - The relay was tested on one computer, and not at a site or on a mobile
+    network.
+  - The publish limit is one for all topics (MQTT-12).
+  - PSA's buffer copies are off.
+  - The client is not yet tested on hardware, nor against a cloud
+    service; EMQX and Mosquitto are self-hosted servers.
+  - The receive buffer holds a full 16 KiB TLS record, unless built with
+    `IOTC_TLS_SMALL_RECORDS`.
+  - The signed update's boot loader has run only in QEMU.
 
 ## [0.11.0] - 2026-12-31
 
@@ -1439,7 +1474,8 @@ the hardware reference devices come next.
 - The receive buffer holds a full 16 KiB TLS record: asking the server
   for smaller records (TLS-9) is postponed.
 
-[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/mmikki/lean-c-iot-client/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/mmikki/lean-c-iot-client/compare/v0.8.0...v0.9.0

@@ -477,7 +477,7 @@ hold the longest that the application's sections can ever write (section 65). Ea
 its own (its header). Registration and its model are measured as one line
 beside MEM-1 and MEM-2 (REG-1, `scripts/size.sh`): with the reconciled
 model 21,280 bytes of flash and 5,792 of RAM, with the simple one 12,462
-and 3,176 (Cortex-M4, `-Os`, with one domain, in 0.11.0).
+and 3,176 (Cortex-M4, `-Os`, with one domain, in 0.12.0).
 
 ## 6. JSON: `iotc_json.h`
 
@@ -791,7 +791,7 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| The CAs in the signed image, in lean-iot-cloud-demo: its releases name them, and its page shows which devices still trust a CA that was dropped. After the next release of the client | A stolen CA can be removed from afar, and one sees from whom | Section 67 |
+| The CAs in the signed image, in lean-iot-cloud-demo: its releases name them, and its page shows which devices still trust a CA that was dropped. Once the demo runs release 0.12.0 | A stolen CA can be removed from afar, and one sees from whom | Section 67 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -9143,3 +9143,14 @@ Agreed with the owner on 2027-01-01. Until now the reference firmware had its CA
 **The tests,** `test_image_cas.py`: a server of either CA in the image is trusted; one in the settings isn't, not even if it is the broker's own. A board takes an update that drops the first CA, once from an image that had both and once from CAs in its settings. It believed a false cloud with the first CA before, and refuses it after. An update with a wrong CA goes back by itself. And the option gives the firmware the list that it names.
 
 **What this doesn't do:** the broker's address and the names of the server stay in the settings. Whoever writes those can cut a device off, but can't make it trust another CA. Until the update is installed, whoever has the stolen key can hold a device and keep the update from it. And it is tried on the emulated board only.
+
+## 68. Release 0.12.0
+
+Prepared on 2027-01-01 at the owner's request, and checked against the list in [maintaining.md](maintaining.md), section 2. It carries three changes: a server can't delay the device's pings (CONN-2), messages too large for the device are acknowledged (MQTT-8), and the reference firmware can bring its CAs in its image (section 67). The demo needs the last one before its releases can drop a stolen CA.
+
+- **The documents:** read against what changed since 0.11.0. Only the figures were behind. Links, headings and the tests named in the requirements checked by a script.
+- **Fuzzing:** one gap. Since MQTT-8's change the client reads the packet ID out of a message that it drops, and no target reached that. `fuzz_drop.c`, new, sends the whole client such messages, in pieces of any size, and checks that exactly the right ones are acknowledged and that the message after each arrives. It ran 5 minutes without a fault, and found one that was planted. Every other target ran 5 minutes too, without a crash. 40 inputs joined their seeds, and the new target begins with 191.
+- **Coverage:** no floor raised or lowered.
+- **The second broker:** the tests of the messages too large are marked `emqx`, as they depend on what the server does.
+- **Budgets:** MEM-1 is 49,422 B with the pool as built, 8 more than in 0.11.0 and 3,826 within. MEM-2: the core, coreMQTT and platform layer are 31,127 B, 1,641 within, and the whole client 92,837 B. Both are 262 more, for the acknowledgement and the keep-alive. After 1,000 reconnects nothing has grown.
+- **Breaking:** `iotc_t` grows by 8 bytes. Code that allocates it must be rebuilt.

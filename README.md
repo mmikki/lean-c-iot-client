@@ -4,7 +4,7 @@ A small MQTT client in C for IoT devices: MQTT over TLS with an IEEE
 802.1AR device identity behind PKCS#11, on Linux and FreeRTOS, in a strict
 event loop with no dynamic allocation.
 
-**Status:** 0.11.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
+**Status:** 0.12.0 ([CHANGELOG.md](CHANGELOG.md)): the client, its
 registration, configuration, health report and forwarding modules, on
 Linux and on FreeRTOS in QEMU. Configuration reconciliation is the configuration
 model, with the first one kept for teaching, and FreeRTOS keeps it on
@@ -118,7 +118,7 @@ runs:
 | `levels` | The core compiles at every build-time log level |
 | `decoder` | `scripts/log_decode.py` decodes `tests/log/compact.txt` as expected; and the log contract agrees with its numbers and its document (`scripts/check_log_contract.py`) |
 | `size` | The code size on a Cortex-M4 at `-Os` (`scripts/size.sh tls12`) against MEM-2's budgets: 32 KiB for the core, coreMQTT and PAL, 96 KiB for all of the client |
-| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, the health report's interval and what a modem says, the forwarder's local leg and rules, and the reference applications' orders, updates, records and a site's domains |
+| `fuzz` | libFuzzer, with the sanitizers, on what reads data from the network, storage or a tool (`tests/fuzz`): the registration and the simple model, reconciliation and its licences, the server's CONNACK, messages too large for the device, the health report's interval and what a modem says, the forwarder's local leg and rules, and the reference applications' orders, updates, records and a site's domains |
 | `poc` | The tests of the configuration reconciliation's proof of concept (`poc/config-reconciliation`), with its device in Python and in C |
 | `cppcheck`, `tidy` | Static analysis; `cppcheck` also checks the rules of MISRA C:2012 that suit this code (`scripts/misra/`) |
 | `system` | The system tests (`tests/system`): the reference application against Mosquitto, through tiny-test-harness, with its IDevID in a SoftHSM2 token and the PoC's reconciling cloud; `iotc-ref-simple` for the simple model's (`tests/system/simple`); and the forwarder's (`test_forwarder.py`) with the `fwd` preset's build, a local Mosquitto between it and the sensors |
