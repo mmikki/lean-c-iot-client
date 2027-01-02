@@ -24,9 +24,9 @@ def report(cloud, handler) -> dict:
 
 @pytest.mark.needs("exit", "host-flash")
 def test_a_board_tells_how_it_is_as_often_as_the_cloud_says(device, link, handler, cloud, tmp_path):
-    """Its telemetry as its work, the sensor that fails as its problem, and
-    the least memory that was free. The cloud's interval is applied, and
-    kept over a restart."""
+    """Its telemetry as its work, but not while it is held, the sensor that
+    fails as its problem, and the least memory that was free. The cloud's
+    interval is applied, and kept over a restart."""
     bridge = Bridge(cloud, SERIAL)
     settings = {"register": 1, "reg_ack_timeout": 30000, "flash_file": str(tmp_path / "flash.bin"), "health": 1}
     device.start(**settings)
@@ -38,15 +38,15 @@ def test_a_board_tells_how_it_is_as_often_as_the_cloud_says(device, link, handle
     bridge.take("state")
     assert device.stop(timeout=10).code == 0
 
-    # Telemetry is due from the start now, and its readings are taken before
-    # the registration's answer: the report may go right after that.
-    device.start(**settings, io=1, io_fail_every=2)
-    registration = handler.registration(timeout=20)
-    time.sleep(3.5)
-    handler.ack(registration["req"])
-    told = report(cloud, handler)
-    if not told["problems"]:   # the first start's, in its few seconds
+    # Telemetry is due from the start now. The report may go before much work
+    # was due: then from the start.
+    for _ in range(4):
+        device.start(**settings, io=1, io_fail_every=2)
+        handler.ack(handler.registration(timeout=20)["req"])
         told = report(cloud, handler)
+        if told.get("app", {"expected": 0})["expected"] >= 4:
+            break
+        assert device.stop(timeout=10).code == 0
     device.wait_for_log("health.sent")
     assert told["interval_s"] == 600
     assert 0 < told["app"]["done"] < told["app"]["expected"]
@@ -54,6 +54,18 @@ def test_a_board_tells_how_it_is_as_often_as_the_cloud_says(device, link, handle
     assert (told["link"]["type"], told["link"]["downs"], told["link"]["down_s"]) == ("ethernet", 0, 0)
     assert told["link"]["segments"] > 0
     assert 0 < told["platform"]["free_memory_min"] < 65536   # of FreeRTOS's heap
+    assert device.stop(timeout=10).code == 0
+
+    # While the cloud holds the board, the client refuses its readings: no
+    # work, neither done nor expected. Last, as a held board registers again.
+    device.start(**settings, io=1, io_fail_every=2)
+    registration = handler.registration(timeout=20)
+    device.wait_for_log("app.not_published", why="IOTC_E_GATED")
+    time.sleep(2.5)
+    handler.ack(registration["req"], "hold", "a person looks at it")
+    told = report(cloud, handler)
+    assert "app" not in told, told["app"]
+    assert [p["code"] for p in told["problems"]] == ["sensor_read"]
 
 
 @pytest.mark.needs("host-flash", "cable")

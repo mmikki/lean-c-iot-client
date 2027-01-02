@@ -254,6 +254,12 @@ iotc_status_t pal_health(iotc_pal_t *p, iotc_json_writer_t *w);
   a timer. Otherwise neither number moves when the application dies, and the
   failure looks like a rest. The reference firmware counts both in one task,
   because its watchdog restarts the board if that task hangs.
+- **Done is what left the application,** so count it only when
+  `iotc_publish()` took the message. It refuses one for the publish limit, or
+  when it has no place. While the cloud holds the device, or hasn't answered its
+  registration, it refuses everything (`IOTC_E_GATED`): expect no work then,
+  or a device that somebody held looks like one that doesn't work. What was
+  taken may still be lost: `client.expired` and its neighbours tell of that.
 - **Without `iotc_health_work()` the report has no `app`,** so the cloud sees
   that the application gives none.
 - **A code must be a constant:** only its address is kept. At most eight

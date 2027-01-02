@@ -343,7 +343,7 @@ static unsigned int replies_waiting(void)
 }
 
 /* Publish payload on topic from a slot of its own. Any task. */
-static void publish(const char *topic, const uint8_t *payload, size_t len, uint8_t q)
+static iotc_status_t publish(const char *topic, const uint8_t *payload, size_t len, uint8_t q)
 {
     slot_t *s = NULL;
     iotc_msg_t m;
@@ -364,7 +364,7 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
         if (s != NULL) {
             s->busy = false;
         }
-        return;
+        return s == NULL ? IOTC_E_FULL : IOTC_E_TOO_LARGE;
     }
     memcpy(s->payload, payload, len);
     memset(&m, 0, sizeof(m));   /* no properties, and whatever iotc_msg_t gains later */
@@ -381,6 +381,7 @@ static void publish(const char *topic, const uint8_t *payload, size_t len, uint8
         s->busy = false;
         app_log("warn", "not_published", "\"topic\":\"%s\",\"why\":\"%s\"", topic, iotc_status_name(status));
     }
+    return status;
 }
 
 static ref_uptime_t uptime;
@@ -464,7 +465,7 @@ static void on_command(void *ctx, const iotc_rx_msg_t *m)
                 ref_command_name(c));
     }
     if (len != 0U) {
-        publish(reply_topic, (const uint8_t *)reply, len, 1);
+        (void)publish(reply_topic, (const uint8_t *)reply, len, 1);
     }
 }
 
@@ -607,7 +608,7 @@ static void look_at_button(uint32_t now)
         size_t len = ref_button_event(button.n, body, sizeof(body));
 
         if (len != 0U) {
-            publish(event_topic, (const uint8_t *)body, len, 1);
+            (void)publish(event_topic, (const uint8_t *)body, len, 1);
         }
     }
 }
@@ -625,15 +626,19 @@ static void look_at_cable(uint32_t now)
     }
 }
 
-/* A telemetry message was due: the health report's work and problem. The
- * task that does the work counts it, so if it hung, neither number would
+/* A telemetry message was due: the health report's work and problem. Done is
+ * what the client took; until the cloud lets the device in, or while it is
+ * held, no work is expected of it, or it would look like one that doesn't work.
+ * The task that does the work counts it, so if it hung, neither number would
  * move. Here the watchdog ends that long before the next report. A product
  * without one counts the expected work from a timer (docs/health-report.md,
  * section 3). */
-static void tell_health(size_t len, bool failed)
+static void tell_health(iotc_status_t sent, bool failed)
 {
     if (reports_health) {
-        iotc_health_work(&health, 1, len != 0U && !failed ? 1U : 0U);
+        if (sent != IOTC_E_GATED) {
+            iotc_health_work(&health, 1, sent == IOTC_OK && !failed ? 1U : 0U);
+        }
         (void)iotc_health_problem(&health, "sensor_read", failed);
     }
 }
@@ -684,11 +689,12 @@ static void telemetry_task(void *arg)
             char body[REF_TELEMETRY_MAX] = "";
             bool failed;
             size_t len = ref_telemetry(io, seq++, body, sizeof(body), &failed);
+            iotc_status_t sent = IOTC_E_TOO_LARGE;
 
             if (len != 0U) {
-                publish(telemetry_topic, (const uint8_t *)body, len, qos);
+                sent = publish(telemetry_topic, (const uint8_t *)body, len, qos);
             }
-            tell_health(len, failed);
+            tell_health(sent, failed);
         }
         /* Until the next one, or sooner when the telemetry domain changes
          * the interval; while not connected, look again soon. */
@@ -879,7 +885,7 @@ static void look_at_monitor(uint32_t now, bool *reconnecting)
     case REF_CHECK_ASK:
         len = ref_check_message(&check, question, sizeof(question));
         app_log("info", "check", "");
-        publish(check_topic, (const uint8_t *)question, len, 1);
+        (void)publish(check_topic, (const uint8_t *)question, len, 1);
         break;
     case REF_CHECK_RECONNECT:
         app_log("warn", "check_reconnect", "\"silent_s\":%u", (unsigned int)silent_s);
