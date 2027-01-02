@@ -24,10 +24,8 @@ def report(cloud, handler) -> dict:
     return handler.check("health.schema.json", message.json())
 
 
-@pytest.mark.emqx
-def test_a_registered_device_tells_how_it_is(device, link, handler, cloud, tmp_path):
-    """Nothing before the registration is stored. Then the client's own
-    counts, the telemetry as its work, and the sensor that failed."""
+def telemetry_on(device, handler, cloud, tmp_path) -> None:
+    """A device that keeps its telemetry on, each second, and is stopped."""
     bridge = Bridge(cloud, SERIAL)
     device.start(*RECONCILING, "--state-dir", tmp_path)
     bridge.registered(handler)
@@ -36,15 +34,34 @@ def test_a_registered_device_tells_how_it_is(device, link, handler, cloud, tmp_p
     cloud.wait_for_publish(TELEMETRY)
     assert device.stop().code == 0
 
-    # Telemetry is due from the start now, and its readings are taken before
-    # the registration's answer: the report may go right after that.
-    device.start("--register", "--reg-ack-timeout", 20000, "--state-dir", tmp_path, "--io", "sim",
-                 "--io-fail-every", 2, "--health")  # fmt: skip
-    registration = handler.registration()
-    cloud.expect_no_publish(HEALTH, duration=3.5)
-    handler.ack(registration["req"])
-    device.wait_for_log("app.registered")
-    told = report(cloud, handler)
+
+def start_again(device, tmp_path, *options) -> None:
+    """Its telemetry is due from the start now."""
+    device.start("--register", "--reg-ack-timeout", 20000, "--state-dir", tmp_path, "--health", *options)
+
+
+def with_work(device, handler, cloud, tmp_path, *options) -> dict:
+    """The first report of a registered device. It may go right after the
+    registration's answer, before much work was due: then from the start."""
+    for _ in range(4):
+        start_again(device, tmp_path, *options)
+        registration = handler.registration()
+        cloud.expect_no_publish(HEALTH, duration=3.5)
+        handler.ack(registration["req"])
+        device.wait_for_log("app.registered")
+        told = report(cloud, handler)
+        if told.get("app", {"expected": 0})["expected"] >= 4:
+            break
+        assert device.stop().code == 0
+    return told
+
+
+@pytest.mark.emqx
+def test_a_registered_device_tells_how_it_is(device, link, handler, cloud, tmp_path):
+    """Nothing before the registration is stored. Then the client's own
+    counts, the telemetry as its work, and the sensor that failed."""
+    telemetry_on(device, handler, cloud, tmp_path)
+    told = with_work(device, handler, cloud, tmp_path, "--io", "sim", "--io-fail-every", 2)
     assert told["interval_s"] == 3600
     assert told["client"]["connects"] == 1 and told["client"]["ended"] == {}
     assert told["client"]["published"] >= 1
@@ -62,6 +79,31 @@ def test_a_held_device_tells_too(device, link, handler, cloud, tmp_path):
     handler.ack(registration["req"], "hold", "too many reconnections")
     device.wait_for_log("app.registration_held")
     assert "app" not in report(cloud, handler)   # telemetry is off: no work was due
+
+
+@pytest.mark.emqx
+def test_a_held_device_has_no_work_to_do(device, link, handler, cloud, tmp_path):
+    """Its telemetry is on, and the client refuses the readings. They aren't
+    done, and nobody expects them: a cloud would take a device that somebody
+    held for one that doesn't work. Its sensor's trouble is told all the same."""
+    telemetry_on(device, handler, cloud, tmp_path)
+    start_again(device, tmp_path, "--io", "sim", "--io-fail-every", 2)
+    registration = handler.registration()
+    device.wait_for_log("app.not_published", topic=TELEMETRY, why="IOTC_E_GATED")
+    time.sleep(2.5)
+    handler.ack(registration["req"], "hold", "a person looks at it")
+    told = report(cloud, handler)
+    assert "app" not in told, told["app"]
+    assert [p["code"] for p in told["problems"]] == ["sensor_read"]
+
+
+def test_a_reading_that_the_client_refuses_isnt_done(device, link, handler, cloud, tmp_path):
+    """Here for its publish limit, a byte a second, which few readings fit in."""
+    telemetry_on(device, handler, cloud, tmp_path)
+    told = with_work(device, handler, cloud, tmp_path, "--publish-limit", "1,1")
+    refused = [e for e in device.log_events("app.not_published") if e.get("why") == "IOTC_E_RATE"]
+    assert 0 < told["app"]["expected"] - told["app"]["done"] <= len(refused), told["app"]
+    assert "publish_limit" in [p["code"] for p in told["problems"]]
 
 
 def test_what_was_refused_for_its_limit_is_a_problem(device, link, handler, cloud, tmp_path):

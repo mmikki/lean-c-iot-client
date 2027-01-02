@@ -9,6 +9,15 @@ the public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The reference applications' health report counts a reading as done only if the
+  client took it** (HLT-4). One that it refused, such as for the publish limit, counted as
+  done too, so the report claimed more work than was sent. While the cloud holds the
+  device, or hasn't answered its registration, no work is expected of it: its report has
+  no `app` if it has done nothing before. The library doesn't change: an application of
+  your own counts as [docs/health-report.md](docs/health-report.md), section 3, says.
+
 ## [0.12.0] - 2027-01-01
 
 A server can no longer keep a device from finding a dead connection, messages too large

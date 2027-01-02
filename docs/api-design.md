@@ -779,7 +779,7 @@ list above is the index. A new step is added here when it is planned.
 
 ### 10.1 Open work
 
-The one list of what is left to do, last checked on 2026-12-29. Each line
+The one list of what is left to do, last checked on 2027-01-02. Each line
 says what waits, and the details stay where the last column points. The
 order within a table isn't a priority: the owner decides that.
 
@@ -791,7 +791,6 @@ comes up.
 
 | Item | What it gives | Details |
 |---|---|---|
-| The CAs in the signed image, in lean-iot-cloud-demo: its releases name them, and its page shows which devices still trust a CA that was dropped. Once the demo runs release 0.12.0 | A stolen CA can be removed from afar, and one sees from whom | Section 67 |
 | Other ways to save memory | Listed with what each saves and costs | [memory.md](memory.md), section 3 |
 
 **Waits for the boards**
@@ -9143,6 +9142,8 @@ Agreed with the owner on 2027-01-01. Until now the reference firmware had its CA
 **The tests,** `test_image_cas.py`: a server of either CA in the image is trusted; one in the settings isn't, not even if it is the broker's own. A board takes an update that drops the first CA, once from an image that had both and once from CAs in its settings. It believed a false cloud with the first CA before, and refuses it after. An update with a wrong CA goes back by itself. And the option gives the firmware the list that it names.
 
 **What this doesn't do:** the broker's address and the names of the server stay in the settings. Whoever writes those can cut a device off, but can't make it trust another CA. Until the update is installed, whoever has the stolen key can hold a device and keep the update from it. And it is tried on the emulated board only.
+
+**Since 2027-01-01 [lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cloud-demo) does it too:** its releases name their CAs, and its page shows which devices still trust one that was dropped.
 
 ## 68. Release 0.12.0
 
